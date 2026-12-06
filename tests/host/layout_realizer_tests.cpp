@@ -1667,7 +1667,6 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     script::ScriptRuntime scripts;
     REQUIRE(scripts.initialize({&script_sources}));
     std::vector<std::pair<std::string, std::string>> completions;
-    std::vector<std::string> completed_room_prop_ids;
     std::string last_diagnostic;
     std::size_t environment_commits = 0;
     std::size_t material_applies = 0;
@@ -1752,14 +1751,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             [](bool) { return std::string{"/* standalone-preview-defaults */"}; },
         .complete =
             [&](const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
-                const core::Diagnostics& diagnostics,
-                const core::RoomPresentationResolution* room_resolution) {
+                const core::Diagnostics& diagnostics) {
                 completions.emplace_back(request.request_id, std::string(status));
-                completed_room_prop_ids.clear();
-                if (room_resolution != nullptr) {
-                    for (const auto& prop : room_resolution->presentation.props)
-                        completed_room_prop_ids.push_back(prop.prop.text());
-                }
                 if (!diagnostics.empty())
                     last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
             },
@@ -2626,7 +2619,6 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
           "lua-true");
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.props[1].prop.text() ==
           "not-lua-false");
-    CHECK(completed_room_prop_ids == std::vector<std::string>{"lua-true", "not-lua-false"});
     REQUIRE(world_backend.frame());
     REQUIRE(world_backend.frame()->snapshot->stages.size() == 1);
     const auto& room_nodes = world_backend.frame()->snapshot->stages.front().nodes;

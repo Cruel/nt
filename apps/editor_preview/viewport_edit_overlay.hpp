@@ -37,9 +37,6 @@ struct ViewportPickOutput {
     const core::CanvasStageOutputFrame& canvas;
     const core::WorldStageOutputFrame* world = nullptr;
     bool surface = false;
-    // Ordinary World targets clear to transparent. Preserve the historic
-    // Stage editing policy until its gizmo clipping is migrated together.
-    bool world_miss_occludes = true;
     bool include_markers = true;
     // Source UV; missing coverage is not known transparency.
     std::function<std::optional<float>(core::StageOccurrenceId, std::size_t, Vec2)> alpha = {};
@@ -49,8 +46,17 @@ struct ViewportPickOutput {
 };
 
 [[nodiscard]] const core::MountedStageNode*
+pick_viewport_output(const core::StageSnapshot& snapshot, const ViewportPickOutput& output,
+                     Rect visible_viewport, Vec2 point);
+[[nodiscard]] const core::MountedStageNode*
 pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
                    Rect visible_viewport, Vec2 point);
+// True when any later visible non-surface output has opaque/visible coverage
+// at point, occluding earlier targets and gizmo handles at that location.
+[[nodiscard]] bool output_occludes_point(const core::StageSnapshot& snapshot,
+                                         std::span<const ViewportPickOutput> outputs,
+                                         std::size_t output_index, Rect visible_viewport,
+                                         Vec2 point);
 
 // Resolve a visual child to the Room record that authored it. A synthetic
 // node or a mounted external Stage is not a Room mutation target.
@@ -64,9 +70,9 @@ struct RoomSemanticPick {
     bool operator==(const RoomSemanticPick&) const = default;
 };
 // Front-to-back semantic candidates. A zero-size rectangle represents a point.
-[[nodiscard]] std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stage,
-                                                                const ViewportPickOutput& output,
-                                                                Rect selection);
+[[nodiscard]] std::vector<RoomSemanticPick>
+pick_room_semantics(const core::MountedStage& stage, const ViewportPickOutput& output,
+                    Rect selection, std::optional<core::RoomOverlayId> overlay_hit = std::nullopt);
 [[nodiscard]] std::optional<RoomSemanticPick>
 default_room_semantic_pick(std::span<const RoomSemanticPick> hits, bool exact);
 // Camera-projected pointer in normalized Room coordinates. Captured motion
@@ -81,15 +87,23 @@ project_room_normalized_point(const core::CanvasStageOutputFrame& output, Vec2 p
 struct RoomGeometrySample {
     core::StageTransformSamples transforms;
     core::StageBoundsSamples bounds;
+    // Speculative Room-space geometry and placement membership. A provisional
+    // split has no authored marker until publication, but its occupants have
+    // an independent effective placement for subsequent gestures.
+    std::map<core::StageOccurrenceId, Rect> effective_bounds;
+    std::map<core::StageOccurrenceId, std::string> placement_groups;
     Vec2 delta{};
     std::optional<Rect> resized;
+    bool changed = false;
+    void merge(const RoomGeometrySample& next);
 };
 class RoomGeometryGesture {
 public:
     [[nodiscard]] static std::optional<RoomGeometryGesture>
     begin(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
           std::span<const core::RoomAuthoringTarget> selection,
-          std::optional<BoundsCorner> corner = std::nullopt);
+          std::optional<BoundsCorner> corner = std::nullopt,
+          const RoomGeometrySample* prior = nullptr, std::string_view gesture_id = {});
     [[nodiscard]] std::optional<RoomGeometrySample> sample(Vec2 normalized_delta) const;
 
 private:
@@ -97,6 +111,8 @@ private:
         core::StageOccurrenceId occurrence;
         Vec3 position;
         std::optional<Rect> bounds;
+        Rect effective_bounds;
+        std::optional<std::string> split_group;
         bool cast = false;
     };
     Size m_size;
@@ -110,6 +126,15 @@ struct RoomMountPick {
     core::StageId stage;
     std::optional<core::CompositionId> composition;
 };
+struct RoomOwnedTargetBounds {
+    core::RoomAuthoringTarget target;
+    Rect normalized_bounds;
+    std::int32_t priority = 0;
+};
+// Room-owned semantic targets (Hotspots by descending inputOrder, then Anchors)
+// take hit priority over mounted Stage slots in explicit Stage-mounted Rooms.
+[[nodiscard]] std::optional<core::RoomAuthoringTarget>
+pick_room_owned_target(std::span<const RoomOwnedTargetBounds> targets, Rect viewport, Vec2 point);
 [[nodiscard]] std::optional<RoomMountPick>
 pick_room_mount(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
                 Rect visible_viewport, Vec2 point, const core::RoomId& room);

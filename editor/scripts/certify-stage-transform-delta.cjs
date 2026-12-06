@@ -419,6 +419,253 @@ async function main() {
     return result;
   };
   await wait((m) => m.type === 'ready', 'ready');
+  if (process.argv.includes('--room-viewport-only')) {
+    await send({ type: 'set-preview-mode', mode: 'room' });
+    const seed = makeDocument('canvas-2d');
+    delete seed.data.environment.profile.scalePolicy;
+    const bounds = (x, y, width, height) => ({ x, y, width, height });
+    const document = {
+      ...seed,
+      kind: 'room-preview',
+      data: {
+        schema: 'noveltea.room-preview',
+        environment: seed.data.environment,
+        room: {
+          roomId: 'hall',
+          recordLabel: 'Hall',
+          displayName: 'Hall',
+          visit: { visitIndex: 1, sourceRoomId: null, entryExitId: null },
+        },
+        luaAdmission: {
+          definitions: [],
+          variableIds: [],
+          properties: [],
+          interactableLocationIds: [],
+          compositionDraftCharacterIds: [],
+          compositionDraftInteractableIds: [],
+        },
+        queryState: { variables: [], properties: [], definitions: [], interactableLocations: [] },
+        shaderMaterials: seed.data.shaderMaterials,
+        cursors: {
+          defaultCursor: 'default',
+          pointerCursor: 'pointer',
+          hotspotCursor: 'pointer',
+          named: [],
+        },
+        world: {
+          presentationSpace: {
+            size: { width: 1920, height: 1080 },
+            bounds: null,
+            edgePolicy: 'contain',
+            view: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
+          },
+          animations: [],
+          anchors: [{ id: 'anchor', bounds: bounds(0.2, 0.2, 0.1, 0.1) }],
+          background: {
+            assetId: null,
+            materialId: null,
+            fit: 'cover',
+            color: '#202020',
+            materialParameters: [],
+            materialTextures: [],
+          },
+          placements: [
+            {
+              id: 'empty',
+              bounds: bounds(0.65, 0.65, 0.15, 0.15),
+              layoutOrder: null,
+              label: null,
+              layoutId: null,
+            },
+          ],
+          persistentCharacters: [],
+          cast: [],
+          interactables: [],
+          props: [],
+          environments: [],
+          overlays: [],
+          hotspots: [],
+        },
+        layouts: [],
+        ui: { description: { markup: 'plain', source: { kind: 'resolved', text: '' } }, exits: [] },
+        composition: null,
+      },
+    };
+    const publish = async (retiredOverlayIds = []) => {
+      document.revision = sha(JSON.stringify(document.data));
+      document.projectRevision++;
+      return send({ type: 'apply-focused-editor-document', document, retiredOverlayIds });
+    };
+    const ack = await publish();
+    const config = {
+      ownerKind: 'room-preview',
+      roomSemantics: true,
+      roomSelection: [],
+      hostInput: true,
+      configurationId: 'room-cert',
+      routeId: 'room-cert-route',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: ack.revision,
+      nodePath: [],
+      tool: 'select',
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration: config });
+    const input = (kind, point, extra = {}) =>
+      evaluate(
+        'port.postMessage(' +
+          JSON.stringify({
+            version: 1,
+            type: 'stage-viewport-input',
+            configurationId: config.configurationId,
+            routeId: config.routeId,
+            kind,
+            point,
+            pointerId: 71,
+            button: 0,
+            buttons: kind === 'up' ? 0 : 1,
+            ...extra,
+          }) +
+          ')',
+      );
+    const next = async (phase, action) => {
+      const count = await evaluate('window.messages.length');
+      await action();
+      for (let i = 0; i < 300; i++) {
+        const events = await evaluate(`window.messages.slice(${count})`);
+        const event = events.find((m) => m.type === 'room-viewport-semantic' && m.phase === phase);
+        if (event) return event;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('Missing Room event: ' + phase);
+    };
+    const near = (actual, expected) =>
+      assert.ok(Math.abs(actual - expected) < 0.002, `${actual} != ${expected}`);
+    const drag = (from, to) =>
+      next('release', async () => {
+        await input('down', from);
+        await input('move', to);
+        await input('up', to);
+      });
+    const project = (point) => next('project-point', () => input('room-project-point', point));
+    const click = (point) =>
+      next('selection', async () => {
+        await input('down', point);
+        await input('up', point);
+      });
+    assert.deepEqual((await click([0.25, 0.25])).selection, [{ kind: 'anchor', id: 'anchor' }]);
+    const first = await drag([0.25, 0.25], [0.35, 0.25]);
+    const second = await drag([0.35, 0.25], [0.45, 0.25]);
+    assert.equal(first.intent.kind, 'translate');
+    assert.equal(second.intent.kind, 'translate');
+    near(first.intent.delta.x, 0.1);
+    near(second.intent.delta.x, 0.1);
+    const zoom = await next('camera', () => input('wheel', [0.5, 0.5], { delta: -120 }));
+    assert.ok(zoom.zoom > 1);
+    const before = (await project([0.4, 0.4])).point;
+    document.data.world.anchors[0].bounds.x += first.intent.delta.x;
+    const firstAck = await publish([first.gestureId]);
+    const after = await project([0.4, 0.4]);
+    assert.equal(after.revision, firstAck.revision);
+    near(after.point[0], before[0]);
+    near(after.point[1], before[1]);
+    const fit = await next('camera', () => input('room-fit', undefined, { fitSignal: 5 }));
+    near(fit.zoom, 1);
+    assert.equal(fit.fitSignal, 5);
+    assert.deepEqual((await click([0.45, 0.25])).selection, [{ kind: 'anchor', id: 'anchor' }]);
+    document.data.world.anchors[0].bounds.x += second.intent.delta.x;
+    await publish([second.gestureId]);
+    const resized = await drag([0.5, 0.3], [0.55, 0.35]);
+    assert.equal(resized.intent.kind, 'resize');
+    near(resized.intent.bounds.width, 0.15);
+    near(resized.intent.bounds.height, 0.15);
+    document.data.world.anchors[0].bounds = resized.intent.bounds;
+    await publish([resized.gestureId]);
+    assert.deepEqual((await click([0.72, 0.72])).selection, [{ kind: 'placement', id: 'empty' }]);
+    const began = await next('begin', async () => {
+      await input('down', [0.72, 0.72]);
+      await input('move', [0.8, 0.8]);
+    });
+    const canceled = await next('cancel', () => input('cancel'));
+    assert.equal(canceled.gestureId, began.gestureId);
+    assert.deepEqual((await click([0.72, 0.72])).selection, [{ kind: 'placement', id: 'empty' }]);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    const stage = makeDocument('world-3d').data.stages[0];
+    document.data.spatial = {
+      stages: [stage],
+      mounts: [
+        { slotId: 'back', stageId: stage.id },
+        { slotId: 'front', stageId: stage.id },
+      ],
+      compositions: [],
+      animations: [],
+      layouts: [],
+    };
+    document.data.world.anchors[0].bounds = bounds(0.43, 0.4, 0.05, 0.05);
+    document.data.world.overlays = [
+      {
+        overlayId: 'overlay',
+        condition: { kind: 'always' },
+        layoutId: 'overlay-layout',
+        visible: true,
+        order: 0,
+      },
+    ];
+    document.data.layouts = [
+      {
+        instanceId: 'overlay-instance',
+        layoutId: 'overlay-layout',
+        mount: { kind: 'room-overlay', overlayId: 'overlay', order: 0, visible: true },
+        source: {
+          kind: 'authored',
+          layoutKind: 'document',
+          templateId: null,
+          sourceUrl: 'project:/layouts/overlay.rml',
+          defaultParent: null,
+          scopedStyles: false,
+          scriptNamespace: null,
+          rml: {
+            kind: 'inline',
+            text: '<rml><head></head><body><div style="position: absolute; left: 48%; top: 48%; width: 4%; height: 4%; background-color: #ff0000;"></div></body></rml>',
+          },
+          rcss: { kind: 'inline', text: '' },
+          lua: { kind: 'inline', text: '' },
+        },
+        scriptEnabled: false,
+        containsDedicatedLuaSource: false,
+        containsExecutableRmlLua: false,
+        contract: { inputs: [], signals: [], state: null },
+        scalePolicy: { ui: 'inherit', text: 'inherit' },
+      },
+    ];
+    const explicitAck = await publish();
+    const { roomSemantics: _roomSemantics, roomSelection: _roomSelection, ...readOnly } = config;
+    await send({
+      type: 'set-stage-viewport-edit',
+      configuration: { ...readOnly, revision: explicitAck.revision },
+    });
+    const pick = async (point) => {
+      const count = await evaluate('window.messages.length');
+      await input('down', point);
+      await input('up', point);
+      for (let i = 0; i < 300; i++) {
+        const events = await evaluate(`window.messages.slice(${count})`);
+        const event = events.find((m) => m.type === 'room-viewport-selection');
+        if (event) return event;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('Missing explicit Room pick');
+    };
+    assert.deepEqual((await pick([0.455, 0.425])).target, { kind: 'anchor', id: 'anchor' });
+    assert.deepEqual((await pick([0.5, 0.5])).target, { kind: 'overlay', id: 'overlay' });
+    assert.deepEqual((await pick([0.55, 0.5])).mount, { slotId: 'front', stageId: stage.id });
+    assert.equal((await pick([0.55, 0.5])).open, true);
+    await send({ type: 'set-stage-viewport-edit', configuration: null });
+    console.log(
+      'PASS: native Room anchor/placement selection, rapid FIFO release, prefix retirement, zoom retention, Fit acknowledgment, resize, Escape cancellation, explicit Overlay priority and repeated Stage mount drill-in',
+    );
+    return;
+  }
   await send({ type: 'set-preview-mode', mode: 'stage' });
   if (process.argv.includes('--translation-tracking-only')) {
     const doc = makeDocument('world-3d');
@@ -1389,17 +1636,20 @@ async function main() {
       rightEdge(clearPixels, clearBase).dim > 15,
       'rear outline survives transparent clear',
     );
-    // The current whole-viewport blocker intentionally clips and rejects earlier
-    // gizmos even where the later World output contributes no visible pixels.
-    // This is a characterization, not transparent Room ownership certification.
-    assert.equal(earlierHandle(clearPixels, clearBase).changed, 0);
-    assert.equal((await hoverAt(clearConfig, handlePoint, 6)).cursor, 'crosshair');
-    assert.equal(earlierHandle(await capture(), clearPixels).changed, 0);
+    assert.ok(
+      earlierHandle(clearPixels, clearBase).changed > 5,
+      'transparent later output preserves earlier handle',
+    );
+    assert.equal((await hoverAt(clearConfig, handlePoint, 6)).cursor, 'move');
+    assert.ok(
+      earlierHandle(await capture(), clearPixels).changed > 5,
+      'visible earlier handle responds to hover',
+    );
     const clearEvents = await clickAt(clearConfig, handlePoint);
     assert.equal(
       clearEvents.some((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin'),
-      false,
-      'transparent later viewport currently blocks earlier gizmo admission',
+      true,
+      'transparent later viewport admits the earlier gizmo',
     );
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 
@@ -1417,6 +1667,7 @@ async function main() {
         byteSize: cutout.length,
         kind: 'image',
         sampling: 'nearest',
+        retainAlphaCoverage: true,
       },
     ];
     alpha.resourceRevision = sha(JSON.stringify(alpha.resources));
@@ -1479,11 +1730,17 @@ async function main() {
       0,
       'X handle lies in alpha hole',
     );
-    assert.equal(earlierHandle(cutoutStackPixels, cutoutStackBase).changed, 0);
-    // Mesh picking is geometric, not alpha-sampled. The later plane owns the
-    // pointer even in the hole; the visually clipped earlier gizmo cannot start.
+    assert.ok(
+      earlierHandle(cutoutStackPixels, cutoutStackBase).changed > 5,
+      'earlier gizmo remains visible through the alpha hole',
+    );
     assert.equal((await hoverAt(cutoutStackConfig, handlePoint, 7)).cursor, 'move');
-    await assertLaterPick(cutoutStackConfig, handlePoint);
+    const holeEvents = await clickAt(cutoutStackConfig, handlePoint);
+    assert.deepEqual(
+      holeEvents.find((m) => m.type === 'stage-viewport-drag' && m.phase === 'begin')?.nodePath,
+      ['sprite'],
+      'alpha hole admits the earlier gizmo',
+    );
     console.log(JSON.stringify({ phase: 'stacked-cutout', hole, stripe }));
     await send({ type: 'set-stage-viewport-edit', configuration: null });
 

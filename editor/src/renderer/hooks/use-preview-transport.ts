@@ -37,6 +37,7 @@ interface PendingRequest {
   reject: (error: Error) => void;
   timeout: number;
   expectedPayload?: 'asset-profiler' | 'debug-report' | 'focused-document';
+  hasRetiredOverlayIds?: boolean;
   payload?: AssetProfilerWirePayload | DevtoolsDebugReport | AppliedPreviewDocumentResult;
 }
 
@@ -262,10 +263,17 @@ export function usePreviewTransport({
               configuration.recordId === message.result.recordId
             ) {
               // Even a same-revision full application can publish a new native
-              // Stage generation. No old hover reply may cross that boundary.
+              // generation. Preserve an implicit Room semantic lease only when
+              // it rebased retired gestures or replayed unchanged; suspend
+              // explicit-stack or full-replacement Room leases until re-admitted.
               const next =
                 configuration.ownerKind === 'room-preview'
-                  ? null
+                  ? configuration.roomSemantics &&
+                    (pending.hasRetiredOverlayIds ||
+                      (message.result.disposition === 'unchanged' &&
+                        message.result.revision === configuration.revision))
+                    ? { ...configuration, revision: message.result.revision }
+                    : null
                   : { ...configuration, revision: message.result.revision };
               admittedStageConfig.current = { ...admitted, configuration: next };
               if (
@@ -372,6 +380,9 @@ export function usePreviewTransport({
           reject,
           timeout,
           expectedPayload: options?.expectedPayload,
+          hasRetiredOverlayIds:
+            payload.type === 'apply-focused-editor-document' &&
+            Boolean(payload.retiredOverlayIds?.length),
         });
         port.postMessage(payload);
       });

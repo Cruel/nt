@@ -161,6 +161,11 @@ public:
     {
         return m_focused_presenter->committed_owner();
     }
+    [[nodiscard]] const core::editor::TypedFocusedRoomWorldDefinition*
+    focused_room_world() const noexcept
+    {
+        return m_focused_presenter->committed_room_world();
+    }
     [[nodiscard]] bool request_screenshot(std::string path);
     [[nodiscard]] AudioVoiceHandle play_audio_sfx(const std::string& path, float volume = 1.0f,
                                                   float pitch = 1.0f);
@@ -189,10 +194,9 @@ public:
     void report_diagnostics(core::Diagnostics diagnostics);
 
 private:
-    void complete_focused_request(
-        const core::editor::FocusedEditorDocumentRequest& request, std::string_view status,
-        const core::Diagnostics& diagnostics = {},
-        const core::RoomPresentationResolution* room_resolution = nullptr) const;
+    void complete_focused_request(const core::editor::FocusedEditorDocumentRequest& request,
+                                  std::string_view status,
+                                  const core::Diagnostics& diagnostics = {}) const;
     [[nodiscard]] bool running_game_available() const noexcept;
     void report_diagnostic(core::Diagnostic diagnostic);
     void emit_diagnostic(const core::Diagnostic& diagnostic) const;

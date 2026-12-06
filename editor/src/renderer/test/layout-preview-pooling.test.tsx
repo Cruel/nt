@@ -122,16 +122,6 @@ vi.mock('@/hooks/use-engine-preview', () => ({
             recordId: document.recordId,
             revision: document.revision,
             resourceStageGeneration: 0,
-            ...(document.kind === 'room-preview'
-              ? {
-                  roomResolution: {
-                    castEntryIds: [],
-                    interactableOccurrenceIds: [],
-                    propIds: [],
-                    environmentIds: [],
-                  },
-                }
-              : {}),
           };
           return pending ? pending.then(() => result) : Promise.resolve(result);
         },
@@ -339,7 +329,6 @@ beforeEach(async () => {
     payload: {
       activeCategory: 'general',
       presentationMode: 'preview',
-      editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
       selection: [],
       expandedSelectionKeys: [],
       previewCollapsed: false,

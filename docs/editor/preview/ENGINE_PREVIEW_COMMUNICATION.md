@@ -932,14 +932,11 @@ tree and is not a runtime asset. Hover highlighting follows the same
 lease-correlated pointer path as cursor feedback, including explicit
 clear on pointer leave. Preview unregisters the overlay draw callbacks.
 
-The current clipping and scene-picking boundary is the entire later World
-viewport, even when its clear is transparent. Ordinary color and outline
-composition instead preserve earlier pixels through transparent clears and
-alpha cutouts. Picking the later mesh is geometric and does not sample its
-texture alpha. Thus an earlier outline can remain visible where its gizmo
-is clipped and hover or click cannot reach the earlier object. The #695
-stacked-output witnesses deliberately certify this discrepancy, not
-alpha-aware picking. Room Edit (#684) must account for this limitation.
+Overlapped World gizmos are composed in output order with ordinary color and
+outlines, rather than clipped by the entire later viewport. Picking and gesture
+admission sample retained raster coverage and evaluated opacity in that same
+order. The stacked-output witnesses certify transparent clears and texture
+alpha cutouts, including matching visible and pickable earlier handles.
 
 The focused editor overlay registration owns both the screen callback and
 one World frame callback. The latter returns `EditorWorldOverlayFrame` once
@@ -1161,8 +1158,8 @@ the preview environment, animation and Material catalogs, and referenced Layout
 preview definitions for LayoutSurface producers. The verified manifest is the
 resource admission authority. An optional integer `sampleTimeMs` (0–86400000)
 selects a fixed preview clock; null or omission uses the host clock. The
-frozen `room-preview` transport retains its `roomResolution` acknowledgment and
-shares the native Stage presenter rather than a separate renderer.
+`room-preview` transport shares the native Stage presenter (`FocusedPreviewPresenter`)
+and does not emit the retired `roomResolution` acknowledgment field.
 
 An explicit Room Stage stack additionally carries `spatial` with compiled
 Stage definitions, ordered mount slots, reachable Compositions, Motion Tracks,
@@ -1178,51 +1175,55 @@ lease admits only native mount picking for the exact project, Room, and
 publication revision. The native pick returns the mount slot, Stage ID, and
 optional Composition ID; a single click selects the mount, and double-click
 opens the owning record. A replacement publication revokes the lease until the
-renderer admits the new proof. Room picking never grants Stage transform or
-camera mutation authority. Empty transparent World outputs allow picking the
-earlier rendered geometry. Room-owned semantic hit priority across explicit
-mounts and composition-aware gizmo clipping remain pending.
+renderer admits the new proof. Room picking never grants Stage transform or camera mutation authority.
+Transparent stacked Stage outputs follow one unified native visibility and
+ownership contract across reverse output-order picking, hover, gesture
+admission, and GPU overlay/gizmo compositing: transparent empty World space and
+alpha holes never hide or block earlier targets or handles, while opaque
+coverage in a later output occludes earlier picks, hover, gestures, and
+overlapped 2D/3D overlays (with overlapped 3D World gizmos rendered into
+on-demand pooled color+depth surfaces and composited immediately after their
+owning output). In explicit Stage-mounted Rooms, Room-owned semantic targets
+(realized Room Overlay Layout elements, then Room Hotspots by descending `inputOrder`, then Room Anchors) take hit priority
+over mounted Stage slots and select the Room target in `RoomEditor` without
+mutating any mounted Stage record. Overlay selection queries the native RmlUi
+document at the reference point without dispatching gameplay input; empty
+document roots are not synthetic fullscreen hit targets.
 
-Room slot picking now samples known raster coverage and evaluated draw
-opacity from the last admitted native input frame, including repeated mount
-occurrences. The Room manifest retains coverage for drawable raster images
-and animation frames; custom shader output, flattened surfaces, and arbitrary
-World mesh UV coverage are not inferred from source-image alpha. Unknown
-coverage remains conservative. This does not yet certify shared gizmo
-occlusion or GPU-exact shader alpha.
+Room slot picking samples known raster coverage and evaluated draw opacity from
+the last admitted native input frame, including repeated mount occurrences. The
+Room manifest retains coverage for drawable raster images and animation frames;
+custom shader output, flattened surfaces, and arbitrary World mesh UV coverage
+are not inferred from source-image alpha, so unknown coverage remains
+conservative.
 
-Implicit Room lowering now carries typed Room authoring targets on projected
-placement, anchor, prop, cast, interactable, environment and overlay nodes, and
-passive Room Hotspot IDs on Regions (including inert drafts). The native
+Implicit Room lowering carries typed Room authoring targets on projected
+placement, anchor, prop, cast, interactable, environment, and overlay nodes, and
+passive Room Hotspot IDs on Regions (including inert `none` drafts). The native
 authoring resolver walks projected child ancestry, not synthetic node names.
 These IDs are not gameplay input admission or an authored Stage transform grant.
-The native implicit Room semantic query returns ordered typed candidates for
-a point or marquee, the ordinary placement-first candidate, and normalized
-world pointer/delta via the evaluated Canvas lens. Projected cast layers retain
-the owning placement association even outside its rectangle. Passive inert
-Room Hotspots, anchors and placement Layout placeholders are candidates
-without admitting gameplay input. Anchor translation and resize use the Room
-CommandBus geometry operations (including the same clamped atomic group move
-as placements). The separate implicit Room semantic Edit lease now admits
-selection and native disposable move/resize samples. A placement move samples
-its mounted occupants together, direct occurrence edits preserve the shared
-placement split semantics at CommandBus release, and resize uses the four
-normalized corners. The native overlay draws selection and authoring markers
-from the sampled frame. The gesture owner is the exact Room publication and
-lease, never the mounted Stage authoring authority. The editor correlates each
-begin/release with the admitted Project and native working revisions; only
-release submits one Room command. Save/Undo flush the released command and
-cancel an active pointer gesture. The current transport deliberately permits
-one released gesture awaiting publication, rather than Stage's multi-release
-FIFO.
-
-The semantic lease is exercised through `RoomNativeViewport` and the native
-geometry and widget parity tests. It is not yet enabled in the production
-implicit Room editor: workspace navigation, native Layout placeholders,
-animated hotspot/coverage parity, drag/drop, selection synchronization,
-multi-release chaining, and packaged Electron visual certification remain
-outstanding. The legacy Room Edit adapter and `roomResolution` remain until
-these parity requirements are satisfied.
+`RoomEditor` runs unified `RoomNativeViewport` across both Edit and Preview
+modes (retiring the browser WebGL2 `RoomEditSurface` adapter and
+`roomResolution` acknowledgment). In implicit Canvas Edit, the native semantic
+lease owns placement-first click, Shift/Ctrl-additive selection, double-click
+exact-occupant drill-in, live marquee multi-select, atomic group moves, 4-corner
+normalized-bounds resize, Room Anchor/Hotspot/empty-placement/Layout-placeholder
+markers, pointer-centered wheel zoom, Space/middle-drag pan, Fit reset, external
+selection synchronization (`room-select`), Canvas2D asset/character/interactable/
+material drag-and-drop placement, and Composition-pane Add-at-point projection
+(`room-project-point` -> `project-point`). Workspace zoom/pan overrides survive
+Room document generations within the same lease and reset on Fit or Preview. The
+widget suspends input and discards speculative geometry on an unproven replacement
+publication without discarding the keyed workspace lens. For a locally proven
+publication, the Room FIFO retires exactly the acknowledged release prefix and
+replays remaining intents and the active gesture against the new native Room
+geometry, including provisional placement splits. Only leaving the semantic Edit
+lease tears down the workspace lens; Inspector selection and pending Fit requests
+are replayed when replacement configuration is acknowledged. Fit is retired only
+on its matching native camera acknowledgment. The editor correlates begin/release
+with the admitted Project and native working revisions; each nonempty release
+submits one atomic Room command, and Save/Undo flush all released commands and
+cancel active gestures. No-op releases do not enter the FIFO or undo history.
 
 For an already resident authored Stage, `set-focused-preview-sample-time` carries
 the acknowledged native `applySequence` as `generation`, a strictly increasing

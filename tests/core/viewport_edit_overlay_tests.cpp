@@ -590,22 +590,27 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     REQUIRE(selected);
     CHECK(selected->key.address.terminal == StageNodePath{later.id});
     CHECK_FALSE(pick_world_output(world.value(), {50, 50}));
-    auto opaque_foreground = world.value();
-    opaque_foreground.draws.clear();
+    auto transparent_foreground = world.value();
+    transparent_foreground.draws.clear();
     const std::array stacked{ViewportPickOutput{canvas, &world.value()},
-                             ViewportPickOutput{canvas, &opaque_foreground}};
-    CHECK_FALSE(pick_viewport_node(snapshot, stacked, viewport, {50, 50}));
-    const std::array transparent_stack{
-        ViewportPickOutput{canvas, &world.value()},
-        ViewportPickOutput{canvas, &opaque_foreground, false, false, false}};
-    CHECK(pick_viewport_node(snapshot, transparent_stack, viewport, {50, 50}) == selected);
+                             ViewportPickOutput{canvas, &transparent_foreground}};
+    // World3D targets clear to transparent black; empty foreground space must
+    // pass through to earlier visible targets and never occlude earlier handles.
+    CHECK(pick_viewport_node(snapshot, stacked, viewport, {50, 50}) == selected);
+    CHECK_FALSE(
+        noveltea::editor_preview::output_occludes_point(snapshot, stacked, 0, viewport, {50, 50}));
+    // Opaque foreground coverage in the later World output occludes both the
+    // earlier World target and any earlier handles at that point.
+    const std::array opaque_stack{ViewportPickOutput{canvas, &world.value()},
+                                  ViewportPickOutput{canvas, &world.value()}};
+    CHECK(noveltea::editor_preview::output_occludes_point(snapshot, opaque_stack, 0, viewport,
+                                                          {50, 50}));
     // A zero-alpha opaque draw still replaces earlier color/depth in its
     // World target; a zero-alpha blended draw does not.
     auto covered = outputs;
     covered[0].alpha = [&](auto occurrence, auto, Vec2) {
         return std::optional{occurrence == selected->occurrence ? 0.f : 1.f};
     };
-    covered[0].world_miss_occludes = false;
     CHECK_FALSE(pick_viewport_node(snapshot, covered, viewport, {50, 50}));
     covered[0].world_transparent = [&](auto occurrence, auto) {
         return occurrence == selected->occurrence;
@@ -613,6 +618,13 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     const auto* behind_alpha = pick_viewport_node(snapshot, covered, viewport, {50, 50});
     REQUIRE(behind_alpha);
     CHECK(behind_alpha->key.address.terminal == StageNodePath{first.id});
+    // Alpha hole in a later World output must neither hit nor occlude earlier outputs.
+    auto cutout_stack = opaque_stack;
+    cutout_stack[1].alpha = [](auto, auto, Vec2) { return std::optional{0.f}; };
+    cutout_stack[1].world_transparent = [](auto, auto) { return true; };
+    CHECK_FALSE(noveltea::editor_preview::output_occludes_point(snapshot, cutout_stack, 0, viewport,
+                                                                {50, 50}));
+    CHECK(pick_viewport_node(snapshot, cutout_stack, viewport, {50, 50}) == selected);
     const auto marquee = noveltea::editor_preview::marquee_world_nodes(
         snapshot.stages.front(), world.value(), {50, 50}, {51, 51});
     CHECK(marquee.size() == 3); // Both overlapping planes and the occluded plane.
@@ -695,9 +707,26 @@ TEST_CASE("Room viewport selects exact repeated mount and nested Composition wit
     const auto& draw = bottom.value().sprites.front();
     const Vec2 point{(draw.corners[0].x + draw.corners[2].x) / 2,
                      (draw.corners[0].y + draw.corners[2].y) / 2};
-    const std::array outputs{ViewportPickOutput{bottom.value(), nullptr, false, false, false},
-                             ViewportPickOutput{top.value(), nullptr, false, false, false}};
+    const std::array outputs{ViewportPickOutput{bottom.value(), nullptr, false, false},
+                             ViewportPickOutput{top.value(), nullptr, false, false}};
     using noveltea::editor_preview::pick_room_mount;
+    using noveltea::editor_preview::pick_room_owned_target;
+    using noveltea::editor_preview::RoomOwnedTargetBounds;
+    // Room-owned semantic targets (Hotspots by descending inputOrder, then Anchors)
+    // take hit priority over mounted Stage slots.
+    const std::array owned_targets{
+        RoomOwnedTargetBounds{id<RoomAnchorId>("focus"), {0.0f, 0.0f, 0.25f, 0.25f}, 0},
+        RoomOwnedTargetBounds{id<HotspotId>("low"), {0.0f, 0.0f, 0.25f, 0.25f}, 1},
+        RoomOwnedTargetBounds{id<HotspotId>("high"), {0.0f, 0.0f, 0.25f, 0.25f}, 5}};
+    const auto owned_hit = pick_room_owned_target(owned_targets, viewport, point);
+    REQUIRE(owned_hit);
+    CHECK(*owned_hit == RoomAuthoringTarget{id<HotspotId>("high")});
+    const std::array anchor_only{
+        RoomOwnedTargetBounds{id<RoomAnchorId>("focus"), {0.0f, 0.0f, 0.25f, 0.25f}, 0}};
+    const auto anchor_hit = pick_room_owned_target(anchor_only, viewport, point);
+    REQUIRE(anchor_hit);
+    CHECK(*anchor_hit == RoomAuthoringTarget{id<RoomAnchorId>("focus")});
+    CHECK_FALSE(pick_room_owned_target(anchor_only, viewport, {90, 90}));
     auto hit = pick_room_mount(snapshot, outputs, viewport, point, room);
     REQUIRE(hit);
     CHECK(hit->slot == front.key.slot);
@@ -727,6 +756,71 @@ TEST_CASE("Room viewport selects exact repeated mount and nested Composition wit
     hit = pick_room_mount(snapshot, alpha_outputs, viewport, point, room);
     REQUIRE(hit);
     CHECK(hit->slot == front.key.slot);
+}
+
+TEST_CASE("Transparent World over Canvas2D preserves earlier pick and handle visibility",
+          "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto canvas_id = id<StageId>("canvas-bg");
+    const auto world_id = id<StageId>("world-fg");
+    StageNode canvas_camera{.id = id<StageNodeId>("cam2d")};
+    canvas_camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("bg-sprite")};
+    sprite.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {0, 0, 100, 100}});
+    source.stages.emplace(
+        canvas_id, Stage{canvas_id,
+                         StageSpace::Canvas2D,
+                         {canvas_camera, sprite},
+                         {{{{}, {canvas_camera.id}}, ViewportOutput{.admits_input = false}}}});
+
+    StageNode world_camera{.id = id<StageNodeId>("cam3d")};
+    world_camera.transform.position = {0, 0, 5};
+    world_camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode cube{.id = id<StageNodeId>("fg-plane")};
+    cube.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
+    source.stages.emplace(
+        world_id, Stage{world_id,
+                        StageSpace::World3D,
+                        {world_camera, cube},
+                        {{{{}, {world_camera.id}}, ViewportOutput{.admits_input = false}}}});
+
+    const auto owner = ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {{{owner, id<StageMountSlotId>("bg")}, canvas_id},
+                                           {{owner, id<StageMountSlotId>("fg")}, world_id}}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 100, 100};
+    auto bg = evaluate_canvas_output(snapshot.stages[0], snapshot.outputs[0], viewport, {});
+    auto fg = evaluate_world_output(snapshot.stages[1], snapshot.outputs[1], viewport, {});
+    REQUIRE(bg);
+    REQUIRE(fg);
+    const CanvasStageOutputFrame fg_canvas{
+        snapshot.stages[1].key, fg.value().camera, viewport, false, {}, {}};
+    std::array outputs{ViewportPickOutput{bg.value()}, ViewportPickOutput{fg_canvas, &fg.value()}};
+
+    // Center hits opaque World plane and occludes earlier Canvas2D target/handles.
+    const auto* center_hit = pick_viewport_node(snapshot, outputs, viewport, {50, 50});
+    REQUIRE(center_hit);
+    CHECK(center_hit->key.address.terminal == StageNodePath{cube.id});
+    CHECK(
+        noveltea::editor_preview::output_occludes_point(snapshot, outputs, 0, viewport, {50, 50}));
+
+    // Transparent empty corner in World passes through to Canvas2D sprite and handles.
+    const auto* corner_hit = pick_viewport_node(snapshot, outputs, viewport, {5, 5});
+    REQUIRE(corner_hit);
+    CHECK(corner_hit->key.address.terminal == StageNodePath{sprite.id});
+    CHECK_FALSE(
+        noveltea::editor_preview::output_occludes_point(snapshot, outputs, 0, viewport, {5, 5}));
+
+    // Alpha hole in transparent World plane at center passes through to Canvas2D.
+    outputs[1].alpha = [](auto, auto, Vec2) { return std::optional{0.f}; };
+    outputs[1].world_transparent = [](auto, auto) { return true; };
+    const auto* hole_hit = pick_viewport_node(snapshot, outputs, viewport, {50, 50});
+    REQUIRE(hole_hit);
+    CHECK(hole_hit->key.address.terminal == StageNodePath{sprite.id});
+    CHECK_FALSE(
+        noveltea::editor_preview::output_occludes_point(snapshot, outputs, 0, viewport, {50, 50}));
 }
 
 TEST_CASE("Room authored target identity resolves through its projected child", "[viewport-edit]")
@@ -779,12 +873,26 @@ TEST_CASE("Native Room semantic selection uses typed placements, anchors and ine
     StageNode anchor{.id = id<StageNodeId>("anchor-marker")};
     anchor.room_authoring_target = id<RoomAnchorId>("focus");
     anchor.canvas_bounds = Rect{60, 50, 20, 20};
+    StageNode overlay{.id = id<StageNodeId>("overlay-hud")};
+    overlay.room_authoring_target = id<RoomOverlayId>("hud");
+    StageNode hidden_overlay{.id = id<StageNodeId>("overlay-hidden"), .visible = false};
+    hidden_overlay.room_authoring_target = id<RoomOverlayId>("hidden-hud");
+    StageNode interactable{.id = id<StageNodeId>("lamp-entry")};
+    interactable.room_authoring_target = id<RoomInteractableEntryId>("lamp-occ");
+    interactable.canvas_bounds = Rect{70, 10, 20, 20};
+    interactable.attachments.emplace_back(
+        Visual{.source = ImageVisual{id<AssetId>("lamp-img")}, .bounds = Rect{70, 10, 20, 20}});
+    InputRegion visual_alpha_region{id<InputRegionId>("lamp-alpha"), Rect{70, 10, 20, 20}};
+    visual_alpha_region.sample_visual_alpha = true;
+    visual_alpha_region.alpha_threshold = 0.5f;
+    interactable.attachments.emplace_back(visual_alpha_region);
     SpatialDefinitions source;
-    source.stages.emplace(stage_id,
-                          Stage{stage_id,
-                                StageSpace::Canvas2D,
-                                {camera, background, placement, cast, anchor},
-                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    source.stages.emplace(
+        stage_id,
+        Stage{stage_id,
+              StageSpace::Canvas2D,
+              {camera, background, placement, cast, anchor, overlay, hidden_overlay, interactable},
+              {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
     const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
                             id<StageMountSlotId>("default")},
                            stage_id};
@@ -818,7 +926,28 @@ TEST_CASE("Native Room semantic selection uses typed placements, anchors and ine
     CHECK(hits[0].target == RoomAuthoringTarget{id<RoomAnchorId>("focus")});
     CHECK(pick_room_semantics(stage, output, {101, 20, 0, 0}).empty());
     hits = pick_room_semantics(stage, output, {0, 0, 100, 100});
-    CHECK(hits.size() == 5);
+    CHECK(hits.size() == 6);
+    // Visible Room overlay hit takes top priority in implicit Canvas picking;
+    // hidden overlays are ignored.
+    hits = pick_room_semantics(stage, output, {65, 55, 0, 0}, id<RoomOverlayId>("hud"));
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].target == RoomAuthoringTarget{id<RoomOverlayId>("hud")});
+    REQUIRE(default_room_semantic_pick(hits, false));
+    CHECK(default_room_semantic_pick(hits, false)->target ==
+          RoomAuthoringTarget{id<RoomOverlayId>("hud")});
+    hits = pick_room_semantics(stage, output, {65, 55, 0, 0}, id<RoomOverlayId>("hidden-hud"));
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].target == RoomAuthoringTarget{id<RoomAnchorId>("focus")});
+    // Visual-alpha interactables must honor alpha_threshold and never fall back
+    // to the 1/255 sprite pass when alpha lies in [1/255, alpha_threshold).
+    auto sub_threshold = output;
+    sub_threshold.alpha = [](auto, auto, Vec2) { return std::optional{0.2f}; };
+    CHECK(pick_room_semantics(stage, sub_threshold, {80, 20, 0, 0}).empty());
+    auto above_threshold = output;
+    above_threshold.alpha = [](auto, auto, Vec2) { return std::optional{0.75f}; };
+    hits = pick_room_semantics(stage, above_threshold, {80, 20, 0, 0});
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].target == RoomAuthoringTarget{id<RoomInteractableEntryId>("lamp-occ")});
     auto transparent = output;
     transparent.alpha = [](auto, auto, Vec2) { return std::optional{0.f}; };
     CHECK(pick_room_semantics(stage, transparent, {45, 20, 0, 0}).empty());
@@ -901,6 +1030,31 @@ TEST_CASE("Room geometry gestures move semantic groups and resize placements wit
     REQUIRE(sample);
     CHECK(sample->transforms.size() == 1);
     CHECK(sample->transforms.at(occurrence(id<RoomPropId>("lamp"))).position == Vec3{20, -10, 0});
+    // The next release samples the speculative split, not the old placement.
+    auto prior = *sample;
+    auto next = RoomGeometryGesture::begin(stage, canvas.value(), only_prop, std::nullopt, &prior,
+                                           "second");
+    REQUIRE(next);
+    auto second = next->sample({.2f, .1f});
+    REQUIRE(second);
+    CHECK(second->transforms.at(occurrence(id<RoomPropId>("lamp"))).position == Vec3{60, 0, 0});
+    prior.merge(*second);
+    const std::array old_placement{RoomAuthoringTarget{id<RoomPlacementId>("seat")}};
+    next = RoomGeometryGesture::begin(stage, canvas.value(), old_placement, std::nullopt, &prior,
+                                      "third");
+    REQUIRE(next);
+    auto third = next->sample({.1f, .1f});
+    REQUIRE(third);
+    CHECK_FALSE(third->transforms.contains(occurrence(id<RoomPropId>("lamp"))));
+    CHECK(third->transforms.contains(occurrence(id<RoomCastEntryId>("hero"))));
+    auto resize_split = RoomGeometryGesture::begin(stage, canvas.value(), only_prop,
+                                                   BoundsCorner::NorthWest, &prior, "fourth");
+    REQUIRE(resize_split);
+    auto split_bounds = resize_split->sample({.05f, .05f});
+    REQUIRE(split_bounds);
+    REQUIRE(split_bounds->resized);
+    CHECK(split_bounds->resized->x == Approx(.45));
+    CHECK(split_bounds->bounds.at(occurrence(id<RoomPropId>("lamp"))).x == Approx(30));
     const std::array only_placement{RoomAuthoringTarget{id<RoomPlacementId>("seat")}};
     auto resize =
         RoomGeometryGesture::begin(stage, canvas.value(), only_placement, BoundsCorner::SouthEast);
@@ -914,6 +1068,16 @@ TEST_CASE("Room geometry gestures move semantic groups and resize placements wit
     CHECK(sample->bounds.at(occurrence(id<RoomPropId>("lamp"))).width == Approx(80));
     CHECK(sample->transforms.at(occurrence(id<RoomCastEntryId>("hero"))).position->x == Approx(60));
     CHECK(sample->transforms.at(occurrence(id<RoomCastEntryId>("hero"))).position->y == Approx(50));
+    for (auto corner : {BoundsCorner::NorthWest, BoundsCorner::NorthEast, BoundsCorner::SouthWest,
+                        BoundsCorner::SouthEast}) {
+        const auto plan = RoomGeometryGesture::begin(stage, canvas.value(), only_placement, corner);
+        REQUIRE(plan);
+        const auto resized = plan->sample({.03f, .04f});
+        REQUIRE(resized);
+        REQUIRE(resized->resized);
+        CHECK(resized->resized->width > 0);
+        CHECK(resized->resized->height > 0);
+    }
     const std::array invalid{RoomAuthoringTarget{id<RoomPlacementId>("seat")},
                              RoomAuthoringTarget{id<RoomAnchorId>("missing")}};
     CHECK_FALSE(RoomGeometryGesture::begin(stage, canvas.value(), invalid));

@@ -25,6 +25,7 @@ struct StageDrawOutput {
     RetainedDirectCanvasBatchLease retained_underlay = nullptr;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<RenderSurface> editor_world_surface = std::nullopt;
+    std::size_t frame_output_index = 0;
 #endif
 };
 struct StageOverlayDraw {
@@ -58,11 +59,15 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
     const auto screen_outputs =
         std::ranges::count_if(outputs, [](const auto& output) { return !output.surface; });
     const bool native_overlay = screen_outputs == 1;
-    for (const auto& output : outputs) {
+    for (std::size_t output_index = 0; output_index < outputs.size(); ++output_index) {
+        const auto& output = outputs[output_index];
         const auto viewport = output.geometry.viewport;
         const bool use_native_overlay =
             native_overlay && viewport == Rect{0, 0, reference.width, reference.height};
         StageDrawOutput draw{viewport, {}, {}, direct_canvas_output(output)};
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        draw.frame_output_index = output_index;
+#endif
         plan.has_direct |= draw.direct;
         if (output.world) {
             plan.surfaces.push_back(output.world->pass);
@@ -70,6 +75,7 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
                 plan.outputs.push_back({viewport, output.batch, {}});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                 plan.outputs.back().editor_world_surface = output.world->pass.target->surface;
+                plan.outputs.back().frame_output_index = output_index;
 #endif
             }
             continue;

@@ -65,6 +65,9 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         m_render_host->pass(view).set_camera({core::identity_matrix, core::identity_matrix});
         for (const auto& draw : draws) {
+            if (draw.overlapped_world_surface &&
+                m_stage_surfaces->has_editor_world_gizmo(*draw.overlapped_world_surface))
+                continue;
             const auto left = std::clamp(static_cast<int>(std::floor(draw.viewport.x * sx)), 0,
                                          static_cast<int>(width));
             const auto top = std::clamp(static_cast<int>(std::floor(draw.viewport.y * sy)), 0,
@@ -86,74 +89,24 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
                 1 - 2 * (draw.viewport.y + draw.viewport.height * .5f) / reference_height();
             const auto model =
                 core::multiply(placement, core::multiply(draw.camera.projection, draw.camera.view));
-            struct MeshBuffers {
-                bgfx::TransientVertexBuffer vertices;
-                bgfx::TransientIndexBuffer indices;
-            };
-            std::vector<MeshBuffers> buffers;
-            bool translucent = false;
-            for (const auto& mesh : draw.meshes) {
-                if (mesh.foremost != foremost || mesh.vertices.empty() || mesh.indices.empty())
-                    continue;
-                bgfx::TransientVertexBuffer vertices;
-                bgfx::TransientIndexBuffer indices;
-                if (!RenderPassContext::allocate_transient(
-                        layout, static_cast<std::uint32_t>(mesh.vertices.size()),
-                        static_cast<std::uint32_t>(mesh.indices.size()), vertices, indices))
-                    continue;
-                for (std::size_t j = 0; j < mesh.vertices.size(); ++j) {
-                    auto vertex = mesh.vertices[j];
-                    vertex.normal = core::transform_vector(draw.camera.view, vertex.normal);
-                    std::memcpy(vertices.data + j * sizeof(EditorGizmoVertex), &vertex,
-                                sizeof(vertex));
-                }
-                std::memcpy(indices.data, mesh.indices.data(),
-                            mesh.indices.size() * sizeof(std::uint16_t));
-                buffers.push_back({vertices, indices});
-                translucent =
-                    translucent || std::ranges::any_of(mesh.vertices, [](const auto& vertex) {
-                        return vertex.color.a < 1.f;
-                    });
+            std::vector<std::array<std::uint16_t, 4>> scissors;
+            scissors.reserve(draw.clips.size());
+            for (const auto& clip : draw.clips) {
+                const auto l = std::clamp(static_cast<int>(std::ceil(clip.x * sx)), left, right);
+                const auto t = std::clamp(static_cast<int>(std::ceil(clip.y * sy)), top, bottom);
+                const auto r = std::clamp(static_cast<int>(std::floor((clip.x + clip.width) * sx)),
+                                          left, right);
+                const auto b = std::clamp(static_cast<int>(std::floor((clip.y + clip.height) * sy)),
+                                          top, bottom);
+                if (l < r && t < b)
+                    scissors.push_back({static_cast<std::uint16_t>(l + (capture ? 0 : fitted.x)),
+                                        static_cast<std::uint16_t>(t + (capture ? 0 : fitted.y)),
+                                        static_cast<std::uint16_t>(r - l),
+                                        static_cast<std::uint16_t>(b - t)});
             }
-            // Resolve the nearest gizmo surface before blending. Otherwise a
-            // rear triangle drawn before a front triangle contributes alpha
-            // twice, exposing the tessellation at reduced opacity. Reuse the
-            // same buffers and view; no additional render target is needed.
-            const auto submit = [&](const MeshBuffers& mesh, std::uint64_t state) {
-                for (const auto& clip : draw.clips) {
-                    const auto l =
-                        std::clamp(static_cast<int>(std::ceil(clip.x * sx)), left, right);
-                    const auto t =
-                        std::clamp(static_cast<int>(std::ceil(clip.y * sy)), top, bottom);
-                    const auto r = std::clamp(
-                        static_cast<int>(std::floor((clip.x + clip.width) * sx)), left, right);
-                    const auto b = std::clamp(
-                        static_cast<int>(std::floor((clip.y + clip.height) * sy)), top, bottom);
-                    if (l >= r || t >= b)
-                        continue;
-                    bgfx::setTransform(model.data());
-                    bgfx::setScissor(static_cast<std::uint16_t>(l + (capture ? 0 : fitted.x)),
-                                     static_cast<std::uint16_t>(t + (capture ? 0 : fitted.y)),
-                                     static_cast<std::uint16_t>(r - l),
-                                     static_cast<std::uint16_t>(b - t));
-                    bgfx::setState(state);
-                    m_render_host->record_view(view);
-                    m_render_host->pass(view).submit_transient(program, mesh.vertices,
-                                                               mesh.indices);
-                }
-            };
-            if (translucent) {
-                for (const auto& mesh : buffers)
-                    submit(mesh, BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
-            }
-            for (const auto& mesh : buffers) {
-                submit(mesh, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                                 (translucent ? BGFX_STATE_DEPTH_TEST_EQUAL
-                                              : BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL) |
-                                 BGFX_STATE_BLEND_FUNC_SEPARATE(
-                                     BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA,
-                                     BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
-            }
+            if (!scissors.empty())
+                submit_editor_gizmo_meshes(*m_render_host, view, program, layout, draw, foremost,
+                                           model, scissors);
         }
     }
 }
@@ -268,9 +221,20 @@ bool Renderer::retained_stage_sample() const noexcept
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs)
+void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
+                                         std::vector<EditorGizmoDraw> overlapped_gizmos)
 {
-    m_stage_surfaces->set_editor_world_overlays(std::move(outputs));
+    if (!overlapped_gizmos.empty() && m_initialized && m_assets &&
+        !bgfx::isValid(bgfx::ProgramHandle{m_editor_gizmo_program})) {
+        const BgfxShaderLoader loader(*m_assets);
+        m_editor_gizmo_program =
+            loader
+                .load_resolved_program("system:/editor-viewport/shaders/bgfx/" +
+                                       std::string(loader.shader_variant()) + "/editor_gizmo")
+                .idx;
+    }
+    m_stage_surfaces->set_editor_world_overlays(std::move(outputs), std::move(overlapped_gizmos),
+                                                m_editor_gizmo_program);
 }
 
 void Renderer::draw_editor_world_grid(RenderSurface output, Rect viewport,
@@ -285,6 +249,13 @@ void Renderer::draw_editor_world_outline(RenderSurface output, Rect viewport,
 {
     const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
     m_stage_surfaces->draw_editor_world_outline(output, viewport, view, clip);
+}
+
+void Renderer::draw_editor_world_gizmo(RenderSurface output, Rect viewport,
+                                       WorldCompositionPass pass)
+{
+    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    m_stage_surfaces->draw_editor_world_gizmo(output, viewport, view, clip);
 }
 
 std::span<const RenderSurface> Renderer::editor_world_outlined_outputs() const noexcept

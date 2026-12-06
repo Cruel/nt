@@ -3344,6 +3344,36 @@ RuntimeUI::layout_mount_context(const std::string& id) const
                : std::optional<RuntimeUiLayoutMountContext>{found->second};
 }
 
+std::optional<core::RoomOverlayId> RuntimeUI::pick_room_overlay(const core::RoomId& room,
+                                                                Vec2 reference_point) const
+{
+    if (!m_state || !m_state->host || !m_state->document_registry)
+        return std::nullopt;
+    const PresentationTransform transform{m_state->host->presentation()};
+    for (auto it = m_state->layout_order.rbegin(); it != m_state->layout_order.rend(); ++it) {
+        const auto mount = m_state->layout_mount_contexts.find(*it);
+        if (mount == m_state->layout_mount_contexts.end())
+            continue;
+        const auto* key = std::get_if<core::RoomOverlayLayoutMountKey>(&mount->second.key);
+        if (!key || key->room != room)
+            continue;
+        auto* document = m_state->document_registry->document(*it);
+        auto* context = m_state->document_registry->document_context(*it);
+        if (!document || !document->IsVisible() || !context)
+            continue;
+        const auto* metrics = m_state->host->context_metrics(context);
+        if (!metrics)
+            continue;
+        const auto point = transform.reference_to_context_logical(reference_point, *metrics);
+        auto* hit = context->GetElementAtPoint({point.x, point.y});
+        // A document root is a viewport-sized container, not Overlay geometry.
+        if (hit && hit != document && hit->GetOwnerDocument() == document &&
+            hit->GetTagName() != "body")
+            return key->overlay;
+    }
+    return std::nullopt;
+}
+
 bool ui::rmlui::RuntimeUiFacadeAccess::load_title_document(RuntimeUI& runtime_ui)
 {
     return runtime_ui.m_state && runtime_ui.m_state->document_registry &&

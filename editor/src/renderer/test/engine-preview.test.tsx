@@ -382,6 +382,115 @@ describe('EnginePreview', () => {
     expect(result.current.stageInputConfiguration()).toBeNull();
   });
 
+  it('preserves implicit Room semantic configuration across retired rebases and revokes full replacements', async () => {
+    render(<iframe title="Room rebase transport" />);
+    const iframe = screen.getByTitle('Room rebase transport') as HTMLIFrameElement;
+    const { result } = renderHook(() =>
+      usePreviewTransport({
+        iframeRef: { current: iframe },
+        session: {
+          url: 'http://127.0.0.1:5000/?sessionToken=test-token',
+          origin: 'http://127.0.0.1:5000',
+          sessionToken: 'test-token',
+        },
+        onMessage: vi.fn(() => false),
+        onReady: vi.fn(),
+        onError: vi.fn(),
+      }),
+    );
+    const { editorPort, previewPort } = await connectRenderedPreview(iframe, false);
+    const rev1 = 'sha256:' + '1'.repeat(64);
+    const rev2 = 'sha256:' + '2'.repeat(64);
+    const rev3 = 'sha256:' + '3'.repeat(64);
+    const config: StageViewportEditConfig = {
+      configurationId: 'room-edit',
+      routeId: 'room-lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      ownerKind: 'room-preview',
+      revision: rev1,
+      nodePath: [],
+      tool: 'select',
+      roomSemantics: true,
+      roomSelection: [{ kind: 'placement', id: 'seat' }],
+    };
+    const configured = result.current.setStageViewportEdit(config);
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await configured;
+
+    const dummyDoc = {
+      kind: 'room-preview' as const,
+      recordId: 'hall',
+      projectInstanceId: 'project',
+      projectRevision: 1,
+      inputRevision: 'input-1',
+      revision: rev2,
+      resourceRevision: 'sha256:' + '9'.repeat(64),
+      resources: [],
+      data: {},
+    };
+    const rebased = result.current.applyFocusedEditorDocument(dummyDoc as never, 2, ['room-1']);
+    const rebaseRequestId = latestRequest(editorPort, 'apply-focused-editor-document')!.requestId;
+    previewPort.postMessage({
+      version: 1,
+      type: 'focused-document-applied',
+      requestId: rebaseRequestId,
+      hostGeneration: 1,
+      applySequence: 2,
+      result: {
+        disposition: 'applied',
+        projectInstanceId: 'project',
+        kind: 'room-preview',
+        recordId: 'hall',
+        revision: rev2,
+        resourceStageGeneration: 1,
+      },
+      diagnostics: [],
+    });
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: rebaseRequestId,
+      ok: true,
+    });
+    await rebased;
+    expect(result.current.stageInputConfiguration()).toMatchObject({
+      configurationId: config.configurationId,
+      revision: rev2,
+      roomSemantics: true,
+    });
+
+    const replaced = result.current.applyFocusedEditorDocument(
+      { ...dummyDoc, revision: rev3 } as never,
+      3,
+    );
+    const replaceRequestId = latestRequest(editorPort, 'apply-focused-editor-document')!.requestId;
+    previewPort.postMessage({
+      version: 1,
+      type: 'focused-document-applied',
+      requestId: replaceRequestId,
+      hostGeneration: 1,
+      applySequence: 3,
+      result: {
+        disposition: 'applied',
+        projectInstanceId: 'project',
+        kind: 'room-preview',
+        recordId: 'hall',
+        revision: rev3,
+        resourceStageGeneration: 1,
+      },
+      diagnostics: [],
+    });
+    previewPort.postMessage({
+      version: 1,
+      type: 'command-result',
+      requestId: replaceRequestId,
+      ok: true,
+    });
+    await replaced;
+    expect(result.current.stageInputConfiguration()).toBeNull();
+  });
+
   it('marks embedded visual-only hosts so the native preview starts without audio', async () => {
     const { result } = renderHook(() =>
       useEnginePreviewHost({ embedded: true, audioEnabled: false }),

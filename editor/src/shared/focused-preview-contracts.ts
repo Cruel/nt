@@ -493,19 +493,6 @@ export const appliedPreviewDocumentResultSchema = strict({
   recordId: z.string().min(1),
   revision: sha256Schema,
   resourceStageGeneration: z.number().int().nonnegative().safe(),
-  roomResolution: strict({
-    castEntryIds: z.array(z.string().min(1)),
-    interactableOccurrenceIds: z.array(z.string().min(1)),
-    propIds: z.array(z.string().min(1)),
-    environmentIds: z.array(z.string().min(1)),
-  }).optional(),
-}).superRefine((result, context) => {
-  if (result.roomResolution && result.kind !== 'room-preview')
-    context.addIssue({
-      code: 'custom',
-      path: ['roomResolution'],
-      message: 'Room resolution belongs only to the frozen Room adapter.',
-    });
 });
 export type AppliedPreviewDocumentResult = z.infer<typeof appliedPreviewDocumentResultSchema> & {
   /** Transport-local token taken from the native acknowledgment envelope. */

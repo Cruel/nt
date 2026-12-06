@@ -9,6 +9,7 @@
 #include <SDL3/SDL_log.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace noveltea::bgfx_backend {
 
@@ -492,16 +493,86 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             m_initialized_stage_surfaces.push_back(submission.target->surface);
     }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    if (!preflight && !m_retained_stage_sample)
+    if (!preflight && !m_retained_stage_sample) {
         submit_editor_masks(passes, submissions);
+        submit_editor_gizmo_surfaces(passes, submissions);
+    }
 #endif
     return Result::success();
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-void StageSurfaceExecutor::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs)
+void submit_editor_gizmo_meshes(RenderHost& render_host, bgfx::ViewId view,
+                                bgfx::ProgramHandle program, const bgfx::VertexLayout& layout,
+                                const EditorGizmoDraw& draw, bool foremost, const core::Mat4& model,
+                                std::span<const std::array<std::uint16_t, 4>> scissors)
+{
+    struct MeshBuffers {
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+    };
+    std::vector<MeshBuffers> buffers;
+    bool translucent = false;
+    for (const auto& mesh : draw.meshes) {
+        if (mesh.foremost != foremost || mesh.vertices.empty() || mesh.indices.empty())
+            continue;
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+        if (!RenderPassContext::allocate_transient(
+                layout, static_cast<std::uint32_t>(mesh.vertices.size()),
+                static_cast<std::uint32_t>(mesh.indices.size()), vertices, indices))
+            continue;
+        for (std::size_t j = 0; j < mesh.vertices.size(); ++j) {
+            auto vertex = mesh.vertices[j];
+            vertex.normal = core::transform_vector(draw.camera.view, vertex.normal);
+            std::memcpy(vertices.data + j * sizeof(EditorGizmoVertex), &vertex, sizeof(vertex));
+        }
+        std::memcpy(indices.data, mesh.indices.data(), mesh.indices.size() * sizeof(std::uint16_t));
+        buffers.push_back({vertices, indices});
+        translucent = translucent || std::ranges::any_of(mesh.vertices, [](const auto& vertex) {
+                          return vertex.color.a < 1.f;
+                      });
+    }
+    if (buffers.empty())
+        return;
+    // Resolve the nearest gizmo surface before blending so overlapping
+    // translucent triangles contribute alpha once without extra targets.
+    const auto submit = [&](const MeshBuffers& mesh, std::uint64_t state) {
+        if (scissors.empty()) {
+            bgfx::setTransform(model.data());
+            bgfx::setScissor(UINT16_MAX);
+            bgfx::setState(state);
+            render_host.record_view(view);
+            render_host.pass(view).submit_transient(program, mesh.vertices, mesh.indices);
+            return;
+        }
+        for (const auto& rect : scissors) {
+            bgfx::setTransform(model.data());
+            bgfx::setScissor(rect[0], rect[1], rect[2], rect[3]);
+            bgfx::setState(state);
+            render_host.record_view(view);
+            render_host.pass(view).submit_transient(program, mesh.vertices, mesh.indices);
+        }
+    };
+    if (translucent)
+        for (const auto& mesh : buffers)
+            submit(mesh, BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
+    for (const auto& mesh : buffers)
+        submit(mesh, BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                         (translucent ? BGFX_STATE_DEPTH_TEST_EQUAL
+                                      : BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL) |
+                         BGFX_STATE_BLEND_FUNC_SEPARATE(
+                             BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA,
+                             BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+}
+
+void StageSurfaceExecutor::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
+                                                     std::vector<EditorGizmoDraw> overlapped_gizmos,
+                                                     std::uint16_t gizmo_program)
 {
     m_editor_overlays = std::move(outputs);
+    m_editor_overlapped_gizmos = std::move(overlapped_gizmos);
+    m_editor_gizmo_program = gizmo_program;
 }
 
 void StageSurfaceExecutor::draw_editor_world_grid(RenderSurface output, Rect viewport,
@@ -664,13 +735,102 @@ void StageSurfaceExecutor::draw_editor_world_outline(RenderSurface output, Rect 
     m_editor_outlined_outputs.push_back(output);
 }
 
+void StageSurfaceExecutor::submit_editor_gizmo_surfaces(
+    std::span<const StageSurfacePass> passes,
+    std::span<const std::optional<std::size_t>> submissions)
+{
+    const bgfx::ProgramHandle program{m_editor_gizmo_program};
+    if (m_editor_overlapped_gizmos.empty() || !bgfx::isValid(program))
+        return;
+    bgfx::VertexLayout layout;
+    layout.begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .end();
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        if (!std::holds_alternative<WorldMeshBatch>(pass.content) || !submissions[index] ||
+            m_stage_producer_count >= stage_producer_capacity)
+            continue;
+        const auto draw =
+            std::ranges::find_if(m_editor_overlapped_gizmos, [&](const EditorGizmoDraw& candidate) {
+                return candidate.overlapped_world_surface == pass.target->surface &&
+                       !candidate.meshes.empty();
+            });
+        if (draw == m_editor_overlapped_gizmos.end())
+            continue;
+        const auto allocated = m_render_host->create_color_depth_surface(pass.target->extent);
+        if (!allocated)
+            continue;
+        const auto surface = allocated.value();
+        const auto view_base =
+            static_cast<std::uint16_t>(stage_producer_begin + 2 * m_stage_producer_count++);
+        const auto view_foremost = static_cast<std::uint16_t>(view_base + 1);
+        RenderPassDeclaration declaration{surface, {}, view_base, view_foremost};
+        if (!m_render_host->declare_passes(std::span{&declaration, 1})) {
+            (void)m_render_host->release_surface(surface);
+            continue;
+        }
+        const auto model = core::multiply(draw->camera.projection, draw->camera.view);
+        bool ok = true;
+        for (bool foremost : {false, true}) {
+            const auto view = foremost ? view_foremost : view_base;
+            if (!m_render_host->pass(view).set_target(surface)) {
+                ok = false;
+                break;
+            }
+            bgfx::setViewRect(view, 0, 0, pass.target->extent.width, pass.target->extent.height);
+            bgfx::setViewClear(view,
+                               foremost ? BGFX_CLEAR_DEPTH : (BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH),
+                               0x00000000, 1.f, 0);
+            bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+            m_render_host->pass(view).set_camera({core::identity_matrix, core::identity_matrix});
+            touch_spatial_view(view);
+            submit_editor_gizmo_meshes(*m_render_host, view, program, layout, *draw, foremost,
+                                       model);
+        }
+        if (ok)
+            m_editor_gizmo_surfaces.push_back({pass.target->surface, surface});
+        else
+            (void)m_render_host->release_surface(surface);
+    }
+}
+
+bool StageSurfaceExecutor::has_editor_world_gizmo(RenderSurface output) const noexcept
+{
+    return std::ranges::find(m_editor_gizmo_surfaces, output, &EditorGizmoSurface::output) !=
+           m_editor_gizmo_surfaces.end();
+}
+
+void StageSurfaceExecutor::draw_editor_world_gizmo(RenderSurface output, Rect viewport,
+                                                   std::uint16_t view, RasterScissor clip)
+{
+    if (clip.empty())
+        return;
+    const auto found =
+        std::ranges::find(m_editor_gizmo_surfaces, output, &EditorGizmoSurface::output);
+    if (found == m_editor_gizmo_surfaces.end())
+        return;
+    QuadBatch batch;
+    QuadCommand quad;
+    quad.rect = viewport;
+    quad.surface_source = found->surface;
+    batch.draw(std::move(quad));
+    m_geometry.submit_batch(batch, view, 1, clip);
+}
+
 void StageSurfaceExecutor::release_editor_masks()
 {
     for (const auto& mask : m_editor_masks)
         (void)m_render_host->release_surface(mask.color);
     m_editor_masks.clear();
+    for (const auto& gizmo : m_editor_gizmo_surfaces)
+        (void)m_render_host->release_surface(gizmo.surface);
+    m_editor_gizmo_surfaces.clear();
     m_editor_outlined_outputs.clear();
     m_editor_overlays.clear();
+    m_editor_overlapped_gizmos.clear();
 }
 #endif
 

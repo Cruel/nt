@@ -1,6 +1,10 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include <array>
+#include <bgfx/bgfx.h>
+#endif
 
 namespace noveltea::bgfx_backend {
 
@@ -9,6 +13,13 @@ class GeometrySubmission;
 
 // Owns producer slots, queued generation leases and retained-image transactions.
 // The RenderHost remains the only owner of GPU surfaces and frame pass declarations.
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+void submit_editor_gizmo_meshes(RenderHost& render_host, bgfx::ViewId view,
+                                bgfx::ProgramHandle program, const bgfx::VertexLayout& layout,
+                                const EditorGizmoDraw& draw, bool foremost, const core::Mat4& model,
+                                std::span<const std::array<std::uint16_t, 4>> scissors = {});
+#endif
+
 class StageSurfaceExecutor {
 public:
     StageSurfaceExecutor(RenderHost& host, GeometrySubmission& geometry, const bool& initialized,
@@ -30,11 +41,16 @@ public:
         bool preflight);
     [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs);
+    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
+                                   std::vector<EditorGizmoDraw> overlapped_gizmos = {},
+                                   std::uint16_t gizmo_program = UINT16_MAX);
     void draw_editor_world_grid(RenderSurface output, Rect viewport, std::uint16_t view,
                                 RasterScissor clip);
     void draw_editor_world_outline(RenderSurface output, Rect viewport, std::uint16_t view,
                                    RasterScissor clip);
+    void draw_editor_world_gizmo(RenderSurface output, Rect viewport, std::uint16_t view,
+                                 RasterScissor clip);
+    [[nodiscard]] bool has_editor_world_gizmo(RenderSurface output) const noexcept;
     [[nodiscard]] std::span<const RenderSurface> editor_world_outlined_outputs() const noexcept
     {
         return m_editor_outlined_outputs;
@@ -79,11 +95,20 @@ private:
         RenderSurfaceExtent extent;
         bool complete;
     };
+    struct EditorGizmoSurface {
+        RenderSurface output;
+        RenderSurface surface;
+    };
     std::vector<EditorWorldOverlayOutput> m_editor_overlays;
+    std::vector<EditorGizmoDraw> m_editor_overlapped_gizmos;
+    std::uint16_t m_editor_gizmo_program = UINT16_MAX;
     std::vector<EditorMask> m_editor_masks;
+    std::vector<EditorGizmoSurface> m_editor_gizmo_surfaces;
     std::vector<RenderSurface> m_editor_outlined_outputs;
     void submit_editor_masks(std::span<const StageSurfacePass> passes,
                              std::span<const std::optional<std::size_t>> submissions);
+    void submit_editor_gizmo_surfaces(std::span<const StageSurfacePass> passes,
+                                      std::span<const std::optional<std::size_t>> submissions);
     void release_editor_masks();
 #endif
 };

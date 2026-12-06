@@ -295,10 +295,11 @@ export function StageViewportInputSurface({
       if (pointer) event.preventDefault();
     };
     const dragOver = (event: DragEvent) => {
+      const current = currentConfiguration();
       if (
         pointer ||
-        currentConfiguration()?.ownerKind === 'room-preview' ||
-        currentConfiguration()?.space === 'world-3d' ||
+        (current?.ownerKind === 'room-preview' && !current.roomSemantics) ||
+        current?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
         return;
@@ -306,20 +307,18 @@ export function StageViewportInputSurface({
       event.dataTransfer.dropEffect = 'copy';
     };
     const drop = (event: DragEvent) => {
+      const current = currentConfiguration();
       if (
         pointer ||
-        currentConfiguration()?.ownerKind === 'room-preview' ||
-        currentConfiguration()?.space === 'world-3d' ||
+        (current?.ownerKind === 'room-preview' && !current.roomSemantics) ||
+        current?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
         return;
       stop(event);
       try {
         const record: unknown = JSON.parse(event.dataTransfer.getData(CANVAS_DROP_MIME));
-        if (
-          !isCanvasDropRecord(record) ||
-          record.projectInstanceId !== currentConfiguration()?.projectInstanceId
-        )
+        if (!isCanvasDropRecord(record) || record.projectInstanceId !== current?.projectInstanceId)
           return;
         activateRef.current();
         send({ kind: 'drop', point: point(event), record });
@@ -331,7 +330,8 @@ export function StageViewportInputSurface({
       if (owner.hidden) cancel();
     };
     const wheel = (event: WheelEvent) => {
-      if (currentConfiguration()?.ownerKind === 'room-preview') return;
+      const current = currentConfiguration();
+      if (current?.ownerKind === 'room-preview' && !current.roomSemantics) return;
       stop(event);
       if (pointer) return;
       activateRef.current();
@@ -343,7 +343,19 @@ export function StageViewportInputSurface({
     const key = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if (event.isComposing) return;
-      if (currentConfiguration()?.ownerKind === 'room-preview') {
+      const current = currentConfiguration();
+      if (current?.ownerKind === 'room-preview') {
+        if (
+          current.roomSemantics &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey &&
+          event.code === 'Space'
+        ) {
+          stop(event);
+          spaceDown = true;
+          return;
+        }
         if (key === 'escape') {
           stop(event);
           if (pointer) cancel();

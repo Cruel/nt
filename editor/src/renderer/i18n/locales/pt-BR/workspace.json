@@ -1323,6 +1323,7 @@
       "contentsDescription": "Selecione entidades de apresentação da sala pela posição espacial ou identidade semântica.",
       "empty": "Esta sala ainda não tem conteúdo de apresentação criado.",
       "placements": "Posicionamentos",
+      "anchors": "Âncoras",
       "environments": "Ambientes",
       "overlays": "Sobreposições",
       "hotspots": "Áreas interativas",
@@ -1432,6 +1433,7 @@
       "entityKinds": {
         "placement": "Posicionamento",
         "placementLayout": "Layout do posicionamento",
+        "anchor": "Âncora",
         "interactableOccurrence": "Ocorrência de interagível",
         "prop": "Adereço",
         "castOccurrence": "Ocorrência do elenco",
@@ -1444,6 +1446,7 @@
         "placementOccupied_one": "Posicionamento · {{id}} · {{count}} ocupante",
         "placementOccupied_other": "Posicionamento · {{id}} · {{count}} ocupantes",
         "layout": "Layout · {{label}}",
+        "anchor": "Âncora · {{id}}",
         "interactable": "Interagível · {{label}} · {{id}}",
         "cast": "Elenco · {{label}} · {{id}}",
         "prop": "Adereço · {{id}}",

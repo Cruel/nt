@@ -63,7 +63,11 @@ import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { useProjectStore } from '@/project/project-store';
 import { RoomNativeViewport } from './RoomNativeViewport';
 import { buildDefaultRecordTab } from '@/workbench/editor-registry';
-import type { RoomViewportMount } from '../../../shared/preview-protocol';
+import type {
+  CanvasDropRecord,
+  RoomViewportMount,
+  RoomViewportTarget,
+} from '../../../shared/preview-protocol';
 import { EditorPreviewSplit } from '@/components/editor-preview-split';
 import { FeatureAuthoringPanel } from '@/components/features/FeatureAuthoringPanel';
 import {
@@ -93,7 +97,6 @@ import {
   GameplayCommandListEditor,
   type GameplayCommandKind,
 } from '@/components/gameplay-commands/GameplayCommandEditor';
-import { RoomEditSurface } from '@/editors/rooms/RoomEditSurface';
 import { RoomCollectionVisibility } from '@/editors/rooms/RoomCollectionVisibility';
 import { RoomCollectionCondition } from '@/editors/rooms/RoomCollectionCondition';
 import { RoomExitsField, stageRoomExitSelection } from '@/editors/rooms/RoomExitsField';
@@ -111,16 +114,6 @@ import {
   GameplayFieldSelect,
   useGameplayRecordField,
 } from '@/commands/gameplay-record-fields';
-import {
-  interpolateRoomEditNavigation,
-  fitRoomEditSurfaceFrame,
-  ROOM_EDIT_FIT_NAVIGATION,
-  ROOM_EDIT_NAVIGATION_TRANSITION_MS,
-  sanitizeRoomEditNavigation,
-  type RoomEditNavigation,
-} from '@/editors/rooms/room-edit-navigation';
-import { resolveRoomEditPresentationEnvironment } from '@/editors/rooms/room-edit-presentation';
-import { roomEditVisibilityKey } from '@/editors/rooms/room-edit-visibility';
 import {
   CategorizedEditorLayout,
   type CategorizedEditorCategory,
@@ -142,7 +135,6 @@ import {
   type SelectorItem,
 } from '@/workspace/command-palette-search';
 import { escapeJsonPointerSegment } from '@/project/json-pointer';
-import { resolveOwnerPropertyValues } from '@/project/owner-property-values';
 
 const roomPrecommitGameplayCommandKinds: readonly GameplayCommandKind[] = [
   'set-global-property',
@@ -232,15 +224,15 @@ import {
   type RoomPresentationReorderAction,
 } from '../../../shared/project-schema/room-presentation-order';
 import { analyzeHookRegistry } from '../../../shared/hook-registry-analysis';
-import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
-import { resolveRoomEditProjection, type RoomEditResolvedVisibility } from './room-edit-projection';
 import {
   describeRoomEditSelection,
+  resolveRoomBackgroundFit,
+  ROOM_VIEWPORT_TARGET_KINDS,
   roomEditSelectionExists,
   roomEditSelectionKey,
   type RoomEditSelection,
   type RoomEditSelectionKind,
-} from './room-edit-selection';
+} from './room-selection';
 
 const backgroundFitLabels = {
   cover: 'Cover',
@@ -293,6 +285,7 @@ function roomPresentationTargetForSelection(
     case 'placement-layout':
       return { kind: 'placement-layout', id: selection.id };
     case 'placement':
+    case 'anchor':
     case 'hotspot':
       return null;
   }
@@ -363,7 +356,6 @@ type RoomEditorTabState = WorkbenchTabStatePayload & {
     scroll?: ScrollViewState;
     activeCategory: RoomEditorCategory;
     presentationMode: RoomPresentationMode;
-    editNavigation: RoomEditNavigation;
     selection: RoomEditSelection[];
     expandedSelectionKeys: string[];
     previewCollapsed: boolean;
@@ -371,16 +363,7 @@ type RoomEditorTabState = WorkbenchTabStatePayload & {
   };
 };
 
-const roomEditSelectionKinds = new Set<RoomEditSelectionKind>([
-  'placement',
-  'placement-layout',
-  'interactable',
-  'prop',
-  'cast',
-  'environment',
-  'overlay',
-  'hotspot',
-]);
+const roomEditSelectionKinds = new Set<RoomEditSelectionKind>(ROOM_VIEWPORT_TARGET_KINDS);
 
 function parseRoomEditSelection(value: unknown): RoomEditSelection[] | null {
   if (!Array.isArray(value)) return null;
@@ -408,28 +391,6 @@ function parseRoomEditSelection(value: unknown): RoomEditSelection[] | null {
   return result;
 }
 
-function parseRoomEditNavigation(value: unknown): RoomEditNavigation | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const navigation = value as Record<string, unknown>;
-  if (
-    typeof navigation.zoom !== 'number' ||
-    typeof navigation.pan !== 'object' ||
-    navigation.pan === null ||
-    Array.isArray(navigation.pan)
-  )
-    return null;
-  const pan = navigation.pan as Record<string, unknown>;
-  if (typeof pan.x !== 'number' || typeof pan.y !== 'number') return null;
-  return sanitizeRoomEditNavigation({ zoom: navigation.zoom, pan: { x: pan.x, y: pan.y } });
-}
-
-function prefersReducedRoomEditMotion() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
 function parseRoomEditorTabState(
   value: WorkbenchTabStatePayload,
 ): RoomEditorTabState['payload'] | null {
@@ -442,7 +403,6 @@ function parseRoomEditorTabState(
     return null;
   const payload = value.payload as Record<string, unknown>;
   const hotspotView = parseHotspotViewTabState(payload.hotspotView);
-  const editNavigation = parseRoomEditNavigation(payload.editNavigation);
   const selection = parseRoomEditSelection(payload.selection);
   const expandedSelectionKeys =
     Array.isArray(payload.expandedSelectionKeys) &&
@@ -452,7 +412,6 @@ function parseRoomEditorTabState(
   if (
     !isRoomEditorCategory(payload.activeCategory) ||
     !isRoomPresentationMode(payload.presentationMode) ||
-    !editNavigation ||
     !selection ||
     !expandedSelectionKeys ||
     typeof payload.previewCollapsed !== 'boolean' ||
@@ -463,7 +422,6 @@ function parseRoomEditorTabState(
     scroll: isScrollViewState(payload.scroll) ? payload.scroll : undefined,
     activeCategory: payload.activeCategory,
     presentationMode: payload.presentationMode,
-    editNavigation,
     selection,
     expandedSelectionKeys,
     previewCollapsed: payload.previewCollapsed,
@@ -888,52 +846,9 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
     return savedState ? (parseRoomEditorTabState(savedState)?.presentationMode ?? 'edit') : 'edit';
   });
-  const [rememberedEditNavigation, setRememberedEditNavigation] = useState<RoomEditNavigation>(
-    () => {
-      const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-      return savedState
-        ? (parseRoomEditorTabState(savedState)?.editNavigation ?? ROOM_EDIT_FIT_NAVIGATION)
-        : ROOM_EDIT_FIT_NAVIGATION;
-    },
-  );
-  const [visibleEditNavigation, setVisibleEditNavigation] = useState<RoomEditNavigation>(() => {
-    const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-    return savedState
-      ? (parseRoomEditorTabState(savedState)?.editNavigation ?? ROOM_EDIT_FIT_NAVIGATION)
-      : ROOM_EDIT_FIT_NAVIGATION;
-  });
-  const [roomEditTransitioning, setRoomEditTransitioning] = useState(false);
-  const [roomEditGestureCancellationToken, setRoomEditGestureCancellationToken] = useState(0);
-  const roomEditAnimationFrameRef = useRef<number | null>(null);
-  const roomEditViewportElementRef = useRef<HTMLDivElement | null>(null);
-  const roomEditViewportObserverRef = useRef<ResizeObserver | null>(null);
-  const [roomEditViewportSize, setRoomEditViewportSize] = useState({ width: 0, height: 0 });
-  const roomEditSurfaceElementRef = useRef<HTMLDivElement | null>(null);
+  const [roomZoom, setRoomZoom] = useState(1);
+  const [roomFitSignal, setRoomFitSignal] = useState(0);
   const roomPreviewSurfaceElementRef = useRef<HTMLDivElement | null>(null);
-  const handleRoomEditSurfaceElementChange = useCallback((element: HTMLDivElement | null) => {
-    roomEditSurfaceElementRef.current = element;
-  }, []);
-  const handleRoomEditViewportElementChange = useCallback((element: HTMLDivElement | null) => {
-    roomEditViewportObserverRef.current?.disconnect();
-    roomEditViewportObserverRef.current = null;
-    roomEditViewportElementRef.current = element;
-    if (!element) return;
-    const update = () => {
-      const rect = element.getBoundingClientRect();
-      setRoomEditViewportSize({ width: rect.width, height: rect.height });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    roomEditViewportObserverRef.current = observer;
-  }, []);
-  useEffect(
-    () => () => {
-      roomEditViewportObserverRef.current?.disconnect();
-      roomEditViewportObserverRef.current = null;
-    },
-    [],
-  );
   const [previewCollapsed, setPreviewCollapsed] = useState(() => {
     const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
     return savedState ? (parseRoomEditorTabState(savedState)?.previewCollapsed ?? false) : false;
@@ -990,15 +905,39 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   const data = editableRoomData(effectiveRecord?.data, record?.label ?? roomId ?? 'Room');
   const explicitStageStack = data.stages !== undefined;
   const selectNativeMount = useCallback(
-    (mount: RoomViewportMount | null, open: boolean) => {
+    (mount: RoomViewportMount | null, open: boolean, target?: RoomViewportTarget | null) => {
       const current = useProjectStore.getState().admittedProject;
       const room = roomId && current?.rooms[roomId];
       const effective = room && current && resolveGameplayInstanceRecord(current, 'room', room);
-      const slot =
-        effective &&
-        parseRoomData(effective.data)?.stages?.find(
-          (item) => item.slotId === mount?.slotId && item.stage.$ref.id === mount.stageId,
-        );
+      const parsedRoom = effective ? parseRoomData(effective.data) : null;
+      if (target) {
+        if (!parsedRoom) return;
+        const exists =
+          target.kind === 'hotspot'
+            ? parsedRoom.hotspots.some((item) => item.id === target.id)
+            : target.kind === 'anchor'
+              ? parsedRoom.anchors.some((item) => item.id === target.id)
+              : target.kind === 'overlay'
+                ? parsedRoom.overlays.some((item) => item.id === target.id)
+                : false;
+        if (!exists) return;
+        setSelectedStageSlot(null);
+        setRoomSelection([target]);
+        if (target.kind === 'anchor') {
+          setSelectedAnchorId(target.id);
+          setActiveCategory('camera');
+        } else if (target.kind === 'overlay') {
+          setSelectedOverlayIndex(parsedRoom.overlays.findIndex((item) => item.id === target.id));
+          setActiveCategory('contents');
+        } else {
+          setHotspotView((prior) => ({ ...prior, selectedHotspotId: target.id }));
+          setActiveCategory('hotspots');
+        }
+        return;
+      }
+      const slot = parsedRoom?.stages?.find(
+        (item) => item.slotId === mount?.slotId && item.stage.$ref.id === mount.stageId,
+      );
       if (mount && !slot) return;
       setSelectedStageSlot(mount?.slotId ?? null);
       setRoomSelection([]);
@@ -1010,14 +949,14 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       if (!composition && !stage) return;
       const record = composition || stage!;
       const collection = composition ? 'compositions' : 'stages';
-      const target = buildDefaultRecordTab({
+      const tabTarget = buildDefaultRecordTab({
         id: `${collection}:${record.id}`,
         type: composition ? 'composition' : 'stage',
         collection,
         entityId: record.id,
         label: record.label,
       });
-      if (target) useWorkbenchStore.getState().openTab(target);
+      if (tabTarget) useWorkbenchStore.getState().openTab(tabTarget);
     },
     [roomId],
   );
@@ -1045,47 +984,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     roomId,
     tab.id,
   ]);
-  const visibilityKey = useMemo(
-    () => (project && roomId ? roomEditVisibilityKey(project, roomId, data) : null),
-    [data, project, roomId],
-  );
-  const [roomEditResolution, setRoomEditResolution] = useState<{
-    visibilityKey: string;
-    roomId: string;
-    value: RoomEditResolvedVisibility;
-  } | null>(null);
-  const activeRoomEditResolution =
-    visibilityKey !== null &&
-    roomEditResolution?.visibilityKey === visibilityKey &&
-    roomEditResolution.roomId === roomId
-      ? roomEditResolution.value
-      : null;
-  const handleFocusedRoomApplied = useCallback(
-    (result: AppliedPreviewDocumentResult) => {
-      if (
-        !roomId ||
-        result.kind !== 'room-preview' ||
-        result.recordId !== roomId ||
-        !result.roomResolution
-      )
-        return;
-      setRoomEditResolution((current) =>
-        visibilityKey !== null &&
-        current?.visibilityKey === visibilityKey &&
-        current.roomId === roomId &&
-        current.value === result.roomResolution
-          ? current
-          : visibilityKey === null
-            ? current
-            : {
-                visibilityKey,
-                roomId,
-                value: result.roomResolution!,
-              },
-      );
-    },
-    [roomId, visibilityKey],
-  );
   const selectorItems = useMemo(() => buildCommandPaletteItems(project, t), [project, t]);
   const imageAssetItems = useMemo(
     () =>
@@ -1234,7 +1132,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
             scroll: captureScrollViewState(scrollRef.current),
             activeCategory,
             presentationMode,
-            editNavigation: rememberedEditNavigation,
             selection: roomSelection,
             expandedSelectionKeys: [...expandedRoomSelectionKeys],
             previewCollapsed,
@@ -1246,8 +1143,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
           if (!parsed) return;
           setActiveCategory(parsed.activeCategory);
           setPresentationMode(parsed.presentationMode);
-          setRememberedEditNavigation(parsed.editNavigation);
-          setVisibleEditNavigation(parsed.editNavigation);
           setRoomSelection(parsed.selection.filter((item) => roomEditSelectionExists(data, item)));
           setExpandedRoomSelectionKeys(new Set(parsed.expandedSelectionKeys));
           setPreviewCollapsed(parsed.previewCollapsed);
@@ -1269,7 +1164,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
         hotspotView,
         presentationMode,
         previewCollapsed,
-        rememberedEditNavigation,
         roomSelection,
       ],
     ),
@@ -1404,109 +1298,21 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     roomSelection.length,
   ]);
 
-  const animateRoomEditNavigation = useCallback(
-    (
-      from: RoomEditNavigation,
-      to: RoomEditNavigation,
-      options: { completeNoOpSynchronously?: boolean; onComplete?: () => void } = {},
-    ) => {
-      if (roomEditAnimationFrameRef.current !== null) {
-        window.cancelAnimationFrame(roomEditAnimationFrameRef.current);
-        roomEditAnimationFrameRef.current = null;
-      }
-      const start = sanitizeRoomEditNavigation(from);
-      const end = sanitizeRoomEditNavigation(to);
-      if (
-        options.completeNoOpSynchronously &&
-        start.zoom === end.zoom &&
-        start.pan.x === end.pan.x &&
-        start.pan.y === end.pan.y
-      ) {
-        setVisibleEditNavigation(end);
-        setRoomEditTransitioning(false);
-        options.onComplete?.();
-        return;
-      }
-      if (prefersReducedRoomEditMotion()) {
-        setVisibleEditNavigation(end);
-        setRoomEditTransitioning(false);
-        options.onComplete?.();
-        return;
-      }
-      const startedAt = performance.now();
-      setRoomEditTransitioning(true);
-      const tick = (now: number) => {
-        const progress = Math.min(1, (now - startedAt) / ROOM_EDIT_NAVIGATION_TRANSITION_MS);
-        setVisibleEditNavigation(interpolateRoomEditNavigation(start, end, progress));
-        if (progress < 1) {
-          roomEditAnimationFrameRef.current = window.requestAnimationFrame(tick);
-          return;
-        }
-        roomEditAnimationFrameRef.current = null;
-        setVisibleEditNavigation(end);
-        setRoomEditTransitioning(false);
-        options.onComplete?.();
-      };
-      roomEditAnimationFrameRef.current = window.requestAnimationFrame(tick);
-    },
-    [],
-  );
-  useEffect(
-    () => () => {
-      if (roomEditAnimationFrameRef.current !== null)
-        window.cancelAnimationFrame(roomEditAnimationFrameRef.current);
-    },
-    [],
-  );
   const changeRoomPresentationMode = useCallback(
     (nextMode: RoomPresentationMode) => {
-      if (roomEditTransitioning || nextMode === presentationMode) return;
-      setRoomEditGestureCancellationToken((value) => value + 1);
+      if (nextMode === presentationMode) return;
       setRoomAddGhost(null);
       setRoomAddRequest(null);
-      if (explicitStageStack) {
-        setPresentationMode(nextMode);
-        return;
-      }
-      if (nextMode === 'preview') {
-        const remembered = visibleEditNavigation;
-        setRememberedEditNavigation(remembered);
-        animateRoomEditNavigation(visibleEditNavigation, ROOM_EDIT_FIT_NAVIGATION, {
-          onComplete: () => setPresentationMode('preview'),
-        });
-        return;
-      }
-      setActiveCategory('composition');
-      setPresentationMode('edit');
-      setVisibleEditNavigation(ROOM_EDIT_FIT_NAVIGATION);
-      animateRoomEditNavigation(ROOM_EDIT_FIT_NAVIGATION, rememberedEditNavigation, {
-        completeNoOpSynchronously: true,
-      });
+      setRoomZoom(1);
+      if (nextMode === 'edit' && !explicitStageStack) setActiveCategory('composition');
+      setPresentationMode(nextMode);
     },
-    [
-      animateRoomEditNavigation,
-      explicitStageStack,
-      presentationMode,
-      rememberedEditNavigation,
-      roomEditTransitioning,
-      visibleEditNavigation,
-    ],
-  );
-  const handleRoomEditNavigationChange = useCallback(
-    (navigation: RoomEditNavigation) => {
-      if (roomEditTransitioning) return;
-      const next = sanitizeRoomEditNavigation(navigation);
-      setVisibleEditNavigation(next);
-      setRememberedEditNavigation(next);
-    },
-    [roomEditTransitioning],
+    [explicitStageStack, presentationMode],
   );
   const fitRoomEditNavigation = useCallback(() => {
-    if (roomEditTransitioning) return;
-    setRoomEditGestureCancellationToken((value) => value + 1);
-    setVisibleEditNavigation(ROOM_EDIT_FIT_NAVIGATION);
-    setRememberedEditNavigation(ROOM_EDIT_FIT_NAVIGATION);
-  }, [roomEditTransitioning]);
+    setRoomZoom(1);
+    setRoomFitSignal((value) => value + 1);
+  }, []);
   useEffect(() => {
     const handleRoomTarget = (target: PendingWorkbenchRevealTarget) => {
       setActiveCategory(roomEditorCategoryForTarget(target.id));
@@ -1585,7 +1391,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   const roomMaterialProperties = [...materialPropertyOptionsById.values()].sort((left, right) =>
     left.id.localeCompare(right.id),
   );
-  const roomPropertyValues = resolveOwnerPropertyValues(project, record, effectiveRecord);
   const previewSplitOrientation = resolveEditorPreviewSplitOrientation(
     editorPreviewLayout,
     projectSettingsFromProject(project).display,
@@ -1689,24 +1494,18 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   const beginRoomHotspotFocus = (selectedHotspotId?: string | null) => {
     setHotspotFocusDestinationPresentation(null);
     setHotspotFocusImageUrl(null);
-    const bounds =
-      presentationMode === 'edit'
-        ? roomEditSurfaceElementRef.current?.getBoundingClientRect()
-        : roomPreviewSurfaceElementRef.current?.getBoundingClientRect();
-    const previewViewport =
-      presentationMode === 'preview' && bounds
-        ? containRect({ width: bounds.width, height: bounds.height }, referenceResolution)
-        : null;
+    const bounds = roomPreviewSurfaceElementRef.current?.getBoundingClientRect();
+    const previewViewport = bounds
+      ? containRect({ width: bounds.width, height: bounds.height }, referenceResolution)
+      : null;
     const returnViewportScreenRect =
-      bounds && bounds.width > 0 && bounds.height > 0
-        ? previewViewport
-          ? {
-              x: bounds.left + previewViewport.x,
-              y: bounds.top + previewViewport.y,
-              width: previewViewport.width,
-              height: previewViewport.height,
-            }
-          : { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height }
+      bounds && bounds.width > 0 && bounds.height > 0 && previewViewport
+        ? {
+            x: bounds.left + previewViewport.x,
+            y: bounds.top + previewViewport.y,
+            width: previewViewport.width,
+            height: previewViewport.height,
+          }
         : null;
     startHotspotFocus({
       tabId: tab.id,
@@ -1831,6 +1630,29 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       t('roomEditor.compositionPane.addContent'),
       payload,
     );
+  };
+  const handleRoomDropRecord = (record: CanvasDropRecord, point: { x: number; y: number }) => {
+    if (record.projectInstanceId !== useProjectStore.getState().projectInstanceId) return;
+    switch (record.collection) {
+      case 'assets':
+        executeRoomAdd({ kind: 'prop', source: { kind: 'asset', assetId: record.id } }, { point });
+        break;
+      case 'materials':
+        executeRoomAdd(
+          { kind: 'prop', source: { kind: 'material', materialId: record.id } },
+          { point },
+        );
+        break;
+      case 'characters':
+        executeRoomAdd({ kind: 'cast', characterId: record.id }, { point });
+        break;
+      case 'interactables':
+        executeRoomAdd(
+          { kind: 'interactable', source: { kind: 'new', definitionId: record.id } },
+          { point },
+        );
+        break;
+    }
   };
   const completeRoomAdd = (content: RoomAddContent, target: RoomAddSpatialTarget) => {
     setRoomAddRequest(null);
@@ -1975,28 +1797,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   };
   const projectDisplay = projectSettingsFromProject(project).display;
   const referenceResolution = projectDisplay.referenceResolution;
-  const fittedRoomEditSurfaceSize = fitRoomEditSurfaceFrame(
-    roomEditViewportSize,
-    referenceResolution,
-  );
-  const roomEditFitScale =
-    fittedRoomEditSurfaceSize.width > 0 && referenceResolution.width > 0
-      ? fittedRoomEditSurfaceSize.width / referenceResolution.width
-      : 0;
-  const deviceScale =
-    typeof window === 'undefined' ||
-    !Number.isFinite(window.devicePixelRatio) ||
-    window.devicePixelRatio <= 0
-      ? 1
-      : window.devicePixelRatio;
-  const roomEditPresentationEnvironment = resolveRoomEditPresentationEnvironment(
-    referenceResolution,
-    {
-      width: fittedRoomEditSurfaceSize.width * deviceScale,
-      height: fittedRoomEditSurfaceSize.height * deviceScale,
-    },
-    projectDisplay.worldRasterPolicy,
-  );
   const replaceOverlay = (id: string, patch: Partial<RoomOverlayData>) =>
     updateRoomListEntry('/overlays', data.overlays, id, patch, 'Update room overlay');
   const replaceCast = (id: string, patch: Partial<RoomCastData>) =>
@@ -2412,6 +2212,77 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                   ) : null}
                 </div>
               </div>
+            </div>
+          );
+        }
+        break;
+      }
+      case 'anchor': {
+        const anchor = data.anchors.find((item) => item.id === selection.id);
+        if (anchor) {
+          fields.push(
+            {
+              label: t('roomEditor.compositionPane.inspectorKind'),
+              value: t('roomEditor.compositionPane.entityKinds.anchor'),
+            },
+            { label: t('roomEditor.compositionPane.inspectorId'), value: anchor.id },
+            {
+              label: t('roomEditor.compositionPane.inspectorBounds'),
+              value: `${anchor.bounds.x.toFixed(2)}, ${anchor.bounds.y.toFixed(2)}, ${anchor.bounds.width.toFixed(2)} × ${anchor.bounds.height.toFixed(2)}`,
+            },
+          );
+          semanticEditor = (
+            <div className="space-y-3 border-t pt-3">
+              <div className="grid grid-cols-2 gap-2 @3xl:grid-cols-4">
+                {(['x', 'y', 'width', 'height'] as const).map((field) => (
+                  <div key={field} className="space-y-1">
+                    <Label>{t('roomEditor.compositionPane.editor.boundsField', { field })}</Label>
+                    <Input
+                      key={`${anchor.id}:${field}:${anchor.bounds[field]}`}
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={1}
+                      defaultValue={anchor.bounds[field]}
+                      onBlur={(event) => {
+                        const value = Number(event.currentTarget.value);
+                        if (
+                          !Number.isFinite(value) ||
+                          value < 0 ||
+                          value > 1 ||
+                          ((field === 'width' || field === 'height') && value <= 0)
+                        )
+                          return;
+                        const nextBounds = { ...anchor.bounds, [field]: value };
+                        if (
+                          nextBounds.x + nextBounds.width > 1 ||
+                          nextBounds.y + nextBounds.height > 1
+                        )
+                          return;
+                        void executeRoomEditCommand(
+                          'room.resizeSelection',
+                          t('roomEditor.compositionPane.editor.resizeRoomSelection'),
+                          {
+                            selection: { kind: 'anchor', id: anchor.id },
+                            bounds: nextBounds,
+                          },
+                        );
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setSelectedAnchorId(anchor.id);
+                  setActiveCategory('camera');
+                }}
+              >
+                {t('roomEditor.categories.camera.label')}
+              </Button>
             </div>
           );
         }
@@ -3262,21 +3133,17 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   const hotspotFocusSourcePresentation =
     hotspotFocusSession && hotspotFocusSession.returnViewportScreenRect
       ? (() => {
-          const projection = resolveRoomEditProjection({
-            project,
-            roomId,
-            room: data,
-            viewport: referenceResolution,
-            backgroundImageSize: compositionBackgroundSize,
-            resolvedVisibility: activeRoomEditResolution,
-            navigation: ROOM_EDIT_FIT_NAVIGATION,
-          });
+          const background = resolveRoomBackgroundFit(
+            data,
+            referenceResolution,
+            compositionBackgroundSize,
+          );
           return resolveProjectedSourcePresentation({
             viewport: referenceResolution,
             displayedViewportScreenRect: hotspotFocusSession.returnViewportScreenRect,
-            visibleImageRect: projection.background.rect,
-            visibleImageUv: projection.background.uv,
-            rotationDegrees: projection.background.rotationDegrees,
+            visibleImageRect: background.rect,
+            visibleImageUv: background.uv,
+            rotationDegrees: background.rotationDegrees,
           });
         })()
       : null;
@@ -3346,7 +3213,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               size="sm"
               variant={presentationMode === 'edit' ? 'secondary' : 'ghost'}
               aria-pressed={presentationMode === 'edit'}
-              disabled={roomEditTransitioning}
               onClick={() => changeRoomPresentationMode('edit')}
             >
               {t('roomEditor.presentationModes.edit')}
@@ -3356,7 +3222,6 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               size="sm"
               variant={presentationMode === 'preview' ? 'secondary' : 'ghost'}
               aria-pressed={presentationMode === 'preview'}
-              disabled={roomEditTransitioning}
               onClick={() => changeRoomPresentationMode('preview')}
             >
               {t('roomEditor.presentationModes.preview')}
@@ -3364,20 +3229,14 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
             {presentationMode === 'edit' && !explicitStageStack ? (
               <>
                 <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={roomEditTransitioning}
-                  onClick={fitRoomEditNavigation}
-                >
+                <Button type="button" size="sm" variant="ghost" onClick={fitRoomEditNavigation}>
                   {t('roomEditor.presentationModes.fit')}
                 </Button>
                 <span
                   className="min-w-10 text-right text-xs tabular-nums text-muted-foreground"
                   aria-label={t('roomEditor.presentationModes.zoom')}
                 >
-                  {Math.round(visibleEditNavigation.zoom * 100)}%
+                  {Math.round(roomZoom * 100)}%
                 </span>
               </>
             ) : null}
@@ -3388,94 +3247,35 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
             ) : null}
           </div>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            {presentationMode === 'edit' && !explicitStageStack ? (
-              <div
-                ref={handleRoomEditViewportElementChange}
-                data-testid="room-edit-viewport"
-                className="relative h-full min-h-0 overflow-hidden bg-muted/10"
-              >
-                <div
-                  className="absolute left-1/2 top-1/2 shrink-0"
-                  style={{
-                    width: fittedRoomEditSurfaceSize.width || undefined,
-                    height: fittedRoomEditSurfaceSize.height || undefined,
-                    transform: `translate(-50%, -50%) translate(${visibleEditNavigation.pan.x * roomEditFitScale}px, ${visibleEditNavigation.pan.y * roomEditFitScale}px) scale(${visibleEditNavigation.zoom})`,
-                    transformOrigin: 'center',
-                  }}
-                  data-testid="room-edit-fit-frame"
-                >
-                  <RoomEditSurface
-                    project={project}
-                    roomId={roomId}
-                    room={data}
-                    referenceResolution={referenceResolution}
-                    backgroundImageSize={compositionBackgroundSize}
-                    roomPropertyValues={roomPropertyValues}
-                    presentationEnvironment={roomEditPresentationEnvironment}
-                    resolvedVisibility={activeRoomEditResolution}
-                    navigation={visibleEditNavigation}
-                    workspaceNavigation
-                    onNavigationChange={handleRoomEditNavigationChange}
-                    gestureCancellationToken={roomEditGestureCancellationToken}
-                    interactionEnabled={!roomEditTransitioning}
-                    visible={!previewCollapsed && presentationMode === 'edit'}
-                    selection={roomSelection}
-                    onSelectionChange={(nextSelection) => setRoomSelection([...nextSelection])}
-                    onTranslateSelection={(nextSelection, delta) =>
-                      executeRoomEditCommand(
-                        'room.translateSelection',
-                        t('roomEditor.compositionPane.editor.moveRoomSelection'),
-                        {
-                          selection: nextSelection,
-                          delta,
-                        },
-                      )
-                    }
-                    onResizeSelection={(nextSelection, bounds) =>
-                      executeRoomEditCommand(
-                        'room.resizeSelection',
-                        t('roomEditor.compositionPane.editor.resizeRoomSelection'),
-                        {
-                          selection: nextSelection,
-                          bounds,
-                        },
-                      )
-                    }
-                    addActions={roomAddActions}
-                    pendingAddActionId={roomAddGhost?.kind ?? null}
-                    onPendingAddActionCancel={() => setRoomAddGhost(null)}
-                    onAddAtPoint={(actionId, point) => {
-                      if (roomAddGhost && roomAddGhost.kind === actionId) {
-                        executeRoomAdd(roomAddGhost, { point });
-                        setRoomAddGhost(null);
-                        return;
-                      }
-                      beginRoomAdd(actionId, { kind: 'point', point });
-                    }}
-                    onSurfaceElementChange={handleRoomEditSurfaceElementChange}
-                  />
-                </div>
-              </div>
-            ) : null}
             <div
               ref={roomPreviewSurfaceElementRef}
               data-room-preview-surface=""
-              className={
-                presentationMode === 'preview' || explicitStageStack
-                  ? 'absolute inset-0'
-                  : 'invisible absolute inset-0'
-              }
-              aria-hidden={presentationMode !== 'preview' && !explicitStageStack}
+              data-testid="room-native-viewport"
+              className="absolute inset-0"
             >
               <RoomNativeViewport
                 tabId={tab.id}
                 roomId={roomId}
                 enabled={!previewCollapsed}
-                onApplied={handleFocusedRoomApplied}
-                reveal={presentationMode === 'preview' || explicitStageStack}
+                reveal
                 selectMounts={
                   presentationMode === 'edit' && explicitStageStack && !hotspotFocusSession
                 }
+                semanticEdit={
+                  presentationMode === 'edit' && !explicitStageStack && !hotspotFocusSession
+                }
+                selection={roomSelection}
+                fitSignal={roomFitSignal}
+                pendingAddActive={roomAddGhost !== null}
+                onPendingAddCancel={() => setRoomAddGhost(null)}
+                onAddProjectedPoint={(point) => {
+                  if (!roomAddGhost) return;
+                  executeRoomAdd(roomAddGhost, { point });
+                  setRoomAddGhost(null);
+                }}
+                onSemanticSelection={(nextSelection) => setRoomSelection(nextSelection)}
+                onZoomChange={setRoomZoom}
+                onDropRecord={handleRoomDropRecord}
                 onMount={selectNativeMount}
               />
             </div>

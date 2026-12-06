@@ -1287,6 +1287,7 @@
       "contentsDescription": "⟦Select Room presentation entities by spatial placement or semantic identity.⟧",
       "empty": "⟦This Room has no authored presentation contents yet.⟧",
       "placements": "⟦Placements⟧",
+      "anchors": "⟦Anchors⟧",
       "environments": "⟦Environments⟧",
       "overlays": "⟦Overlays⟧",
       "hotspots": "⟦Hotspots⟧",
@@ -1396,6 +1397,7 @@
       "entityKinds": {
         "placement": "⟦Placement⟧",
         "placementLayout": "⟦Placement Layout⟧",
+        "anchor": "⟦Anchor⟧",
         "interactableOccurrence": "⟦Interactable occurrence⟧",
         "prop": "⟦Prop⟧",
         "castOccurrence": "⟦Cast occurrence⟧",
@@ -1408,6 +1410,7 @@
         "placementOccupied_one": "⟦Placement · {{id}} · {{count}} occupant⟧",
         "placementOccupied_other": "⟦Placement · {{id}} · {{count}} occupants⟧",
         "layout": "⟦Layout · {{label}}⟧",
+        "anchor": "⟦Anchor · {{id}}⟧",
         "interactable": "⟦Interactable · {{label}} · {{id}}⟧",
         "cast": "⟦Cast · {{label}} · {{id}}⟧",
         "prop": "⟦Prop · {{id}}⟧",

@@ -90,7 +90,6 @@ function setRoomTabPresentationMode(
     payload: {
       activeCategory: resolvedActiveCategory,
       presentationMode,
-      editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
       selection: [],
       expandedSelectionKeys: [],
       previewCollapsed: false,
@@ -175,11 +174,9 @@ describe('RoomEditor', () => {
       await waitFor(() => expect(mounts()?.map((item) => item.slotId)).toEqual(expected));
     }
     await mount('World (world)', ['world']);
-    expect(screen.queryByTestId('room-edit-viewport')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-room-preview-surface]')).toHaveAttribute(
-      'aria-hidden',
-      'false',
-    );
+    expect(screen.getByTestId('room-native-viewport')).toBeInTheDocument();
+    expect(screen.getByText('Open a mounted Stage to edit its nodes.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fit' })).not.toBeInTheDocument();
     await mount('Foreground (foreground)', ['world', 'foreground']);
     await mount('World (world)', ['world', 'foreground', 'world-2']);
     const beforeSelection = useWorkbenchStore.getState().tabsById;
@@ -207,7 +204,8 @@ describe('RoomEditor', () => {
     );
     await user.click(section.getByRole('button', { name: 'Use traditional Room' }));
     await waitFor(() => expect(mounts()).toBeUndefined());
-    expect(screen.getByTestId('room-edit-viewport')).toBeInTheDocument();
+    expect(screen.getByTestId('room-native-viewport')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fit' })).toBeInTheDocument();
     expect(useProjectStore.getState().admittedProject?.rooms.foyer?.data).toEqual(
       project.rooms.foyer.data,
     );
@@ -1134,7 +1132,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [{ kind: 'hotspot', id: 'door' }],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -1155,8 +1152,6 @@ describe('RoomEditor', () => {
     expect(screen.getByText('Highlight')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit geometry' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit Hotspots' })).toBeInTheDocument();
-    expect(document.querySelector('[data-testid="room-edit-hotspot-door"]')).not.toBeNull();
-    expect(document.querySelector('[data-testid^="room-edit-resize-"]')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit geometry' }));
     expect(document.querySelector('[data-hotspot-focus]')).not.toBeNull();
@@ -1198,7 +1193,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -1214,7 +1208,7 @@ describe('RoomEditor', () => {
     });
     renderEditor(true);
 
-    const surface = screen.getByTestId('room-edit-surface');
+    const surface = screen.getByTestId('room-native-viewport');
     Object.defineProperty(surface, 'getBoundingClientRect', {
       configurable: true,
       value: () => ({
@@ -1231,7 +1225,7 @@ describe('RoomEditor', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Edit Hotspots' }));
 
-    expect(document.querySelector('[data-testid="room-edit-viewport"]')).not.toBeNull();
+    expect(screen.getByTestId('room-native-viewport')).toBeInTheDocument();
     expect(screen.getByTestId('hotspot-focus-overlay')).toHaveAttribute(
       'data-focus-transition-phase',
       'entering',
@@ -1486,7 +1480,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [{ kind: 'placement', id: 'desk' }],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -1550,7 +1543,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [{ kind: 'placement', id: 'desk' }],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -1991,7 +1983,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [
           { kind: 'hotspot', id: 'door' },
           { kind: 'placement', id: 'desk' },
@@ -2558,226 +2549,7 @@ describe('RoomEditor', () => {
     expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true');
   });
-  it('keeps precision Edit navigation tab-scoped across reduced-motion Preview round trips', () => {
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.25, y: 0.25, width: 0.25, height: 0.25 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    const authoredBefore = structuredClone(useProjectStore.getState().document);
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    try {
-      renderEditor();
-      const modes = screen.getByRole('group', { name: 'Room presentation mode' });
-      fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
-
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-      expect(fireEvent.wheel(surface, { clientX: 750, clientY: 250, deltaY: -300 })).toBe(false);
-      const zoomLabel = screen.getByLabelText('Edit zoom');
-      expect(zoomLabel).not.toHaveTextContent('100%');
-      const rememberedZoomText = zoomLabel.textContent;
-
-      fireEvent.click(surface, { clientX: 300, clientY: 150 });
-      expect(screen.getByTestId('room-edit-selected-placement:desk')).toBeInTheDocument();
-
-      captureWorkbenchTabState(tab.id);
-      const afterWheel = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-      expect(afterWheel).toBeDefined();
-      const afterWheelPan = (
-        afterWheel!.payload as { editNavigation?: { pan?: { x?: number; y?: number } } }
-      ).editNavigation?.pan;
-      fireEvent.mouseDown(surface, {
-        button: 1,
-        clientX: 500,
-        clientY: 250,
-      });
-      fireEvent.mouseMove(window, { clientX: 550, clientY: 275 });
-      fireEvent.mouseUp(window, { button: 1, clientX: 550, clientY: 275 });
-      captureWorkbenchTabState(tab.id);
-      const afterMiddlePan = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-      expect(afterMiddlePan).toBeDefined();
-      const middlePan = (
-        afterMiddlePan!.payload as { editNavigation?: { pan?: { x?: number; y?: number } } }
-      ).editNavigation?.pan;
-      expect(middlePan?.x).not.toBe(afterWheelPan?.x);
-      expect(middlePan?.y).not.toBe(afterWheelPan?.y);
-      fireEvent.click(surface, { clientX: 900, clientY: 450 });
-      expect(screen.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-
-      fireEvent.keyDown(window, { code: 'Space' });
-      fireEvent.mouseDown(surface, {
-        button: 0,
-        clientX: 550,
-        clientY: 275,
-      });
-      fireEvent.mouseMove(window, { clientX: 525, clientY: 250 });
-      fireEvent.mouseUp(window, { button: 0, clientX: 525, clientY: 250 });
-      fireEvent.keyUp(window, { code: 'Space' });
-      captureWorkbenchTabState(tab.id);
-      const afterSpacePan = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-      expect(afterSpacePan).toBeDefined();
-      const spacePan = (
-        afterSpacePan!.payload as { editNavigation?: { pan?: { x?: number; y?: number } } }
-      ).editNavigation?.pan;
-      expect(spacePan?.x).not.toBe(middlePan?.x);
-      expect(spacePan?.y).not.toBe(middlePan?.y);
-
-      captureWorkbenchTabState(tab.id);
-      const captured = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
-      expect(captured).toMatchObject({
-        schema: 'noveltea.editor.tab-state.room',
-        payload: {
-          presentationMode: 'edit',
-          editNavigation: {
-            zoom: expect.any(Number),
-            pan: { x: expect.any(Number), y: expect.any(Number) },
-          },
-        },
-      });
-      expect(captured).toBeDefined();
-      expect(
-        (captured!.payload as { editNavigation?: { zoom?: number } }).editNavigation?.zoom,
-      ).toBeGreaterThan(1);
-      expect(useProjectStore.getState().document).toEqual(authoredBefore);
-
-      fireEvent.click(within(modes).getByRole('button', { name: 'Preview' }));
-      expect(within(modes).getByRole('button', { name: 'Preview' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
-      expect(screen.getByLabelText('Edit zoom')).toHaveTextContent(rememberedZoomText ?? '');
-      fireEvent.click(screen.getByRole('button', { name: 'Fit' }));
-      expect(screen.getByLabelText('Edit zoom')).toHaveTextContent('100%');
-      expect(useProjectStore.getState().document).toEqual(authoredBefore);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-  it('cancels an active middle-mouse pan on Escape before any lower-priority action', () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    useWorkbenchTabStateStore.getState().setTabState(tab.id, {
-      schema: 'noveltea.editor.tab-state.room',
-      payload: {
-        activeCategory: 'composition',
-        presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
-        selection: [],
-        expandedSelectionKeys: [],
-        previewCollapsed: false,
-        hotspotView: {
-          schema: 'noveltea.editor.hotspot-view',
-          tool: 'select',
-          selectedHotspotId: null,
-          zoom: 1,
-          panX: 0,
-          panY: 0,
-        },
-      },
-    });
-    renderEditor();
-    const surface = screen.getByTestId('room-edit-surface');
-
-    fireEvent.mouseDown(surface, {
-      button: 1,
-      clientX: 400,
-      clientY: 250,
-    });
-    expect(surface).toHaveAttribute('data-panning', 'true');
-
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(surface).toHaveAttribute('data-panning', 'false');
-    fireEvent.mouseUp(window, { button: 1, clientX: 420, clientY: 250 });
-    expect(screen.queryByTestId(/^room-edit-selected-/)).toBeNull();
-  });
-
-  it('emphasizes only an unselected hovered Placement from ordinary hit geometry', () => {
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    useWorkbenchTabStateStore.getState().setTabState(tab.id, {
-      schema: 'noveltea.editor.tab-state.room',
-      payload: {
-        activeCategory: 'composition',
-        presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
-        selection: [],
-        expandedSelectionKeys: [],
-        previewCollapsed: false,
-        hotspotView: {
-          schema: 'noveltea.editor.hotspot-view',
-          tool: 'select',
-          selectedHotspotId: null,
-          zoom: 1,
-          panX: 0,
-          panY: 0,
-        },
-      },
-    });
-    renderEditor();
-    const surface = screen.getByTestId('room-edit-surface');
-    Object.defineProperty(surface, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({
-        left: 0,
-        top: 0,
-        right: 1000,
-        bottom: 500,
-        width: 1000,
-        height: 500,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }),
-    });
-    fireEvent.mouseMove(surface, { clientX: 150, clientY: 75 });
-    expect(screen.getByTestId('room-edit-placement-desk')).toHaveAttribute('data-hovered', 'true');
-    fireEvent.click(surface, { clientX: 150, clientY: 75 });
-    fireEvent.mouseMove(surface, { clientX: 150, clientY: 75 });
-    expect(screen.getByTestId('room-edit-placement-desk')).toHaveAttribute('data-hovered', 'false');
-  });
-
-  it('does not expose placement-rectangle resize handles for Character occurrences', async () => {
+  it('edits Character profiles and appearances in the cast inspector', async () => {
     const user = userEvent.setup();
     const project = createAuthoringProject();
     project.assets.hero = {
@@ -2840,7 +2612,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [{ kind: 'cast', id: 'hero-cast' }],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -2855,8 +2626,6 @@ describe('RoomEditor', () => {
       },
     });
     renderEditor();
-    expect(screen.getByTestId('room-edit-selected-cast:hero-cast')).toBeInTheDocument();
-    expect(screen.queryByTestId(/^room-edit-resize-/)).toBeNull();
     expect(screen.getByRole('combobox', { name: 'Appearance' })).toHaveTextContent(
       'Character default',
     );
@@ -2941,7 +2710,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [{ kind: 'cast', id: 'hero-cast' }],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -2963,178 +2731,56 @@ describe('RoomEditor', () => {
     expect(screen.getByRole('option', { name: 'Inherited Formal' })).toBeInTheDocument();
   });
 
-  it('keeps the Edit viewport mounted beneath the Hotspot Focus overlay', async () => {
-    const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
-    try {
-      const project = createAuthoringProject();
-      project.assets.image = {
-        id: 'image',
-        label: 'Image',
-        data: {
-          kind: 'image',
-          source: { type: 'project-file', path: 'assets/images/room.png' },
-          aliases: [],
-          sampling: 'linear',
-          byteSize: 64,
-          contentHash: `sha256:${'c'.repeat(64)}`,
-          imageMetadata: { width: 100, height: 100, hasAlpha: true, orientation: 1 },
-        },
-      };
-      const room = defaultRoomData('Foyer');
-      room.background.asset = { $ref: { collection: 'assets', id: 'image' } };
-      room.hotspots = [
-        {
-          id: 'door',
-          label: 'Door',
-          condition: { kind: 'always' },
-          inputOrder: 0,
-          highlight: { kind: 'default' },
-          target: { kind: 'none' },
-          shape: { kind: 'rect', bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 } },
-        },
-      ];
-      project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-      admitNativeRendererCommandFixture(project);
-      useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
-      renderEditor();
-
-      const modes = screen.getByRole('group', { name: 'Room presentation mode' });
-      fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
-      const firstViewport = await screen.findByTestId('room-edit-viewport');
-      expect(observe.mock.calls.some(([element]) => element === firstViewport)).toBe(true);
-      observe.mockClear();
-
-      selectRoomCategory('Hotspots');
-      fireEvent.click(screen.getByRole('button', { name: 'Edit geometry' }));
-      expect(screen.getByTestId('hotspot-focus-overlay')).toBeInTheDocument();
-      expect(screen.getByTestId('room-edit-viewport')).toBe(firstViewport);
-      await waitForHotspotFocusTransition();
-      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-
-      await waitFor(() => expect(screen.queryByTestId('hotspot-focus-overlay')).toBeNull(), {
-        timeout: 3500,
-      });
-      expect(screen.getByTestId('room-edit-viewport')).toBe(firstViewport);
-      expect(observe.mock.calls.some(([element]) => element === firstViewport)).toBe(false);
-    } finally {
-      observe.mockRestore();
-    }
-  });
-
-  it('uses the full Edit pane as a workspace around the fitted Room frame', async () => {
+  it('keeps the native Room viewport mounted beneath the Hotspot Focus overlay', async () => {
     const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-      function (this: HTMLElement) {
-        if (this.dataset.testid === 'room-edit-viewport')
-          return {
-            x: 0,
-            y: 0,
-            left: 0,
-            top: 0,
-            right: 1200,
-            bottom: 800,
-            width: 1200,
-            height: 800,
-            toJSON: () => ({}),
-          } as DOMRect;
-        if (this.dataset.testid === 'room-edit-surface')
-          return {
-            x: 0,
-            y: 62.5,
-            left: 0,
-            top: 62.5,
-            right: 1200,
-            bottom: 737.5,
-            width: 1200,
-            height: 675,
-            toJSON: () => ({}),
-          } as DOMRect;
-        return {
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          width: 0,
-          height: 0,
-          toJSON: () => ({}),
-        } as DOMRect;
+    project.assets.image = {
+      id: 'image',
+      label: 'Image',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/room.png' },
+        aliases: [],
+        sampling: 'linear',
+        byteSize: 64,
+        contentHash: `sha256:${'c'.repeat(64)}`,
+        imageMetadata: { width: 100, height: 100, hasAlpha: true, orientation: 1 },
       },
-    );
-    try {
-      renderEditor();
-      const modes = screen.getByRole('group', { name: 'Room presentation mode' });
-      fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
-      const viewport = await screen.findByTestId('room-edit-viewport');
-      const frame = screen.getByTestId('room-edit-fit-frame');
-      expect(viewport).not.toHaveClass('p-2');
-      expect(viewport).toHaveClass('relative', 'overflow-hidden');
-      expect(frame).toHaveStyle({
-        width: '1200px',
-        height: '675px',
-        transform: 'translate(-50%, -50%) translate(0px, 0px) scale(1)',
-      });
-
-      const surface = screen.getByTestId('room-edit-surface');
-      expect(fireEvent.wheel(surface, { clientX: 600, clientY: 400, deltaY: -300 })).toBe(false);
-      expect(frame.style.transform).toContain('scale(1.568');
-      expect(frame).toHaveStyle({ width: '1200px', height: '675px' });
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-  it('cancels an active Edit pan before the animated Preview transition owns the surface', async () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
+    };
+    const room = defaultRoomData('Foyer');
+    room.background.asset = { $ref: { collection: 'assets', id: 'image' } };
+    room.hotspots = [
+      {
+        id: 'door',
+        label: 'Door',
+        condition: { kind: 'always' },
+        inputOrder: 0,
+        highlight: { kind: 'default' },
+        target: { kind: 'none' },
+        shape: { kind: 'rect', bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 } },
+      },
+    ];
+    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
     admitNativeRendererCommandFixture(project);
-    const originalMatchMedia = window.matchMedia;
-    const originalRequestAnimationFrame = window.requestAnimationFrame;
-    const originalCancelAnimationFrame = window.cancelAnimationFrame;
-    let reducedMotion = true;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)' && reducedMotion,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    try {
-      renderEditor();
-      const modes = screen.getByRole('group', { name: 'Room presentation mode' });
-      fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
-      const surface = screen.getByTestId('room-edit-surface');
+    useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
+    renderEditor();
 
-      fireEvent.mouseDown(surface, {
-        button: 1,
-        clientX: 400,
-        clientY: 250,
-      });
-      expect(surface).toHaveAttribute('data-panning', 'true');
+    const modes = screen.getByRole('group', { name: 'Room presentation mode' });
+    fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
+    const firstViewport = await screen.findByTestId('room-native-viewport');
 
-      reducedMotion = false;
-      window.requestAnimationFrame = vi.fn(() => 91);
-      window.cancelAnimationFrame = vi.fn();
-      fireEvent.click(within(modes).getByRole('button', { name: 'Preview' }));
+    selectRoomCategory('Hotspots');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit geometry' }));
+    expect(screen.getByTestId('hotspot-focus-overlay')).toBeInTheDocument();
+    expect(screen.getByTestId('room-native-viewport')).toBe(firstViewport);
+    await waitForHotspotFocusTransition();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
-      await waitFor(() => expect(surface).toHaveAttribute('data-panning', 'false'));
-      expect(surface).toHaveAttribute('data-interaction-enabled', 'false');
-      expect(within(modes).getByRole('button', { name: 'Edit' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
-      expect(within(modes).getByRole('button', { name: 'Preview' })).toBeDisabled();
-    } finally {
-      window.matchMedia = originalMatchMedia;
-      window.requestAnimationFrame = originalRequestAnimationFrame;
-      window.cancelAnimationFrame = originalCancelAnimationFrame;
-    }
+    await waitFor(() => expect(screen.queryByTestId('hotspot-focus-overlay')).toBeNull(), {
+      timeout: 3500,
+    });
+    expect(screen.getByTestId('room-native-viewport')).toBe(firstViewport);
   });
+
   it('captures and restores its tab-scoped preview collapse state', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
@@ -3276,7 +2922,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [
           { kind: 'placement', id: 'desk' },
           { kind: 'prop', id: 'lamp' },
@@ -3336,7 +2981,6 @@ describe('RoomEditor', () => {
       payload: {
         activeCategory: 'composition',
         presentationMode: 'edit',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [
           { kind: 'prop', id: 'lamp' },
           { kind: 'prop', id: 'book' },
@@ -3363,555 +3007,7 @@ describe('RoomEditor', () => {
     expect(within(controls).getByRole('button', { name: 'Bring to Front' })).toBeInTheDocument();
   });
 
-  it('uses placement-first click, exact drill-in, overlap candidates, and explicit deselection', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.1, y: 0.1, width: 0.35, height: 0.35 },
-        presentation: {
-          label: null,
-          layout: { $ref: { collection: 'layouts', id: 'desk-ui' } },
-          layoutOrder: 4,
-        },
-      },
-    ];
-    project.layouts['desk-ui'] = {
-      id: 'desk-ui',
-      label: 'Desk UI',
-      data: defaultLayoutData('Desk UI'),
-    };
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-
-      fireEvent.click(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-placement:desk')).toBeInTheDocument();
-      expect(screen.getAllByText('Placement · desk')).not.toHaveLength(0);
-
-      fireEvent.doubleClick(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
-      expect(screen.getAllByText('Layout · Desk UI')).not.toHaveLength(0);
-
-      fireEvent.click(surface, { clientX: 900, clientY: 450 });
-      expect(screen.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-      fireEvent.doubleClick(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
-
-      fireEvent.contextMenu(surface, { clientX: 200, clientY: 100 });
-      const selectMenu = await screen.findByRole('menuitem', { name: 'Select' });
-      expect(screen.queryByRole('menuitem', { name: /Layout · Desk UI/i })).not.toBeInTheDocument();
-      fireEvent.focus(selectMenu);
-      fireEvent.keyDown(selectMenu, { key: 'ArrowRight' });
-      expect(
-        await screen.findByRole('menuitem', { name: /Layout · Desk UI/i }),
-      ).toBeInTheDocument();
-      expect(screen.getByRole('menuitem', { name: /Placement · desk/i })).toBeInTheDocument();
-      expect(screen.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
-      fireEvent.mouseEnter(screen.getByRole('menuitem', { name: /Placement · desk/i }));
-      expect(screen.getByTestId('room-edit-context-preview-placement:desk')).toBeInTheDocument();
-
-      fireEvent.click(screen.getByRole('menuitem', { name: /Deselect All/i }));
-      expect(screen.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-      expect(screen.queryByTestId('room-edit-selected-placement-layout:desk')).toBeNull();
-
-      fireEvent.click(screen.getByRole('button', { name: /Layout · Desk UI/i }));
-      expect(screen.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
-      fireEvent.keyDown(window, { key: 'd', ctrlKey: true });
-      expect(screen.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /Layout · Desk UI/i }));
-      fireEvent.click(screen.getByRole('button', { name: 'Room Contents' }));
-      expect(screen.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-
-  it('marquee-selects placements and moves a mixed explicit-occurrence selection atomically', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    const project = createAuthoringProject();
-    project.assets.pixel = {
-      id: 'pixel',
-      label: 'Pixel',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/pixel.png' },
-        aliases: [],
-        sampling: 'linear',
-        byteSize: 1,
-        contentHash: `sha256:${'a'.repeat(64)}`,
-        imageMetadata: { width: 100, height: 100, hasAlpha: true, orientation: 1 },
-      },
-    };
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-      {
-        id: 'chair',
-        bounds: { x: 0.5, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.props = [
-      {
-        id: 'book',
-        condition: { kind: 'always' },
-        placementId: 'desk',
-        asset: { $ref: { collection: 'assets', id: 'pixel' } },
-        materialApplication: null,
-        visible: true,
-        order: 0,
-      },
-      {
-        id: 'lamp',
-        condition: { kind: 'always' },
-        placementId: 'desk',
-        asset: { $ref: { collection: 'assets', id: 'pixel' } },
-        materialApplication: null,
-        visible: true,
-        order: 1024,
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-
-      fireEvent.mouseDown(surface, { button: 0, clientX: 10, clientY: 10 });
-      fireEvent.mouseMove(window, { clientX: 750, clientY: 200 });
-      expect(screen.getByTestId('room-edit-marquee')).toBeInTheDocument();
-      expect(screen.getByTestId('room-edit-selected-placement:desk')).toBeInTheDocument();
-      expect(screen.getByTestId('room-edit-selected-placement:chair')).toBeInTheDocument();
-      expect(screen.queryByText('2 selected')).toBeNull();
-      fireEvent.mouseUp(window, { button: 0, clientX: 750, clientY: 200 });
-      expect(screen.getByText('2 selected')).toBeInTheDocument();
-
-      fireEvent.doubleClick(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-prop:lamp')).toBeInTheDocument();
-      fireEvent.mouseDown(surface, {
-        button: 0,
-        clientX: 600,
-        clientY: 100,
-        ctrlKey: true,
-      });
-      fireEvent.mouseUp(window, {
-        button: 0,
-        clientX: 600,
-        clientY: 100,
-        ctrlKey: true,
-      });
-      expect(screen.getByText('2 selected')).toBeInTheDocument();
-
-      fireEvent.mouseDown(surface, { button: 0, clientX: 200, clientY: 100 });
-      fireEvent.mouseMove(window, { clientX: 300, clientY: 150 });
-      fireEvent.mouseUp(window, { button: 0, clientX: 300, clientY: 150 });
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(parseRoomData(result.rooms.foyer?.data)?.placements).toHaveLength(3);
-      });
-
-      const updated = useProjectStore.getState().document;
-      expect(isAuthoringProject(updated)).toBe(true);
-      if (!isAuthoringProject(updated)) return;
-      const updatedRoom = parseRoomData(updated.rooms.foyer?.data)!;
-      expect(updatedRoom.placements).toHaveLength(3);
-      expect(updatedRoom.placements.find((item) => item.id === 'desk')?.bounds).toEqual({
-        x: 0.1,
-        y: 0.1,
-        width: 0.2,
-        height: 0.2,
-      });
-      expect(updatedRoom.props.find((item) => item.id === 'book')?.placementId).toBe('desk');
-      const lamp = updatedRoom.props.find((item) => item.id === 'lamp')!;
-      expect(lamp.placementId).not.toBe('desk');
-      expect(
-        updatedRoom.placements.find((item) => item.id === lamp.placementId)?.bounds.x,
-      ).toBeCloseTo(0.2);
-      expect(updatedRoom.placements.find((item) => item.id === 'chair')?.bounds.x).toBeCloseTo(0.6);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-
-  it('commits direct-drag semantic selection when a move gesture starts', () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-      {
-        id: 'chair',
-        bounds: { x: 0.5, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-
-      fireEvent.click(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-placement:desk')).toBeInTheDocument();
-
-      fireEvent.mouseDown(surface, {
-        button: 0,
-        clientX: 600,
-        clientY: 100,
-      });
-      fireEvent.mouseMove(window, { clientX: 650, clientY: 125 });
-      expect(screen.getByTestId('room-edit-selected-placement:chair')).toBeInTheDocument();
-      expect(screen.queryByTestId('room-edit-selected-placement:desk')).toBeNull();
-      fireEvent.mouseUp(window, { button: 0, clientX: 650, clientY: 125 });
-
-      fireEvent.mouseDown(surface, {
-        button: 0,
-        clientX: 200,
-        clientY: 100,
-        ctrlKey: true,
-      });
-      fireEvent.mouseMove(window, {
-        clientX: 250,
-        clientY: 125,
-        ctrlKey: true,
-      });
-      expect(screen.getByText('2 selected')).toBeInTheDocument();
-      fireEvent.mouseUp(window, {
-        button: 0,
-        clientX: 250,
-        clientY: 125,
-        ctrlKey: true,
-      });
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-
-  it('uses the clamped draft projection during a move before committing it', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'edge',
-        bounds: { x: 0.7, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      fireEvent.click(screen.getByRole('button', { name: /Placement · edge/i }));
-
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-      const selected = screen.getByTestId('room-edit-selected-placement:edge');
-      const held = holdFirstNativeProjectPatch();
-      expect(selected).toHaveClass('pointer-events-auto');
-      const initialLeft = Number.parseFloat(selected.style.left);
-
-      fireEvent.mouseDown(selected, { button: 0, clientX: 800, clientY: 100 });
-      fireEvent.mouseMove(window, { clientX: 1000, clientY: 100 });
-
-      const draftLeft = Number.parseFloat(
-        screen.getByTestId('room-edit-selected-placement:edge').style.left,
-      );
-      expect(draftLeft).toBeGreaterThan(initialLeft);
-      expect(draftLeft).toBeLessThan(90);
-      const duringDrag = useProjectStore.getState().document;
-      expect(isAuthoringProject(duringDrag)).toBe(true);
-      if (!isAuthoringProject(duringDrag)) return;
-      expect(parseRoomData(duringDrag.rooms.foyer?.data)?.placements[0]?.bounds.x).toBe(0.7);
-
-      fireEvent.mouseUp(window, { button: 0, clientX: 1000, clientY: 100 });
-      expect(
-        Number.parseFloat(screen.getByTestId('room-edit-selected-placement:edge').style.left),
-      ).toBeCloseTo(draftLeft);
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      expect(
-        Number.parseFloat(screen.getByTestId('room-edit-selected-placement:edge').style.left),
-      ).toBeCloseTo(draftLeft);
-      await act(async () => held.release());
-      await waitFor(() => {
-        const committed = useProjectStore.getState().document;
-        expect(isAuthoringProject(committed)).toBe(true);
-        if (!isAuthoringProject(committed)) return;
-        expect(parseRoomData(committed.rooms.foyer?.data)?.placements[0]?.bounds.x).toBeCloseTo(
-          0.8,
-        );
-      });
-      expect(
-        Number.parseFloat(screen.getByTestId('room-edit-selected-placement:edge').style.left),
-      ).toBeCloseTo(draftLeft);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-
-  it('updates the resize draft projection before committing the Project change', async () => {
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'desk',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-    fireEvent.click(screen.getByRole('button', { name: /Placement · desk/i }));
-
-    const surface = screen.getByTestId('room-edit-surface');
-    Object.defineProperty(surface, 'getBoundingClientRect', {
-      configurable: true,
-      value: () => ({
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 1000,
-        bottom: 500,
-        width: 1000,
-        height: 500,
-        toJSON: () => ({}),
-      }),
-    });
-    const selected = screen.getByTestId('room-edit-selected-placement:desk');
-    const initialWidth = Number.parseFloat(selected.style.width);
-    const handle = screen.getByTestId('room-edit-resize-se');
-
-    expect(handle).toHaveClass('pointer-events-auto');
-    fireEvent.mouseDown(handle, { button: 0, clientX: 300, clientY: 150 });
-    fireEvent.mouseMove(window, { clientX: 400, clientY: 200 });
-
-    const draftWidth = Number.parseFloat(
-      screen.getByTestId('room-edit-selected-placement:desk').style.width,
-    );
-    expect(draftWidth).toBeGreaterThan(initialWidth);
-    const duringResize = useProjectStore.getState().document;
-    expect(isAuthoringProject(duringResize)).toBe(true);
-    if (!isAuthoringProject(duringResize)) return;
-    expect(parseRoomData(duringResize.rooms.foyer?.data)?.placements[0]?.bounds.width).toBe(0.2);
-
-    fireEvent.mouseUp(window, { button: 0, clientX: 400, clientY: 200 });
-    await waitFor(() => {
-      const committed = useProjectStore.getState().document;
-      expect(isAuthoringProject(committed)).toBe(true);
-      if (!isAuthoringProject(committed)) return;
-      expect(
-        parseRoomData(committed.rooms.foyer?.data)?.placements[0]?.bounds.width,
-      ).toBeGreaterThan(0.2);
-    });
-  });
-
-  it('does not split a shared placement when a resize handle is clicked without moving', () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
-    const project = createAuthoringProject();
-    const room = defaultRoomData('Foyer');
-    room.placements = [
-      {
-        id: 'shared',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.props = ['book', 'lamp'].map((id, index) => ({
-      id,
-      condition: { kind: 'always' as const },
-      placementId: 'shared',
-      asset: { $ref: { collection: 'assets' as const, id: 'pixel' } },
-      materialApplication: null,
-      visible: true,
-      order: index * 1024,
-    }));
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
-
-      fireEvent.doubleClick(surface, { clientX: 200, clientY: 100 });
-      expect(screen.getByTestId('room-edit-selected-prop:lamp')).toBeInTheDocument();
-      const handle = screen.getByTestId('room-edit-resize-se');
-      const beforePan = structuredClone(useProjectStore.getState().document);
-      fireEvent.keyDown(window, { code: 'Space' });
-      fireEvent.mouseDown(handle, { button: 0, clientX: 300, clientY: 150 });
-      expect(surface).toHaveAttribute('data-panning', 'true');
-      fireEvent.mouseMove(window, { clientX: 340, clientY: 180 });
-      fireEvent.mouseUp(window, { button: 0, clientX: 340, clientY: 180 });
-      fireEvent.keyUp(window, { code: 'Space' });
-      expect(surface).toHaveAttribute('data-panning', 'false');
-      expect(useProjectStore.getState().document).toEqual(beforePan);
-
-      fireEvent.mouseDown(handle, { button: 0, clientX: 300, clientY: 150 });
-      fireEvent.mouseUp(window, { button: 0, clientX: 300, clientY: 150 });
-
-      const updated = useProjectStore.getState().document;
-      expect(isAuthoringProject(updated)).toBe(true);
-      if (!isAuthoringProject(updated)) return;
-      const updatedRoom = parseRoomData(updated.rooms.foyer?.data)!;
-      expect(updatedRoom.placements).toHaveLength(1);
-      expect(updatedRoom.props.every((item) => item.placementId === 'shared')).toBe(true);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
-  });
-
-  it('chooses an exact non-first image for Prop Add, filters non-images, and reuses the same positioned Add command', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
+  it('chooses an exact non-first image for Prop Add, filters non-images, and arms pending Add placement', () => {
     const project = createAuthoringProject();
     project.assets.first = {
       id: 'first',
@@ -3952,78 +3048,23 @@ describe('RoomEditor', () => {
     };
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
-        }),
-      });
+    renderEditor();
+    selectRoomCategory('Composition');
 
-      fireEvent.click(
-        within(screen.getByTestId('room-composition-add-actions')).getByRole('button', {
-          name: 'Prop',
-        }),
-      );
-      expect(screen.getByText('Choose Prop source')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Image · First Image/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Image · Second Image/i })).toBeInTheDocument();
-      expect(screen.queryByText('Sound Effect')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: /Image · Second Image/i }));
+    fireEvent.click(
+      within(screen.getByTestId('room-composition-add-actions')).getByRole('button', {
+        name: 'Prop',
+      }),
+    );
+    expect(screen.getByText('Choose Prop source')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Image · First Image/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Image · Second Image/i })).toBeInTheDocument();
+    expect(screen.queryByText('Sound Effect')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Image · Second Image/i }));
 
-      let current = useProjectStore.getState().document;
-      expect(isAuthoringProject(current)).toBe(true);
-      if (!isAuthoringProject(current)) return;
-      expect(parseRoomData(current.rooms.foyer?.data)?.props).toHaveLength(0);
-      fireEvent.mouseMove(surface, { clientX: 300, clientY: 200 });
-      expect(screen.getByTestId('room-edit-add-ghost')).toBeInTheDocument();
-      fireEvent.mouseDown(surface, { button: 0, clientX: 300, clientY: 200 });
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(parseRoomData(result.rooms.foyer?.data)?.props[0]?.asset?.$ref.id).toBe('second');
-      });
-
-      current = useProjectStore.getState().document;
-      expect(isAuthoringProject(current)).toBe(true);
-      if (!isAuthoringProject(current)) return;
-      expect(parseRoomData(current.rooms.foyer?.data)?.props[0]?.asset?.$ref.id).toBe('second');
-
-      fireEvent.contextMenu(surface, { clientX: 700, clientY: 300 });
-      const addMenu = await screen.findByRole('menuitem', { name: 'Add' });
-      fireEvent.focus(addMenu);
-      fireEvent.keyDown(addMenu, { key: 'ArrowRight' });
-      const propItems = await screen.findAllByRole('menuitem', { name: 'Prop' });
-      fireEvent.click(propItems.at(-1)!);
-      fireEvent.click(await screen.findByRole('button', { name: /Image · First Image/i }));
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(
-          parseRoomData(result.rooms.foyer?.data)?.props.map((item) => item.asset?.$ref.id),
-        ).toEqual(['second', 'first']);
-      });
-
-      current = useProjectStore.getState().document;
-      expect(isAuthoringProject(current)).toBe(true);
-      if (!isAuthoringProject(current)) return;
-      const updatedRoom = parseRoomData(current.rooms.foyer?.data)!;
-      expect(updatedRoom.props.map((item) => item.asset?.$ref.id)).toEqual(['second', 'first']);
-      expect(updatedRoom.placements).toHaveLength(2);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
+    expect(screen.getByTestId('room-pending-add-overlay')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('room-pending-add-overlay')).toBeNull();
   });
 
   it('filters Environment Add image choices after an explicit Material choice', () => {
@@ -4075,18 +3116,7 @@ describe('RoomEditor', () => {
     expect(screen.queryByText('Sound Effect')).toBeNull();
   });
 
-  it('lets Interactable Add choose an existing exact Instance or create a new exact Instance', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
+  it('lets Interactable Add choose an existing exact Instance or create a new exact Instance', () => {
     const project = createAuthoringProject();
     project.interactables.key = {
       id: 'key',
@@ -4099,159 +3129,42 @@ describe('RoomEditor', () => {
     );
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      const surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({
-          x: 0,
-          y: 0,
-          left: 0,
-          top: 0,
-          right: 1000,
-          bottom: 500,
-          width: 1000,
-          height: 500,
-          toJSON: () => ({}),
+    renderEditor();
+    selectRoomCategory('Composition');
+    const addInteractable = () =>
+      fireEvent.click(
+        within(screen.getByTestId('room-composition-add-actions')).getByRole('button', {
+          name: 'Interactable',
         }),
-      });
-      const addInteractable = () =>
-        fireEvent.click(
-          within(screen.getByTestId('room-composition-add-actions')).getByRole('button', {
-            name: 'Interactable',
-          }),
-        );
-
-      addInteractable();
-      expect(screen.getByRole('button', { name: /New Instance · Brass Key/i })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: /Existing Instance · key-instance/i }));
-      fireEvent.mouseMove(surface, { clientX: 250, clientY: 180 });
-      fireEvent.mouseDown(surface, { button: 0, clientX: 250, clientY: 180 });
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(
-          parseRoomData(result.rooms.foyer?.data)?.interactables[0]?.interactable.$ref.id,
-        ).toBe('key-instance');
-      });
-
-      let current = useProjectStore.getState().document;
-      expect(isAuthoringProject(current)).toBe(true);
-      if (!isAuthoringProject(current)) return;
-      expect(Object.keys(current.interactableInstances)).toEqual(['key-instance']);
-      expect(parseRoomData(current.rooms.foyer?.data)?.interactables[0]?.interactable.$ref.id).toBe(
-        'key-instance',
       );
 
-      addInteractable();
-      fireEvent.click(screen.getByRole('button', { name: /New Instance · Brass Key/i }));
-      fireEvent.mouseMove(surface, { clientX: 650, clientY: 320 });
-      fireEvent.mouseDown(surface, { button: 0, clientX: 650, clientY: 320 });
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(parseRoomData(result.rooms.foyer?.data)?.interactables).toHaveLength(2);
-      });
+    addInteractable();
+    expect(screen.getByRole('button', { name: /New Instance · Brass Key/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Existing Instance · key-instance/i }));
+    expect(screen.getByTestId('room-pending-add-overlay')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('room-pending-add-overlay')).toBeNull();
 
-      current = useProjectStore.getState().document;
-      expect(isAuthoringProject(current)).toBe(true);
-      if (!isAuthoringProject(current)) return;
-      expect(Object.keys(current.interactableInstances)).toHaveLength(2);
-      expect(current.interactableInstances['key-instance']).toBeDefined();
-      expect(parseRoomData(current.rooms.foyer?.data)?.interactables).toHaveLength(2);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
+    addInteractable();
+    fireEvent.click(screen.getByRole('button', { name: /New Instance · Brass Key/i }));
+    expect(screen.getByTestId('room-pending-add-overlay')).toBeInTheDocument();
   });
 
-  it('shares pane ghost/drop and positioned context Add while Preview cancels the transient Add tool', async () => {
-    const originalMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      matches: query === '(prefers-reduced-motion: reduce)',
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    }));
+  it('cancels the transient pending Add tool when switching to Preview', () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     admitNativeRendererCommandFixture(project);
-    try {
-      renderEditor();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      let surface = screen.getByTestId('room-edit-surface');
-      const rect = {
-        x: 0,
-        y: 0,
-        left: 0,
-        top: 0,
-        right: 1000,
-        bottom: 500,
-        width: 1000,
-        height: 500,
-        toJSON: () => ({}),
-      };
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => rect,
-      });
+    renderEditor();
+    selectRoomCategory('Composition');
 
-      const addActions = screen.getByTestId('room-composition-add-actions');
-      fireEvent.click(within(addActions).getByRole('button', { name: 'Placement' }));
-      fireEvent.mouseMove(surface, { clientX: 300, clientY: 200 });
-      expect(screen.getByTestId('room-edit-add-ghost')).toBeInTheDocument();
+    const addActions = screen.getByTestId('room-composition-add-actions');
+    fireEvent.click(within(addActions).getByRole('button', { name: 'Placement' }));
+    expect(screen.getByTestId('room-pending-add-overlay')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-      expect(screen.queryByTestId('room-edit-add-ghost')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      surface = screen.getByTestId('room-edit-surface');
-      Object.defineProperty(surface, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => rect,
-      });
-      fireEvent.mouseMove(surface, { clientX: 300, clientY: 200 });
-      expect(screen.queryByTestId('room-edit-add-ghost')).toBeNull();
-
-      fireEvent.click(
-        within(screen.getByTestId('room-composition-add-actions')).getByRole('button', {
-          name: 'Placement',
-        }),
-      );
-      fireEvent.mouseMove(surface, { clientX: 300, clientY: 200 });
-      fireEvent.mouseDown(surface, { button: 0, clientX: 300, clientY: 200 });
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(parseRoomData(result.rooms.foyer?.data)?.placements).toHaveLength(1);
-      });
-      let updated = useProjectStore.getState().document;
-      expect(isAuthoringProject(updated)).toBe(true);
-      if (!isAuthoringProject(updated)) return;
-      expect(parseRoomData(updated.rooms.foyer?.data)?.placements).toHaveLength(1);
-
-      fireEvent.contextMenu(surface, { clientX: 700, clientY: 300 });
-      const addMenu = await screen.findByRole('menuitem', { name: 'Add' });
-      fireEvent.focus(addMenu);
-      fireEvent.keyDown(addMenu, { key: 'ArrowRight' });
-      const placementItems = await screen.findAllByRole('menuitem', { name: 'Placement' });
-      fireEvent.click(placementItems.at(-1)!);
-      await waitFor(() => {
-        const result = useProjectStore.getState().document;
-        if (!isAuthoringProject(result)) throw new Error('Missing native Project.');
-        expect(parseRoomData(result.rooms.foyer?.data)?.placements).toHaveLength(2);
-      });
-      updated = useProjectStore.getState().document;
-      expect(isAuthoringProject(updated)).toBe(true);
-      if (!isAuthoringProject(updated)) return;
-      expect(parseRoomData(updated.rooms.foyer?.data)?.placements).toHaveLength(2);
-    } finally {
-      window.matchMedia = originalMatchMedia;
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(screen.queryByTestId('room-pending-add-overlay')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.queryByTestId('room-pending-add-overlay')).toBeNull();
   });
 
   it('scopes Ctrl+D deselection to the active Room editor in split groups', () => {
@@ -4329,13 +3242,13 @@ describe('RoomEditor', () => {
     fireEvent.click(left.getByRole('button', { name: /Layout · Desk UI/i }));
     fireEvent.click(right.getByRole('button', { name: /Layout · Desk UI/i }));
 
-    expect(left.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
-    expect(right.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
+    expect(left.getByText('Placement Layout')).toBeInTheDocument();
+    expect(right.getByText('Placement Layout')).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'd', ctrlKey: true });
 
-    expect(left.queryByTestId('room-edit-selected-placement-layout:desk')).toBeNull();
+    expect(left.queryByText('Placement Layout')).toBeNull();
     expect(left.getByRole('heading', { name: 'Room Contents' })).toBeInTheDocument();
-    expect(right.getByTestId('room-edit-selected-placement-layout:desk')).toBeInTheDocument();
+    expect(right.getByText('Placement Layout')).toBeInTheDocument();
   });
 });

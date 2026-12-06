@@ -32,12 +32,6 @@ const appliedResult: AppliedPreviewDocumentResult = {
   recordId: 'room-a',
   revision,
   resourceStageGeneration: 0,
-  roomResolution: {
-    castEntryIds: [],
-    interactableOccurrenceIds: [],
-    propIds: [],
-    environmentIds: [],
-  },
 };
 
 vi.mock('@/preview/focused-preview-adapters', () => ({
@@ -724,7 +718,10 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
   });
 
   it('does not reuse committed content from another project instance', async () => {
-    const applyFocusedEditorDocument = vi.fn().mockResolvedValue(appliedResult);
+    const applyFocusedEditorDocument = vi.fn().mockResolvedValue({
+      ...appliedResult,
+      projectInstanceId: 'project-two',
+    });
     const lease = createLease(
       applyFocusedEditorDocument,
       `focused:project-one:room-preview:room-a:${revision}:glsl-330`,

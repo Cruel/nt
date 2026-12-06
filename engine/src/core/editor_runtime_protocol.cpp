@@ -2801,19 +2801,14 @@ decode_stage_transform_delta_request_text(std::string_view request_text,
     return ResultType::success(std::move(request));
 }
 
+namespace {
+
 Result<TypedEditorStagePreviewDocument, Diagnostics>
-decode_editor_stage_preview_document_text(std::string_view data_text,
+decode_editor_stage_preview_document_json(const nlohmann::json& document,
                                           const FocusedEditorDocumentLimits& limits,
                                           bool composition_preview, bool room_stack)
 {
     using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
-    if (data_text.size() > limits.max_request_bytes)
-        return ResultType::failure(
-            {error("editor_preview.size_limit", "Stage preview document exceeds size limit.")});
-    auto document = nlohmann::json::parse(data_text, nullptr, false);
-    if (document.is_discarded() || !document.is_object())
-        return ResultType::failure(
-            {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
     Diagnostics diagnostics;
     if (composition_preview)
         exact_fields(document,
@@ -2978,6 +2973,25 @@ decode_editor_stage_preview_document_text(std::string_view data_text,
     return ResultType::success(std::move(result));
 }
 
+} // namespace
+
+Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_text(std::string_view data_text,
+                                          const FocusedEditorDocumentLimits& limits,
+                                          bool composition_preview, bool room_stack)
+{
+    using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
+    if (data_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Stage preview document exceeds size limit.")});
+    auto document = nlohmann::json::parse(data_text, nullptr, false);
+    if (document.is_discarded() || !document.is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed Stage preview JSON.")});
+    return decode_editor_stage_preview_document_json(document, limits, composition_preview,
+                                                     room_stack);
+}
+
 Result<TypedEditorRoomPreviewDocument, Diagnostics>
 decode_editor_room_preview_document_text(std::string_view data_text,
                                          const FocusedEditorDocumentLimits& limits)
@@ -3025,7 +3039,7 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                                                     {"text", "inherit"}};
                 payload["shaderMaterials"] = document["shaderMaterials"];
                 auto decoded =
-                    decode_editor_stage_preview_document_text(payload.dump(), limits, false, true);
+                    decode_editor_stage_preview_document_json(payload, limits, false, true);
                 if (!decoded) {
                     auto errors = std::move(decoded).error();
                     diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),

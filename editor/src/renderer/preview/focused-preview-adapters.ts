@@ -590,13 +590,9 @@ async function buildSpatialPreviewContent(
   const visit = (node: StageNodeWire) => {
     if (node.motion) motionTracks.add(node.motion.track.id);
     Object.values(node.inputs ?? {}).forEach(visitValue);
-    if (node.visual?.kind === 'image') addImage(node.visual.image.id, roomMounts !== undefined);
+    if (node.visual?.kind === 'image') addImage(node.visual.image.id, true);
     if (node.visual?.kind === 'animation') animations.add(node.visual.animation.id);
-    if (node.mesh?.texture)
-      addImage(
-        node.mesh.texture.id,
-        roomMounts !== undefined || node.inputRegion?.sampleVisualAlpha,
-      );
+    if (node.mesh?.texture) addImage(node.mesh.texture.id, true);
     if (node.inputRegion?.alphaMask) addImage(node.inputRegion.alphaMask.id, true);
     if (node.inputRegion?.sampleVisualAlpha && node.visual?.kind === 'image')
       addImage(node.visual.image.id, true);

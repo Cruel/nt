@@ -9,7 +9,7 @@ import {
   describeRoomEditSelection,
   roomEditSelectionKey,
   type RoomEditSelection,
-} from './room-edit-selection';
+} from './room-selection';
 
 function ContentsEntry({
   depth = 0,
@@ -105,6 +105,7 @@ export function RoomCompositionPane({
 
   const hasContents =
     room.placements.length > 0 ||
+    room.anchors.length > 0 ||
     room.environments.length > 0 ||
     room.overlays.length > 0 ||
     room.hotspots.length > 0;
@@ -187,6 +188,26 @@ export function RoomCompositionPane({
                   </div>
                 );
               })}
+            </ContentsGroup>
+          ) : null}
+          {room.anchors.length > 0 ? (
+            <ContentsGroup title={t('roomEditor.compositionPane.anchors')}>
+              {room.anchors.map((anchor) => (
+                <ContentsEntry
+                  key={anchor.id}
+                  label={describeRoomEditSelection(
+                    project,
+                    room,
+                    {
+                      kind: 'anchor',
+                      id: anchor.id,
+                    },
+                    t,
+                  )}
+                  secondary={anchor.id}
+                  onClick={() => select({ kind: 'anchor', id: anchor.id })}
+                />
+              ))}
             </ContentsGroup>
           ) : null}
           {room.environments.length > 0 ? (

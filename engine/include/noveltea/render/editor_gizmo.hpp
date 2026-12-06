@@ -1,8 +1,10 @@
 #pragma once
 
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/render/render_surface.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace noveltea {
@@ -55,9 +57,13 @@ struct EditorGizmoDraw {
     Rect viewport;
     core::CameraMatrices camera;
     std::vector<EditorGizmoMesh> meshes;
-    // Non-overlapping visible reference-space rectangles after later opaque
-    // World outputs have covered this viewport.
+    // Non-overlapping visible reference-space rectangles.
     std::vector<Rect> clips;
+    // When set, a later non-surface output overlaps this World output; render
+    // the gizmo into a transparent surface and composite it right after this
+    // output so later opaque pixels occlude it while transparent space and
+    // alpha cutouts leave it visible.
+    std::optional<RenderSurface> overlapped_world_surface = std::nullopt;
 };
 
 } // namespace noveltea

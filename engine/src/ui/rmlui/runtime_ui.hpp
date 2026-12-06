@@ -121,6 +121,8 @@ public:
                                               std::vector<std::string> logical_paths);
     [[nodiscard]] std::optional<RuntimeUiLayoutMountContext>
     layout_mount_context(const std::string& id) const;
+    [[nodiscard]] std::optional<core::RoomOverlayId> pick_room_overlay(const core::RoomId& room,
+                                                                       Vec2 reference_point) const;
     bool load_document_for_layout(
         const std::string& id, const std::string& path, bool show,
         const core::MountedLayoutPolicy& policy, std::uint32_t composition_group = 0,

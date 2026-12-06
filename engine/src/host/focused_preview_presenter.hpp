@@ -79,7 +79,7 @@ public:
         std::function<std::string_view()> active_shader_variant;
         std::function<std::string(bool fragment)> standalone_layout_style_prefix;
         std::function<void(const core::editor::FocusedEditorDocumentRequest&, std::string_view,
-                           const core::Diagnostics&, const core::RoomPresentationResolution*)>
+                           const core::Diagnostics&)>
             complete;
         std::function<void(core::Diagnostics)> report;
     };
@@ -102,6 +102,11 @@ public:
     [[nodiscard]] const FocusedContentOwnerState& committed_owner() const noexcept
     {
         return m_committed.owner;
+    }
+    [[nodiscard]] const core::editor::TypedFocusedRoomWorldDefinition*
+    committed_room_world() const noexcept
+    {
+        return m_committed.world ? &*m_committed.world : nullptr;
     }
     [[nodiscard]] const core::RoomPresentationResolution*
     committed_room_resolution_for_testing() const noexcept

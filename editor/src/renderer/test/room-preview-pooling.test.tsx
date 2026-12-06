@@ -103,12 +103,6 @@ vi.mock('@/hooks/use-engine-preview', () => ({
             recordId: document.recordId,
             revision: document.revision,
             resourceStageGeneration: 0,
-            roomResolution: {
-              castEntryIds: [],
-              interactableOccurrenceIds: [],
-              propIds: [],
-              environmentIds: [],
-            },
           };
           return pending ? pending.then(() => result) : Promise.resolve(result);
         },
@@ -121,10 +115,6 @@ vi.mock('@/components/engine-preview-host', () => ({
   EnginePreviewHost: ({ iframeSrc }: { iframeSrc: string | null }) => (
     <iframe title="NovelTea engine preview" src={iframeSrc ?? undefined} />
   ),
-}));
-
-vi.mock('@/editors/rooms/RoomEditSurface', () => ({
-  RoomEditSurface: () => <div data-testid="room-edit-surface" />,
 }));
 
 vi.mock('@/components/source/SourceEditor', () => ({
@@ -217,7 +207,6 @@ beforeEach(async () => {
       payload: {
         activeCategory: 'general',
         presentationMode: 'preview',
-        editNavigation: { zoom: 1, pan: { x: 0, y: 0 } },
         selection: [],
         expandedSelectionKeys: [],
         previewCollapsed: false,
@@ -358,7 +347,7 @@ describe('RoomEditor persistent room preview', () => {
     ]);
   });
 
-  it('keeps the retained Room preview resolver claimed while Edit owns the pane and reveals it again on Preview', async () => {
+  it('keeps the unified native Room preview claimed and visible across Edit and Preview', async () => {
     const view = renderGroup(group(roomATab.id));
     await waitFor(() => expect(hostElements(view.container)).toHaveLength(1));
     const roomAHost = hostElements(view.container)[0]!;
@@ -369,8 +358,10 @@ describe('RoomEditor persistent room preview', () => {
     fireEvent.click(within(modes).getByRole('button', { name: 'Edit' }));
 
     await waitFor(() => expect(roomAHost).toHaveAttribute('data-preview-host-claimed', 'true'));
-    expect(roomAHost).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByTestId('room-edit-viewport')).toBeInTheDocument();
+    await waitFor(() => expect(roomAHost).toHaveAttribute('data-preview-host-visible', 'true'));
+    expect(roomAHost).not.toHaveAttribute('aria-hidden');
+    expect(screen.getByTestId('room-native-viewport')).toBeInTheDocument();
+    expect(screen.queryByTestId('room-edit-viewport')).not.toBeInTheDocument();
 
     const previewButton = within(modes).getByRole('button', { name: 'Preview' });
     expect(previewButton).not.toBeDisabled();
@@ -379,7 +370,6 @@ describe('RoomEditor persistent room preview', () => {
     await waitFor(() => expect(previewButton).toHaveAttribute('aria-pressed', 'true'), {
       timeout: 3500,
     });
-
     await waitFor(() => expect(roomAHost).toHaveAttribute('data-preview-host-visible', 'true'), {
       timeout: 3500,
     });

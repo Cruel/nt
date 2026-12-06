@@ -363,7 +363,8 @@ function PreviewHostSlot({
         (host.lease?.mode === 'stage' ||
           (host.lease?.mode === 'room' &&
             (message.type === 'room-viewport-selection' ||
-              message.type === 'room-viewport-semantic'))) &&
+              message.type === 'room-viewport-semantic' ||
+              message.type === 'stage-viewport-drop'))) &&
         host.lease.visible
       )
         return dispatchStageViewportEvent(host.lease.leaseId, message);

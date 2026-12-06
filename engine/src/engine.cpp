@@ -4256,8 +4256,6 @@ void Engine::Impl::render()
         const auto& owner = m_preview_host.focused_content_owner();
         if (!stage_frame || &stage_backend != &m_focused_stage ||
             owner.room_adapter != m_focused_stage_samples->room_adapter ||
-            (owner.room_adapter &&
-             m_focused_stage_samples->generation != m_focused_stage.generation()) ||
             owner.kind != host::FocusedContentKind::Stage ||
             owner.composition_adapter != m_focused_stage_samples->composition_adapter ||
             m_focused_stage_samples->project_instance_id != owner.project_instance_id ||
@@ -4266,18 +4264,23 @@ void Engine::Impl::render()
         } else {
             auto& sample = *m_focused_stage_samples;
             if (sample.generation != m_focused_stage.generation()) {
-                // Publication retires only the speculative authored transform.
+                // Publication retires only the speculative authored transform/bounds.
                 // Rebind surviving workspace lenses before drawing the new frame.
                 sample.generation = m_focused_stage.generation();
                 sample.transforms.clear();
                 sample.bounds.clear();
             }
             auto views = resolve_workspace_views(*stage_frame, sample.views);
-            auto sampled = stage_backend.sample_disposable(sample.transforms, views, sample.bounds);
-            if (sampled)
-                tooling_stage_frame = std::move(sampled).value();
-            else
+            if (sample.transforms.empty() && sample.bounds.empty() && views.empty()) {
                 m_focused_stage_samples.reset();
+            } else {
+                auto sampled =
+                    stage_backend.sample_disposable(sample.transforms, views, sample.bounds);
+                if (sampled)
+                    tooling_stage_frame = std::move(sampled).value();
+                else
+                    m_focused_stage_samples.reset();
+            }
         }
     }
     const double camera_zoom = stage_frame && !stage_frame->outputs.empty()
@@ -4436,7 +4439,11 @@ void Engine::Impl::render()
         }
         return StageDrawPlan{};
     };
-    const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    EditorWorldOverlayFrame editor_overlay;
+#endif
+    const auto render_stage_plan = [&](const StageDrawPlan& plan, WorldCompositionPass pass,
+                                       bool draw_editor_overlapped = false) {
         for (const auto& output : plan.outputs) {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             if (output.editor_world_surface)
@@ -4451,6 +4458,14 @@ void Engine::Impl::render()
             if (output.editor_world_surface)
                 m_renderer.draw_editor_world_outline(*output.editor_world_surface, output.viewport,
                                                      pass);
+            if (draw_editor_overlapped) {
+                for (const auto& [index, batch] : editor_overlay.overlapped_2d_overlays)
+                    if (index == output.frame_output_index && !batch.commands().empty())
+                        m_renderer.draw_stage_canvas(batch, output.viewport, pass);
+                if (output.editor_world_surface)
+                    m_renderer.draw_editor_world_gizmo(*output.editor_world_surface,
+                                                       output.viewport, pass);
+            }
 #endif
         }
     };
@@ -4458,9 +4473,6 @@ void Engine::Impl::render()
     std::optional<StageDrawPlan> source_stage_plan;
     bool stage_passes_ready = true;
     const RealizedStageFrame* focused_overlay_frame = nullptr;
-#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    EditorWorldOverlayFrame editor_overlay;
-#endif
     if (stage_visible) {
         if (const auto revision = stage_backend.revision()) {
             const auto target_revision =
@@ -4500,7 +4512,12 @@ void Engine::Impl::render()
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                 if (focused_overlay_frame && m_focused_stage_overlay->world) {
                     editor_overlay = m_focused_stage_overlay->world(*focused_overlay_frame);
-                    m_renderer.set_editor_world_overlays(std::move(editor_overlay.outputs));
+                    std::vector<EditorGizmoDraw> overlapped_gizmos;
+                    for (const auto& gizmo : editor_overlay.gizmos)
+                        if (gizmo.overlapped_world_surface)
+                            overlapped_gizmos.push_back(gizmo);
+                    m_renderer.set_editor_world_overlays(std::move(editor_overlay.outputs),
+                                                         std::move(overlapped_gizmos));
                 }
 #endif
             }
@@ -4544,6 +4561,7 @@ void Engine::Impl::render()
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                 m_renderer.set_editor_world_overlays({});
                 editor_overlay.gizmos.clear();
+                editor_overlay.overlapped_2d_overlays.clear();
 #endif
             }
             if (!admitted) {
@@ -4587,7 +4605,8 @@ void Engine::Impl::render()
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
         }
     } else if (stage_visible && stage_passes_ready) {
-        render_stage_plan(current_stage_plan, WorldCompositionPass::Ordinary);
+        render_stage_plan(current_stage_plan, WorldCompositionPass::Ordinary,
+                          focused_overlay_frame && focused_stage_edit_active());
         m_renderer.composite_ordinary_world_surface();
         render_ordered_world_overlay(false, current_stage_plan.overlays);
     } else if (!rendering_full_world_transition) {
@@ -5100,8 +5119,56 @@ std::span<const RealizedStageOutput> EngineTooling::focused_room_pick_outputs(co
                                      : std::span<const RealizedStageOutput>{};
 }
 
+std::vector<EngineTooling::FocusedRoomSemanticTarget>
+EngineTooling::focused_room_owned_targets(const Engine& engine)
+{
+    std::vector<FocusedRoomSemanticTarget> targets;
+    if (!focused_room_view(engine))
+        return targets;
+    const auto* world = engine.m_impl->m_preview_host.focused_room_world();
+    if (!world)
+        return targets;
+    for (const auto& hotspot : world->hotspots) {
+        if (hotspot.owner_kind != "room" || !hotspot.bounds)
+            continue;
+        auto id = core::HotspotId::create(hotspot.hotspot_id);
+        if (!id)
+            continue;
+        targets.push_back(
+            {std::move(id).value(),
+             {static_cast<float>(hotspot.bounds->x), static_cast<float>(hotspot.bounds->y),
+              static_cast<float>(hotspot.bounds->width),
+              static_cast<float>(hotspot.bounds->height)},
+             hotspot.input_order});
+    }
+    for (const auto& anchor : world->anchors) {
+        auto id = core::RoomAnchorId::create(anchor.id);
+        if (!id)
+            continue;
+        targets.push_back(
+            {std::move(id).value(),
+             {static_cast<float>(anchor.bounds.x), static_cast<float>(anchor.bounds.y),
+              static_cast<float>(anchor.bounds.width), static_cast<float>(anchor.bounds.height)},
+             0});
+    }
+    return targets;
+}
+
+std::optional<core::RoomOverlayId> EngineTooling::focused_room_overlay_at(const Engine& engine,
+                                                                          Vec2 reference_point)
+{
+    const auto view = focused_room_view(engine);
+    if (!view)
+        return std::nullopt;
+    const auto room = core::RoomId::create(view->record_id);
+    if (!room)
+        return std::nullopt;
+    return engine.m_impl->m_runtime_ui.pick_room_overlay(room.value(), reference_point);
+}
+
 bool EngineTooling::set_focused_room_samples(Engine& engine, std::uint64_t generation,
                                              core::StageTransformSamples samples,
+                                             core::StageViewOverrides views,
                                              core::StageBoundsSamples bounds)
 {
     const auto view = focused_room_view(engine);
@@ -5137,11 +5204,33 @@ bool EngineTooling::set_focused_room_samples(Engine& engine, std::uint64_t gener
             rect.height <= 0)
             return false;
     }
-    engine.m_impl->m_focused_stage_samples = FocusedStageToolingSample{
-        generation, view->project_instance_id, view->record_id, std::move(samples),
-        {},         std::move(bounds),         false,           true};
+    std::map<core::StageNodeKey, core::StageViewOverride> keyed_views;
+    for (const auto& node : stage.nodes)
+        if (const auto found = views.find(node.occurrence); found != views.end())
+            keyed_views.emplace(node.key, found->second);
+    engine.m_impl->m_focused_stage_samples = FocusedStageToolingSample{generation,
+                                                                       view->project_instance_id,
+                                                                       view->record_id,
+                                                                       std::move(samples),
+                                                                       std::move(keyed_views),
+                                                                       std::move(bounds),
+                                                                       false,
+                                                                       true};
     engine.m_impl->m_focused_stage_sampled_frame.reset();
     return true;
+}
+
+core::StageViewOverrides EngineTooling::focused_room_workspace_views(const Engine& engine)
+{
+    core::StageViewOverrides views;
+    const auto view = focused_room_view(engine);
+    const auto& sample = engine.m_impl->m_focused_stage_samples;
+    const auto* frame = engine.m_impl->m_focused_stage.frame();
+    if (!view || !sample || !sample->room_adapter || !frame || !frame->snapshot ||
+        sample->project_instance_id != view->project_instance_id ||
+        sample->record_id != view->record_id)
+        return views;
+    return resolve_workspace_views(*frame, sample->views);
 }
 
 void EngineTooling::clear_focused_room_samples(Engine& engine) noexcept
@@ -5163,8 +5252,11 @@ const RealizedStageFrame* EngineTooling::focused_room_edit_frame(const Engine& e
         sample->record_id != view->record_id)
         return impl.m_focused_stage.frame();
     if (!impl.m_focused_stage_sampled_frame) {
+        const auto* frame = impl.m_focused_stage.frame();
+        auto views =
+            frame ? resolve_workspace_views(*frame, sample->views) : core::StageViewOverrides{};
         auto sampled =
-            impl.m_focused_stage.sample_disposable(sample->transforms, {}, sample->bounds);
+            impl.m_focused_stage.sample_disposable(sample->transforms, views, sample->bounds);
         if (!sampled)
             return nullptr;
         impl.m_focused_stage_sampled_frame = std::move(sampled).value();

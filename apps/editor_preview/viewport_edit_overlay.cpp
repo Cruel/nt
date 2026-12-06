@@ -447,113 +447,126 @@ std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStag
     return result;
 }
 
+const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& snapshot,
+                                                   const ViewportPickOutput& output,
+                                                   Rect visible_viewport, Vec2 point)
+{
+    if (output.surface || !visible_viewport.contains(point) ||
+        !output.canvas.viewport.contains(point))
+        return nullptr;
+    std::optional<core::StageOccurrenceId> hit;
+    if (output.world) {
+        const auto& geometry = *output.world;
+        const auto ray =
+            core::camera_ray(geometry.projection, geometry.camera_world, geometry.viewport, point);
+        float nearest = std::numeric_limits<float>::infinity();
+        if (ray)
+            for (const auto& draw : geometry.draws) {
+                std::optional<core::SpatialIntersection> intersection;
+                if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                    intersection = core::intersect_rectangle(*ray, draw.world, *rect);
+                else {
+                    const auto& box = std::get<core::InputBox>(draw.shape);
+                    intersection = core::intersect_box(*ray, draw.world, box.minimum, box.maximum);
+                }
+                // Match LEQUAL and sequential draw order: the later draw wins exact ties.
+                if (intersection && intersection->distance <= nearest) {
+                    bool visible = true;
+                    if (output.alpha && intersection->uv) {
+                        auto uv = *intersection->uv;
+                        if (const auto* visual = std::get_if<core::Visual>(&draw.attachment))
+                            uv = {visual->source_uv.x + uv.x * visual->source_uv.width,
+                                  visual->source_uv.y + uv.y * visual->source_uv.height};
+                        const auto alpha = output.alpha(draw.node, draw.attachment_index, uv);
+                        visible = !alpha || *alpha >= 1.f / 255.f;
+                    }
+                    if (output.alpha) {
+                        const bool transparent =
+                            output.world_transparent
+                                ? output.world_transparent(draw.node, draw.attachment_index)
+                                : draw.transparent;
+                        // Opaque geometry replaces both color and depth,
+                        // including zero-alpha fragments. Transparent
+                        // geometry blends in render order without depth writes.
+                        if (!transparent) {
+                            nearest = intersection->distance;
+                            hit.reset();
+                        }
+                        if (visible)
+                            hit = draw.node;
+                    } else {
+                        nearest = intersection->distance;
+                        hit = draw.node;
+                    }
+                }
+            }
+    } else {
+        for (auto draw = output.canvas.sprites.rbegin(); draw != output.canvas.sprites.rend();
+             ++draw) {
+            if (!draw->visual.base_visible)
+                continue;
+            const auto inverse = core::inverse_affine(draw->projected);
+            if (!inverse)
+                continue;
+            const auto p = core::transform_point(*inverse, {point.x, point.y, 0});
+            if (draw->visual.bounds.contains({p.x, p.y})) {
+                const auto& bounds = draw->visual.bounds;
+                const auto& uv = draw->visual.source_uv;
+                if (output.alpha && bounds.width > 0 && bounds.height > 0) {
+                    const auto alpha =
+                        output.alpha(draw->node, draw->attachment_index,
+                                     {uv.x + (p.x - bounds.x) / bounds.width * uv.width,
+                                      uv.y + (p.y - bounds.y) / bounds.height * uv.height});
+                    if (alpha && *alpha < 1.f / 255.f)
+                        continue;
+                }
+                hit = draw->node;
+                break;
+            }
+        }
+        if (!hit && output.include_markers) {
+            const auto stage = std::ranges::find_if(
+                snapshot.stages, [&](const auto& item) { return item.key == output.canvas.stage; });
+            if (stage != snapshot.stages.end()) {
+                const auto candidates = marquee_canvas_nodes(*stage, output.canvas, point, point);
+                if (!candidates.empty())
+                    hit = candidates.back();
+            }
+        }
+    }
+    if (!hit)
+        return nullptr;
+    for (const auto& stage : snapshot.stages) {
+        const auto node =
+            std::ranges::find_if(stage.nodes, [&](const auto& n) { return n.occurrence == *hit; });
+        if (node != stage.nodes.end())
+            return &*node;
+    }
+    return nullptr;
+}
+
 const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snapshot,
                                                  std::span<const ViewportPickOutput> outputs,
                                                  Rect visible_viewport, Vec2 point)
 {
     if (!visible_viewport.contains(point))
         return nullptr;
-    for (auto output = outputs.rbegin(); output != outputs.rend(); ++output) {
-        if (output->surface || !output->canvas.viewport.contains(point))
-            continue;
-        std::optional<core::StageOccurrenceId> hit;
-        if (output->world) {
-            const auto& geometry = *output->world;
-            const auto ray = core::camera_ray(geometry.projection, geometry.camera_world,
-                                              geometry.viewport, point);
-            float nearest = std::numeric_limits<float>::infinity();
-            if (ray)
-                for (const auto& draw : geometry.draws) {
-                    std::optional<core::SpatialIntersection> intersection;
-                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
-                        intersection = core::intersect_rectangle(*ray, draw.world, *rect);
-                    else {
-                        const auto& box = std::get<core::InputBox>(draw.shape);
-                        intersection =
-                            core::intersect_box(*ray, draw.world, box.minimum, box.maximum);
-                    }
-                    // Match LEQUAL and sequential draw order: the later draw wins exact ties.
-                    if (intersection && intersection->distance <= nearest) {
-                        bool visible = true;
-                        if (output->alpha && intersection->uv) {
-                            auto uv = *intersection->uv;
-                            if (const auto* visual = std::get_if<core::Visual>(&draw.attachment))
-                                uv = {visual->source_uv.x + uv.x * visual->source_uv.width,
-                                      visual->source_uv.y + uv.y * visual->source_uv.height};
-                            const auto alpha = output->alpha(draw.node, draw.attachment_index, uv);
-                            visible = !alpha || *alpha >= 1.f / 255.f;
-                        }
-                        if (output->alpha) {
-                            const bool transparent =
-                                output->world_transparent
-                                    ? output->world_transparent(draw.node, draw.attachment_index)
-                                    : draw.transparent;
-                            // Opaque geometry replaces both color and depth,
-                            // including zero-alpha fragments. Transparent
-                            // geometry blends in render order without depth writes.
-                            if (!transparent) {
-                                nearest = intersection->distance;
-                                hit.reset();
-                            }
-                            if (visible)
-                                hit = draw.node;
-                        } else {
-                            nearest = intersection->distance;
-                            hit = draw.node;
-                        }
-                    }
-                }
-        } else {
-            for (auto draw = output->canvas.sprites.rbegin(); draw != output->canvas.sprites.rend();
-                 ++draw) {
-                if (!draw->visual.base_visible)
-                    continue;
-                const auto inverse = core::inverse_affine(draw->projected);
-                if (!inverse)
-                    continue;
-                const auto p = core::transform_point(*inverse, {point.x, point.y, 0});
-                if (draw->visual.bounds.contains({p.x, p.y})) {
-                    const auto& bounds = draw->visual.bounds;
-                    const auto& uv = draw->visual.source_uv;
-                    if (output->alpha && bounds.width > 0 && bounds.height > 0) {
-                        const auto alpha =
-                            output->alpha(draw->node, draw->attachment_index,
-                                          {uv.x + (p.x - bounds.x) / bounds.width * uv.width,
-                                           uv.y + (p.y - bounds.y) / bounds.height * uv.height});
-                        if (alpha && *alpha < 1.f / 255.f)
-                            continue;
-                    }
-                    hit = draw->node;
-                    break;
-                }
-            }
-            if (!hit && output->include_markers) {
-                const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
-                    return item.key == output->canvas.stage;
-                });
-                if (stage != snapshot.stages.end()) {
-                    const auto candidates =
-                        marquee_canvas_nodes(*stage, output->canvas, point, point);
-                    if (!candidates.empty())
-                        hit = candidates.back();
-                }
-            }
-        }
-        // The existing Stage editor treats an entire later World viewport
-        // as an occlusion boundary; the Room read-only picker opts out of
-        // that legacy policy for transparent clears.
-        if (!hit && output->world && output->world_miss_occludes)
-            return nullptr;
-        if (!hit)
-            continue;
-        for (const auto& stage : snapshot.stages) {
-            const auto node = std::ranges::find_if(
-                stage.nodes, [&](const auto& n) { return n.occurrence == *hit; });
-            if (node != stage.nodes.end())
-                return &*node;
-        }
-    }
+    for (auto output = outputs.rbegin(); output != outputs.rend(); ++output)
+        if (const auto* node = pick_viewport_output(snapshot, *output, visible_viewport, point))
+            return node;
     return nullptr;
+}
+
+bool output_occludes_point(const core::StageSnapshot& snapshot,
+                           std::span<const ViewportPickOutput> outputs, std::size_t output_index,
+                           Rect visible_viewport, Vec2 point)
+{
+    if (!visible_viewport.contains(point))
+        return false;
+    for (std::size_t j = output_index + 1; j < outputs.size(); ++j)
+        if (pick_viewport_output(snapshot, outputs[j], visible_viewport, point) != nullptr)
+            return true;
+    return false;
 }
 
 const core::MountedStageNode* room_authoring_node(const core::MountedStage& stage,
@@ -570,6 +583,34 @@ const core::MountedStageNode* room_authoring_node(const core::MountedStage& stag
         found = std::ranges::find(stage.nodes, *found->parent, &core::MountedStageNode::occurrence);
     }
     return nullptr;
+}
+
+std::optional<core::RoomAuthoringTarget>
+pick_room_owned_target(std::span<const RoomOwnedTargetBounds> targets, Rect viewport, Vec2 point)
+{
+    if (!viewport.contains(point) || viewport.width <= 0 || viewport.height <= 0)
+        return std::nullopt;
+    std::vector<const RoomOwnedTargetBounds*> ordered;
+    ordered.reserve(targets.size());
+    for (const auto& entry : targets)
+        ordered.push_back(&entry);
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+        const bool a_hotspot = std::holds_alternative<core::HotspotId>(a->target);
+        const bool b_hotspot = std::holds_alternative<core::HotspotId>(b->target);
+        if (a_hotspot != b_hotspot)
+            return a_hotspot;
+        if (a_hotspot && a->priority != b->priority)
+            return a->priority > b->priority;
+        return false;
+    });
+    for (const auto* entry : ordered) {
+        const auto& b = entry->normalized_bounds;
+        const Rect rect{viewport.x + b.x * viewport.width, viewport.y + b.y * viewport.height,
+                        b.width * viewport.width, b.height * viewport.height};
+        if (rect.contains(point))
+            return entry->target;
+    }
+    return std::nullopt;
 }
 
 std::optional<RoomMountPick> pick_room_mount(const core::StageSnapshot& snapshot,
@@ -594,7 +635,8 @@ std::optional<RoomMountPick> pick_room_mount(const core::StageSnapshot& snapshot
 }
 
 std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stage,
-                                                  const ViewportPickOutput& output, Rect selection)
+                                                  const ViewportPickOutput& output, Rect selection,
+                                                  std::optional<core::RoomOverlayId> overlay_hit)
 {
     if (output.surface || output.world || stage.key != output.canvas.stage ||
         !std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner) ||
@@ -622,9 +664,20 @@ std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stag
         if (node.room_authoring_target)
             add({*node.room_authoring_target, node.room_authoring_placement, placeholder});
     };
+    // Realized screen/WorldOverlay RmlUi overlays render above world visuals
+    // and carry no projected sprites or bounds on their Stage node.
+    if (point && overlay_hit) {
+        const core::RoomAuthoringTarget target{*overlay_hit};
+        const auto found = std::ranges::find_if(stage.nodes, [&](const auto& node) {
+            return node.room_authoring_target == target && core::stage_node_visible(stage, node);
+        });
+        if (found != stage.nodes.end())
+            add({*overlay_hit, std::nullopt, false});
+    }
     // Regions carry authored identity independently of gameplay eligibility.
     // Inert Room Hotspots remain selectable even with admits_input=false.
     std::vector<core::CanvasInputTarget> authoring_regions;
+    std::set<core::StageOccurrenceId> alpha_gated_interactables;
     for (const auto& node : stage.nodes) {
         const auto pose = std::ranges::find(canvas.evaluated_nodes, node.occurrence,
                                             &core::EvaluatedStageNode::occurrence);
@@ -635,14 +688,17 @@ std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stag
                                      node.canvas.zpos, node.canvas.zzoom);
         if (!view)
             continue;
+        const bool is_interactable =
+            node.room_authoring_target &&
+            std::holds_alternative<core::RoomInteractableEntryId>(*node.room_authoring_target);
         for (const auto& attachment : node.attachments) {
             const auto* region = std::get_if<core::InputRegion>(&attachment);
-            if (region && (region->room_authoring_hotspot ||
-                           (node.room_authoring_target &&
-                            std::holds_alternative<core::RoomInteractableEntryId>(
-                                *node.room_authoring_target))))
+            if (region && (region->room_authoring_hotspot || is_interactable)) {
+                if (is_interactable && region->sample_visual_alpha)
+                    alpha_gated_interactables.insert(node.occurrence);
                 authoring_regions.push_back(
                     {node.occurrence, *region, pose->transform.world, *view});
+            }
         }
     }
     std::stable_sort(
@@ -690,6 +746,10 @@ std::vector<RoomSemanticPick> pick_room_semantics(const core::MountedStage& stag
             continue;
         const auto* owner = room_authoring_node(stage, draw->node);
         if (!owner)
+            continue;
+        // Visual-alpha interactables are governed by their InputRegion's
+        // alpha_threshold; never bypass that threshold via the 1/255 fallback.
+        if (point && alpha_gated_interactables.contains(owner->occurrence))
             continue;
         if (point && output.alpha) {
             const auto inverse = core::inverse_affine(draw->projected);
@@ -769,7 +829,8 @@ std::optional<Vec2> project_room_normalized_point(const core::CanvasStageOutputF
 
 std::optional<RoomGeometryGesture> RoomGeometryGesture::begin(
     const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
-    std::span<const core::RoomAuthoringTarget> selection, std::optional<BoundsCorner> corner)
+    std::span<const core::RoomAuthoringTarget> selection, std::optional<BoundsCorner> corner,
+    const RoomGeometrySample* prior, std::string_view gesture_id)
 {
     if (stage.key != output.stage ||
         !std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner) ||
@@ -794,19 +855,42 @@ std::optional<RoomGeometryGesture> RoomGeometryGesture::begin(
             stage.nodes, [&](const auto& value) { return value.room_authoring_target == target; });
         return node == stage.nodes.end() ? nullptr : &*node;
     };
+    const auto group = [&](const core::MountedStageNode& node) -> std::optional<std::string> {
+        if (prior)
+            if (const auto it = prior->placement_groups.find(node.occurrence);
+                it != prior->placement_groups.end())
+                return it->second;
+        if (node.room_authoring_placement)
+            return node.room_authoring_placement->text();
+        if (node.room_authoring_target)
+            if (const auto* placement =
+                    std::get_if<core::RoomPlacementId>(&*node.room_authoring_target))
+                return placement->text();
+        return std::nullopt;
+    };
+    const auto effective = [&](const core::MountedStageNode& node) -> std::optional<Rect> {
+        if (prior)
+            if (const auto it = prior->effective_bounds.find(node.occurrence);
+                it != prior->effective_bounds.end())
+                return it->second;
+        const auto* source =
+            node.room_authoring_placement ? find(*node.room_authoring_placement) : &node;
+        if (!source || !source->canvas_bounds)
+            return std::nullopt;
+        const auto& rect = *source->canvas_bounds;
+        return Rect{rect.x / plan.m_size.width, rect.y / plan.m_size.height,
+                    rect.width / plan.m_size.width, rect.height / plan.m_size.height};
+    };
     for (const auto& target : selection) {
         const auto* node = find(target);
         if (!node || node->parent || std::holds_alternative<core::HotspotId>(target) ||
             std::holds_alternative<core::RoomOverlayId>(target) ||
             (corner && std::holds_alternative<core::RoomCastEntryId>(target)))
             return std::nullopt;
-        const auto* source =
-            node->room_authoring_placement ? find(*node->room_authoring_placement) : node;
-        if (!source || !source->canvas_bounds)
+        auto bounds = effective(*node);
+        if (!bounds)
             return std::nullopt;
-        const auto& rect = *source->canvas_bounds;
-        Rect normalized{rect.x / plan.m_size.width, rect.y / plan.m_size.height,
-                        rect.width / plan.m_size.width, rect.height / plan.m_size.height};
+        auto normalized = *bounds;
         if (!std::isfinite(normalized.x) || !std::isfinite(normalized.y) ||
             !std::isfinite(normalized.width) || !std::isfinite(normalized.height) ||
             normalized.x < 0 || normalized.y < 0 || normalized.width <= 0 ||
@@ -817,26 +901,36 @@ std::optional<RoomGeometryGesture> RoomGeometryGesture::begin(
         normalized.height = std::min(normalized.height, 1.f - normalized.y);
         plan.m_source_bounds.push_back(normalized);
     }
+    std::set<std::string> moving_groups;
+    std::set<std::string> splitting_groups;
+    for (const auto& node : stage.nodes) {
+        if (!node.room_authoring_target || !selected(*node.room_authoring_target))
+            continue;
+        const auto key = group(node);
+        if (!key || moving_groups.contains(*key) || splitting_groups.contains(*key))
+            continue;
+        bool all = true, marker_selected = false, layout = false;
+        for (const auto& other : stage.nodes) {
+            if (!other.room_authoring_target || group(other) != key)
+                continue;
+            if (std::holds_alternative<core::RoomPlacementId>(*other.room_authoring_target)) {
+                marker_selected |= selected(*other.room_authoring_target);
+                layout |= other.authoring_layout_placeholder;
+            } else {
+                all &= selected(*other.room_authoring_target);
+            }
+        }
+        if (marker_selected || (all && !layout))
+            moving_groups.insert(*key);
+        else
+            splitting_groups.insert(*key);
+    }
     for (const auto& node : stage.nodes) {
         if (!node.room_authoring_target)
             continue;
         const auto& target = *node.room_authoring_target;
-        bool included = selected(target) ||
-                        (node.room_authoring_placement && selected(*node.room_authoring_placement));
-        // If all occupants move together and there is no attached Layout,
-        // the existing placement moves rather than being split on release.
-        if (!included && std::holds_alternative<core::RoomPlacementId>(target) &&
-            !node.authoring_layout_placeholder) {
-            const auto& placement = std::get<core::RoomPlacementId>(target);
-            bool any = false, all = true;
-            for (const auto& occupant : stage.nodes)
-                if (occupant.room_authoring_placement == placement) {
-                    any = true;
-                    all &=
-                        occupant.room_authoring_target && selected(*occupant.room_authoring_target);
-                }
-            included = any && all;
-        }
+        const auto key = group(node);
+        const bool included = selected(target) || (key && moving_groups.contains(*key));
         if (!included)
             continue;
         const auto matrix = core::local_matrix(node.authored_transform);
@@ -845,8 +939,23 @@ std::optional<RoomGeometryGesture> RoomGeometryGesture::begin(
         const bool cast = std::holds_alternative<core::RoomCastEntryId>(target);
         if (corner && !node.canvas_bounds && !cast)
             return std::nullopt;
+        auto position = node.authored_transform.position;
+        auto local_bounds = node.canvas_bounds;
+        if (prior) {
+            if (const auto it = prior->transforms.find(node.occurrence);
+                it != prior->transforms.end() && it->second.position)
+                position = *it->second.position;
+            if (const auto it = prior->bounds.find(node.occurrence); it != prior->bounds.end())
+                local_bounds = it->second;
+        }
+        const auto rect = effective(node);
+        if (!rect)
+            return std::nullopt;
+        std::optional<std::string> split_group;
+        if (key && splitting_groups.contains(*key))
+            split_group = "@" + std::string(gesture_id) + ":" + *key;
         plan.m_nodes.push_back(
-            {node.occurrence, node.authored_transform.position, node.canvas_bounds, cast});
+            {node.occurrence, position, local_bounds, *rect, std::move(split_group), cast});
     }
     return plan.m_nodes.empty() ? std::nullopt : std::optional{std::move(plan)};
 }
@@ -856,15 +965,22 @@ std::optional<RoomGeometrySample> RoomGeometryGesture::sample(Vec2 delta) const
     if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || m_source_bounds.empty())
         return std::nullopt;
     RoomGeometrySample result;
+    const auto record_group = [&](const Node& node, Rect rect) {
+        result.effective_bounds.emplace(node.occurrence, rect);
+        if (node.split_group && rect != node.effective_bounds)
+            result.placement_groups.emplace(node.occurrence, *node.split_group);
+    };
     if (m_corner) {
         const auto original = m_source_bounds.front();
         const auto resized = resize_canvas_rect(original, *m_corner, delta, true);
         if (!resized)
             return std::nullopt;
         result.resized = *resized;
+        result.changed = *resized != original;
         const Rect world{resized->x * m_size.width, resized->y * m_size.height,
                          resized->width * m_size.width, resized->height * m_size.height};
         for (const auto& node : m_nodes) {
+            record_group(node, *resized);
             if (node.cast) {
                 auto position = node.position;
                 position.x += (resized->x + resized->width / 2 - original.x - original.width / 2) *
@@ -874,7 +990,9 @@ std::optional<RoomGeometrySample> RoomGeometryGesture::sample(Vec2 delta) const
                 result.transforms.emplace(node.occurrence,
                                           core::TransformOverride{.position = position});
             } else if (node.bounds) {
-                result.bounds.emplace(node.occurrence, world);
+                result.bounds.emplace(node.occurrence,
+                                      Rect{world.x - node.position.x, world.y - node.position.y,
+                                           world.width, world.height});
             }
         }
         return result;
@@ -887,13 +1005,30 @@ std::optional<RoomGeometrySample> RoomGeometryGesture::sample(Vec2 delta) const
         max_y = std::min(max_y, std::max(0.f, 1 - bounds.y - bounds.height));
     }
     result.delta = {std::clamp(delta.x, min_x, max_x), std::clamp(delta.y, min_y, max_y)};
+    result.changed = std::abs(result.delta.x) > 1e-6f || std::abs(result.delta.y) > 1e-6f;
     for (const auto& node : m_nodes) {
+        auto bounds = node.effective_bounds;
+        bounds.x += result.delta.x;
+        bounds.y += result.delta.y;
+        record_group(node, bounds);
         auto position = node.position;
         position.x += result.delta.x * m_size.width;
         position.y += result.delta.y * m_size.height;
         result.transforms.emplace(node.occurrence, core::TransformOverride{.position = position});
     }
     return result;
+}
+
+void RoomGeometrySample::merge(const RoomGeometrySample& next)
+{
+    for (const auto& [id, value] : next.transforms)
+        transforms.insert_or_assign(id, value);
+    for (const auto& [id, value] : next.bounds)
+        bounds.insert_or_assign(id, value);
+    for (const auto& [id, value] : next.effective_bounds)
+        effective_bounds.insert_or_assign(id, value);
+    for (const auto& [id, value] : next.placement_groups)
+        placement_groups.insert_or_assign(id, value);
 }
 
 core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)

@@ -67,9 +67,13 @@ export async function commitCanvasDrop(
         motionId: null,
         playback: null,
       };
-    } else {
+    } else if (record.collection === 'compositions') {
       if (!project.compositions[record.id]) throw new Error('Composition no longer exists.');
       node.composition = { $ref: { collection: 'compositions', id: record.id } };
+    } else {
+      throw new Error(
+        'Only Image Assets, Animations, and Compositions can be dropped onto a Canvas Stage.',
+      );
     }
     if (dimensions) {
       // Match the Stage node creation tool: a 256-unit longest side, centered

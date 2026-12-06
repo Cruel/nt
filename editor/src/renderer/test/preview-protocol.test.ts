@@ -47,6 +47,52 @@ describe('preview protocol validation', () => {
     };
     expect(isPreviewToEditorMessage(reply)).toBe(true);
     expect(isPreviewToEditorMessage({ ...reply, mount: null, open: false })).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'anchor', id: 'focus' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'overlay', id: 'panel' },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: true,
+        target: { kind: 'hotspot', id: 'door' },
+      }),
+    ).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        ...reply,
+        mount: null,
+        open: false,
+        target: { kind: 'prop', id: 'lamp' },
+      }),
+    ).toBe(false);
     expect(isPreviewToEditorMessage({ ...reply, mount: null })).toBe(false);
     expect(isPreviewToEditorMessage({ ...reply, revision: 'old' })).toBe(false);
     expect(isPreviewToEditorMessage({ ...reply, mount: { stageId: 'shared' } })).toBe(false);
@@ -78,6 +124,30 @@ describe('preview protocol validation', () => {
       expect(
         isEditorToPreviewMessage({ ...command, configuration: { ...config, ...invalid } }),
       ).toBe(false);
+    for (const collection of ['assets', 'characters', 'interactables', 'materials']) {
+      expect(
+        isPreviewToEditorMessage({
+          version: 1,
+          type: 'stage-viewport-drop',
+          configurationId: 'config',
+          routeId: 'lease',
+          revision,
+          point: [0.5, 0.5],
+          record: { projectInstanceId: 'project', collection, id: 'item' },
+        }),
+      ).toBe(true);
+    }
+    expect(
+      isPreviewToEditorMessage({
+        version: 1,
+        type: 'stage-viewport-drop',
+        configurationId: 'config',
+        routeId: 'lease',
+        revision,
+        point: [0.5, 0.5],
+        record: { projectInstanceId: 'project', collection: 'rooms', id: 'item' },
+      }),
+    ).toBe(false);
     const reply = {
       version: 1,
       type: 'room-viewport-semantic',
@@ -88,6 +158,14 @@ describe('preview protocol validation', () => {
     };
     expect(isPreviewToEditorMessage({ ...reply, phase: 'begin', selection })).toBe(true);
     expect(isPreviewToEditorMessage({ ...reply, phase: 'begin', selection: [] })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, phase: 'camera', zoom: 1.5 })).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, phase: 'camera', zoom: 0 })).toBe(false);
+    expect(
+      isPreviewToEditorMessage({ ...reply, phase: 'project-point', point: [0.25, 0.75] }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({ ...reply, phase: 'project-point', point: [Infinity, 0.5] }),
+    ).toBe(false);
     expect(
       isPreviewToEditorMessage({
         ...reply,
@@ -612,7 +690,7 @@ describe('preview protocol validation', () => {
     ).toBe(true);
   });
 
-  it('accepts native focused Room resolution membership and rejects malformed identities', () => {
+  it('accepts focused Room/Stage acknowledgments and rejects retired roomResolution payloads', () => {
     const message = {
       version: 1,
       type: 'focused-document-applied',
@@ -626,36 +704,28 @@ describe('preview protocol validation', () => {
         recordId: 'foyer',
         revision: `sha256:${'a'.repeat(64)}`,
         resourceStageGeneration: 2,
-        roomResolution: {
-          castEntryIds: ['hero'],
-          interactableOccurrenceIds: ['key'],
-          propIds: ['desk'],
-          environmentIds: ['fog'],
-        },
       },
       diagnostics: [],
     };
 
     expect(isPreviewToEditorMessage(message)).toBe(true);
-    const { roomResolution: _roomResolution, ...stageResult } = message.result;
     expect(
       isPreviewToEditorMessage({
         ...message,
-        result: { ...stageResult, kind: 'stage-preview', recordId: 'world' },
+        result: { ...message.result, kind: 'stage-preview', recordId: 'world' },
       }),
     ).toBe(true);
     expect(
       isPreviewToEditorMessage({
         ...message,
-        result: { ...message.result, kind: 'stage-preview' },
-      }),
-    ).toBe(false);
-    expect(
-      isPreviewToEditorMessage({
-        ...message,
         result: {
           ...message.result,
-          roomResolution: { ...message.result.roomResolution, propIds: [''] },
+          roomResolution: {
+            castEntryIds: ['hero'],
+            interactableOccurrenceIds: ['key'],
+            propIds: ['desk'],
+            environmentIds: ['fog'],
+          },
         },
       }),
     ).toBe(false);

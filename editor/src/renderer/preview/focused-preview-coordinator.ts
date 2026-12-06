@@ -394,8 +394,12 @@ export class FocusedPreviewFreshnessCoordinator {
         state.graph && 'nativeGraph' in state.graph
           ? (state.graph as NativeRendererGraphSnapshot).nativeGraph
           : null;
+      const isSpatialPreview =
+        state.root.kind === 'stage-preview' ||
+        state.root.kind === 'composition-preview' ||
+        state.root.kind === 'room-preview';
       const retirement =
-        graph && (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview')
+        graph && isSpatialPreview
           ? state.prepareOverlayRetirement?.(graph.workingRevision)
           : undefined;
       // Even an identical document revision needs a host round trip when
@@ -410,11 +414,7 @@ export class FocusedPreviewFreshnessCoordinator {
         !replay &&
         !this.impacted(state, inputRevision, activeShaderVariant)
       ) {
-        if (
-          (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
-          this.lastApplied
-        )
-          state.onApplied?.(this.lastApplied.result);
+        if (isSpatialPreview && this.lastApplied) state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -426,7 +426,7 @@ export class FocusedPreviewFreshnessCoordinator {
         transportGeneration === state.lease.transportGeneration();
       const sameStageTarget = () =>
         !this.disposed &&
-        (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
+        isSpatialPreview &&
         this.desired?.root.kind === state.root.kind &&
         this.desired.root.recordId === state.root.recordId &&
         this.desired.projectInstanceId === state.projectInstanceId &&
@@ -564,11 +564,7 @@ export class FocusedPreviewFreshnessCoordinator {
         replay ||
         this.impacted(state, inputRevision, activeShaderVariant);
       if (!impactedResult) {
-        if (
-          (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') &&
-          this.lastApplied
-        )
-          state.onApplied?.(this.lastApplied.result);
+        if (isSpatialPreview && this.lastApplied) state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -579,8 +575,7 @@ export class FocusedPreviewFreshnessCoordinator {
         this.lastApplied?.leaseId === state.lease.leaseId &&
         this.lastApplied.revision === document.revision
       ) {
-        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview')
-          state.onApplied?.(this.lastApplied.result);
+        if (isSpatialPreview) state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -607,7 +602,7 @@ export class FocusedPreviewFreshnessCoordinator {
             sequence: state.projectRevision,
           });
         if (sequence !== this.currentApplySequence) return;
-        if (state.root.kind === 'stage-preview' || state.root.kind === 'composition-preview') {
+        if (isSpatialPreview) {
           if (!sameStageTarget()) return;
           if (
             result.disposition === 'superseded' ||

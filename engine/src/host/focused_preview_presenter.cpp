@@ -1437,7 +1437,7 @@ void FocusedPreviewPresenter::supersede_candidate(
             *handoff = std::move(m_non_room_candidate->asset_group);
         else
             m_non_room_candidate->asset_group->cancel_on_owner();
-        m_dependencies.complete(m_non_room_candidate->request, "superseded", {}, nullptr);
+        m_dependencies.complete(m_non_room_candidate->request, "superseded", {});
         m_non_room_candidate.reset();
     }
     if (!m_candidate)
@@ -1447,7 +1447,7 @@ void FocusedPreviewPresenter::supersede_candidate(
     else
         m_candidate->asset_group->cancel_on_owner();
     release_state(m_candidate->state);
-    m_dependencies.complete(m_candidate->request, "superseded", {}, nullptr);
+    m_dependencies.complete(m_candidate->request, "superseded", {});
     m_candidate.reset();
 }
 
@@ -2521,7 +2521,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         if (!requests) {
             auto diagnostics = std::move(requests).error();
             m_dependencies.report(diagnostics);
-            m_dependencies.complete(request, "failed", diagnostics, nullptr);
+            m_dependencies.complete(request, "failed", diagnostics);
             return false;
         }
         m_dependencies.bind_candidate_materials(&materials);
@@ -2565,7 +2565,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     if (!prepared) {
         auto diagnostics = std::move(prepared).error();
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
     const auto source_generation = m_dependencies.assets.source_generation_on_owner();
@@ -2576,7 +2576,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         auto prepared_state = std::move(*prepared.value_if());
         release_state(prepared_state);
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
     m_dependencies.bind_candidate_materials(&*prepared.value_if()->materials);
@@ -2600,7 +2600,7 @@ void FocusedPreviewPresenter::fail_candidate(core::Diagnostics diagnostics)
 {
     if (!m_candidate)
         return;
-    m_dependencies.complete(m_candidate->request, "failed", diagnostics, nullptr);
+    m_dependencies.complete(m_candidate->request, "failed", diagnostics);
     release_state(m_candidate->state);
     m_candidate.reset();
 }
@@ -2609,7 +2609,7 @@ void FocusedPreviewPresenter::fail_non_room_candidate(core::Diagnostics diagnost
 {
     if (!m_non_room_candidate)
         return;
-    m_dependencies.complete(m_non_room_candidate->request, "failed", diagnostics, nullptr);
+    m_dependencies.complete(m_non_room_candidate->request, "failed", diagnostics);
     m_non_room_candidate.reset();
 }
 
@@ -2622,7 +2622,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
-        m_dependencies.complete(candidate.request, "superseded", {}, nullptr);
+        m_dependencies.complete(candidate.request, "superseded", {});
         return;
     }
     auto transaction = m_publication_scope.begin_transaction_on_owner(std::move(leases),
@@ -2639,7 +2639,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
         m_dependencies.layouts.rollback_focused_preview();
         release_state(prepared_state);
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(candidate.request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(candidate.request, "failed", diagnostics);
     };
 
     std::function<void()> environment_commit;
@@ -2788,7 +2788,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     m_dependencies.world_resources.clear();
-    m_dependencies.complete(candidate.request, "applied", {}, nullptr);
+    m_dependencies.complete(candidate.request, "applied", {});
 }
 
 void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet leases)
@@ -2800,7 +2800,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
-        m_dependencies.complete(candidate.request, "superseded", {}, nullptr);
+        m_dependencies.complete(candidate.request, "superseded", {});
         release_state(candidate.state);
         return;
     }
@@ -2811,16 +2811,14 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (!generation) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_capabilities_failed",
-                                       "Focused Layout capabilities could not be issued")},
-                                nullptr);
+                                       "Focused Layout capabilities could not be issued")});
         release_state(candidate.state);
         return;
     }
     if (!candidate.state.cursor_commands) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_cursor_commands_missing",
-                                       "Focused Layout cursor commands are unavailable")},
-                                nullptr);
+                                       "Focused Layout cursor commands are unavailable")});
         release_state(candidate.state);
         return;
     }
@@ -2831,8 +2829,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (!layout_capabilities) {
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.focused_layout_capabilities_failed",
-                                       "Focused Layout capabilities could not be issued")},
-                                nullptr);
+                                       "Focused Layout capabilities could not be issued")});
         release_state(candidate.state);
         return;
     }
@@ -2867,8 +2864,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
                                    candidate.state.script_environment, *layout_capabilities);
     m_dependencies.bind_candidate_materials(nullptr);
     if (!layout_result) {
-        m_dependencies.complete(candidate.request, "failed", std::move(layout_result).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(layout_result).error());
         release_state(candidate.state);
         return;
     }
@@ -2881,8 +2877,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
                                 {error("editor_preview.room_snapshot_missing",
-                                       "Focused Room candidate has no prepared snapshot.")},
-                                nullptr);
+                                       "Focused Room candidate has no prepared snapshot.")});
         release_state(candidate.state);
         return;
     }
@@ -2900,8 +2895,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     m_dependencies.bind_candidate_materials(nullptr);
     if (!world_result) {
         m_dependencies.layouts.rollback_focused_preview();
-        m_dependencies.complete(candidate.request, "failed", std::move(world_result).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(world_result).error());
         release_state(candidate.state);
         return;
     }
@@ -2910,7 +2904,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     if (!prepared_environment) {
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
-                                std::move(prepared_environment).error(), nullptr);
+                                std::move(prepared_environment).error());
         release_state(candidate.state);
         return;
     }
@@ -2918,8 +2912,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         candidate.request.apply_sequence, candidate.state.static_gameplay_values});
     if (!prepared_ui) {
         m_dependencies.layouts.rollback_focused_preview();
-        m_dependencies.complete(candidate.request, "failed", std::move(prepared_ui).error(),
-                                nullptr);
+        m_dependencies.complete(candidate.request, "failed", std::move(prepared_ui).error());
         release_state(candidate.state);
         return;
     }
@@ -2932,7 +2925,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         m_dependencies.layouts.rollback_focused_preview();
         auto diagnostics = core::Diagnostics{std::move(committed).error()};
         m_dependencies.report(diagnostics);
-        m_dependencies.complete(candidate.request, "failed", diagnostics, nullptr);
+        m_dependencies.complete(candidate.request, "failed", diagnostics);
         release_state(candidate.state);
         return;
     }
@@ -2960,8 +2953,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     m_rollback = std::move(m_committed);
     candidate.state.sample_generation = candidate.request.apply_sequence;
     m_committed = std::move(candidate.state);
-    m_dependencies.complete(candidate.request, "applied", {},
-                            m_committed.room_resolution ? &*m_committed.room_resolution : nullptr);
+    m_dependencies.complete(candidate.request, "applied", {});
 }
 
 void FocusedPreviewPresenter::update()

@@ -68,6 +68,7 @@ import {
   buildVariablesEditorTab,
 } from '@/workbench/editor-registry';
 import { editorProjectStateFromProject } from '@/workbench/project-editor-state';
+import { resolveMaterialData } from '../../shared/project-schema/authoring-materials';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import {
@@ -1320,6 +1321,11 @@ const ProjectExplorerItem = memo(function ProjectExplorerItemView({
     !!node.entityId &&
     (collection === 'animations' ||
       collection === 'compositions' ||
+      collection === 'characters' ||
+      collection === 'interactables' ||
+      (collection === 'materials' &&
+        project !== null &&
+        resolveMaterialData(project, node.entityId).data?.role === 'engine-2d') ||
       (collection === 'assets' && project?.assets[node.entityId]?.data.kind === 'image'));
   const visual = collection
     ? visualForCollection(collection)

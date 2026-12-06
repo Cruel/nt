@@ -22,40 +22,54 @@ const rejected = (message: string): CommandExecutionResult => ({
   diagnostics: [{ severity: 'error', message }],
 });
 
-interface RoomGesture {
-  id: string;
+interface Baseline {
   instance: string;
   session: string;
   projectRevision: number;
   workingRevision: number;
+}
+
+interface RoomGesture {
+  id: string;
   selection: RoomViewportTarget[];
   unregister(): void;
   cancel(): void;
 }
 
-/** The first native Room release path is intentionally single-flight.
- * A native sample cannot commit twice or be rebased onto an unrelated
- * Room revision. The same Save/Undo barriers as Stage gestures own its
- * active lock and released-command flush. */
+interface ReleasedRoomGesture {
+  id: string;
+  selection: RoomViewportTarget[];
+  intent: RoomViewportGeometryIntent;
+  phase: 'queued' | 'submitted' | 'acknowledged';
+  acknowledgedRevision?: number;
+  resolve(result: CommandExecutionResult): void;
+}
+
+/** Lease-scoped FIFO. Like Stage Edit, only the native publication callback
+ * for this queue's own command can advance its revision baseline. */
 export class RoomViewportTransaction {
   private active: RoomGesture | null = null;
-  private released: Promise<CommandExecutionResult> | null = null;
-  private epoch = 0;
+  private baseline: Baseline | null = null;
+  private released: ReleasedRoomGesture[] = [];
+  private draining: Promise<void> | null = null;
+  private submitted: ReleasedRoomGesture | null = null;
+  private publishing: ReleasedRoomGesture | null = null;
   private disposed = false;
   private readonly unregister: (() => void)[];
 
   constructor(
     readonly roomId: string,
-    private readonly onCancel: () => void,
+    private readonly onCancel: (id?: string) => void,
   ) {
     this.unregister = [
       useProjectStore.subscribe(() => this.check()),
       useCommandStore.subscribe(() => this.check()),
       registerSpeculativeQueue({
         saveUnitId: recordSaveUnitId('rooms', roomId),
-        pending: () => this.released !== null,
+        pending: () =>
+          this.draining !== null || this.released.some((entry) => entry.phase !== 'acknowledged'),
         flush: async () => {
-          await this.released;
+          while (this.draining) await this.draining;
         },
         clear: () => this.clear(),
       }),
@@ -70,49 +84,61 @@ export class RoomViewportTransaction {
       : null;
   }
 
-  private continuous(gesture: RoomGesture) {
+  private continuous() {
+    const baseline = this.baseline;
+    if (!baseline) return false;
     const project = useProjectStore.getState();
     const commands = useCommandStore.getState();
+    if (
+      project.projectInstanceId !== baseline.instance ||
+      project.projectSessionId !== baseline.session ||
+      commands.nativeProjectSessionId !== baseline.session ||
+      commands.nativeMutationFailure
+    )
+      return false;
+    if (this.publishing && commands.nativeMutationPending) return true;
     return (
-      project.projectInstanceId === gesture.instance &&
-      project.projectSessionId === gesture.session &&
-      project.projectRevision === gesture.projectRevision &&
-      commands.nativeProjectSessionId === gesture.session &&
-      commands.nativeProjectionRevision === gesture.projectRevision &&
-      commands.nativeWorkingRevision === gesture.workingRevision &&
-      !commands.nativeMutationFailure
+      project.projectRevision === baseline.projectRevision &&
+      commands.nativeProjectionRevision === baseline.projectRevision &&
+      commands.nativeWorkingRevision === baseline.workingRevision &&
+      (!commands.nativeMutationPending ||
+        commands.nativeWorkingSourceProbePending ||
+        this.submitted !== null)
     );
   }
 
   private check() {
-    if (
-      this.active &&
-      (!this.continuous(this.active) ||
-        (useCommandStore.getState().nativeMutationPending &&
-          !useCommandStore.getState().nativeWorkingSourceProbePending))
-    )
-      this.active.cancel();
+    if (this.baseline && !this.continuous()) {
+      this.clear();
+      return;
+    }
+    if (this.publishing && !useCommandStore.getState().nativeMutationPending) {
+      this.publishing = null;
+      this.submitted = null;
+    }
   }
 
-  begin(id: string, selection: RoomViewportTarget[], projectRevision: number): boolean {
+  begin(id: string, selection: RoomViewportTarget[], projectRevision: number | undefined): boolean {
     const project = useProjectStore.getState();
     const commands = useCommandStore.getState();
     const room = this.room();
     if (
       this.active ||
-      this.released ||
+      this.released.some((entry) => entry.id === id) ||
       this.disposed ||
       !id ||
       !project.projectInstanceId ||
       !project.projectSessionId ||
       !room ||
       room.stages !== undefined ||
-      project.projectRevision !== projectRevision ||
+      (this.baseline ? !this.continuous() : project.projectRevision !== projectRevision) ||
       commands.nativeWorkingRevision === null ||
       commands.nativeProjectSessionId !== project.projectSessionId ||
-      commands.nativeProjectionRevision !== projectRevision ||
+      commands.nativeProjectionRevision !== project.projectRevision ||
       commands.nativeMutationFailure ||
-      (commands.nativeMutationPending && !commands.nativeWorkingSourceProbePending) ||
+      (commands.nativeMutationPending &&
+        !commands.nativeWorkingSourceProbePending &&
+        !this.submitted) ||
       !isRoomViewportSelection(selection) ||
       !selection.length ||
       selection.some((item) => !movable.has(item.kind))
@@ -136,19 +162,22 @@ export class RoomViewportTransaction {
       if (this.active !== gesture) return;
       this.active = null;
       gesture.unregister();
-      this.onCancel();
+      this.resetIdle();
+      this.onCancel(id);
     };
     const unregister = registerSpeculativeGesture(cancel);
     if (!unregister) return false;
     const gesture: RoomGesture = {
       id,
-      instance: project.projectInstanceId,
-      session: project.projectSessionId,
-      projectRevision,
-      workingRevision: commands.nativeWorkingRevision,
       selection: selection.map((item) => ({ ...item })),
       unregister,
       cancel,
+    };
+    this.baseline ??= {
+      instance: project.projectInstanceId,
+      session: project.projectSessionId,
+      projectRevision: project.projectRevision,
+      workingRevision: commands.nativeWorkingRevision,
     };
     this.active = gesture;
     return true;
@@ -158,13 +187,17 @@ export class RoomViewportTransaction {
     if (this.active?.id === id) this.active.cancel();
   }
 
+  isActive(id: string) {
+    return this.active?.id === id;
+  }
+
   release(id: string, intent: RoomViewportGeometryIntent): Promise<CommandExecutionResult> {
     const gesture = this.active;
     if (
       !gesture ||
       gesture.id !== id ||
       this.disposed ||
-      !this.continuous(gesture) ||
+      !this.continuous() ||
       !isRoomViewportGeometryIntent(intent) ||
       (intent.kind === 'resize' &&
         (gesture.selection.length !== 1 || gesture.selection[0]?.kind === 'cast'))
@@ -174,69 +207,117 @@ export class RoomViewportTransaction {
     }
     this.active = null;
     gesture.unregister();
-    const epoch = this.epoch;
-    // Resolve inside the native command queue, after field flush and prior
-    // acknowledgments. Never reapply a gesture against a changed baseline.
-    const release = useCommandStore
-      .getState()
-      .executeCommandAsync(() => {
-        if (this.disposed || this.epoch !== epoch || !this.continuous(gesture))
-          throw new Error('Room viewport gesture was superseded before dispatch.');
-        const room = this.room();
-        if (!room || room.stages !== undefined)
-          throw new Error('Room geometry is no longer owned by the implicit Canvas.');
-        const common = {
-          originSaveUnitId: recordSaveUnitId('rooms', this.roomId),
-          persistencePolicy: 'manual-save' as const,
-        };
-        return intent.kind === 'translate'
-          ? {
-              ...common,
-              type: 'room.translateSelection',
-              payload: {
-                roomId: this.roomId,
-                selection: gesture.selection,
-                delta: intent.delta,
-              },
-            }
-          : {
-              ...common,
-              type: 'room.resizeSelection',
-              payload: {
-                roomId: this.roomId,
-                selection: gesture.selection[0],
-                bounds: intent.bounds,
-              },
+    const result = new Promise<CommandExecutionResult>((resolve) => {
+      this.released.push({ id, selection: gesture.selection, intent, phase: 'queued', resolve });
+    });
+    this.startDrain();
+    return result;
+  }
+
+  private startDrain() {
+    if (this.draining) return;
+    this.draining = this.drain().finally(() => {
+      this.draining = null;
+      this.resetIdle();
+      if (this.released.some((entry) => entry.phase === 'queued')) this.startDrain();
+    });
+  }
+
+  private async drain() {
+    while (!this.disposed) {
+      const entry = this.released.find((candidate) => candidate.phase === 'queued');
+      if (!entry) return;
+      let result: CommandExecutionResult;
+      try {
+        result = await useCommandStore.getState().executeCommandAsync(
+          () => {
+            if (!this.released.includes(entry) || !this.continuous())
+              throw new Error('Room viewport gesture was superseded before dispatch.');
+            const room = this.room();
+            if (!room || room.stages !== undefined)
+              throw new Error('Room geometry is no longer owned by the implicit Canvas.');
+            const common = {
+              originSaveUnitId: recordSaveUnitId('rooms', this.roomId),
+              persistencePolicy: 'manual-save' as const,
             };
-      })
-      .then((result) => {
-        if (!result.ok || !result.projectChanged) this.onCancel();
-        return result;
-      })
-      .catch((error: unknown) => {
-        this.onCancel();
-        return rejected(error instanceof Error ? error.message : String(error));
-      })
-      .finally(() => {
-        this.released = null;
-        if (this.disposed) this.unregister.forEach((unregister) => unregister());
-      });
-    this.released = release;
-    return release;
+            entry.phase = 'submitted';
+            this.submitted = entry;
+            const { intent, selection } = entry;
+            return intent.kind === 'translate'
+              ? {
+                  ...common,
+                  type: 'room.translateSelection',
+                  payload: { roomId: this.roomId, selection, delta: intent.delta },
+                }
+              : {
+                  ...common,
+                  type: 'room.resizeSelection',
+                  payload: { roomId: this.roomId, selection: selection[0], bounds: intent.bounds },
+                };
+          },
+          {
+            onPublishing: (workingRevision, projectRevision) => {
+              if (!this.baseline || !this.released.includes(entry)) return;
+              this.publishing = entry;
+              entry.acknowledgedRevision = workingRevision;
+              this.baseline = { ...this.baseline, projectRevision, workingRevision };
+            },
+          },
+        );
+      } catch (error) {
+        result = rejected(error instanceof Error ? error.message : String(error));
+      }
+      this.publishing = null;
+      this.submitted = null;
+      entry.resolve(result);
+      if (!this.released.includes(entry)) continue;
+      if (!result.ok || !result.projectChanged || !this.continuous()) {
+        this.clear();
+        return;
+      }
+      entry.phase = 'acknowledged';
+    }
+  }
+
+  canBeginFromPreview(projectRevision: number | undefined) {
+    return this.baseline
+      ? this.continuous()
+      : projectRevision === useProjectStore.getState().projectRevision;
+  }
+
+  retiredOverlayIds(workingRevision: number) {
+    return this.released
+      .filter(
+        (entry) =>
+          entry.acknowledgedRevision !== undefined && entry.acknowledgedRevision <= workingRevision,
+      )
+      .map((entry) => entry.id);
+  }
+
+  retireIds(ids: readonly string[]) {
+    this.released = this.released.filter((entry) => !ids.includes(entry.id));
+    this.resetIdle();
+  }
+
+  private resetIdle() {
+    if (!this.active && !this.released.length && !this.draining) this.baseline = null;
   }
 
   clear() {
-    if (this.active) this.active.cancel();
-    // A queued release must not dispatch after invalidation. If already
-    // submitted, the command's native acknowledgment is still authoritative.
-    ++this.epoch;
-    if (this.released) this.onCancel();
+    const hadGestures = Boolean(this.active || this.released.length);
+    this.active?.cancel();
+    const dropped = this.released;
+    this.released = [];
+    this.baseline = null;
+    for (const entry of dropped)
+      if (entry.phase === 'queued') entry.resolve(rejected('Room viewport gesture canceled.'));
+    if (hadGestures) this.onCancel();
   }
 
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
     this.clear();
-    if (!this.released) this.unregister.forEach((unregister) => unregister());
+    this.unregister.forEach((unregister) => unregister());
   }
 }

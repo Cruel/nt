@@ -181,9 +181,11 @@ public:
     [[nodiscard]] bool retained_stage_sample() const noexcept;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     // Frame-local editor requests. They do not participate in Stage admission.
-    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs);
+    void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
+                                   std::vector<EditorGizmoDraw> overlapped_gizmos = {});
     void draw_editor_world_grid(RenderSurface output, Rect viewport, WorldCompositionPass pass);
     void draw_editor_world_outline(RenderSurface output, Rect viewport, WorldCompositionPass pass);
+    void draw_editor_world_gizmo(RenderSurface output, Rect viewport, WorldCompositionPass pass);
     [[nodiscard]] std::span<const RenderSurface> editor_world_outlined_outputs() const noexcept;
 #endif
     [[nodiscard]] core::Result<void, core::Diagnostics>

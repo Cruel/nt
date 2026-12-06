@@ -26,32 +26,126 @@ std::string result_json;
 struct RoomViewportGesture {
     std::uint64_t generation;
     std::string project, record, revision, lease;
+    std::string id;
+    std::vector<core::RoomAuthoringTarget> targets;
+    std::optional<BoundsCorner> corner;
     RoomGeometryGesture plan;
     core::CanvasStageOutputFrame basis;
     Vec2 start;
-    bool released = false;
+    Vec2 last_delta{};
+    RoomGeometrySample last_sample;
 };
 std::optional<RoomViewportGesture> room_gesture;
+struct ReleasedRoomGesture {
+    std::string id;
+    std::vector<core::RoomAuthoringTarget> targets;
+    std::optional<BoundsCorner> corner;
+    Vec2 delta;
+};
+std::vector<ReleasedRoomGesture> room_released;
+RoomGeometrySample room_released_sample;
 struct RoomViewportLease {
     std::uint64_t generation;
     std::string project, record, revision, lease;
     std::vector<RoomSemanticPick> selection;
+    bool suspended = false;
 };
 std::optional<RoomViewportLease> room_edit_lease;
+core::StageViewOverrides room_workspace_views;
+std::string room_workspace_project, room_workspace_record, room_workspace_lease;
+std::optional<std::pair<Vec2, Vec2>> room_marquee;
+
+bool apply_room_workspace(std::uint64_t current)
+{
+    if (!g_engine)
+        return false;
+    auto samples = room_released_sample;
+    if (room_gesture && room_gesture->generation == current)
+        samples.merge(room_gesture->last_sample);
+    if (samples.transforms.empty() && samples.bounds.empty() && room_workspace_views.empty()) {
+        EngineTooling::clear_focused_room_samples(*g_engine);
+        return true;
+    }
+    return EngineTooling::set_focused_room_samples(*g_engine, current,
+                                                   std::move(samples.transforms),
+                                                   room_workspace_views, std::move(samples.bounds));
+}
 
 void cancel_room_gesture()
 {
     room_gesture.reset();
-    if (g_engine)
+    room_marquee.reset();
+    if (!g_engine)
+        return;
+    const auto view = EngineTooling::focused_room_view(*g_engine);
+    if (view && room_edit_lease && room_edit_lease->generation == view->generation)
+        (void)apply_room_workspace(view->generation);
+    else
         EngineTooling::clear_focused_room_samples(*g_engine);
 }
 
-void clear_room_edit()
+void clear_room_releases()
 {
+    room_released.clear();
+    room_released_sample = {};
     cancel_room_gesture();
+}
+
+void clear_room_edit(bool preserve_workspace = false)
+{
+    room_gesture.reset();
+    room_released.clear();
+    room_released_sample = {};
+    room_marquee.reset();
     room_edit_lease.reset();
+    if (!preserve_workspace) {
+        room_workspace_views.clear();
+        room_workspace_project.clear();
+        room_workspace_record.clear();
+        room_workspace_lease.clear();
+        if (g_engine)
+            EngineTooling::clear_focused_room_samples(*g_engine);
+    }
     if (g_engine)
         EngineTooling::clear_focused_room_overlay(*g_engine);
+}
+
+// Reconstruct the unretired FIFO from semantic targets against the new
+// committed Room, rather than rebasing synthetic Stage occurrence IDs.
+bool replay_room_releases(const RealizedStageFrame& frame, std::uint64_t next_generation,
+                          std::string_view next_revision)
+{
+    if (!frame.snapshot || frame.snapshot->stages.size() != 1)
+        return false;
+    const auto& stage = frame.snapshot->stages.front();
+    const auto output = std::ranges::find_if(frame.outputs, [&](const auto& candidate) {
+        return !candidate.surface && !candidate.world && candidate.geometry.stage == stage.key;
+    });
+    if (output == frame.outputs.end())
+        return false;
+    RoomGeometrySample accumulated;
+    for (const auto& entry : room_released) {
+        const auto plan = RoomGeometryGesture::begin(stage, output->geometry, entry.targets,
+                                                     entry.corner, &accumulated, entry.id);
+        const auto sample = plan ? plan->sample(entry.delta) : std::nullopt;
+        if (!sample)
+            return false;
+        accumulated.merge(*sample);
+    }
+    room_released_sample = std::move(accumulated);
+    if (room_gesture) {
+        auto& active = *room_gesture;
+        auto plan = RoomGeometryGesture::begin(stage, output->geometry, active.targets,
+                                               active.corner, &room_released_sample, active.id);
+        auto sample = plan ? plan->sample(active.last_delta) : std::nullopt;
+        if (!sample)
+            return false;
+        active.generation = next_generation;
+        active.revision = next_revision;
+        active.plan = std::move(*plan);
+        active.last_sample = std::move(*sample);
+    }
+    return true;
 }
 
 std::optional<core::RoomAuthoringTarget> room_edit_target(const nlohmann::json& json)
@@ -92,7 +186,8 @@ std::optional<std::vector<RoomSemanticPick>> room_edit_selection(const nlohmann:
         const auto target = room_edit_target(item);
         if (!target)
             return std::nullopt;
-        const bool layout = item.at("kind") == "placement-layout";
+        const bool layout =
+            core::json_access::member_as<std::string>(item, "kind") == "placement-layout";
         const RoomSemanticPick pick{*target, std::nullopt, layout};
         if (std::ranges::find(selection, pick) != selection.end())
             return std::nullopt;
@@ -472,9 +567,26 @@ QuadBatch room_geometry_overlay(const RealizedStageFrame& frame)
         return batch;
     const auto& stage = frame.snapshot->stages.front();
     const float unit = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-    const auto selected = [](const core::RoomAuthoringTarget& target) {
-        return std::ranges::any_of(room_edit_lease->selection,
-                                   [&](const auto& item) { return item.target == target; });
+    const auto selected = [](const core::RoomAuthoringTarget& target, bool layout = false) {
+        return std::ranges::any_of(room_edit_lease->selection, [&](const auto& item) {
+            return item.target == target && item.layout_placeholder == layout;
+        });
+    };
+    const auto dashed_rect = [&](const CanvasOutline& outline, Color color, Rect viewport,
+                                 float thickness) {
+        for (std::size_t i = 0; i < outline.size(); ++i) {
+            const auto a = outline[i], b = outline[(i + 1) % outline.size()];
+            const float length = std::hypot(b.x - a.x, b.y - a.y);
+            if (!std::isfinite(length) || length < 1e-4f)
+                continue;
+            const float step = std::max(8.f * unit, 1.f);
+            for (float d = 0; d < length; d += step * 2.f) {
+                const float t0 = d / length;
+                const float t1 = std::min(d + step, length) / length;
+                line(batch, {a.x + (b.x - a.x) * t0, a.y + (b.y - a.y) * t0},
+                     {a.x + (b.x - a.x) * t1, a.y + (b.y - a.y) * t1}, color, viewport, thickness);
+            }
+        }
     };
     const Color highlight{.25f, .8f, 1, 1};
     for (const auto& realized : frame.outputs) {
@@ -485,15 +597,75 @@ QuadBatch room_geometry_overlay(const RealizedStageFrame& frame)
             if (!node.room_authoring_target || !node.canvas_bounds)
                 continue;
             const auto& target = *node.room_authoring_target;
-            const bool active = selected(target);
-            const bool marker = std::holds_alternative<core::RoomPlacementId>(target) ||
-                                std::holds_alternative<core::RoomAnchorId>(target);
-            if (!active && !marker)
+            const bool is_placement = std::holds_alternative<core::RoomPlacementId>(target);
+            const bool is_anchor = std::holds_alternative<core::RoomAnchorId>(target);
+            const bool active = selected(target, false);
+            const bool layout_active =
+                is_placement && node.authoring_layout_placeholder && selected(target, true);
+            if (!active && !layout_active && !is_placement && !is_anchor)
                 continue;
-            if (const auto outline = project_canvas_bounds(output, node, *node.canvas_bounds))
-                canvas_selection_outline(batch, *outline,
-                                         active ? highlight : Color{.6f, .65f, .7f, .7f},
-                                         output.viewport, (active ? 2.f : 1.f) * unit);
+            const auto outline = project_canvas_bounds(output, node, *node.canvas_bounds);
+            if (!outline)
+                continue;
+            if (is_anchor) {
+                const Color anchor_color = active ? highlight : Color{1.f, .75f, .25f, .9f};
+                canvas_selection_outline(batch, *outline, anchor_color, output.viewport,
+                                         (active ? 2.f : 1.25f) * unit);
+                const Vec2 center{((*outline)[0].x + (*outline)[2].x) * .5f,
+                                  ((*outline)[0].y + (*outline)[2].y) * .5f};
+                const float arm = 6.f * unit;
+                line(batch, {center.x - arm, center.y}, {center.x + arm, center.y}, anchor_color,
+                     output.viewport, unit);
+                line(batch, {center.x, center.y - arm}, {center.x, center.y + arm}, anchor_color,
+                     output.viewport, unit);
+                continue;
+            }
+            if (is_placement && node.authoring_layout_placeholder) {
+                const Color layout_color = layout_active ? highlight : Color{.75f, .55f, 1.f, .85f};
+                const Color cross_color = layout_active ? highlight : Color{.75f, .55f, 1.f, .45f};
+                line(batch, (*outline)[0], (*outline)[2], cross_color, output.viewport, unit);
+                line(batch, (*outline)[1], (*outline)[3], cross_color, output.viewport, unit);
+                if (active || layout_active)
+                    canvas_selection_outline(batch, *outline, highlight, output.viewport,
+                                             2.f * unit);
+                else
+                    dashed_rect(*outline, layout_color, output.viewport, 1.25f * unit);
+                continue;
+            }
+            if (active)
+                canvas_selection_outline(batch, *outline, highlight, output.viewport, 2.f * unit);
+            else
+                dashed_rect(*outline, Color{.65f, .7f, .78f, .75f}, output.viewport, unit);
+        }
+        // Render Room Hotspot outlines (including inert none draft Hotspots) so
+        // they stay visible and selectable in Room Edit while inert at runtime.
+        for (const auto& node : stage.nodes) {
+            const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                                &core::EvaluatedStageNode::occurrence);
+            if (pose == output.evaluated_nodes.end() || !core::stage_node_visible(stage, node))
+                continue;
+            const auto view =
+                core::canvas_view_matrix(output.projection, output.camera_world, output.viewport,
+                                         node.canvas.zpos, node.canvas.zzoom);
+            if (!view)
+                continue;
+            for (const auto& attachment : node.attachments) {
+                const auto* region = std::get_if<core::InputRegion>(&attachment);
+                if (!region || !region->room_authoring_hotspot)
+                    continue;
+                const auto* rect = std::get_if<Rect>(&region->shape);
+                if (!rect)
+                    continue;
+                const auto outline = project_canvas_bounds(output, node, *rect);
+                if (!outline)
+                    continue;
+                const bool active = selected(*region->room_authoring_hotspot);
+                if (active)
+                    canvas_selection_outline(batch, *outline, highlight, output.viewport,
+                                             2.f * unit);
+                else
+                    dashed_rect(*outline, Color{.25f, .75f, 1.f, .85f}, output.viewport, unit);
+            }
         }
         for (const auto& draw : output.sprites) {
             const auto* owner = room_authoring_node(stage, draw.node);
@@ -511,6 +683,22 @@ QuadBatch room_geometry_overlay(const RealizedStageFrame& frame)
                     std::min(point.y + radius, output.viewport.y + output.viewport.height);
                 if (right > left && bottom > top)
                     batch.draw_colored_quad({left, top, right - left, bottom - top}, highlight);
+            }
+        }
+        if (room_marquee) {
+            const auto [a, b] = *room_marquee;
+            const float left = std::max(std::min(a.x, b.x), output.viewport.x);
+            const float top = std::max(std::min(a.y, b.y), output.viewport.y);
+            const float right =
+                std::min(std::max(a.x, b.x), output.viewport.x + output.viewport.width);
+            const float bottom =
+                std::min(std::max(a.y, b.y), output.viewport.y + output.viewport.height);
+            if (right > left && bottom > top) {
+                batch.draw_colored_quad({left, top, right - left, bottom - top},
+                                        Color{.25f, .8f, 1.f, .14f});
+                const CanvasOutline box{
+                    {{left, top}, {right, top}, {right, bottom}, {left, bottom}}};
+                canvas_selection_outline(batch, box, highlight, output.viewport, 1.25f * unit);
             }
         }
     }
@@ -942,6 +1130,46 @@ std::vector<EditorWorldOverlayOutput> world_overlay(const RealizedStageFrame& fr
     return result;
 }
 
+bool rects_overlap(Rect a, Rect b)
+{
+    return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height &&
+           a.y + a.height > b.y;
+}
+
+bool output_overlapped_by_later(const RealizedStageFrame& frame, std::size_t index)
+{
+    const auto viewport = frame.outputs[index].geometry.viewport;
+    for (std::size_t j = index + 1; j < frame.outputs.size(); ++j)
+        if (!frame.outputs[j].surface &&
+            rects_overlap(viewport, frame.outputs[j].geometry.viewport))
+            return true;
+    return false;
+}
+
+ViewportPickOutput make_pick_output(const RealizedStageFrame& frame,
+                                    const RealizedStageOutput& output, bool include_markers)
+{
+    return {output.geometry,
+            output.world ? &output.world->geometry : nullptr,
+            static_cast<bool>(output.surface),
+            include_markers,
+            [&frame, &output](auto node, auto attachment, Vec2 uv) {
+                return sample_stage_draw_alpha(frame, output, {node, attachment}, uv);
+            },
+            [&output](auto node, auto attachment) {
+                if (!output.world)
+                    return false;
+                const auto& draws = output.world->geometry.draws;
+                const auto draw = std::ranges::find_if(draws, [&](const auto& item) {
+                    return item.node == node && item.attachment_index == attachment;
+                });
+                const auto& commands =
+                    std::get<WorldMeshBatch>(output.world->pass.content).commands;
+                const auto i = static_cast<std::size_t>(draw - draws.begin());
+                return i < commands.size() && commands[i].transparent;
+            }};
+}
+
 std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
 {
     std::vector<EditorGizmoDraw> draws;
@@ -964,12 +1192,8 @@ std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
             continue;
         EditorGizmoDraw draw{
             output.geometry.viewport, projection->matrices, {}, {output.geometry.viewport}};
-        for (std::size_t j = i + 1; j < frame.outputs.size() && !draw.clips.empty(); ++j)
-            if (!frame.outputs[j].surface && frame.outputs[j].world)
-                draw.clips =
-                    subtract_gizmo_viewport(draw.clips, frame.outputs[j].geometry.viewport);
-        if (draw.clips.empty())
-            continue;
+        if (output_overlapped_by_later(frame, i))
+            draw.overlapped_world_surface = output.world->pass.target->surface;
         // LEQUAL plus sequential submission: lower-priority geometry first,
         // then the preferred handle wins equal-depth fragments.
         std::ranges::reverse(handles);
@@ -991,9 +1215,19 @@ std::vector<EditorGizmoDraw> gizmo_overlay(const RealizedStageFrame& frame)
     return draws;
 }
 
+QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::size_t index);
+
 EditorWorldOverlayFrame world_overlay_frame(const RealizedStageFrame& frame)
 {
-    return {world_overlay(frame), gizmo_overlay(frame)};
+    std::vector<std::pair<std::size_t, QuadBatch>> overlapped_2d;
+    for (std::size_t i = 0; i < frame.outputs.size(); ++i) {
+        if (frame.outputs[i].surface || !output_overlapped_by_later(frame, i))
+            continue;
+        auto batch = selection_overlay_for_output(frame, i);
+        if (!batch.commands().empty())
+            overlapped_2d.emplace_back(i, std::move(batch));
+    }
+    return {world_overlay(frame), gizmo_overlay(frame), std::move(overlapped_2d)};
 }
 
 std::optional<Vec2> group_center(const core::MountedStage& stage, const RealizedStageOutput& output)
@@ -1124,259 +1358,267 @@ void canvas_hit_region(QuadBatch& batch, Vec2 center, float outer, float inner, 
     }
 }
 
+QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::size_t index)
+{
+    QuadBatch batch;
+    if (!frame.snapshot || index >= frame.outputs.size())
+        return batch;
+    const auto& output = frame.outputs[index];
+    if (output.surface)
+        return batch;
+    const auto stage = std::ranges::find_if(
+        frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
+    if (stage == frame.snapshot->stages.end())
+        return batch;
+    const auto ui =
+        output.world ? 1.f : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+    const float diagnostic = hit_region_opacity();
+    if (output.world && diagnostic > 0) {
+        const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
+        const Rect clip = output.geometry.viewport;
+        for (const auto& handle : handles) {
+            Color color = handle.enabled ? Color{.2f, 1, .35f, .25f} : Color{.7f, .7f, .7f, .15f};
+            color.a *= diagnostic;
+            const auto reference_per_logical =
+                EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+            for (const auto span :
+                 world_gizmo_hit_regions(handle, output.world->geometry, reference_per_logical)) {
+                const auto left = std::max(span.x, clip.x);
+                const auto right = std::min(span.x + span.width, clip.x + clip.width);
+                const auto top = std::max(span.y, clip.y);
+                const auto bottom = std::min(span.y + span.height, clip.y + clip.height);
+                if (right > left && bottom > top)
+                    batch.draw_colored_quad({left, top, right - left, bottom - top}, color);
+            }
+        }
+    }
+    std::vector<Vec2> resize_markers;
+    std::set<core::StageOccurrenceId> visible_sprites;
+    for (const auto& draw : output.geometry.sprites)
+        if (draw.visual.base_visible)
+            visible_sprites.insert(draw.node);
+    for (const auto& entry : stage->nodes) {
+        const auto* node = &entry;
+        const bool is_selected = selected(entry);
+        const bool is_hovered = output.world && hovered_node && *hovered_node == entry.key;
+        const auto viewport = output.geometry.viewport;
+        const bool has_sprite = visible_sprites.contains(entry.occurrence);
+        const bool marker = !output.world && entry.canvas_bounds &&
+                            (!has_sprite || entry.authoring_layout_placeholder) &&
+                            core::stage_node_visible(*stage, entry);
+        if (!is_selected && !is_hovered && !marker)
+            continue;
+        const bool writable = overlay.writable(*stage, *node);
+        const bool transformable =
+            is_selected && overlay.can_transform(*stage, *node,
+                                                 !output.world && effective_pivot_edit()
+                                                     ? compensated_pivot_operation()
+                                                     : effective_operation(),
+                                                 &frame.ambient_samples.eval);
+        Color color = !is_selected && !is_hovered
+                          ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
+                                                                : Color{.65f, .65f, .7f, .7f})
+                      : writable || (!output.world && transformable)
+                          ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
+                          : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
+        if (output.world || is_selected || is_hovered) {
+            const auto& style = current_viewport_style(static_cast<bool>(output.world)).selection;
+            color = writable || (!output.world && transformable) ? style.editable : style.read_only;
+            color.a = is_selected ? 1.f : .45f;
+        }
+        if (!output.world && entry.canvas_bounds) {
+            const auto bounds =
+                configured_generation
+                    ? overlay.displayed_bounds(entry.occurrence, *configured_generation)
+                          .value_or(*entry.canvas_bounds)
+                    : *entry.canvas_bounds;
+            if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
+                if (is_selected || is_hovered)
+                    canvas_selection_outline(batch, *outline, color, viewport,
+                                             current_viewport_style(false).selection.outline_width *
+                                                 ui);
+                else
+                    for (std::size_t i = 0; i < outline->size(); ++i)
+                        line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
+                             viewport, ui);
+                if (entry.authoring_layout_placeholder) {
+                    // Crossed purple frame: a Layout placement is an
+                    // authoring marker, not another rendered sprite.
+                    const Color placeholder{.75f, .55f, 1, .55f};
+                    line(batch, (*outline)[0], (*outline)[2], placeholder, viewport);
+                    line(batch, (*outline)[1], (*outline)[3], placeholder, viewport);
+                }
+                if (is_selected && writable && selected_addresses.size() == 1 &&
+                    (selected_operation.tool == EditTool::Move ||
+                     selected_operation.tool == EditTool::Select) &&
+                    !pivot_edit && canvas_resize_basis(output.geometry, entry)) {
+                    for (const auto& handle : canvas_resize_handles(*outline)) {
+                        canvas_hit_region(batch, handle.point, canvas_resize_pick_radius(ui), 0, ui,
+                                          diagnostic, viewport);
+                        resize_markers.push_back(handle.point);
+                    }
+                    if (overlay.can_transform(*stage, *node, {EditTool::Rotate, EditAxis::Z},
+                                              &frame.ambient_samples.eval))
+                        for (const auto point :
+                             canvas_rotation_handles(*outline, canvas_size(18, ui))) {
+                            canvas_hit_region(batch, point, canvas_pick_radius(8, ui), 0, ui,
+                                              diagnostic, viewport);
+                            if (hover_point &&
+                                near_point(*hover_point, point, canvas_pick_radius(8, ui)))
+                                handle_square(batch, point, canvas_thickness(5, ui), {1, 1, 1, 1},
+                                              viewport);
+                        }
+                }
+            }
+        }
+        if (!is_selected && !is_hovered)
+            continue;
+        if (output.world) {
+            const auto& geometry = output.world->geometry;
+            if (is_selected)
+                world_node_helpers(batch, geometry, *node, color);
+        } else
+            for (const auto& draw : output.geometry.sprites) {
+                if (draw.node != node->occurrence)
+                    continue;
+                canvas_selection_outline(batch, draw.corners, color, viewport,
+                                         current_viewport_style(false).selection.outline_width *
+                                             ui);
+            }
+        if (!is_selected)
+            continue;
+        if (const auto center = node_handle(*stage, output, *node);
+            center && viewport.contains(*center)) {
+            if (!output.world && selected_addresses.size() > 1)
+                continue;
+            const Color pivot_color =
+                !output.world && !pivot_edit ? Color{color.r, color.g, color.b, .55f} : color;
+            const auto pivot_extent = output.world ? 12 * ui : canvas_size(12, ui);
+            const auto pivot_ink = output.world ? pivot_color : canvas_gizmo_color(pivot_color);
+            line(batch, {center->x - pivot_extent, center->y},
+                 {center->x + pivot_extent, center->y}, pivot_ink, viewport,
+                 output.world ? 1.5f : canvas_thickness(1, ui));
+            line(batch, {center->x, center->y - pivot_extent},
+                 {center->x, center->y + pivot_extent}, pivot_ink, viewport,
+                 output.world ? 1.5f : canvas_thickness(1, ui));
+            if (!output.world && selected_addresses.size() == 1) {
+                if (pivot_edit) {
+                    if (transformable) {
+                        canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui,
+                                          diagnostic, viewport);
+                        handle_square(batch, *center, canvas_thickness(7, ui),
+                                      hovered_color(color, *center, canvas_pick_radius(12, ui)),
+                                      viewport);
+                    }
+                    continue;
+                }
+                if (!transformable)
+                    continue;
+                canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
+                                  viewport);
+                handle_square(batch, *center, canvas_thickness(5, ui), pivot_color, viewport);
+                for (const auto& handle :
+                     axis_handles(output, *node, *center, selected_operation)) {
+                    if (!overlay.can_transform(*stage, *node,
+                                               {selected_operation.tool == EditTool::Select
+                                                    ? EditTool::Move
+                                                    : selected_operation.tool,
+                                                handle.axis},
+                                               &frame.ambient_samples.eval))
+                        continue;
+                    if (selected_operation.tool == EditTool::Rotate) {
+                        // Rotation ring in screen space, with the axis-specific grab handle.
+                        const auto radius = canvas_size(42, ui);
+                        const auto padding = canvas_pick_radius(8, ui);
+                        canvas_hit_region(batch, *center, radius + padding,
+                                          std::max(0.f, radius - padding), ui, diagnostic,
+                                          viewport);
+                        for (int i = 0; i < 24; ++i) {
+                            const auto a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
+                            const Color ring{handle.color.r, handle.color.g, handle.color.b, .45f};
+                            line(batch,
+                                 {center->x + canvas_size(42, ui) * std::cos(a),
+                                  center->y + canvas_size(42, ui) * std::sin(a)},
+                                 {center->x + canvas_size(42, ui) * std::cos(b),
+                                  center->y + canvas_size(42, ui) * std::sin(b)},
+                                 canvas_gizmo_color(ring), viewport, canvas_thickness(1, ui));
+                        }
+                    } else
+                        line(batch, *center, handle.tip, canvas_gizmo_color(handle.color), viewport,
+                             canvas_thickness(1, ui));
+                    canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui,
+                                      diagnostic, viewport);
+                    handle_square(
+                        batch, handle.tip, canvas_thickness(9, ui),
+                        hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
+                        viewport);
+                }
+            }
+        }
+    }
+    for (const auto point : resize_markers)
+        draw_canvas_resize_handle(batch, point, ui, output.geometry.viewport);
+    if (const auto center = group_center(*stage, output); center) {
+        const Color group_color = current_viewport_style(false).selection.editable;
+        canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
+                          output.geometry.viewport);
+        handle_square(batch, *center, canvas_thickness(9, ui), group_color,
+                      output.geometry.viewport);
+        for (const auto& handle : group_axis_handles(output, *center)) {
+            canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui, diagnostic,
+                              output.geometry.viewport);
+            line(batch, *center, handle.tip, canvas_gizmo_color(handle.color),
+                 output.geometry.viewport, canvas_thickness(1, ui));
+            handle_square(batch, handle.tip, canvas_thickness(9, ui),
+                          hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
+                          output.geometry.viewport);
+        }
+    }
+    if (!output.world) {
+        if (const auto arc = overlay.canvas_rotation_arc();
+            arc && output.geometry.camera == arc->camera &&
+            std::ranges::any_of(stage->nodes, [&](const auto& node) {
+                return node.occurrence == arc->occurrence;
+            })) {
+            const float start =
+                std::atan2(arc->start.y - arc->center.y, arc->start.x - arc->center.x);
+            const float sweep = std::fmod(arc->radians, 2 * std::numbers::pi_v<float>);
+            const auto radius = canvas_size(42, ui);
+            const auto point = [&](float a) {
+                return Vec2{arc->center.x + radius * std::cos(a),
+                            arc->center.y + radius * std::sin(a)};
+            };
+            const Color color = canvas_gizmo_color({1, .8f, .25f, 1});
+            for (int i = 0; i < 48; ++i)
+                line(batch, point(start + sweep * i / 48), point(start + sweep * (i + 1) / 48),
+                     color, output.geometry.viewport, canvas_thickness(1.5f, ui));
+            line(batch, arc->center, point(start), color, output.geometry.viewport, ui);
+            line(batch, arc->center, point(start + sweep), color, output.geometry.viewport, ui);
+        }
+    }
+    return batch;
+}
+
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
 {
     QuadBatch batch;
     if (!frame.snapshot)
         return batch;
-    for (const auto& output : frame.outputs) {
+    for (std::size_t i = 0; i < frame.outputs.size(); ++i) {
+        const auto& output = frame.outputs[i];
         if (output.surface)
             continue;
-        const auto stage = std::ranges::find_if(
-            frame.snapshot->stages, [&](const auto& s) { return s.key == output.geometry.stage; });
-        if (stage == frame.snapshot->stages.end())
-            continue;
-        const auto ui = output.world
-                            ? 1.f
-                            : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-        const float diagnostic = hit_region_opacity();
-        if (output.world && diagnostic > 0) {
-            const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
-            std::vector<Rect> clips{output.geometry.viewport};
-            for (const auto* later = &output + 1;
-                 later != frame.outputs.data() + frame.outputs.size() && !clips.empty(); ++later)
-                if (!later->surface && later->world)
-                    clips = subtract_gizmo_viewport(clips, later->geometry.viewport);
-            for (const auto& handle : handles) {
-                Color color =
-                    handle.enabled ? Color{.2f, 1, .35f, .25f} : Color{.7f, .7f, .7f, .15f};
-                color.a *= diagnostic;
-                const auto reference_per_logical =
-                    EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
-                for (const auto span :
-                     world_gizmo_hit_regions(handle, output.world->geometry, reference_per_logical))
-                    for (const auto clip : clips) {
-                        const auto left = std::max(span.x, clip.x);
-                        const auto right = std::min(span.x + span.width, clip.x + clip.width);
-                        const auto top = std::max(span.y, clip.y);
-                        const auto bottom = std::min(span.y + span.height, clip.y + clip.height);
-                        if (right > left && bottom > top)
-                            batch.draw_colored_quad({left, top, right - left, bottom - top}, color);
-                    }
-            }
+        if (!output_overlapped_by_later(frame, i)) {
+            auto part = selection_overlay_for_output(frame, i);
+            for (auto& command : part.commands())
+                batch.draw(command);
         }
-        std::vector<Vec2> resize_markers;
-        std::set<core::StageOccurrenceId> visible_sprites;
-        for (const auto& draw : output.geometry.sprites)
-            if (draw.visual.base_visible)
-                visible_sprites.insert(draw.node);
-        for (const auto& entry : stage->nodes) {
-            const auto* node = &entry;
-            const bool is_selected = selected(entry);
-            const bool is_hovered = output.world && hovered_node && *hovered_node == entry.key;
-            const auto viewport = output.geometry.viewport;
-            const bool has_sprite = visible_sprites.contains(entry.occurrence);
-            const bool marker = !output.world && entry.canvas_bounds &&
-                                (!has_sprite || entry.authoring_layout_placeholder) &&
-                                core::stage_node_visible(*stage, entry);
-            if (!is_selected && !is_hovered && !marker)
-                continue;
-            const bool writable = overlay.writable(*stage, *node);
-            const bool transformable =
-                is_selected && overlay.can_transform(*stage, *node,
-                                                     !output.world && effective_pivot_edit()
-                                                         ? compensated_pivot_operation()
-                                                         : effective_operation(),
-                                                     &frame.ambient_samples.eval);
-            Color color = !is_selected && !is_hovered
-                              ? (entry.authoring_layout_placeholder ? Color{.75f, .55f, 1, .9f}
-                                                                    : Color{.65f, .65f, .7f, .7f})
-                          : writable || (!output.world && transformable)
-                              ? Color{.25f, .8f, 1, is_selected ? 1.f : .45f}
-                              : Color{1, .72f, .2f, is_selected ? 1.f : .45f};
-            if (output.world || is_selected || is_hovered) {
-                const auto& style =
-                    current_viewport_style(static_cast<bool>(output.world)).selection;
-                color =
-                    writable || (!output.world && transformable) ? style.editable : style.read_only;
-                color.a = is_selected ? 1.f : .45f;
-            }
-            if (!output.world && entry.canvas_bounds) {
-                const auto bounds =
-                    configured_generation
-                        ? overlay.displayed_bounds(entry.occurrence, *configured_generation)
-                              .value_or(*entry.canvas_bounds)
-                        : *entry.canvas_bounds;
-                if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
-                    if (is_selected || is_hovered)
-                        canvas_selection_outline(
-                            batch, *outline, color, viewport,
-                            current_viewport_style(false).selection.outline_width * ui);
-                    else
-                        for (std::size_t i = 0; i < outline->size(); ++i)
-                            line(batch, (*outline)[i], (*outline)[(i + 1) % outline->size()], color,
-                                 viewport, ui);
-                    if (entry.authoring_layout_placeholder) {
-                        // Crossed purple frame: a Layout placement is an
-                        // authoring marker, not another rendered sprite.
-                        const Color placeholder{.75f, .55f, 1, .55f};
-                        line(batch, (*outline)[0], (*outline)[2], placeholder, viewport);
-                        line(batch, (*outline)[1], (*outline)[3], placeholder, viewport);
-                    }
-                    if (is_selected && writable && selected_addresses.size() == 1 &&
-                        (selected_operation.tool == EditTool::Move ||
-                         selected_operation.tool == EditTool::Select) &&
-                        !pivot_edit && canvas_resize_basis(output.geometry, entry)) {
-                        for (const auto& handle : canvas_resize_handles(*outline)) {
-                            canvas_hit_region(batch, handle.point, canvas_resize_pick_radius(ui), 0,
-                                              ui, diagnostic, viewport);
-                            resize_markers.push_back(handle.point);
-                        }
-                        if (overlay.can_transform(*stage, *node, {EditTool::Rotate, EditAxis::Z},
-                                                  &frame.ambient_samples.eval))
-                            for (const auto point :
-                                 canvas_rotation_handles(*outline, canvas_size(18, ui))) {
-                                canvas_hit_region(batch, point, canvas_pick_radius(8, ui), 0, ui,
-                                                  diagnostic, viewport);
-                                if (hover_point &&
-                                    near_point(*hover_point, point, canvas_pick_radius(8, ui)))
-                                    handle_square(batch, point, canvas_thickness(5, ui),
-                                                  {1, 1, 1, 1}, viewport);
-                            }
-                    }
-                }
-            }
-            if (!is_selected && !is_hovered)
-                continue;
-            if (output.world) {
-                const auto& geometry = output.world->geometry;
-                if (is_selected)
-                    world_node_helpers(batch, geometry, *node, color);
-            } else
-                for (const auto& draw : output.geometry.sprites) {
-                    if (draw.node != node->occurrence)
-                        continue;
-                    canvas_selection_outline(batch, draw.corners, color, viewport,
-                                             current_viewport_style(false).selection.outline_width *
-                                                 ui);
-                }
-            if (!is_selected)
-                continue;
-            if (const auto center = node_handle(*stage, output, *node);
-                center && viewport.contains(*center)) {
-                if (!output.world && selected_addresses.size() > 1)
-                    continue;
-                const Color pivot_color =
-                    !output.world && !pivot_edit ? Color{color.r, color.g, color.b, .55f} : color;
-                const auto pivot_extent = output.world ? 12 * ui : canvas_size(12, ui);
-                const auto pivot_ink = output.world ? pivot_color : canvas_gizmo_color(pivot_color);
-                line(batch, {center->x - pivot_extent, center->y},
-                     {center->x + pivot_extent, center->y}, pivot_ink, viewport,
-                     output.world ? 1.5f : canvas_thickness(1, ui));
-                line(batch, {center->x, center->y - pivot_extent},
-                     {center->x, center->y + pivot_extent}, pivot_ink, viewport,
-                     output.world ? 1.5f : canvas_thickness(1, ui));
-                if (!output.world && selected_addresses.size() == 1) {
-                    if (pivot_edit) {
-                        if (transformable) {
-                            canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui,
-                                              diagnostic, viewport);
-                            handle_square(batch, *center, canvas_thickness(7, ui),
-                                          hovered_color(color, *center, canvas_pick_radius(12, ui)),
-                                          viewport);
-                        }
-                        continue;
-                    }
-                    if (!transformable)
-                        continue;
-                    canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
-                                      viewport);
-                    handle_square(batch, *center, canvas_thickness(5, ui), pivot_color, viewport);
-                    for (const auto& handle :
-                         axis_handles(output, *node, *center, selected_operation)) {
-                        if (!overlay.can_transform(*stage, *node,
-                                                   {selected_operation.tool == EditTool::Select
-                                                        ? EditTool::Move
-                                                        : selected_operation.tool,
-                                                    handle.axis},
-                                                   &frame.ambient_samples.eval))
-                            continue;
-                        if (selected_operation.tool == EditTool::Rotate) {
-                            // Rotation ring in screen space, with the axis-specific grab handle.
-                            const auto radius = canvas_size(42, ui);
-                            const auto padding = canvas_pick_radius(8, ui);
-                            canvas_hit_region(batch, *center, radius + padding,
-                                              std::max(0.f, radius - padding), ui, diagnostic,
-                                              viewport);
-                            for (int i = 0; i < 24; ++i) {
-                                const auto a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
-                                const Color ring{handle.color.r, handle.color.g, handle.color.b,
-                                                 .45f};
-                                line(batch,
-                                     {center->x + canvas_size(42, ui) * std::cos(a),
-                                      center->y + canvas_size(42, ui) * std::sin(a)},
-                                     {center->x + canvas_size(42, ui) * std::cos(b),
-                                      center->y + canvas_size(42, ui) * std::sin(b)},
-                                     canvas_gizmo_color(ring), viewport, canvas_thickness(1, ui));
-                            }
-                        } else
-                            line(batch, *center, handle.tip, canvas_gizmo_color(handle.color),
-                                 viewport, canvas_thickness(1, ui));
-                        canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui,
-                                          diagnostic, viewport);
-                        handle_square(
-                            batch, handle.tip, canvas_thickness(9, ui),
-                            hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
-                            viewport);
-                    }
-                }
-            }
-        }
-        for (const auto point : resize_markers)
-            draw_canvas_resize_handle(batch, point, ui, output.geometry.viewport);
-        if (const auto center = group_center(*stage, output); center) {
-            const Color group_color = current_viewport_style(false).selection.editable;
-            canvas_hit_region(batch, *center, canvas_pick_radius(12, ui), 0, ui, diagnostic,
-                              output.geometry.viewport);
-            handle_square(batch, *center, canvas_thickness(9, ui), group_color,
-                          output.geometry.viewport);
-            for (const auto& handle : group_axis_handles(output, *center)) {
-                canvas_hit_region(batch, handle.tip, canvas_pick_radius(10, ui), 0, ui, diagnostic,
-                                  output.geometry.viewport);
-                line(batch, *center, handle.tip, canvas_gizmo_color(handle.color),
-                     output.geometry.viewport, canvas_thickness(1, ui));
-                handle_square(batch, handle.tip, canvas_thickness(9, ui),
-                              hovered_color(handle.color, handle.tip, canvas_pick_radius(10, ui)),
-                              output.geometry.viewport);
-            }
-        }
-        if (!output.world) {
-            if (const auto arc = overlay.canvas_rotation_arc();
-                arc && output.geometry.camera == arc->camera &&
-                std::ranges::any_of(stage->nodes, [&](const auto& node) {
-                    return node.occurrence == arc->occurrence;
-                })) {
-                const float start =
-                    std::atan2(arc->start.y - arc->center.y, arc->start.x - arc->center.x);
-                const float sweep = std::fmod(arc->radians, 2 * std::numbers::pi_v<float>);
-                const auto radius = canvas_size(42, ui);
-                const auto point = [&](float a) {
-                    return Vec2{arc->center.x + radius * std::cos(a),
-                                arc->center.y + radius * std::sin(a)};
-                };
-                const Color color = canvas_gizmo_color({1, .8f, .25f, 1});
-                for (int i = 0; i < 48; ++i)
-                    line(batch, point(start + sweep * i / 48), point(start + sweep * (i + 1) / 48),
-                         color, output.geometry.viewport, canvas_thickness(1.5f, ui));
-                line(batch, arc->center, point(start), color, output.geometry.viewport, ui);
-                line(batch, arc->center, point(start + sweep), color, output.geometry.viewport, ui);
-            }
-        }
-        if (marquee && marquee->stage == stage->key && marquee->camera == output.geometry.camera) {
+        if (marquee && marquee->stage == output.geometry.stage &&
+            marquee->camera == output.geometry.camera) {
             const auto a = marquee->start, b = marquee->end;
             const std::array<Vec2, 4> corners{{a, {b.x, a.y}, b, {a.x, b.y}}};
-            for (std::size_t i = 0; i < corners.size(); ++i)
-                line(batch, corners[i], corners[(i + 1) % corners.size()], {.25f, .8f, 1, 1},
+            for (std::size_t j = 0; j < corners.size(); ++j)
+                line(batch, corners[j], corners[(j + 1) % corners.size()], {.25f, .8f, 1, 1},
                      output.geometry.viewport);
         }
     }
@@ -1742,34 +1984,34 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_pick(const char* project
     }
     nlohmann::json result = nullptr;
     if (const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y})) {
-        std::vector<ViewportPickOutput> outputs;
-        const auto realized_outputs = EngineTooling::focused_room_pick_outputs(*g_engine);
-        outputs.reserve(realized_outputs.size());
-        for (const auto& output : realized_outputs)
-            outputs.push_back(
-                {output.geometry, output.world ? &output.world->geometry : nullptr,
-                 static_cast<bool>(output.surface), false, false,
-                 [&frame, &output](auto node, auto attachment, Vec2 uv) {
-                     return sample_stage_draw_alpha(frame, output, {node, attachment}, uv);
-                 },
-                 [&output](auto node, auto attachment) {
-                     if (!output.world)
-                         return false;
-                     const auto& draws = output.world->geometry.draws;
-                     const auto draw = std::ranges::find_if(draws, [&](const auto& item) {
-                         return item.node == node && item.attachment_index == attachment;
-                     });
-                     const auto& commands =
-                         std::get<WorldMeshBatch>(output.world->pass.content).commands;
-                     const auto i = static_cast<std::size_t>(draw - draws.begin());
-                     return i < commands.size() && commands[i].transparent;
-                 }});
-        if (const auto hit = pick_room_mount(*frame.snapshot, outputs,
-                                             {0, 0, frame.viewport.width, frame.viewport.height},
-                                             *point, room.value())) {
-            result = {{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}};
-            if (hit->composition)
-                result["compositionId"] = hit->composition->text();
+        const Rect visible_viewport{0, 0, frame.viewport.width, frame.viewport.height};
+        // Room-owned semantic targets (Hotspots, Anchors) take hit priority over
+        // mounted Stage slots without granting external Stage edit authority.
+        const auto owned_raw = EngineTooling::focused_room_owned_targets(*g_engine);
+        std::vector<RoomOwnedTargetBounds> owned;
+        owned.reserve(owned_raw.size());
+        for (const auto& entry : owned_raw)
+            owned.push_back({entry.target, entry.normalized_bounds, entry.priority});
+        if (const auto overlay_hit = EngineTooling::focused_room_overlay_at(*g_engine, *point)) {
+            result = {{"target", {{"kind", "overlay"}, {"id", overlay_hit->text()}}}};
+        } else if (const auto owned_hit = pick_room_owned_target(owned, visible_viewport, *point)) {
+            const char* kind =
+                std::holds_alternative<core::HotspotId>(*owned_hit) ? "hotspot" : "anchor";
+            const std::string id =
+                std::visit([](const auto& value) { return value.text(); }, *owned_hit);
+            result = {{"target", {{"kind", kind}, {"id", id}}}};
+        } else {
+            std::vector<ViewportPickOutput> outputs;
+            const auto realized_outputs = EngineTooling::focused_room_pick_outputs(*g_engine);
+            outputs.reserve(realized_outputs.size());
+            for (const auto& output : realized_outputs)
+                outputs.push_back(make_pick_output(frame, output, false));
+            if (const auto hit = pick_room_mount(*frame.snapshot, outputs, visible_viewport, *point,
+                                                 room.value())) {
+                result = {{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}};
+                if (hit->composition)
+                    result["compositionId"] = hit->composition->text();
+            }
         }
     }
     result_json = result.dump();
@@ -1788,12 +2030,13 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_semantics(const char* pr
     if (!view || view->project_instance_id != project || view->record_id != record ||
         view->revision != revision || !view->frame->snapshot)
         return "";
-    const auto& frame = *view->frame;
+    const auto* active_frame = EngineTooling::focused_room_edit_frame(*g_engine);
+    const auto& frame = active_frame && active_frame->snapshot ? *active_frame : *view->frame;
     if (frame.snapshot->stages.size() != 1 || !std::holds_alternative<core::ShellPresentationOwner>(
                                                   frame.snapshot->stages.front().key.owner))
         return "";
     const auto& stage = frame.snapshot->stages.front();
-    const auto outputs = EngineTooling::focused_room_pick_outputs(*g_engine);
+    const auto& outputs = frame.outputs;
     const auto output = std::ranges::find_if(outputs, [&](const auto& value) {
         return !value.surface && !value.world && value.geometry.stage == stage.key;
     });
@@ -1822,18 +2065,22 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_semantics(const char* pr
                     }
             }
         }
-        const ViewportPickOutput pick{output->geometry,
-                                      nullptr,
-                                      false,
-                                      false,
-                                      true,
-                                      [&](auto node, auto attachment, Vec2 uv) {
-                                          return sample_stage_draw_alpha(frame, *output,
-                                                                         {node, attachment}, uv);
-                                      }};
+        const auto pick = make_pick_output(*view->frame, *output, true);
         const Rect selection{std::min(start->x, end->x), std::min(start->y, end->y),
                              std::abs(start->x - end->x), std::abs(start->y - end->y)};
-        const auto hits = pick_room_semantics(stage, pick, selection);
+        const auto overlay_hit = x0 == x1 && y0 == y1
+                                     ? EngineTooling::focused_room_overlay_at(*g_engine, *start)
+                                     : std::nullopt;
+        auto hits = pick_room_semantics(stage, pick, selection, overlay_hit);
+        // A speculative split's occupant has not acquired an authored
+        // placement marker yet. Do not redirect its hit to the old marker.
+        if (!room_released_sample.placement_groups.empty()) {
+            auto speculative_stage = stage;
+            for (auto& node : speculative_stage.nodes)
+                if (room_released_sample.placement_groups.contains(node.occurrence))
+                    node.room_authoring_placement.reset();
+            hits = pick_room_semantics(speculative_stage, pick, selection, overlay_hit);
+        }
         if (const auto primary = default_room_semantic_pick(hits, false)) {
             const auto index = std::ranges::find(hits, *primary);
             if (index != hits.end())
@@ -1904,13 +2151,65 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
                             room_edit_lease->lease == lease;
     if (*action == "deconfigure") {
         if (owns_lease)
-            clear_room_edit();
+            clear_room_edit(false);
         return owns_lease ? "true" : "";
     }
+    if (*action == "suspend") {
+        if (!owns_lease)
+            return "";
+        // Publication invalidates geometry samples but not the workspace lens.
+        // Resolve the lens against the new occurrence IDs before retiring the old lease.
+        room_workspace_views = EngineTooling::focused_room_workspace_views(*g_engine);
+        room_gesture.reset();
+        room_released.clear();
+        room_released_sample = {};
+        room_marquee.reset();
+        room_edit_lease->suspended = true;
+        EngineTooling::clear_focused_room_overlay(*g_engine);
+        if (!view || view->project_instance_id != project || view->record_id != record ||
+            !apply_room_workspace(view->generation)) {
+            room_workspace_views.clear();
+            EngineTooling::clear_focused_room_samples(*g_engine);
+        }
+        return "true";
+    }
+    if (*action == "rebase") {
+        const auto next = core::json_access::member_as<std::string>(json, "revision");
+        const auto retired = json.find("retired");
+        if (!owns_lease || !view || !next || view->revision != *next ||
+            view->project_instance_id != project || view->record_id != record ||
+            retired == json.end() || !retired->is_array() || retired->empty() ||
+            retired->size() > room_released.size())
+            return "";
+        for (std::size_t i = 0; i < retired->size(); ++i)
+            if (!(*retired)[i].is_string() || (*retired)[i] != room_released[i].id)
+                return "";
+        room_released.erase(room_released.begin(), room_released.begin() + retired->size());
+        room_workspace_views = EngineTooling::focused_room_workspace_views(*g_engine);
+        room_edit_lease->generation = view->generation;
+        room_edit_lease->revision = *next;
+        room_edit_lease->suspended = false;
+        if (!replay_room_releases(*view->frame, view->generation, *next) ||
+            !apply_room_workspace(view->generation) ||
+            !EngineTooling::set_focused_room_overlay(*g_engine, view->generation, lease,
+                                                     room_geometry_overlay)) {
+            clear_room_releases();
+            // Restore the caller's lease identity so it can suspend it.
+            room_edit_lease->revision = revision;
+            return "";
+        }
+        return "true";
+    }
     if (*action == "cancel") {
-        if (owns)
+        const auto id = core::json_access::member_as<std::string>(json, "id");
+        if (owns && (!id || room_gesture->id == *id))
             cancel_room_gesture();
         return owns ? "true" : "";
+    }
+    if (*action == "clear") {
+        if (owns_lease)
+            clear_room_releases();
+        return owns_lease ? "true" : "";
     }
     if (!current)
         return "";
@@ -1920,16 +2219,50 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
             selection != json.end() ? room_edit_selection(*selection) : std::nullopt;
         if (!parsed)
             return "";
-        clear_room_edit();
+        if (owns_lease && !room_edit_lease->suspended &&
+            room_edit_lease->generation == view->generation) {
+            if (!room_gesture)
+                room_edit_lease->selection = *parsed;
+            return "true";
+        }
+        const bool same_room = room_workspace_project == project &&
+                               room_workspace_record == record && room_workspace_lease == lease;
+        core::StageViewOverrides retained_views;
+        if (same_room)
+            retained_views = EngineTooling::focused_room_workspace_views(*g_engine);
+        clear_room_edit(same_room);
         if (!EngineTooling::set_focused_room_overlay(*g_engine, view->generation, lease,
                                                      room_geometry_overlay))
             return "";
         room_edit_lease.emplace(
             RoomViewportLease{view->generation, project, record, revision, lease, *parsed});
+        room_workspace_project = project;
+        room_workspace_record = record;
+        room_workspace_lease = lease;
+        room_workspace_views = std::move(retained_views);
+        if (!room_workspace_views.empty())
+            (void)apply_room_workspace(view->generation);
         return "true";
     }
-    if (!owns_lease || room_edit_lease->generation != view->generation)
+    if (!owns_lease || room_edit_lease->suspended ||
+        room_edit_lease->generation != view->generation)
         return "";
+    if (*action == "discard-from") {
+        const auto id = core::json_access::member_as<std::string>(json, "id");
+        if (!id)
+            return "";
+        const auto it = std::ranges::find(room_released, *id, &ReleasedRoomGesture::id);
+        if (it == room_released.end())
+            return "";
+        room_released.erase(it, room_released.end());
+        room_gesture.reset();
+        if (!replay_room_releases(*view->frame, view->generation, revision) ||
+            !apply_room_workspace(view->generation)) {
+            clear_room_releases();
+            return "";
+        }
+        return "true";
+    }
     if (*action == "select") {
         if (room_gesture)
             return "";
@@ -1941,6 +2274,90 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
         room_edit_lease->selection = *parsed;
         return "true";
     }
+    if (*action == "marquee") {
+        const auto mode = core::json_access::member_as<std::string>(json, "mode");
+        if (!mode)
+            return "";
+        if (*mode == "end") {
+            room_marquee.reset();
+            return "true";
+        }
+        const auto mx = core::json_access::member_as<float>(json, "x");
+        const auto my = core::json_access::member_as<float>(json, "y");
+        if (!mx || !my || !std::isfinite(*mx) || !std::isfinite(*my))
+            return "";
+        const auto pt =
+            EngineTooling::focused_stage_reference_point(*g_engine, {*mx, *my}, *mode != "begin");
+        if (!pt)
+            return "";
+        if (*mode == "begin")
+            room_marquee = {*pt, *pt};
+        else if (*mode == "update" && room_marquee)
+            room_marquee->second = *pt;
+        else
+            return "";
+        return "true";
+    }
+    if (*action == "camera") {
+        if (room_gesture)
+            return "";
+        const auto mode = core::json_access::member_as<std::string>(json, "mode");
+        const auto* frame = EngineTooling::focused_room_edit_frame(*g_engine);
+        if (!mode || !frame || !frame->snapshot || frame->snapshot->stages.size() != 1)
+            return "";
+        const auto output = std::ranges::find_if(frame->outputs, [&](const auto& candidate) {
+            return !candidate.surface && !candidate.world;
+        });
+        if (output == frame->outputs.end())
+            return "";
+        if (*mode == "reset") {
+            const auto committed =
+                std::ranges::find_if(view->frame->outputs, [&](const auto& candidate) {
+                    return candidate.geometry.camera == output->geometry.camera &&
+                           !candidate.surface && !candidate.world;
+                });
+            const float zoom =
+                committed != view->frame->outputs.end() ? committed->geometry.projection.zoom : 1.f;
+            room_workspace_views.clear();
+            (void)apply_room_workspace(view->generation);
+            result_json = nlohmann::json{{"zoom", zoom}}.dump();
+            return result_json.c_str();
+        }
+        const auto cx = core::json_access::member_as<float>(json, "x");
+        const auto cy = core::json_access::member_as<float>(json, "y");
+        const auto dx = core::json_access::member_as<float>(json, "dx").value_or(0.f);
+        const auto dy = core::json_access::member_as<float>(json, "dy").value_or(0.f);
+        const auto dz = core::json_access::member_as<float>(json, "dz").value_or(0.f);
+        if (!cx || !cy || !std::isfinite(*cx) || !std::isfinite(*cy) || !std::isfinite(dx) ||
+            !std::isfinite(dy) || !std::isfinite(dz))
+            return "";
+        const auto pt = EngineTooling::focused_stage_reference_point(*g_engine, {*cx, *cy}, true);
+        if (!pt)
+            return "";
+        WorkspaceCameraAction op;
+        if (*mode == "pan")
+            op = WorkspaceCameraAction::Pan;
+        else if (*mode == "zoom")
+            op = WorkspaceCameraAction::Zoom;
+        else
+            return "";
+        const auto camera = output->geometry.camera;
+        const auto existing = room_workspace_views.find(camera);
+        auto candidate = existing != room_workspace_views.end()
+                             ? existing->second
+                             : core::StageViewOverride{output->geometry.projection,
+                                                       output->geometry.camera_world};
+        if (!navigate_workspace(candidate, output->geometry.viewport, op, {dx, dy, dz},
+                                std::nullopt, *pt))
+            return "";
+        const auto* canvas_proj = std::get_if<core::Canvas2D>(&candidate.projection);
+        const float zoom = canvas_proj ? canvas_proj->zoom : 1.f;
+        room_workspace_views.insert_or_assign(camera, std::move(candidate));
+        if (!apply_room_workspace(view->generation))
+            return "";
+        result_json = nlohmann::json{{"zoom", zoom}}.dump();
+        return result_json.c_str();
+    }
     if (room_gesture && room_gesture->generation != view->generation)
         cancel_room_gesture();
     const auto x = core::json_access::member_as<float>(json, "x");
@@ -1950,10 +2367,14 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
     if (*action == "begin") {
         if (room_gesture)
             return "";
-        const auto* frame = EngineTooling::focused_room_edit_frame(*g_engine);
-        if (!frame || !frame->snapshot || frame->snapshot->stages.size() != 1)
+        const auto id = core::json_access::member_as<std::string>(json, "id");
+        if (!id || id->empty() || id->size() > 16384 ||
+            std::ranges::any_of(room_released, [&](const auto& entry) { return entry.id == *id; }))
             return "";
-        const auto& stage = frame->snapshot->stages.front();
+        const auto* frame = EngineTooling::focused_room_edit_frame(*g_engine);
+        if (!frame || !view->frame->snapshot || view->frame->snapshot->stages.size() != 1)
+            return "";
+        const auto& stage = view->frame->snapshot->stages.front();
         const auto output = std::ranges::find_if(frame->outputs, [&](const auto& candidate) {
             return !candidate.surface && !candidate.world && candidate.geometry.stage == stage.key;
         });
@@ -1989,7 +2410,8 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
             return "";
         const auto& geometry = output->geometry;
         const auto point = project_room_normalized_point(geometry, *reference);
-        auto plan = RoomGeometryGesture::begin(stage, geometry, targets, corner);
+        auto plan = RoomGeometryGesture::begin(stage, geometry, targets, corner,
+                                               &room_released_sample, *id);
         if (!point || !plan)
             return "";
         // Freeze just the evaluated camera lens, not the whole sprite list.
@@ -1998,11 +2420,11 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
         basis.projection = geometry.projection;
         basis.camera_world = geometry.camera_world;
         room_gesture.emplace(RoomViewportGesture{view->generation, project, record, revision, lease,
-                                                 std::move(*plan), std::move(basis), *point});
+                                                 *id, std::move(targets), corner, std::move(*plan),
+                                                 std::move(basis), *point});
         return "true";
     }
-    if (!owns || !room_gesture || room_gesture->released ||
-        (*action != "update" && *action != "release"))
+    if (!owns || !room_gesture || (*action != "update" && *action != "release"))
         return "";
     const auto reference = EngineTooling::focused_stage_reference_point(*g_engine, {*x, *y}, true);
     const auto point = reference
@@ -2011,15 +2433,26 @@ noveltea_room_viewport_gesture(const char* project, const char* record, const ch
     auto sample = point ? room_gesture->plan.sample(
                               {point->x - room_gesture->start.x, point->y - room_gesture->start.y})
                         : std::nullopt;
-    if (!sample || !EngineTooling::set_focused_room_samples(*g_engine, view->generation,
-                                                            std::move(sample->transforms),
-                                                            std::move(sample->bounds))) {
+    if (!sample) {
+        cancel_room_gesture();
+        return "";
+    }
+    room_gesture->last_delta = {point->x - room_gesture->start.x, point->y - room_gesture->start.y};
+    room_gesture->last_sample = *sample;
+    if (!apply_room_workspace(view->generation)) {
         cancel_room_gesture();
         return "";
     }
     if (*action == "update")
         return "true";
-    room_gesture->released = true;
+    if (!sample->changed) {
+        cancel_room_gesture();
+        return "{\"noop\":true}";
+    }
+    room_released.push_back({room_gesture->id, std::move(room_gesture->targets),
+                             room_gesture->corner, room_gesture->last_delta});
+    room_released_sample.merge(room_gesture->last_sample);
+    room_gesture.reset();
     nlohmann::json result;
     if (sample->resized) {
         const auto& b = *sample->resized;
@@ -2051,8 +2484,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
     std::vector<ViewportPickOutput> outputs;
     outputs.reserve(frame->outputs.size());
     for (const auto& output : frame->outputs)
-        outputs.push_back({output.geometry, output.world ? &output.world->geometry : nullptr,
-                           static_cast<bool>(output.surface)});
+        outputs.push_back(make_pick_output(*frame, output, true));
     if (const auto* node =
             pick_viewport_node(*frame->snapshot, outputs,
                                {0, 0, frame->viewport.width, frame->viewport.height}, *point)) {
@@ -2159,11 +2591,10 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                            ? "move"
                            : "grab";
         }
-        const ViewportPickOutput pick_output{
-            output->geometry, output->world ? &output->world->geometry : nullptr, false};
+        const auto pick_output = make_pick_output(*frame, *output, true);
         const auto* hit =
-            pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
-                               {0, 0, frame->viewport.width, frame->viewport.height}, *point);
+            pick_viewport_output(*frame->snapshot, pick_output,
+                                 {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         if (hit) {
             if (output->world)
                 hovered_node = hit->key;
@@ -2179,8 +2610,6 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                        ? "move"
                        : "default";
         }
-        if (output->world)
-            return empty_cursor;
     }
     return empty_cursor;
 }
@@ -2445,22 +2874,34 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
     hovered_node.reset();
     gizmo_hover.reset();
     // Choose the topmost visible viewport at the pointer, not an occluded one.
+    // Transparent empty space or alpha holes in a later output pass through to
+    // earlier outputs; opaque coverage in a later output occludes them.
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
+        const auto pick_output = make_pick_output(*frame, *output, true);
+        const auto* hit_node = pick_viewport_output(
+            snapshot, pick_output, {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
             return item.key == output->geometry.stage &&
                    item.stage.text() == (composition_owner ? "preview-composition" : record);
         });
-        if (stage == snapshot.stages.end())
-            return 0;
+        if (stage == snapshot.stages.end()) {
+            if (hit_node)
+                return 0;
+            continue;
+        }
         const auto node = std::ranges::find_if(stage->nodes, [&](const auto& item) {
             return item.key.address == *address &&
                    (overlay.writable(*stage, item) ||
                     overlay.can_transform(*stage, item, operation, &frame->ambient_samples.eval));
         });
-        if (node == stage->nodes.end())
-            return 0;
+        if (node == stage->nodes.end()) {
+            if (hit_node)
+                return 0;
+            continue;
+        }
+        auto candidate_operation = operation;
         const auto handle =
             already_selected && !output->world ? node_handle(*stage, *output, *node) : std::nullopt;
         const auto world_hit =
@@ -2468,9 +2909,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                 ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
                 : std::nullopt;
         if (world_hit)
-            operation = *world_hit;
-        else if (operation.tool == EditTool::Select)
-            operation.tool = EditTool::Move;
+            candidate_operation = *world_hit;
+        else if (candidate_operation.tool == EditTool::Select)
+            candidate_operation.tool = EditTool::Move;
         const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
         bool exterior_rotate = false;
         if (!output->world && pivot_edit && already_selected && selected_addresses.size() == 1 &&
@@ -2486,8 +2927,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             return 1;
         }
         if (!output->world && overlay.writable(*stage, *node) && already_selected &&
-            selected_addresses.size() == 1 && operation.tool == EditTool::Move && !pivot_edit &&
-            canvas_resize_basis(output->geometry, *node)) {
+            selected_addresses.size() == 1 && candidate_operation.tool == EditTool::Move &&
+            !pivot_edit && canvas_resize_basis(output->geometry, *node)) {
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
                                     .value_or(*node->canvas_bounds);
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
@@ -2505,45 +2946,42 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
                     hit_canvas_rotation(*outline, *point, canvas_pick_radius(8, ui),
                                         canvas_size(18, ui));
                 if (exterior_rotate)
-                    operation = {EditTool::Rotate, EditAxis::Z};
+                    candidate_operation = {EditTool::Rotate, EditAxis::Z};
             }
         }
         if (!output->world && effective_pivot_edit())
             return 0;
-        const bool ring_hit = !output->world && handle && operation.tool == EditTool::Rotate &&
-                              std::abs(std::hypot(handle->x - point->x, handle->y - point->y) -
-                                       canvas_size(42, ui)) < canvas_pick_radius(8, ui);
+        const bool ring_hit =
+            !output->world && handle && candidate_operation.tool == EditTool::Rotate &&
+            std::abs(std::hypot(handle->x - point->x, handle->y - point->y) - canvas_size(42, ui)) <
+                canvas_pick_radius(8, ui);
         const auto axis_hit = !output->world && handle
-                                  ? hit_axis(*output, *node, *handle, *point, operation)
+                                  ? hit_axis(*output, *node, *handle, *point, candidate_operation)
                                   : std::nullopt;
-        if (axis_hit && overlay.can_transform(*stage, *node, {operation.tool, *axis_hit},
+        if (axis_hit && overlay.can_transform(*stage, *node, {candidate_operation.tool, *axis_hit},
                                               &frame->ambient_samples.eval))
-            operation.axis = *axis_hit;
+            candidate_operation.axis = *axis_hit;
         else if (axis_hit)
             return 0;
-        if (!overlay.can_transform(*stage, *node, operation, &frame->ambient_samples.eval))
-            return 0;
-        const ViewportPickOutput pick_output{
-            output->geometry, output->world ? &output->world->geometry : nullptr, false};
-        const auto* hit_node =
-            pick_viewport_node(snapshot, std::span{&pick_output, 1},
-                               {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         const bool handle_hit =
             world_hit || exterior_rotate || ring_hit || axis_hit ||
             (handle &&
              near_point(*handle, *point, output->world ? 16 : canvas_pick_radius(12, ui)));
-        if ((handles_only || output->world) && !handle_hit && (handles_only || !hit_node))
-            return 0;
         if (!handle_hit && !hit_node)
             continue;
+        if (handles_only && !handle_hit)
+            return 0;
         if (!handle_hit && hit_node != &*node)
             return 0;
+        if (!overlay.can_transform(*stage, *node, candidate_operation,
+                                   &frame->ambient_samples.eval))
+            return 0;
         if (output->world) {
-            if (!world_hit && operation.tool != EditTool::Move)
+            if (!world_hit && candidate_operation.tool != EditTool::Move)
                 return 0; // Scene pick selects; Rotate/Scale start only on a gizmo.
             const auto& geometry = output->world->geometry;
             if (!overlay.begin_world_move(*stage, geometry, node->occurrence, *point,
-                                          view->generation, operation))
+                                          view->generation, candidate_operation))
                 return 0;
             select_addresses({node->key.address});
             preserve_workspace_views(*frame);
@@ -2553,7 +2991,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         // The first vertical slice grabs a selected visual by its exact
         // projected quad. No browser-side geometry reconstruction is needed.
         if (!overlay.begin_canvas_move(*stage, output->geometry, node->occurrence, *point,
-                                       view->generation, operation))
+                                       view->generation, candidate_operation))
             return 0;
         select_addresses({node->key.address});
         preserve_workspace_views(*frame);
@@ -2581,25 +3019,36 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
     for (auto output = frame->outputs.rbegin(); output != frame->outputs.rend(); ++output) {
         if (output->surface || !output->geometry.viewport.contains(*point))
             continue;
+        const auto pick_output = make_pick_output(*frame, *output, true);
+        const auto* hit =
+            pick_viewport_output(*frame->snapshot, pick_output,
+                                 {0, 0, frame->viewport.width, frame->viewport.height}, *point);
         const auto stage = std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
             return item.key == output->geometry.stage &&
                    item.stage.text() ==
                        (composition_owner ? "preview-composition" : workspace_record);
         });
-        if (stage == frame->snapshot->stages.end())
-            return 0;
+        if (stage == frame->snapshot->stages.end()) {
+            if (hit)
+                return 0;
+            continue;
+        }
         std::vector<core::StageOccurrenceId> occurrences;
+        bool all_present = true;
         for (const auto& address : selected_addresses) {
             const auto node = std::ranges::find_if(
                 stage->nodes, [&](const auto& item) { return item.key.address == address; });
-            if (node == stage->nodes.end())
-                return 0;
+            if (node == stage->nodes.end()) {
+                all_present = false;
+                break;
+            }
             occurrences.push_back(node->occurrence);
         }
-        const ViewportPickOutput pick_output{
-            output->geometry, output->world ? &output->world->geometry : nullptr, false};
-        const auto* hit = pick_viewport_node(*frame->snapshot, std::span{&pick_output, 1},
-                                             output->geometry.viewport, *point);
+        if (!all_present) {
+            if (hit)
+                return 0;
+            continue;
+        }
         const auto center = group_center(*stage, *output);
         const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
         auto axis = operation->axis;
@@ -2617,7 +3066,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin_group(float x, float y, co
         const auto gizmo =
             output->world ? world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)
                           : std::nullopt;
-        if (!gizmo && !handle_hit && (handles_only || !hit || !selected(*hit)))
+        if (!gizmo && !handle_hit && !hit)
+            continue;
+        if (!gizmo && !handle_hit && (handles_only || !selected(*hit)))
             return 0;
         const bool started =
             output->world ? overlay.begin_world_group_move(*stage, output->world->geometry,
