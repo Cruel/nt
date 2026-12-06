@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package, play, and inspect the authored Phase 1 spatial reference scenes."""
+"""Package, play, and inspect the authored spatial reference scenes."""
 
 import argparse
 import hashlib
@@ -36,8 +36,10 @@ POSITIONS = {
                 for i in range(1, 21)],
 }
 POSITIONS["b-cross-staged"] = POSITIONS["b-cross"]
-VARIANTS = ("a", "a-pan", "a-click", "a-dolly", "b", "b-staged", "b-hover",
+PHASE1_VARIANTS = ("a", "a-pan", "a-click", "a-dolly", "b", "b-staged", "b-hover",
             "b-click", "b-leave", "b-front", "b-occluded", "b-cross", "b-cross-staged")
+C_VARIANTS = ("c-base", "c-scene-override")
+VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 
 
 def package(output, cli, variant):
@@ -45,7 +47,8 @@ def package(output, cli, variant):
     directory.mkdir(parents=True, exist_ok=False)
     source = directory / "source"
     family = variant.split("-")[0]
-    shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source)
+    shutil.copytree(ROOT / "tests/projects" / f"spatial-reference-{family}", source,
+                    ignore=shutil.ignore_patterns(".noveltea"))
     if variant in ("b-motion", "b-motion-perf"):
         # A certification-only derived Project: the exact same authored track
         # is used by a Stage node and a mounted Composition node. No synthetic
@@ -95,7 +98,7 @@ def package(output, cli, variant):
             drift.write_text(drift.read_text().replace('loop: once', 'loop: ping-pong')
                              .replace('[300, 200, 0]', '[40, 60, 0]')
                              .replace('[1500, 200, 0]', '[160, 60, 0]'))
-    if variant in ("a-pan", "b-staged", "b-cross-staged"):
+    if variant in ("a-pan", "b-staged", "b-cross-staged", "c-scene-override"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
@@ -103,6 +106,8 @@ def package(output, cli, variant):
             raise RuntimeError("Unexpected authored default entrypoint")
         alternate = ("entrypoint:\n  kind: room\n  id: hall-pan\n"
                      if variant == "a-pan" else
+                     "entrypoint:\n  kind: scene\n  id: override\n"
+                     if variant == "c-scene-override" else
                      "entrypoint:\n  kind: scene\n  id: staged\n")
         manifest_path.write_text(manifest.replace(entrypoint, alternate))
     package_path = directory / "fixture.ntpkg"
@@ -149,6 +154,18 @@ def readback(output, variant):
         for name in COLORS:
             if f"assets/images/{name}.png" not in archive.namelist():
                 raise RuntimeError(f"{variant}: missing asset {name}")
+        if family == "c":
+            tracks = {track["id"]: track for track in game["motionTracks"]}
+            if not {"tile-motion", "scene-move"} <= tracks.keys():
+                raise RuntimeError(f"{variant}: missing ambient or Scene-only track")
+            composition = next(c for c in game["compositions"] if c["id"] == "tile")
+            if set(composition["inputs"]) != {"offset", "color", "speed", "image"}:
+                raise RuntimeError(f"{variant}: compiled Composition inputs incomplete")
+            scene = next(s for s in game["definitions"]["scenes"] if s["id"] == "override")
+            cues = [event["instruction"] for event in scene["program"]["events"]]
+            if (cues[0]["set"]["image"] != {"kind": "asset", "id": "blue"} or
+                    cues[1]["track"] != {"kind": "record", "id": "scene-move"}):
+                raise RuntimeError(f"{variant}: Scene-only operands lost in compilation")
         if variant == "b-motion":
             track = next(track for track in game["motionTracks"] if track["id"] == "drift")
             if track["durationMs"] != 1000 or track["root"]["frames"] != [
@@ -248,6 +265,27 @@ def verify(output, variant):
             offset = (y * width + x) * 3
             if all(channel > 220 for channel in pixels[offset:offset + 3]):
                 raise RuntimeError(f"{variant}: stale initial pose at ({x}, {y})")
+    elif variant == "c-base":
+        # At frame 120, the left instance is near the end of its 2000 ms
+        # sequence, while the right has advanced at half the rate. The
+        # material multiplies the source by mix(white, [.35, .85, 1], strength).
+        samples = [
+            ("left green source with animated strength", 390, 120, (11, 191, 32)),
+            ("right white resource override with tint, half-rate opacity and strength",
+             800, 120, (143, 96, 103)),
+            ("left initial position vacated", 160, 120, (32, 36, 44)),
+            ("right initial position vacated", 693, 120, (32, 36, 44)),
+            ("World backdrop through Canvas", 640, 480, COLORS["red"]),
+        ]
+    elif variant == "c-scene-override":
+        # The Scene commits a +360 reference-unit Y offset on the left
+        # instance and replaces its image with the Scene-only blue asset.
+        samples = [
+            ("Scene-only blue source at committed position", 390, 360, (11, 27, 224)),
+            ("left pre-cue position vacated", 390, 120, (32, 36, 44)),
+            ("right instance unaffected by Scene override", 800, 120, (143, 96, 103)),
+            ("World backdrop through Canvas", 640, 480, COLORS["red"]),
+        ]
     elif variant == "a":
         samples = [
             ("far layer", 210, 190, COLORS["blue"]),
@@ -326,7 +364,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "b-motion", "b-motion-perf"],
+    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "all", "c", "b-motion", "b-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--player", type=Path)
@@ -335,7 +373,9 @@ def main():
         parser.error("--cli is required for package")
     if args.phase == "capture" and args.player is None:
         parser.error("--player is required for capture")
-    variants = VARIANTS if args.fixture == "both" else (args.fixture,)
+    variants = (PHASE1_VARIANTS if args.fixture == "both" else
+                VARIANTS if args.fixture == "all" else
+                C_VARIANTS if args.fixture == "c" else (args.fixture,))
     for variant in variants:
         if args.phase == "package":
             package(args.output.resolve(), args.cli.resolve(strict=True), variant)

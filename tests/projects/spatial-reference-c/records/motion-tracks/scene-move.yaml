@@ -1,0 +1,27 @@
+id: scene-move
+label: Scene-only move
+data:
+  durationMs: 500
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 500
+    target: self
+    property: position
+    frames:
+      - {
+          timeMs: 0,
+          value: [
+            0,
+            0,
+            0
+          ]
+        }
+      - {
+          timeMs: 500,
+          value: [
+            0,
+            360,
+            0
+          ]
+        }

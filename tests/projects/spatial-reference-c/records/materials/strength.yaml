@@ -1,0 +1,23 @@
+id: strength
+label: Animated strength
+data:
+  base: {
+      kind: preset,
+      preset: engine-2d
+    }
+  displayName: Animated strength
+  shader:
+    fragment: {
+        kind: project,
+        path: shaders/strength.fs.sc
+      }
+  parameters:
+    u_strength: {
+        type: float,
+        value: 0
+      }
+  textures: {}
+  preview: {
+      geometry: sprite,
+      background: checker
+    }
