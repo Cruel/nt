@@ -25,6 +25,8 @@ struct RoomStageGeometry {
     std::span<const compiled::RoomPlacement> placements;
     std::span<const compiled::RoomHotspot> hotspots;
     std::span<const compiled::RoomOverlay> overlays;
+    // Only the focused editor provides this bounded authored identity map.
+    std::map<PresentationEnvironmentInstanceId, RoomEnvironmentId> authoring_environments = {};
 };
 
 struct RoomStageCatalog {

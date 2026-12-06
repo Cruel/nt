@@ -141,6 +141,10 @@ public:
     [[nodiscard]] static bool preview_running(const Engine& engine) noexcept;
     [[nodiscard]] static std::optional<FocusedStageToolingView>
     focused_stage_view(const Engine& engine);
+    // Read-only Room publication query. Do not grant Stage transform, sample,
+    // or overlay authority to the synthetic Room or its external mounts.
+    [[nodiscard]] static std::optional<FocusedStageToolingView>
+    focused_room_view(const Engine& engine);
     // The viewport bridge validates overlay IDs and supplies the remaining
     // disposable transform layer when retiring a released gesture.
     [[nodiscard]] static bool apply_stage_transform_delta(

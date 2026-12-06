@@ -37,11 +37,29 @@ struct ViewportPickOutput {
     const core::CanvasStageOutputFrame& canvas;
     const core::WorldStageOutputFrame* world = nullptr;
     bool surface = false;
+    // Ordinary World targets clear to transparent. Preserve the historic
+    // Stage editing policy until its gizmo clipping is migrated together.
+    bool world_miss_occludes = true;
+    bool include_markers = true;
 };
 
 [[nodiscard]] const core::MountedStageNode*
 pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
                    Rect visible_viewport, Vec2 point);
+
+// Resolve a visual child to the Room record that authored it. A synthetic
+// node or a mounted external Stage is not a Room mutation target.
+[[nodiscard]] const core::MountedStageNode* room_authoring_node(const core::MountedStage& stage,
+                                                                core::StageOccurrenceId occurrence);
+
+struct RoomMountPick {
+    core::StageMountSlotId slot;
+    core::StageId stage;
+    std::optional<core::CompositionId> composition;
+};
+[[nodiscard]] std::optional<RoomMountPick>
+pick_room_mount(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
+                Rect visible_viewport, Vec2 point, const core::RoomId& room);
 
 enum class WorkspaceCameraAction {
     Pan,

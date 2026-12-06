@@ -70,6 +70,11 @@ undo, and native reconciliation tests exercise physical Save/reopen.
 opening the referenced Stage (O, double-click or explicit Open button). Both
 are local selection/navigation controls, not Project or Save Unit mutations;
 the Room editor test covers repeated mounts, reorder, selection and navigation.
+The native Room viewport lease and mount-selection event are also O controls.
+They correlate native picks with the admitted revision and slot; selection and
+opening an external Stage or Composition editor never issue a Room or Stage
+Project mutation. The Room native parity test covers this boundary and revocation
+on entering Preview.
 
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable

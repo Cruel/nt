@@ -1573,6 +1573,46 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE const char* noveltea_room_viewport_pick(const char* project,
+                                                             const char* record,
+                                                             const char* revision, float x, float y)
+{
+    if (!g_engine || !project || !record || !revision || !std::isfinite(x) || !std::isfinite(y))
+        return "";
+    const auto view = EngineTooling::focused_room_view(*g_engine);
+    if (!view || view->project_instance_id != project || view->record_id != record ||
+        view->revision != revision || !view->frame->snapshot)
+        return "";
+    const auto room = core::RoomId::create(record);
+    if (!room)
+        return "";
+    // An empty explicit stack is selectable only as empty space. Reject an
+    // implicit Room here until its separate semantic edit contract is admitted.
+    const auto& frame = *view->frame;
+    for (const auto& stage : frame.snapshot->stages) {
+        const auto* owner = std::get_if<core::RoomPresentationOwner>(&stage.key.owner);
+        if (!owner || owner->room != room.value())
+            return "";
+    }
+    nlohmann::json result = nullptr;
+    if (const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y})) {
+        std::vector<ViewportPickOutput> outputs;
+        outputs.reserve(frame.outputs.size());
+        for (const auto& output : frame.outputs)
+            outputs.push_back({output.geometry, output.world ? &output.world->geometry : nullptr,
+                               static_cast<bool>(output.surface), false, false});
+        if (const auto hit = pick_room_mount(*frame.snapshot, outputs,
+                                             {0, 0, frame.viewport.width, frame.viewport.height},
+                                             *point, room.value())) {
+            result = {{"slotId", hit->slot.text()}, {"stageId", hit->stage.text()}};
+            if (hit->composition)
+                result["compositionId"] = hit->composition->text();
+        }
+    }
+    result_json = result.dump();
+    return result_json.c_str();
+}
+
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_pick(float x, float y)
 {
     if (!g_engine || !configured_generation || overlay.dragging())

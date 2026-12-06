@@ -163,7 +163,13 @@ export function StageViewportInputSurface({
         ...(spaceDown ? { spaceKey: true } : {}),
       });
     const hover = (event: PointerEvent) => {
-      if (pointer || !event.isPrimary || event.buttons) return;
+      if (
+        currentConfiguration()?.ownerKind === 'room-preview' ||
+        pointer ||
+        !event.isPrimary ||
+        event.buttons
+      )
+        return;
       const normalized = point(event);
       if (!normalized.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) {
         resetHover();
@@ -291,6 +297,7 @@ export function StageViewportInputSurface({
     const dragOver = (event: DragEvent) => {
       if (
         pointer ||
+        currentConfiguration()?.ownerKind === 'room-preview' ||
         currentConfiguration()?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
@@ -301,6 +308,7 @@ export function StageViewportInputSurface({
     const drop = (event: DragEvent) => {
       if (
         pointer ||
+        currentConfiguration()?.ownerKind === 'room-preview' ||
         currentConfiguration()?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
@@ -323,6 +331,7 @@ export function StageViewportInputSurface({
       if (owner.hidden) cancel();
     };
     const wheel = (event: WheelEvent) => {
+      if (currentConfiguration()?.ownerKind === 'room-preview') return;
       stop(event);
       if (pointer) return;
       activateRef.current();
@@ -334,6 +343,14 @@ export function StageViewportInputSurface({
     const key = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if (event.isComposing) return;
+      if (currentConfiguration()?.ownerKind === 'room-preview') {
+        if (key === 'escape') {
+          stop(event);
+          if (pointer) cancel();
+          else send({ kind: 'clear-selection' });
+        }
+        return;
+      }
       if (
         pointer?.button === 2 &&
         currentConfiguration()?.space !== 'canvas-2d' &&
@@ -442,7 +459,11 @@ export function StageViewportInputSurface({
     <div
       ref={ref}
       tabIndex={0}
-      aria-label="Stage viewport controls"
+      aria-label={
+        configuration.ownerKind === 'room-preview'
+          ? 'Room viewport controls'
+          : 'Stage viewport controls'
+      }
       data-stage-viewport-input
       style={{ cursor: 'default' }}
       className="absolute inset-0 z-10 touch-none select-none outline-none"

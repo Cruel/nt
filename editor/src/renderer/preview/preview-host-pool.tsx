@@ -355,10 +355,12 @@ function PreviewHostSlot({
       if (
         (message.type === 'stage-viewport-drag' ||
           message.type === 'stage-viewport-selection' ||
+          message.type === 'room-viewport-selection' ||
           message.type === 'stage-viewport-drop' ||
           message.type === 'stage-viewport-hover' ||
           message.type === 'stage-viewport-shortcut') &&
-        host.lease?.mode === 'stage' &&
+        (host.lease?.mode === 'stage' ||
+          (host.lease?.mode === 'room' && message.type === 'room-viewport-selection')) &&
         host.lease.visible
       )
         return dispatchStageViewportEvent(host.lease.leaseId, message);
@@ -539,7 +541,7 @@ function PreviewHostSlot({
         onError={() => undefined}
         onWheel={handleHostWheel}
       />
-      {host.lease?.mode === 'stage' && (
+      {(host.lease?.mode === 'stage' || host.lease?.mode === 'room') && (
         <StageViewportInputSurface
           controller={controller}
           routeId={host.lease.leaseId}

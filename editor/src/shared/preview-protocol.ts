@@ -26,7 +26,7 @@ export interface StageViewportEditConfig {
   routeId: string;
   projectInstanceId: string;
   recordId: string;
-  ownerKind?: 'stage-preview' | 'composition-preview';
+  ownerKind?: 'stage-preview' | 'composition-preview' | 'room-preview';
   revision: string;
   nodePath: string[];
   selectionPath?: string[];
@@ -245,6 +245,20 @@ export type StageViewportSelectionEvent = {
   selectionPath: string[];
   selectionPaths?: string[][];
 };
+export type RoomViewportMount = {
+  slotId: string;
+  stageId: string;
+  compositionId?: string;
+};
+export type RoomViewportSelectionEvent = {
+  version: 1;
+  type: 'room-viewport-selection';
+  configurationId: string;
+  routeId: string;
+  revision: string;
+  mount: RoomViewportMount | null;
+  open: boolean;
+};
 export const CANVAS_DROP_MIME = 'application/x-noveltea-canvas-record';
 export type CanvasDropRecord = {
   projectInstanceId: string;
@@ -323,6 +337,7 @@ export type StageViewportShortcutEvent = {
 export type StageViewportEvent =
   | StageViewportDragEvent
   | StageViewportSelectionEvent
+  | RoomViewportSelectionEvent
   | StageViewportDropEvent
   | StageViewportHoverEvent
   | StageViewportShortcutEvent;
@@ -406,7 +421,13 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
     /^sha256:[0-9a-f]{64}$/.test(String(value.revision)) &&
     (value.ownerKind === undefined ||
       value.ownerKind === 'stage-preview' ||
-      value.ownerKind === 'composition-preview') &&
+      value.ownerKind === 'composition-preview' ||
+      (value.ownerKind === 'room-preview' &&
+        value.tool === 'select' &&
+        Array.isArray(value.nodePath) &&
+        value.nodePath.length === 0 &&
+        value.selectionPath === undefined &&
+        value.selectionPaths === undefined)) &&
     Array.isArray(value.nodePath) &&
     value.nodePath.length <= 128 &&
     (value.nodePath.length === 0 || isViewportEditPath(value.nodePath)) &&
@@ -3122,6 +3143,29 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             JSON.stringify(value.selectionPaths.at(-1) ?? []) ===
               JSON.stringify(value.selectionPath)))
       );
+    case 'room-viewport-selection': {
+      const mount = value.mount;
+      const id = (candidate: unknown) =>
+        typeof candidate === 'string' && /^[a-z][a-z0-9-]*$/.test(candidate);
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        typeof value.revision === 'string' &&
+        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
+        typeof value.open === 'boolean' &&
+        (mount === null
+          ? !value.open
+          : isRecord(mount) &&
+            Object.keys(mount).every((key) =>
+              ['slotId', 'stageId', 'compositionId'].includes(key),
+            ) &&
+            id(mount.slotId) &&
+            id(mount.stageId) &&
+            (mount.compositionId === undefined || id(mount.compositionId)))
+      );
+    }
     case 'stage-viewport-drag':
       return (
         typeof value.configurationId === 'string' &&

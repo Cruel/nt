@@ -308,6 +308,9 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                        resolved != source.publication.hotspots.end() &&
                        resolved->condition_eligible && resolved->target_available,
                    std::nullopt, background_uv);
+        if (room.bounded_geometry)
+            std::get<InputRegion>(background.attachments.back()).room_authoring_hotspot =
+                hotspot.id;
     }
     stage.nodes.push_back(std::move(background));
 
@@ -319,6 +322,10 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                       environment.plane, environment.order, environment.visible);
         const Rect bounds = canvas_rect(environment.bounds, size);
         node.canvas_bounds = bounds;
+        if (room.bounded_geometry)
+            if (const auto found = geometry.authoring_environments.find(environment.instance);
+                found != geometry.authoring_environments.end())
+                node.room_authoring_target = found->second;
         visual(node, environment.visual ? environment.visual : image(environment.asset),
                material(catalog, environment.material, environment.material_parameters,
                         environment.material_texture_overrides),
@@ -338,6 +345,9 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
             prop_id(authored_key(prop.key, room.origins ? &room.origins->props : nullptr)),
             prop.plane, prop.order, prop.visible);
         node.canvas_bounds = canvas_rect(prop.bounds, size);
+        if (room.bounded_geometry)
+            if (const auto* key = std::get_if<RoomPropPresentationKey>(&prop.key))
+                node.room_authoring_target = key->prop;
         visual(node, image(prop.asset),
                material(catalog, prop.material, prop.material_parameters,
                         prop.material_texture_overrides),
@@ -350,6 +360,9 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         auto node = make_node(interactable_id(entry), entry.plane, entry.order, entry.visible);
         const Rect bounds = canvas_rect(entry.bounds, size);
         node.canvas_bounds = bounds;
+        if (room.bounded_geometry && entry.occurrence)
+            if (const auto* id = std::get_if<RoomInteractableEntryId>(&*entry.occurrence))
+                node.room_authoring_target = *id;
         const auto* definition = catalog.interactable_presentation
                                      ? catalog.interactable_presentation(entry.interactable)
                                      : nullptr;
@@ -394,6 +407,9 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         auto node = make_node(
             actor_id(authored_key(actor.key, room.origins ? &room.origins->actors : nullptr)),
             actor.plane, actor.order, actor.visible && actor.enabled);
+        if (room.bounded_geometry)
+            if (const auto* key = std::get_if<RoomCastActorKey>(&actor.key))
+                node.room_authoring_target = key->entry;
         float x = size.width * 0.5f, y = size.height;
         if (actor.room_bounds) {
             const auto bounds = canvas_rect(*actor.room_bounds, size);
@@ -557,21 +573,28 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
     for (const auto& anchor : geometry.anchors) {
         auto node = make_node(qualified("anchor", anchor.id));
         node.canvas_bounds = canvas_rect(anchor.bounds, size);
+        if (room.bounded_geometry)
+            node.room_authoring_target = anchor.id;
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& placement : geometry.placements) {
         auto node = make_node(qualified("placement", placement.id));
         node.canvas_bounds = canvas_rect(placement.bounds, size);
         node.authoring_layout_placeholder = placement.presentation.layout.has_value();
+        if (room.bounded_geometry)
+            node.room_authoring_target = placement.id;
         stage.nodes.push_back(std::move(node));
     }
     for (const auto& overlay : room.overlays) {
         const auto definition = std::ranges::find_if(
             geometry.overlays, [&](const auto& value) { return value.id == overlay.overlay; });
         // Room overlays are screen Layouts; their Layout mount is still a non-spatial scope.
-        stage.nodes.push_back(make_node(
+        auto node = make_node(
             qualified("overlay", overlay.overlay), PresentationPlane::WorldOverlay,
-            definition == geometry.overlays.end() ? 0 : definition->order, overlay.visible));
+            definition == geometry.overlays.end() ? 0 : definition->order, overlay.visible);
+        if (room.bounded_geometry)
+            node.room_authoring_target = overlay.overlay;
+        stage.nodes.push_back(std::move(node));
     }
     return stage;
 }

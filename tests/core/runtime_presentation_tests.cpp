@@ -1509,6 +1509,9 @@ TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibi
           StageNodePath{id<StageNodeId>("placement-13-key-placement")});
     CHECK(placeholder->canvas_bounds->width == Catch::Approx(384));
     CHECK(placeholder->canvas_bounds->height == Catch::Approx(216));
+    REQUIRE(placeholder->room_authoring_target);
+    CHECK(std::get<RoomPlacementId>(*placeholder->room_authoring_target) ==
+          id<RoomPlacementId>("key-placement"));
     std::size_t regions = 0;
     bool alpha_region = false;
     for (const auto& node : stage.nodes) {

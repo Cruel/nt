@@ -35,6 +35,8 @@
     let dprMediaQuery = null;
     let previewMode = 'runtime';
     let stageEditConfiguration = null;
+    let roomPickDown = null;
+    let roomLastPick = null;
     let stageDrag = null;
     let stageReleasedIds = [];
     let stageDragSequence = 0;
@@ -114,6 +116,8 @@
     }
 
     function cancelStageDrag(notify = true) {
+      roomPickDown = null;
+      roomLastPick = null;
       clearStageFly();
       stageSpaceDown=false;
       finishStageTrace('canceled');
@@ -134,6 +138,8 @@
     }
 
     function clearStageOverlays() {
+      roomPickDown = null;
+      roomLastPick = null;
       cancelStageDrag();
       stageReleasedIds = [];
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_clear'))
@@ -142,6 +148,12 @@
 
     function rebaseStageEditConfiguration(revision, retiredOverlayIds) {
       const config = { ...stageEditConfiguration, revision };
+      if (config.ownerKind === 'room-preview') {
+        // The replacement can switch to implicit Canvas, so revoke the
+        // read-only lease until the renderer admits the new Room proof.
+        setStageEditConfiguration(null);
+        return true;
+      }
       const retired = (retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
       // A changed full document without a locally recognized retirement is
       // not proof that the released samples still belong to its authored base.
@@ -175,17 +187,29 @@
       const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
       url.searchParams.delete('stageViewport');
-      if (configuration && (!nativeExportAvailable('noveltea_viewport_edit_begin') ||
+      const room = configuration?.ownerKind === 'room-preview';
+      if (room && (previewMode !== 'room' || !configuration.hostInput ||
+          configuration.tool !== 'select' || configuration.nodePath?.length !== 0 ||
+          configuration.selectionPath !== undefined || configuration.selectionPaths !== undefined ||
+          !nativeExportAvailable('noveltea_room_viewport_pick')))
+        throw new Error('Invalid read-only Room viewport configuration.');
+      if (configuration && !room && (!nativeExportAvailable('noveltea_viewport_edit_begin') ||
           !nativeExportAvailable('noveltea_viewport_edit_configure') ||
           !nativeExportAvailable('noveltea_viewport_edit_hover')))
         throw new Error('Native Stage viewport editing is not compiled into this preview.');
       if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
-        const config=configuration;
+        const config=room ? null : configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
           ['string','string','string','string','string','string','string','string','number','number','string'],
           config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
+      if (room && runtimeReady && !Module.ccall('noveltea_room_viewport_pick','string',
+          ['string','string','string','number','number'],
+          [configuration.projectInstanceId,configuration.recordId,configuration.revision,-1,-1]))
+        throw new Error('Native Room revision no longer matches the Edit configuration.');
+      roomPickDown = null;
+      roomLastPick = null;
       cancelStageDrag();
       if (!configuration || !previous || configuration.routeId !== previous.routeId ||
           configuration.projectInstanceId !== previous.projectInstanceId ||
@@ -196,6 +220,42 @@
       if (configuration) url.searchParams.set('stageViewport', 'edit');
       else url.searchParams.delete('stageViewport');
       window.history.replaceState(null, '', url);
+    }
+
+    // The Room lease is read-only for authored Stage mounts. No Stage edit
+    // native export (including camera, drag or drop) is reachable from it.
+    function applyRoomHostInput(message, config) {
+      const emit=(mount,open=false)=>send({version:protocolVersion,type:'room-viewport-selection',
+        configurationId:config.configurationId,routeId:config.routeId,revision:config.revision,mount,open});
+      if (message.kind === 'cancel' || message.kind === 'clear-selection') {
+        roomPickDown=null; roomLastPick=null;
+        if (message.kind === 'clear-selection') emit(null);
+        return;
+      }
+      const point=message.point;
+      if (!Array.isArray(point) || point.length!==2 || !point.every(Number.isFinite)) return;
+      const distance=(a,b)=>Math.hypot((a[0]-b[0])*window.innerWidth,(a[1]-b[1])*window.innerHeight);
+      if (message.kind === 'down') {
+        roomPickDown=message.button===0 && !message.spaceKey && !message.altKey &&
+          Number.isSafeInteger(message.pointerId) ? {id:message.pointerId,point} : null;
+        if (!roomPickDown) roomLastPick=null;
+      } else if (message.kind === 'move' && roomPickDown && distance(roomPickDown.point,point)>4) {
+        roomPickDown=null; roomLastPick=null;
+      } else if (message.kind === 'up') {
+        const down=roomPickDown; roomPickDown=null;
+        if (!down || message.button!==0 || message.pointerId!==down.id || distance(down.point,point)>4 ||
+            !point.every(v=>v>=0&&v<=1)) {roomLastPick=null;return;}
+        const json=Module.ccall('noveltea_room_viewport_pick','string',
+          ['string','string','string','number','number'],
+          [config.projectInstanceId,config.recordId,config.revision,...point]);
+        if (!json) {roomLastPick=null;return;}
+        const mount=JSON.parse(json);
+        const time=performance.now();
+        const open=Boolean(mount && roomLastPick && time-roomLastPick.time<=400 &&
+          distance(roomLastPick.point,point)<=4 && JSON.stringify(roomLastPick.mount)===JSON.stringify(mount));
+        roomLastPick=mount&&!open ? {mount,time,point} : null;
+        emit(mount,open);
+      }
     }
 
     function navigateStageCamera(action, point, dx=0,dy=0,dz=0) {
@@ -504,6 +564,10 @@
       if (message.version !== protocolVersion || !config?.hostInput ||
           message.configurationId !== config.configurationId || message.routeId !== config.routeId ||
           !runtimeReady || !previewActivityActive || !previewActivityVisible) return true;
+      if (config.ownerKind === 'room-preview') {
+        applyRoomHostInput(message,config);
+        return true;
+      }
       if (message.kind === 'cancel') {
         cancelStageDrag();
         return true;
@@ -2391,7 +2455,9 @@ thead, tbody, tfoot {
           currentRunning = false;
         } else if (message.type === 'set-preview-mode') {
           previewMode = message.mode || 'runtime';
-          if (previewMode !== 'stage' && stageEditConfiguration) setStageEditConfiguration(null);
+          if (stageEditConfiguration &&
+              previewMode !== (stageEditConfiguration.ownerKind === 'room-preview' ? 'room' : 'stage'))
+            setStageEditConfiguration(null);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'set-stage-viewport-edit') {
           setStageEditConfiguration(message.configuration);

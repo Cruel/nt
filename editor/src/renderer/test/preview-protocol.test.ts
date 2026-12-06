@@ -14,6 +14,43 @@ import {
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('admits only read-only Room viewport configurations and exact slot selections', () => {
+    const revision = `sha256:${'a'.repeat(64)}`;
+    const configuration = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      ownerKind: 'room-preview',
+      revision,
+      nodePath: [],
+      tool: 'select',
+    };
+    const command = { version: 1, type: 'set-stage-viewport-edit', requestId: 'request' };
+    expect(isEditorToPreviewMessage({ ...command, configuration })).toBe(true);
+    for (const invalid of [
+      { tool: 'move' },
+      { nodePath: ['node'] },
+      { selectionPaths: [['node']] },
+    ])
+      expect(
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, ...invalid } }),
+      ).toBe(false);
+    const reply = {
+      version: 1,
+      type: 'room-viewport-selection',
+      configurationId: 'config',
+      routeId: 'lease',
+      revision,
+      mount: { slotId: 'front', stageId: 'shared', compositionId: 'panel' },
+      open: true,
+    };
+    expect(isPreviewToEditorMessage(reply)).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, mount: null, open: false })).toBe(true);
+    expect(isPreviewToEditorMessage({ ...reply, mount: null })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, revision: 'old' })).toBe(false);
+    expect(isPreviewToEditorMessage({ ...reply, mount: { stageId: 'shared' } })).toBe(false);
+  });
   it('validates independent World3D viewport appearance updates', () => {
     const style = defaultWorldViewportStyle();
     const message = {

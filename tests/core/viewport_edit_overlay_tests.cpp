@@ -595,6 +595,10 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     const std::array stacked{ViewportPickOutput{canvas, &world.value()},
                              ViewportPickOutput{canvas, &opaque_foreground}};
     CHECK_FALSE(pick_viewport_node(snapshot, stacked, viewport, {50, 50}));
+    const std::array transparent_stack{
+        ViewportPickOutput{canvas, &world.value()},
+        ViewportPickOutput{canvas, &opaque_foreground, false, false, false}};
+    CHECK(pick_viewport_node(snapshot, transparent_stack, viewport, {50, 50}) == selected);
     const auto marquee = noveltea::editor_preview::marquee_world_nodes(
         snapshot.stages.front(), world.value(), {50, 50}, {51, 51});
     CHECK(marquee.size() == 3); // Both overlapping planes and the occluded plane.
@@ -641,6 +645,86 @@ TEST_CASE("Native viewport World selection favors the later exact depth tie", "[
     auto pivot = noveltea::editor_preview::marquee_world_nodes(snapshot.stages.front(), clipped,
                                                                {49, 49}, {51, 51});
     CHECK(std::ranges::find(pivot, first_id) != pivot.end());
+}
+
+TEST_CASE("Room viewport selects exact repeated mount and nested Composition without granting edit "
+          "authority",
+          "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto room = id<RoomId>("hall");
+    const auto stage_id = id<StageId>("shared");
+    const auto composition = id<CompositionId>("panel");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode leaf{.id = id<StageNodeId>("leaf")};
+    leaf.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {0, 0, 20, 20}});
+    source.compositions.emplace(composition, Composition{composition, {leaf}});
+    StageNode instance{.id = id<StageNodeId>("instance")};
+    instance.composition = composition;
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::Canvas2D,
+                                {camera, instance},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    const RoomPresentationOwner owner{room};
+    const StageMount back{{owner, id<StageMountSlotId>("back")}, stage_id};
+    const StageMount front{{owner, id<StageMountSlotId>("front")}, stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {back, front}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 100, 100};
+    auto bottom = evaluate_canvas_output(snapshot.stages[0], snapshot.outputs[0], viewport, {});
+    auto top = evaluate_canvas_output(snapshot.stages[1], snapshot.outputs[1], viewport, {});
+    REQUIRE(bottom);
+    REQUIRE(top);
+    const auto& draw = bottom.value().sprites.front();
+    const Vec2 point{(draw.corners[0].x + draw.corners[2].x) / 2,
+                     (draw.corners[0].y + draw.corners[2].y) / 2};
+    const std::array outputs{ViewportPickOutput{bottom.value(), nullptr, false, false, false},
+                             ViewportPickOutput{top.value(), nullptr, false, false, false}};
+    using noveltea::editor_preview::pick_room_mount;
+    auto hit = pick_room_mount(snapshot, outputs, viewport, point, room);
+    REQUIRE(hit);
+    CHECK(hit->slot == front.key.slot);
+    CHECK(hit->stage == stage_id);
+    CHECK(hit->composition == composition);
+    ViewportEditOverlay overlay;
+    for (const auto& node : snapshot.stages[1].nodes)
+        CHECK_FALSE(overlay.writable(snapshot.stages[1], node));
+    CHECK_FALSE(pick_room_mount(snapshot, outputs, viewport, point, id<RoomId>("other")));
+    CHECK_FALSE(noveltea::editor_preview::room_authoring_node(snapshot.stages[1],
+                                                              top.value().sprites[0].node));
+    top.value().sprites.clear();
+    hit = pick_room_mount(snapshot, outputs, viewport, point, room);
+    REQUIRE(hit);
+    CHECK(hit->slot == back.key.slot);
+}
+
+TEST_CASE("Room authored target identity resolves through its projected child", "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("synthetic");
+    StageNode cast{.id = id<StageNodeId>("not-the-room-entry-id")};
+    cast.room_authoring_target = id<RoomCastEntryId>("cast-entry");
+    StageNode layer{.id = id<StageNodeId>("layer")};
+    cast.children.push_back(layer);
+    source.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {cast}, {}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("default")},
+                           stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& stage = occurrences.snapshot().stages.front();
+    REQUIRE(stage.nodes.size() == 2);
+    const auto* selected =
+        noveltea::editor_preview::room_authoring_node(stage, stage.nodes[1].occurrence);
+    REQUIRE(selected == &stage.nodes[0]);
+    REQUIRE(selected->room_authoring_target);
+    CHECK(std::get<RoomCastEntryId>(*selected->room_authoring_target) ==
+          id<RoomCastEntryId>("cast-entry"));
+    ViewportEditOverlay overlay;
+    CHECK_FALSE(overlay.writable(stage, *selected));
 }
 
 TEST_CASE("Native viewport move is a disposable parent-local transform", "[viewport-edit]")

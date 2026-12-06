@@ -1792,6 +1792,8 @@ FocusedPreviewPresenter::prepare_room_state(
             interactable.material_texture_overrides =
                 focused_material_textures(source->material_textures, request.resources);
     }
+    std::map<core::PresentationEnvironmentInstanceId, core::RoomEnvironmentId>
+        authoring_environments;
     for (auto& environment : snapshot.value_if()->environments) {
         const auto source =
             std::ranges::find_if(document.world.environments, [&](const auto& candidate) {
@@ -1799,9 +1801,12 @@ FocusedPreviewPresenter::prepare_room_state(
                        "room-" + std::to_string(document.room_id.size()) + "-" + document.room_id +
                            "-" + candidate.environment_id;
             });
-        if (source != document.world.environments.end())
+        if (source != document.world.environments.end()) {
+            authoring_environments.emplace(
+                environment.instance, decoded_id<core::RoomEnvironmentId>(source->environment_id));
             environment.material_texture_overrides =
                 focused_material_textures(source->material_textures, request.resources);
+        }
     }
 
     const auto focused_property_value =
@@ -2025,7 +2030,8 @@ FocusedPreviewPresenter::prepare_room_state(
         document.world.presentation_space.edge_policy,
         document.world.presentation_space.view,
         {}};
-    const core::RoomStageGeometry geometry{&space, anchors, placements, hotspots, overlays};
+    const core::RoomStageGeometry geometry{&space,   anchors,  placements,
+                                           hotspots, overlays, std::move(authoring_environments)};
     const auto& reference_size = document.environment.reference_resolution;
     const core::RoomStageCatalog catalog{
         {static_cast<float>(reference_size.width), static_cast<float>(reference_size.height)},

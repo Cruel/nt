@@ -1173,9 +1173,23 @@ manifest; duplicate image dependencies union their alpha-coverage requirements.
 The native presenter expands each slot under the Room identity, keeping
 occurrences stable across slot reordering, and admits the complete stack with
 the Room's resolved gameplay metadata and Layouts in one transaction. An
-explicit stack replaces the legacy Canvas geometry. Until native Room Edit
-selection is certified, its viewport displays the stack without inline Stage
-mutation; the Stage mount list opens the owning record editor.
+explicit stack replaces the legacy Canvas geometry. Its read-only Room viewport
+lease admits only native mount picking for the exact project, Room, and
+publication revision. The native pick returns the mount slot, Stage ID, and
+optional Composition ID; a single click selects the mount, and double-click
+opens the owning record. A replacement publication revokes the lease until the
+renderer admits the new proof. Room picking never grants Stage transform or
+camera mutation authority. Empty transparent World outputs allow picking the
+earlier rendered geometry; textured alpha, animated coverage, Room-owned
+semantic hit priority, and composition-aware gizmo clipping remain pending.
+
+Implicit Room lowering now carries typed Room authoring targets on projected
+placement, anchor, prop, cast, interactable, environment and overlay nodes, and
+passive Room Hotspot IDs on Regions (including inert drafts). The native
+authoring resolver walks projected child ancestry, not synthetic node names.
+These IDs are not gameplay input admission or an authored Stage transform grant.
+The legacy Room Edit adapter remains until native semantic gestures and
+publication parity are certified.
 
 For an already resident authored Stage, `set-focused-preview-sample-time` carries
 the acknowledged native `applySequence` as `generation`, a strictly increasing

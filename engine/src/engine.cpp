@@ -5076,6 +5076,21 @@ std::optional<FocusedStageToolingView> EngineTooling::focused_stage_view(const E
                                    composition};
 }
 
+std::optional<FocusedStageToolingView> EngineTooling::focused_room_view(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    const auto& owner = impl.m_preview_host.focused_content_owner();
+    if (!impl.m_preview_widget || owner.kind != host::FocusedContentKind::Stage ||
+        !owner.room_adapter || !impl.m_focused_stage.frame())
+        return std::nullopt;
+    return FocusedStageToolingView{impl.m_focused_stage.frame(),
+                                   impl.m_focused_stage.generation(),
+                                   owner.project_instance_id,
+                                   owner.record_id,
+                                   owner.revision,
+                                   std::nullopt};
+}
+
 bool EngineTooling::apply_stage_transform_delta(
     Engine& engine, const core::editor::StageTransformDeltaRequest& request,
     std::optional<core::StageTransformSamples> remaining_samples)

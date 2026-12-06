@@ -67,6 +67,8 @@ vi.mock('@/hooks/use-engine-preview', () => ({
       }),
       setPreviewWheelRouting: vi.fn().mockResolvedValue(undefined),
       setEngineSettings: vi.fn().mockResolvedValue(undefined),
+      stageInputConfiguration: () => null,
+      subscribeStageInputConfiguration: () => () => {},
       setPreviewMode: vi.fn((mode: string) => {
         previewControllers.setPreviewModeCalls.push(mode);
         return Promise.resolve();

@@ -1029,6 +1029,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                  node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
                  node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
                  node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
+            mounted.nodes.back().room_authoring_target = node.room_authoring_target;
             if (const auto* id = std::get_if<CompositionId>(&entry.authored.record)) {
                 const auto composition = definitions.compositions.find(*id);
                 if (composition == definitions.compositions.end())

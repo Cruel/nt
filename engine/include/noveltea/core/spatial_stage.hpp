@@ -138,6 +138,8 @@ struct InputRegion {
     // An explicitly authored rect remains independent, even if it has the
     // same initial coordinates.
     bool canvas_bounds_linked = false;
+    // Passive editor-only Room hotspot identity, including inert drafts.
+    std::optional<HotspotId> room_authoring_hotspot = std::nullopt;
     bool operator==(const InputRegion&) const = default;
 };
 
@@ -163,6 +165,12 @@ struct StageNodeMotionBinding {
     bool operator==(const StageNodeMotionBinding&) const = default;
 };
 
+// Focused Room authoring provenance. These IDs identify fields in the Room
+// record, never the synthetic Stage node name or an external Stage record.
+using RoomAuthoringTarget =
+    std::variant<RoomPlacementId, RoomAnchorId, RoomInteractableEntryId, RoomPropId,
+                 RoomCastEntryId, RoomEnvironmentId, RoomOverlayId, HotspotId>;
+
 struct StageNode {
     StageNodeId id;
     Transform transform{};
@@ -183,6 +191,7 @@ struct StageNode {
     // Projection-only authoring hint for Room placements carrying a Layout.
     // It is never an attachment or a gameplay draw.
     bool authoring_layout_placeholder = false;
+    std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -262,6 +271,7 @@ struct MountedStageNode {
     std::vector<ReactiveDriver> reactive_drivers = {};
     bool authoring_layout_placeholder = false;
     std::map<std::string, CompositionTransformBinding> transform_bindings = {};
+    std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
 };
 

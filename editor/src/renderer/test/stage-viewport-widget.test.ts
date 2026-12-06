@@ -3,7 +3,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-function harness() {
+function harness(previewMode = 'stage') {
   const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
   const start = widget.indexOf('let stageEditConfiguration = null;');
   const end = widget.indexOf('\n    let ', widget.indexOf('function stagePointerUp', start));
@@ -33,6 +33,7 @@ function harness() {
     protocolVersion: 1,
     previewActivityActive: true,
     previewActivityVisible: true,
+    previewMode,
     document: { getElementById: () => canvas },
     window: {
       innerWidth: 100,
@@ -92,6 +93,71 @@ function harness() {
 }
 
 describe('Stage viewport widget gesture transport', () => {
+  it('routes Room click and double-click to read-only native mount picking', () => {
+    const h = harness('room');
+    const config = {
+      configurationId: 'config',
+      routeId: 'lease',
+      projectInstanceId: 'project',
+      recordId: 'hall',
+      revision: 'sha256:' + 'a'.repeat(64),
+      ownerKind: 'room-preview',
+      nodePath: [],
+      tool: 'select',
+      hostInput: true,
+    };
+    const mount = { slotId: 'front', stageId: 'shared', compositionId: 'panel' };
+    h.ccall.mockImplementation((name) =>
+      name === 'noveltea_room_viewport_pick' ? JSON.stringify(mount) : 1,
+    );
+    h.api.setStageEditConfiguration(config);
+    h.ccall.mockClear();
+    const input = (kind: string, point = [0.5, 0.5]) => ({
+      version: 1,
+      type: 'stage-viewport-input',
+      configurationId: config.configurationId,
+      routeId: config.routeId,
+      kind,
+      point,
+      pointerId: 2,
+      button: 0,
+      buttons: kind === 'up' ? 0 : 1,
+    });
+    const click = () => {
+      h.api.applyStageHostInput(input('down'));
+      h.api.applyStageHostInput(input('up'));
+    };
+    click();
+    expect(h.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'room-viewport-selection',
+        mount,
+        open: false,
+        revision: config.revision,
+      }),
+    );
+    h.advance(100);
+    click();
+    expect(h.send).toHaveBeenLastCalledWith(expect.objectContaining({ mount, open: true }));
+    expect(h.ccall.mock.calls.map(([name]) => name)).toEqual([
+      'noveltea_room_viewport_pick',
+      'noveltea_room_viewport_pick',
+    ]);
+    h.send.mockClear();
+    h.api.applyStageHostInput(input('down'));
+    h.api.applyStageHostInput(input('move', [0.8, 0.8]));
+    h.api.applyStageHostInput(input('up', [0.8, 0.8]));
+    h.api.applyStageHostInput({ ...input('down'), routeId: 'old' });
+    h.api.applyStageHostInput(input('up'));
+    h.api.applyStageHostInput(input('drop'));
+    h.api.applyStageHostInput(input('wheel'));
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.ccall.mock.calls.map(([name]) => name)).toEqual([
+      'noveltea_room_viewport_pick',
+      'noveltea_room_viewport_pick',
+    ]);
+    expect(() => h.api.setStageEditConfiguration({ ...config, tool: 'move' })).toThrow();
+  });
   it('forwards orientation and reports native Local fallback on gesture admission', () => {
     const h = harness();
     h.api.setStageEditConfiguration({

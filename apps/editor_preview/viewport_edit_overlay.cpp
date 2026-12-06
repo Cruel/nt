@@ -492,7 +492,7 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                     break;
                 }
             }
-            if (!hit) {
+            if (!hit && output->include_markers) {
                 const auto stage = std::ranges::find_if(snapshot.stages, [&](const auto& item) {
                     return item.key == output->canvas.stage;
                 });
@@ -504,9 +504,10 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
                 }
             }
         }
-        // A World viewport composites an opaque color target over earlier
-        // World outputs. A miss is empty visible space, not a pick-through.
-        if (!hit && output->world)
+        // The existing Stage editor treats an entire later World viewport
+        // as an occlusion boundary; the Room read-only picker opts out of
+        // that legacy policy for transparent clears.
+        if (!hit && output->world && output->world_miss_occludes)
             return nullptr;
         if (!hit)
             continue;
@@ -518,6 +519,43 @@ const core::MountedStageNode* pick_viewport_node(const core::StageSnapshot& snap
         }
     }
     return nullptr;
+}
+
+const core::MountedStageNode* room_authoring_node(const core::MountedStage& stage,
+                                                  core::StageOccurrenceId occurrence)
+{
+    if (!std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner))
+        return nullptr;
+    auto found = std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+    while (found != stage.nodes.end()) {
+        if (found->room_authoring_target)
+            return &*found;
+        if (!found->parent)
+            break;
+        found = std::ranges::find(stage.nodes, *found->parent, &core::MountedStageNode::occurrence);
+    }
+    return nullptr;
+}
+
+std::optional<RoomMountPick> pick_room_mount(const core::StageSnapshot& snapshot,
+                                             std::span<const ViewportPickOutput> outputs,
+                                             Rect visible_viewport, Vec2 point,
+                                             const core::RoomId& room)
+{
+    const auto* node = pick_viewport_node(snapshot, outputs, visible_viewport, point);
+    if (!node)
+        return std::nullopt;
+    const auto* owner = std::get_if<core::RoomPresentationOwner>(&node->key.mount.owner);
+    if (!owner || owner->room != room)
+        return std::nullopt;
+    const auto stage =
+        std::ranges::find(snapshot.stages, node->key.mount, &core::MountedStage::key);
+    if (stage == snapshot.stages.end())
+        return std::nullopt;
+    std::optional<core::CompositionId> composition = node->composition;
+    if (const auto* source = std::get_if<core::CompositionId>(&node->authored.record))
+        composition = *source;
+    return RoomMountPick{stage->key.slot, stage->stage, std::move(composition)};
 }
 
 core::StageViewOverride fit_canvas_workspace(core::Canvas2D projection)
@@ -877,6 +915,11 @@ bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceC
 bool ViewportEditOverlay::writable(const core::MountedStage& stage,
                                    const core::MountedStageNode& node) const
 {
+    // Stage tooling may only mutate its own focused Shell record. A Room
+    // semantic target needs a separate Room-owned CommandBus transaction.
+    if (!std::holds_alternative<core::ShellPresentationOwner>(stage.key.owner) ||
+        node.room_authoring_target)
+        return false;
     if (m_composition_owner) {
         const auto& instances = node.key.address.composition_instances;
         return node.authored.record ==

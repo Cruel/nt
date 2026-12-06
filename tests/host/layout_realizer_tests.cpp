@@ -2154,6 +2154,18 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-two", "applied"});
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.hotspots.empty());
+    REQUIRE(world_backend.frame());
+    bool found_inert_draft = false;
+    for (const auto& stage : world_backend.frame()->snapshot->stages)
+        for (const auto& node : stage.nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                    region && region->room_authoring_hotspot) {
+                    CHECK(region->room_authoring_hotspot->text() == "draft");
+                    CHECK_FALSE(region->admits_input);
+                    found_inert_draft = true;
+                }
+    CHECK(found_inert_draft);
 
     SECTION("Explicit Room stack replaces the implicit Canvas and retains slot identity")
     {

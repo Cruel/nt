@@ -263,7 +263,10 @@ export function usePreviewTransport({
             ) {
               // Even a same-revision full application can publish a new native
               // Stage generation. No old hover reply may cross that boundary.
-              const next = { ...configuration, revision: message.result.revision };
+              const next =
+                configuration.ownerKind === 'room-preview'
+                  ? null
+                  : { ...configuration, revision: message.result.revision };
               admittedStageConfig.current = { ...admitted, configuration: next };
               if (
                 stageConfigRef.current?.configurationId === configuration.configurationId &&

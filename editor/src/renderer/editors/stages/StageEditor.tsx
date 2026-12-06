@@ -310,7 +310,7 @@ export function StageEditor({
         .catch(() => undefined);
     };
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
-      if (event.type === 'stage-viewport-hover') return;
+      if (event.type === 'stage-viewport-hover' || event.type === 'room-viewport-selection') return;
       const configuration = configRef.current;
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;

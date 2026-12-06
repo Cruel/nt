@@ -61,7 +61,9 @@ import {
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
 import { useProjectStore } from '@/project/project-store';
-import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import { RoomNativeViewport } from './RoomNativeViewport';
+import { buildDefaultRecordTab } from '@/workbench/editor-registry';
+import type { RoomViewportMount } from '../../../shared/preview-protocol';
 import { EditorPreviewSplit } from '@/components/editor-preview-split';
 import { FeatureAuthoringPanel } from '@/components/features/FeatureAuthoringPanel';
 import {
@@ -987,6 +989,38 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       : null;
   const data = editableRoomData(effectiveRecord?.data, record?.label ?? roomId ?? 'Room');
   const explicitStageStack = data.stages !== undefined;
+  const selectNativeMount = useCallback(
+    (mount: RoomViewportMount | null, open: boolean) => {
+      const current = useProjectStore.getState().admittedProject;
+      const room = roomId && current?.rooms[roomId];
+      const effective = room && current && resolveGameplayInstanceRecord(current, 'room', room);
+      const slot =
+        effective &&
+        parseRoomData(effective.data)?.stages?.find(
+          (item) => item.slotId === mount?.slotId && item.stage.$ref.id === mount.stageId,
+        );
+      if (mount && !slot) return;
+      setSelectedStageSlot(mount?.slotId ?? null);
+      setRoomSelection([]);
+      if (!mount) return;
+      setActiveCategory('general');
+      if (!open || !current) return;
+      const composition = mount.compositionId && current.compositions[mount.compositionId];
+      const stage = current.stages[mount.stageId];
+      if (!composition && !stage) return;
+      const record = composition || stage!;
+      const collection = composition ? 'compositions' : 'stages';
+      const target = buildDefaultRecordTab({
+        id: `${collection}:${record.id}`,
+        type: composition ? 'composition' : 'stage',
+        collection,
+        entityId: record.id,
+        label: record.label,
+      });
+      if (target) useWorkbenchStore.getState().openTab(target);
+    },
+    [roomId],
+  );
   useEffect(() => {
     if (selectedStageSlot && !data.stages?.some((mount) => mount.slotId === selectedStageSlot))
       setSelectedStageSlot(null);
@@ -3433,14 +3467,16 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               }
               aria-hidden={presentationMode !== 'preview' && !explicitStageStack}
             >
-              <DerivedPreviewPane
-                ownerTabId={tab.id}
-                previewMode="room"
+              <RoomNativeViewport
+                tabId={tab.id}
+                roomId={roomId}
                 enabled={!previewCollapsed}
-                root={{ kind: 'room-preview', recordId: roomId }}
-                inputs={{ displayPreference: { mode: 'project' } }}
-                onFocusedDocumentApplied={handleFocusedRoomApplied}
-                revealFocusedDocument={presentationMode === 'preview' || explicitStageStack}
+                onApplied={handleFocusedRoomApplied}
+                reveal={presentationMode === 'preview' || explicitStageStack}
+                selectMounts={
+                  presentationMode === 'edit' && explicitStageStack && !hotspotFocusSession
+                }
+                onMount={selectNativeMount}
               />
             </div>
           </div>

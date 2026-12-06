@@ -413,6 +413,7 @@
     "rooms/RoomEditor.tsx": {
       "onAddAtPoint": 1,
       "onAddToPlacement": 1,
+      "onApplied": 1,
       "onAtomicRename": 1,
       "onBeginAdd": 1,
       "onBlur": 2,
@@ -428,10 +429,10 @@
       "onEditGeometry": 2,
       "onEditHotspots": 1,
       "onExpandedSelectionKeysChange": 1,
-      "onFocusedDocumentApplied": 1,
       "onImagePresentationChange": 1,
       "onImageUrlChange": 1,
       "onKeyDown": 1,
+      "onMount": 1,
       "onNavigationChange": 1,
       "onOpenChange": 5,
       "onPendingAddActionCancel": 1,
@@ -456,6 +457,10 @@
       "onClick": 1
     },
     "rooms/RoomExitsField.tsx": {},
+    "rooms/RoomNativeViewport.tsx": {
+      "onFocusedDocumentApplied": 1,
+      "onLease": 1
+    },
     "rooms/RoomSemanticInputs.tsx": {
       "onBlur": 2,
       "onChange": 2,
