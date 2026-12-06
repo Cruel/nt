@@ -443,6 +443,7 @@
       "onSelectedIdChange": 2,
       "onSelectedKeyChange": 4,
       "onSelectionChange": 2,
+      "onSelectSlot": 1,
       "onShowUsages": 1,
       "onSurfaceElementChange": 1,
       "onTraitStateChange": 1,
@@ -461,7 +462,8 @@
       "onKeyDown": 1
     },
     "rooms/RoomStageMounts.tsx": {
-      "onClick": 6,
+      "onClick": 7,
+      "onDoubleClick": 1,
       "onValueChange": 1
     },
     "scene-dialogue-fields.tsx": {

@@ -471,6 +471,8 @@ struct TypedFocusedRoomCompositionDefinition {
     Source source;
 };
 
+struct TypedEditorStagePreviewDocument;
+
 struct TypedEditorRoomPreviewDocument {
     TypedFocusedRoomPreviewEnvironment environment;
     std::string room_id;
@@ -484,6 +486,8 @@ struct TypedEditorRoomPreviewDocument {
     TypedFocusedRoomWorldDefinition world;
     TypedFocusedRoomUiDefinition ui;
     std::optional<TypedFocusedRoomCompositionDefinition> composition;
+    // Presence (even with no mounts) replaces the implicit Room Canvas.
+    std::shared_ptr<const TypedEditorStagePreviewDocument> spatial;
 };
 
 enum class EditorPreviewLayoutKind : std::uint8_t {

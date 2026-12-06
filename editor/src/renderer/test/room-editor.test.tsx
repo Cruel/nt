@@ -175,11 +175,31 @@ describe('RoomEditor', () => {
       await waitFor(() => expect(mounts()?.map((item) => item.slotId)).toEqual(expected));
     }
     await mount('World (world)', ['world']);
+    expect(screen.queryByTestId('room-edit-viewport')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-room-preview-surface]')).toHaveAttribute(
+      'aria-hidden',
+      'false',
+    );
     await mount('Foreground (foreground)', ['world', 'foreground']);
     await mount('World (world)', ['world', 'foreground', 'world-2']);
+    const beforeSelection = useWorkbenchStore.getState().tabsById;
+    await user.click(section.getByRole('button', { name: 'Select world-2 mount' }));
+    expect(section.getByRole('button', { name: 'Select world-2 mount' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(section.getByRole('button', { name: 'Select world mount' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(useWorkbenchStore.getState().tabsById).toEqual(beforeSelection);
     await user.click(section.getByRole('button', { name: 'Move foreground earlier' }));
     await waitFor(() =>
       expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world', 'world-2']),
+    );
+    expect(section.getByRole('button', { name: 'Select world-2 mount' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
     await user.click(section.getByRole('button', { name: 'Remove world-2 mount' }));
     await waitFor(() =>
@@ -187,11 +207,23 @@ describe('RoomEditor', () => {
     );
     await user.click(section.getByRole('button', { name: 'Use traditional Room' }));
     await waitFor(() => expect(mounts()).toBeUndefined());
+    expect(screen.getByTestId('room-edit-viewport')).toBeInTheDocument();
     expect(useProjectStore.getState().admittedProject?.rooms.foyer?.data).toEqual(
       project.rooms.foyer.data,
     );
     await act(async () => {
       await useCommandStore.getState().undoAsync();
+    });
+    expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world']);
+    await user.click(section.getByRole('button', { name: 'Open Stage for world mount' }));
+    expect(useWorkbenchStore.getState().tabsById['tab:stage-detail:stages:world']).toMatchObject({
+      editorType: 'stage-detail',
+    });
+    await user.dblClick(section.getByRole('button', { name: 'Select foreground mount' }));
+    expect(
+      useWorkbenchStore.getState().tabsById['tab:stage-detail:stages:foreground'],
+    ).toMatchObject({
+      editorType: 'stage-detail',
     });
     expect(mounts()?.map((item) => item.slotId)).toEqual(['foreground', 'world']);
   });

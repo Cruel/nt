@@ -2155,6 +2155,85 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
     CHECK(presenter.committed_room_resolution_for_testing()->presentation.hotspots.empty());
 
+    SECTION("Explicit Room stack replaces the implicit Canvas and retains slot identity")
+    {
+        auto explicit_room = room;
+        explicit_room["spatial"] = {
+            {"stages",
+             nlohmann::json::array(
+                 {{{"id", "canvas"},
+                   {"space", "canvas-2d"},
+                   {"nodes", nlohmann::json::array({{{"id", "camera"},
+                                                     {"camera",
+                                                      {{"projection", "canvas-2d"},
+                                                       {"referenceSize", {1920, 1080}}}}}})}},
+                  {{"id", "world"},
+                   {"space", "world-3d"},
+                   {"nodes",
+                    nlohmann::json::array(
+                        {{{"id", "camera"}, {"camera", {{"projection", "perspective-3d"}}}}})}}})},
+            {"mounts", nlohmann::json::array({{{"slotId", "back"}, {"stageId", "canvas"}},
+                                              {{"slotId", "middle"}, {"stageId", "world"}},
+                                              {{"slotId", "front"}, {"stageId", "canvas"}}})}};
+        auto submit = [&](std::uint64_t sequence) {
+            REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                                 "explicit-room", explicit_room, sequence)));
+            presenter.update();
+            INFO(last_diagnostic);
+            REQUIRE(completions.back().second == "applied");
+        };
+        explicit_room["spatial"]["stages"][1]["nodes"].push_back(
+            {{"id", "panel"},
+             {"transform", {{"position", {0, 0, -4}}}},
+             {"mesh", {{"primitive", "plane"}, {"size", {2, 2, 1}}}},
+             {"layoutSurface",
+              {{"layout", {{"kind", "layout"}, {"id", "record"}}}, {"surface", "panel-surface"}}}});
+        explicit_room["spatial"]["layouts"] = nlohmann::json::array({layout});
+        backend.on_show = {};
+        submit(6);
+        REQUIRE(presenter.committed_owner().room_adapter);
+        REQUIRE(presenter.committed_room_resolution_for_testing());
+        const auto& mounted = world_backend.frame()->snapshot->stages;
+        REQUIRE(mounted.size() == 3);
+        CHECK(mounted[0].key.slot.text() == "back");
+        CHECK(mounted[1].key.slot.text() == "middle");
+        CHECK(mounted[2].key.slot.text() == "front");
+        CHECK(mounted[0].stage == mounted[2].stage);
+        CHECK(mounted[0].nodes.front().occurrence != mounted[2].nodes.front().occurrence);
+        REQUIRE(world_backend.frame()->outputs.size() == 3);
+        CHECK_FALSE(world_backend.frame()->outputs[0].world);
+        CHECK(world_backend.frame()->outputs[1].world);
+        CHECK_FALSE(world_backend.frame()->outputs[2].world);
+        REQUIRE(world_backend.frame()->layout_surfaces.size() == 1);
+        const auto panel = world_backend.frame()->layout_surfaces.begin()->first;
+        REQUIRE(layouts.focused_surface_document(panel));
+        const auto back = mounted[0].nodes.front().occurrence;
+        const auto front = mounted[2].nodes.front().occurrence;
+        std::swap(explicit_room["spatial"]["mounts"][0], explicit_room["spatial"]["mounts"][2]);
+        submit(7);
+        const auto& reordered = world_backend.frame()->snapshot->stages;
+        REQUIRE(reordered.size() == 3);
+        CHECK(reordered[0].nodes.front().occurrence == front);
+        CHECK(reordered[2].nodes.front().occurrence == back);
+        REQUIRE(layouts.focused_surface_document(panel));
+        // A failed replacement cannot retire the last admitted stack.
+        stage_admission_succeeds = false;
+        explicit_room["spatial"]["mounts"] = nlohmann::json::array();
+        explicit_room["spatial"]["stages"] = nlohmann::json::array();
+        explicit_room["spatial"]["layouts"] = nlohmann::json::array();
+        REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                             "empty-rejected", explicit_room, 8)));
+        presenter.update();
+        REQUIRE(completions.back().second == "failed");
+        REQUIRE(world_backend.frame()->snapshot->stages.size() == 3);
+        stage_admission_succeeds = true;
+        submit(9);
+        CHECK(world_backend.frame()->snapshot->stages.empty());
+        CHECK(world_backend.frame()->outputs.empty());
+        CHECK_FALSE(layouts.focused_surface_document(panel));
+        return;
+    }
+
     SECTION("Standalone Composition uses native mount bindings and transient camera")
     {
         nlohmann::json document = {

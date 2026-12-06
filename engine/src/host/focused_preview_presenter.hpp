@@ -194,7 +194,8 @@ private:
     [[nodiscard]] core::Result<FocusedState, core::Diagnostics> prepare_stage_state(
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorStagePreviewDocument& document,
-        std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
+        std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
+        std::optional<core::RoomId> room = std::nullopt);
     void release_state(FocusedState& state) noexcept;
     void
     supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);

@@ -24,6 +24,7 @@ import { emptyMaterialApplication } from '../../shared/project-schema/authoring-
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { buildFocusedRoomPreview } from '../preview/room-focused-preview-builder';
+import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
 import { testTranslation } from './fixtures/localization-workflow';
 
 function fixture() {
@@ -94,12 +95,98 @@ async function build(project = fixture(), override?: AuthoringDependencyGraphSna
   });
 }
 
-it('rejects authored Stage mounts at the focused Room boundary', async () => {
+it('builds explicit Room stacks without losing mount slots or Room metadata', async () => {
   const project = fixture();
   const room = defaultRoomData('Bedroom');
-  room.stages = [];
+  project.assets.shared = {
+    id: 'shared',
+    label: 'Shared image',
+    data: {
+      kind: 'image',
+      source: { type: 'project-file', path: 'assets/shared.png' },
+      aliases: [],
+      imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
+    },
+  };
+  room.background.asset = { $ref: { collection: 'assets', id: 'shared' } };
+  room.stages = [
+    { slotId: 'back', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+    { slotId: 'middle', stage: { $ref: { collection: 'stages', id: 'world' } } },
+    { slotId: 'front', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+  ];
+  project.stages.canvas = {
+    id: 'canvas',
+    label: 'Canvas',
+    data: {
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [
+        { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+        {
+          id: 'sprite',
+          bounds: { x: 0, y: 0, width: 64, height: 64 },
+          visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'shared' } } },
+          inputRegion: { shape: 'bounds', sampleVisualAlpha: true },
+        },
+      ],
+    },
+  };
+  project.stages.world = {
+    id: 'world',
+    label: 'World',
+    data: {
+      kind: 'stage',
+      space: 'world-3d',
+      nodes: [{ id: 'camera', camera: { projection: 'perspective-3d' } }],
+    },
+  };
+  project.stages.unused = {
+    id: 'unused',
+    label: 'Unused',
+    data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+  };
   project.rooms.bedroom = { ...project.rooms.bedroom!, data: room };
-  await expect(build(project)).rejects.toThrow('cannot preview authored Stage mounts');
+  const buildDocument = () =>
+    focusedPreviewAdapterFor('room-preview').build({
+      project,
+      projectSessionId: '11111111-1111-4111-8111-111111111111',
+      projectInstanceId: 'project-instance',
+      projectRevision: 1,
+      root: { kind: 'room-preview', recordId: 'bedroom' },
+      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
+      inputRevision: `sha256:${'0'.repeat(64)}`,
+      graph: {
+        projectInstanceId: 'project-instance',
+        projectRevision: 1,
+        graphRevision: 1,
+        graph: nativeViewRecordGraphFixture(project),
+      },
+      sourceAnalysis: [],
+      hostCapabilities: { activeShaderVariant: 'glsl-330' },
+    });
+  const stacked = await buildDocument();
+  expect(stacked.kind).toBe('room-preview');
+  expect(stacked.resources.filter((entry) => entry.resourceId === 'asset:shared')).toEqual([
+    expect.objectContaining({
+      retainAlphaCoverage: true,
+      usageRoles: ['room-preview', 'stage-preview'],
+    }),
+  ]);
+  expect(stacked.data).toMatchObject({
+    room: { roomId: 'bedroom', displayName: 'Bedroom' },
+    spatial: {
+      stages: [{ id: 'canvas' }, { id: 'world' }],
+      mounts: [
+        { slotId: 'back', stageId: 'canvas' },
+        { slotId: 'middle', stageId: 'world' },
+        { slotId: 'front', stageId: 'canvas' },
+      ],
+    },
+  });
+  room.stages = [];
+  expect((await buildDocument()).data.spatial).toMatchObject({ stages: [], mounts: [] });
+  delete room.stages;
+  expect((await buildDocument()).data).not.toHaveProperty('spatial');
 });
 
 function fixtureWithRoomMaterial() {

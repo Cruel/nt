@@ -575,6 +575,16 @@ export const roomPreviewDocumentSchema = strict({
   layouts: z.array(focusedRoomLayoutDefinitionSchema),
   ui: focusedRoomUiDefinitionSchema,
   composition: focusedRoomCompositionDefinitionSchema.nullable(),
+  // The native spatial decoder validates compiled definitions and resource
+  // closure. An empty explicit stack is distinct from an implicit Room Canvas.
+  spatial: strict({
+    stages: z.array(z.record(z.string(), z.unknown())),
+    mounts: z.array(strict({ slotId: z.string().min(1), stageId: z.string().min(1) })),
+    compositions: z.array(z.record(z.string(), z.unknown())).optional(),
+    motionTracks: z.array(z.record(z.string(), z.unknown())).optional(),
+    animations: z.array(z.record(z.string(), z.unknown())).optional(),
+    layouts: z.array(z.record(z.string(), z.unknown())).optional(),
+  }).optional(),
 }).superRefine((document, context) => {
   const issue = (path: (string | number)[], message: string) =>
     context.addIssue({ code: 'custom', path, message });

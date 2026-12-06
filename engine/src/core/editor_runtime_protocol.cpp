@@ -2801,8 +2801,10 @@ decode_stage_transform_delta_request_text(std::string_view request_text,
     return ResultType::success(std::move(request));
 }
 
-Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview_document_text(
-    std::string_view data_text, const FocusedEditorDocumentLimits& limits, bool composition_preview)
+Result<TypedEditorStagePreviewDocument, Diagnostics>
+decode_editor_stage_preview_document_text(std::string_view data_text,
+                                          const FocusedEditorDocumentLimits& limits,
+                                          bool composition_preview, bool room_stack)
 {
     using ResultType = Result<TypedEditorStagePreviewDocument, Diagnostics>;
     if (data_text.size() > limits.max_request_bytes)
@@ -2867,7 +2869,8 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview
                                         "Composition preview requires a declared Composition.",
                                         path));
     }
-    if (!composition_preview && (!result.definitions || result.definitions->stages.empty()))
+    if (!composition_preview &&
+        (!result.definitions || (!room_stack && result.definitions->stages.empty())))
         diagnostics.push_back(error("editor_preview.stage_missing",
                                     "Stage preview requires at least one Stage.", "/stages"));
     if (const auto* mounts = json_access::member(document, "mounts")) {
@@ -2898,7 +2901,7 @@ Result<TypedEditorStagePreviewDocument, Diagnostics> decode_editor_stage_preview
             diagnostics.push_back(
                 error("editor_preview.stage_mount_invalid",
                       "Missing Stage or duplicate mount slot: " + mount.slot.text(), "/mounts"));
-    if (!composition_preview && result.mounts.empty())
+    if (!composition_preview && !room_stack && result.mounts.empty())
         diagnostics.push_back(error("editor_preview.stage_mount_missing",
                                     "Stage preview requires a nonempty mounts array.", "/mounts"));
     if (const auto* animations = json_access::member(document, "animations"))
@@ -2990,7 +2993,7 @@ decode_editor_room_preview_document_text(std::string_view data_text,
     Diagnostics diagnostics;
     exact_fields(document,
                  {"schema", "environment", "room", "luaAdmission", "queryState", "shaderMaterials",
-                  "world", "layouts", "ui", "composition", "cursors"},
+                  "world", "layouts", "ui", "composition", "cursors", "spatial"},
                  diagnostics, "/");
     const auto schema = json_access::member_as<std::string>(document, "schema");
     if (!schema || *schema != "noveltea.room-preview")
@@ -2999,6 +3002,41 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                     "/schema"));
 
     TypedEditorRoomPreviewDocument result;
+    if (const auto* spatial = json_access::member(document, "spatial")) {
+        if (!spatial->is_object() || !spatial->contains("stages") ||
+            !(*spatial)["stages"].is_array() || !spatial->contains("mounts") ||
+            !(*spatial)["mounts"].is_array()) {
+            diagnostics.push_back(error("editor_preview.invalid_room_stack",
+                                        "Explicit Room stack requires stages and mounts arrays.",
+                                        "/spatial"));
+        } else {
+            exact_fields(
+                *spatial,
+                {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"},
+                diagnostics, "/spatial");
+            if (document.contains("environment") && document["environment"].is_object() &&
+                document["environment"].contains("profile") &&
+                document["environment"]["profile"].is_object() &&
+                document.contains("shaderMaterials")) {
+                auto payload = *spatial;
+                payload["schema"] = "noveltea.stage-preview";
+                payload["environment"] = document["environment"];
+                payload["environment"]["profile"]["scalePolicy"] = {{"ui", "inherit"},
+                                                                    {"text", "inherit"}};
+                payload["shaderMaterials"] = document["shaderMaterials"];
+                auto decoded =
+                    decode_editor_stage_preview_document_text(payload.dump(), limits, false, true);
+                if (!decoded) {
+                    auto errors = std::move(decoded).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                } else {
+                    result.spatial = std::make_shared<const TypedEditorStagePreviewDocument>(
+                        std::move(decoded).value());
+                }
+            }
+        }
+    }
     const auto object = [&](std::string_view name) -> const nlohmann::json* {
         const auto found = document.find(name);
         if (found == document.end() || !found->is_object()) {

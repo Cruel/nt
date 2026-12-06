@@ -1164,6 +1164,19 @@ selects a fixed preview clock; null or omission uses the host clock. The
 frozen `room-preview` transport retains its `roomResolution` acknowledgment and
 shares the native Stage presenter rather than a separate renderer.
 
+An explicit Room Stage stack additionally carries `spatial` with compiled
+Stage definitions, ordered mount slots, reachable Compositions, Motion Tracks,
+Animations, and LayoutSurface definitions. Absence selects the implicit Room
+Canvas; presence with empty `stages` and `mounts` selects an empty explicit
+stack. The Room supplies the sole environment, Material catalog and resource
+manifest; duplicate image dependencies union their alpha-coverage requirements.
+The native presenter expands each slot under the Room identity, keeping
+occurrences stable across slot reordering, and admits the complete stack with
+the Room's resolved gameplay metadata and Layouts in one transaction. An
+explicit stack replaces the legacy Canvas geometry. Until native Room Edit
+selection is certified, its viewport displays the stack without inline Stage
+mutation; the Stage mount list opens the owning record editor.
+
 For an already resident authored Stage, `set-focused-preview-sample-time` carries
 the acknowledged native `applySequence` as `generation`, a strictly increasing
 `requestSeq`, and a nullable `sampleTimeMs`. This command is independent of

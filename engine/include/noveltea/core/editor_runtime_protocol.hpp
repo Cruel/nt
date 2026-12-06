@@ -121,7 +121,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
 [[nodiscard]] Result<TypedEditorStagePreviewDocument, Diagnostics>
 decode_editor_stage_preview_document_text(std::string_view data_text,
                                           const FocusedEditorDocumentLimits& limits = {},
-                                          bool composition_preview = false);
+                                          bool composition_preview = false,
+                                          bool room_stack = false);
 
 [[nodiscard]] Result<TypedPlaybackSpec, Diagnostics>
 decode_editor_playback(const nlohmann::json& document,

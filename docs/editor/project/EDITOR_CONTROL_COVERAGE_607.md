@@ -66,6 +66,11 @@ presentation are native semantic list edits (S) owned by the Room Save unit.
 Stage, Composition and Room editor tests cover those boundaries, including
 undo, and native reconciliation tests exercise physical Save/reopen.
 
+#684 distinguishes selecting an existing Room mount by its slot ID (O) from
+opening the referenced Stage (O, double-click or explicit Open button). Both
+are local selection/navigation controls, not Project or Save Unit mutations;
+the Room editor test covers repeated mounts, reorder, selection and navigation.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module

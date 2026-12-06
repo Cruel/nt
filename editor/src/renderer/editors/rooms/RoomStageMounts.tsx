@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ExternalLink, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -22,7 +22,17 @@ import { parseRoomData } from '../../../shared/project-schema/authoring-rooms';
 
 type Mount = NonNullable<RoomData['stages']>[number];
 
-export function RoomStageMounts({ roomId, data }: { roomId: string; data: RoomData }) {
+export function RoomStageMounts({
+  roomId,
+  data,
+  selectedSlot,
+  onSelectSlot,
+}: {
+  roomId: string;
+  data: RoomData;
+  selectedSlot: string | null;
+  onSelectSlot: (slotId: string) => void;
+}) {
   const project = useProjectStore((state) => state.admittedProject);
   const openTab = useWorkbenchStore((state) => state.openTab);
   const pending = useCommandStore((state) => state.nativeMutationPending);
@@ -83,6 +93,18 @@ export function RoomStageMounts({ roomId, data }: { roomId: string; data: RoomDa
     [next[index], next[target]] = [next[target]!, next[index]!];
     void commit(next, 'Reorder Room Stages');
   }
+  function openStage(stageId: string) {
+    const stage = project?.stages[stageId];
+    if (!stage) return;
+    const tab = buildDefaultRecordTab({
+      id: `stages:${stage.id}`,
+      type: 'stage',
+      collection: 'stages',
+      entityId: stage.id,
+      label: stage.label,
+    });
+    if (tab) openTab(tab);
+  }
   return (
     <section data-workbench-anchor="room.stages" className="space-y-2">
       <EditorSectionHeading title="Stages" />
@@ -93,35 +115,38 @@ export function RoomStageMounts({ roomId, data }: { roomId: string; data: RoomDa
       </p>
       {data.stages !== undefined && (
         <p className="text-xs text-muted-foreground">
-          Open a Stage to edit it, or use Play to see the complete stack. The traditional Room
-          viewport does not edit explicit Stage mounts in Phase 1.
+          The viewport previews the complete stack. Open a Stage to edit its nodes.
         </p>
       )}
       {mounts.map((mount, index) => {
         const stage = project?.stages[mount.stage.$ref.id];
         return (
-          <div key={mount.slotId} className="flex items-center gap-1 rounded-md border px-2 py-1">
+          <div
+            key={mount.slotId}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 ${selectedSlot === mount.slotId ? 'bg-accent' : ''}`}
+          >
             <button
               type="button"
               className="min-w-0 flex-1 truncate text-left text-sm hover:underline"
-              disabled={!stage}
-              onClick={() => {
-                if (!stage) return;
-                const tab = buildDefaultRecordTab({
-                  id: `stages:${stage.id}`,
-                  type: 'stage',
-                  collection: 'stages',
-                  entityId: stage.id,
-                  label: stage.label,
-                });
-                if (tab) openTab(tab);
-              }}
+              aria-label={`Select ${mount.slotId} mount`}
+              aria-pressed={selectedSlot === mount.slotId}
+              onClick={() => onSelectSlot(mount.slotId)}
+              onDoubleClick={() => openStage(mount.stage.$ref.id)}
             >
               {stage?.label ?? mount.stage.$ref.id}{' '}
               <span className="text-xs text-muted-foreground">
                 · {mount.slotId} · {stage?.data.space ?? 'missing'}
               </span>
             </button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Open Stage for ${mount.slotId} mount`}
+              disabled={!stage}
+              onClick={() => openStage(mount.stage.$ref.id)}
+            >
+              <ExternalLink />
+            </Button>
             <Button
               size="icon-xs"
               variant="ghost"

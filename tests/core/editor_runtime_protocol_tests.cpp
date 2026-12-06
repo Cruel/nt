@@ -183,6 +183,44 @@ TEST_CASE("focused Room decoder admits the strict native contract")
     CHECK_FALSE(decode_editor_room_preview_document_text(open.dump()));
 }
 
+TEST_CASE("focused Room spatial stack distinguishes empty explicit and implicit Canvas")
+{
+    auto document = focused_room_document();
+    auto implicit = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE(implicit);
+    CHECK_FALSE(implicit.value().spatial);
+    document["spatial"] = {{"stages", nlohmann::json::array()},
+                           {"mounts", nlohmann::json::array()}};
+    auto empty = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE(empty);
+    REQUIRE(empty.value().spatial);
+    CHECK(empty.value().spatial->mounts.empty());
+    document["spatial"]["stages"].push_back(
+        {{"id", "canvas"},
+         {"space", "canvas-2d"},
+         {"nodes",
+          nlohmann::json::array(
+              {{{"id", "camera"},
+                {"camera", {{"projection", "canvas-2d"}, {"referenceSize", {1920, 1080}}}}}})}});
+    document["spatial"]["mounts"] =
+        nlohmann::json::array({{{"slotId", "back"}, {"stageId", "canvas"}},
+                               {{"slotId", "front"}, {"stageId", "canvas"}}});
+    auto stacked = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE(stacked);
+    REQUIRE(stacked.value().spatial->mounts.size() == 2);
+    CHECK(stacked.value().spatial->mounts[0].slot.text() == "back");
+    CHECK(stacked.value().spatial->mounts[1].slot.text() == "front");
+    auto invalid = document;
+    invalid["spatial"]["mounts"][1]["slotId"] = "back";
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["spatial"].erase("mounts");
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["spatial"]["shaderMaterials"] = document["shaderMaterials"];
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+}
+
 TEST_CASE("focused Room decoder carries raster Animation Visual resources")
 {
     auto document = focused_room_document();

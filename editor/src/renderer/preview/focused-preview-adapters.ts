@@ -44,6 +44,10 @@ import {
   lowerSpatialAuthoringProject,
 } from '../../shared/authoring-compiler-shared-lowering';
 import type { StageNodeWire } from '../../shared/project-schema/compiled-project';
+import {
+  focusedShaderMaterialProjectSchema,
+  roomPreviewDocumentSchema,
+} from '../../shared/project-schema/room-preview';
 
 export interface FocusedPreviewBuildContext<TInputs> {
   project: AuthoringProject;
@@ -155,12 +159,30 @@ function canonicalManifest(
       byId.set(entry.resourceId, entry);
       continue;
     }
-    const currentIdentity = JSON.stringify(canonicalize({ ...current, usageRoles: undefined }));
-    const nextIdentity = JSON.stringify(canonicalize({ ...entry, usageRoles: undefined }));
+    const identity = (resource: PreviewResourceManifestEntry) =>
+      JSON.stringify(
+        canonicalize({
+          ...resource,
+          usageRoles: undefined,
+          // Alpha coverage is a preparation requirement, not resource identity.
+          ...(resource.sourceKind === 'authoring-asset' && resource.kind === 'image'
+            ? { retainAlphaCoverage: undefined }
+            : {}),
+        }),
+      );
+    const currentIdentity = identity(current);
+    const nextIdentity = identity(entry);
     if (currentIdentity !== nextIdentity)
       throw new Error(`Focused preview resource '${entry.resourceId}' has conflicting identities.`);
     byId.set(entry.resourceId, {
       ...current,
+      ...(current.sourceKind === 'authoring-asset' &&
+      current.kind === 'image' &&
+      entry.sourceKind === 'authoring-asset' &&
+      entry.kind === 'image' &&
+      (current.retainAlphaCoverage || entry.retainAlphaCoverage)
+        ? { retainAlphaCoverage: true }
+        : {}),
       usageRoles: [...new Set([...current.usageRoles, ...entry.usageRoles])].sort(),
     });
   }
@@ -447,6 +469,48 @@ const roomAdapter: FocusedPreviewAdapter<z.infer<typeof roomPreviewInputsSchema>
     const blocking = built.diagnostics.filter((item) => item.severity === 'error');
     if (blocking.length > 0)
       throw new Error(blocking.map((item) => `${item.path}: ${item.message}`).join('\n'));
+    if (built.stageMounts !== undefined) {
+      const spatial = await buildSpatialPreviewContent(
+        { ...context, inputs: { ...context.inputs, sampleTimeMs: null } },
+        built.stageMounts,
+      );
+      const {
+        schema: _schema,
+        environment: _environment,
+        shaderMaterials,
+        sampleTimeMs: _sampleTime,
+        ...stack
+      } = spatial.data;
+      // Both sources were projected from the same admitted Project revision.
+      // Keep one Material/Shader catalog and one manifest for atomic admission.
+      const mergeCatalog = <T>(left: Record<string, T>, right: Record<string, T>) => {
+        for (const [id, definition] of Object.entries(right))
+          if (
+            id in left &&
+            JSON.stringify(canonicalize(left[id])) !== JSON.stringify(canonicalize(definition))
+          )
+            throw new Error(`Conflicting focused Room catalog entry '${id}'.`);
+        return { ...left, ...right };
+      };
+      const stageMaterials = focusedShaderMaterialProjectSchema.parse(shaderMaterials);
+      return finishDocument({
+        kind: 'room-preview',
+        recordId: context.root.recordId,
+        projectInstanceId: context.projectInstanceId,
+        projectRevision: context.projectRevision,
+        inputRevision: context.inputRevision,
+        resources: [...built.resources, ...spatial.resources],
+        data: roomPreviewDocumentSchema.parse({
+          ...built.data,
+          shaderMaterials: {
+            schema: SHADER_MATERIAL_SCHEMA,
+            shaders: mergeCatalog(built.data.shaderMaterials.shaders, stageMaterials.shaders),
+            materials: mergeCatalog(built.data.shaderMaterials.materials, stageMaterials.materials),
+          },
+          spatial: stack,
+        }),
+      });
+    }
     return finishDocument({
       kind: 'room-preview',
       recordId: context.root.recordId,
@@ -459,11 +523,12 @@ const roomAdapter: FocusedPreviewAdapter<z.infer<typeof roomPreviewInputsSchema>
   },
 };
 
-async function buildSpatialPreview(
+async function buildSpatialPreviewContent(
   context: FocusedPreviewBuildContext<
     z.infer<typeof stagePreviewInputsSchema> | z.infer<typeof compositionPreviewInputsSchema>
   >,
-): Promise<FocusedRecordPreviewDocument> {
+  roomMounts?: readonly { slotId: string; stageId: string }[],
+) {
   const { project, projectSessionId } = context;
   if (!projectSessionId) throw new Error('Stage preview requires an active Project session.');
   const spatial = lowerSpatialAuthoringProject(project);
@@ -480,11 +545,14 @@ async function buildSpatialPreview(
           ),
         }
       : null;
-  const stage = compositionContext
-    ? undefined
-    : spatial.stages?.find((item) => item.id === context.root.recordId);
-  if (!stage && !compositionContext)
-    throw new Error(`Stage '${context.root.recordId}' is missing.`);
+  const mounts = roomMounts ?? [{ slotId: context.root.recordId, stageId: context.root.recordId }];
+  const stages = compositionContext
+    ? []
+    : [...new Set(mounts.map((mount) => mount.stageId))].map((id) => {
+        const stage = spatial.stages?.find((item) => item.id === id);
+        if (!stage) throw new Error(`Stage '${id}' is missing.`);
+        return stage;
+      });
   const compositions = new Map((spatial.compositions ?? []).map((item) => [item.id, item]));
   const included = new Set<string>();
   const assets = new Map<string, boolean>();
@@ -545,7 +613,7 @@ async function buildSpatialPreview(
   if (compositionContext) {
     visitComposition(compositionContext.compositionId);
     Object.values(compositionContext.inputs).forEach(visitValue);
-  } else stage!.nodes.forEach(visit);
+  } else stages.forEach((stage) => stage.nodes.forEach(visit));
   const resources: PreviewResourceManifestEntry[] = [];
   const animationDefinitions = await Promise.all(
     [...animations].sort().map(async (id) => {
@@ -681,12 +749,7 @@ async function buildSpatialPreview(
   );
   const settings = projectSettingsFromProject(project);
   const profile = effectivePreviewDisplay(context.inputs.displayPreference, settings.display);
-  return finishDocument({
-    kind: compositionContext ? 'composition-preview' : 'stage-preview',
-    recordId: context.root.recordId,
-    projectInstanceId: context.projectInstanceId,
-    projectRevision: context.projectRevision,
-    inputRevision: context.inputRevision,
+  return {
     resources: normalizedResources,
     data: {
       schema: compositionContext ? 'noveltea.composition-preview' : 'noveltea.stage-preview',
@@ -703,9 +766,7 @@ async function buildSpatialPreview(
           accessibility: settings.accessibility,
         },
       },
-      ...(compositionContext
-        ? { compositionContext }
-        : { stages: [stage], mounts: [{ slotId: stage!.id, stageId: stage!.id }] }),
+      ...(compositionContext ? { compositionContext } : { stages, mounts }),
       compositions: [...included].sort().map((id) => compositions.get(id)),
       motionTracks: (spatial.motionTracks ?? []).filter((track) => motionTracks.has(track.id)),
       animations: animationDefinitions,
@@ -713,6 +774,22 @@ async function buildSpatialPreview(
       shaderMaterials: projection.shaderMaterials,
       sampleTimeMs: context.inputs.sampleTimeMs,
     },
+  };
+}
+
+async function buildSpatialPreview(
+  context: FocusedPreviewBuildContext<
+    z.infer<typeof stagePreviewInputsSchema> | z.infer<typeof compositionPreviewInputsSchema>
+  >,
+): Promise<FocusedRecordPreviewDocument> {
+  const built = await buildSpatialPreviewContent(context);
+  return finishDocument({
+    kind: 'testInputs' in context.inputs ? 'composition-preview' : 'stage-preview',
+    recordId: context.root.recordId,
+    projectInstanceId: context.projectInstanceId,
+    projectRevision: context.projectRevision,
+    inputRevision: context.inputRevision,
+    ...built,
   });
 }
 

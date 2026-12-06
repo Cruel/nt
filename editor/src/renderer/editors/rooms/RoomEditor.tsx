@@ -847,6 +847,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     const savedState = useWorkbenchTabStateStore.getState().tabStatesById[tab.id];
     return savedState ? (parseRoomEditorTabState(savedState)?.selection ?? []) : [];
   });
+  const [selectedStageSlot, setSelectedStageSlot] = useState<string | null>(null);
   const [pendingPlacementDeletion, setPendingPlacementDeletion] = useState<{
     selection: RoomEditSelection[];
     placements: { placementId: string; occupants: RoomEditSelection[] }[];
@@ -985,6 +986,11 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       ? resolveArchetypeConfiguration(project, record.archetype.$ref.id)
       : null;
   const data = editableRoomData(effectiveRecord?.data, record?.label ?? roomId ?? 'Room');
+  const explicitStageStack = data.stages !== undefined;
+  useEffect(() => {
+    if (selectedStageSlot && !data.stages?.some((mount) => mount.slotId === selectedStageSlot))
+      setSelectedStageSlot(null);
+  }, [data.stages, selectedStageSlot]);
   useEffect(() => {
     if (!project || !record || !roomId || hotspotFocusSession) return;
     restoreHotspotFocus({
@@ -1320,7 +1326,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
   }, [data, executeRoomSelectionDelete, project, roomId, roomSelection]);
 
   useEffect(() => {
-    if (presentationMode !== 'edit' || hotspotFocusSession) return;
+    if (presentationMode !== 'edit' || hotspotFocusSession || explicitStageStack) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         editorLocation &&
@@ -1358,6 +1364,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     activeGroupId,
     deleteCurrentRoomSelection,
     editorLocation,
+    explicitStageStack,
     hotspotFocusSession,
     presentationMode,
     roomSelection.length,
@@ -1423,6 +1430,10 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       setRoomEditGestureCancellationToken((value) => value + 1);
       setRoomAddGhost(null);
       setRoomAddRequest(null);
+      if (explicitStageStack) {
+        setPresentationMode(nextMode);
+        return;
+      }
       if (nextMode === 'preview') {
         const remembered = visibleEditNavigation;
         setRememberedEditNavigation(remembered);
@@ -1440,6 +1451,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
     },
     [
       animateRoomEditNavigation,
+      explicitStageStack,
       presentationMode,
       rememberedEditNavigation,
       roomEditTransitioning,
@@ -3315,7 +3327,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
             >
               {t('roomEditor.presentationModes.preview')}
             </Button>
-            {presentationMode === 'edit' ? (
+            {presentationMode === 'edit' && !explicitStageStack ? (
               <>
                 <div className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
                 <Button
@@ -3335,9 +3347,14 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                 </span>
               </>
             ) : null}
+            {presentationMode === 'edit' && explicitStageStack ? (
+              <span className="px-2 text-xs text-muted-foreground">
+                Open a mounted Stage to edit its nodes.
+              </span>
+            ) : null}
           </div>
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            {presentationMode === 'edit' ? (
+            {presentationMode === 'edit' && !explicitStageStack ? (
               <div
                 ref={handleRoomEditViewportElementChange}
                 data-testid="room-edit-viewport"
@@ -3410,9 +3427,11 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               ref={roomPreviewSurfaceElementRef}
               data-room-preview-surface=""
               className={
-                presentationMode === 'preview' ? 'absolute inset-0' : 'invisible absolute inset-0'
+                presentationMode === 'preview' || explicitStageStack
+                  ? 'absolute inset-0'
+                  : 'invisible absolute inset-0'
               }
-              aria-hidden={presentationMode !== 'preview'}
+              aria-hidden={presentationMode !== 'preview' && !explicitStageStack}
             >
               <DerivedPreviewPane
                 ownerTabId={tab.id}
@@ -3421,7 +3440,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                 root={{ kind: 'room-preview', recordId: roomId }}
                 inputs={{ displayPreference: { mode: 'project' } }}
                 onFocusedDocumentApplied={handleFocusedRoomApplied}
-                revealFocusedDocument={presentationMode === 'preview'}
+                revealFocusedDocument={presentationMode === 'preview' || explicitStageStack}
               />
             </div>
           </div>
@@ -3467,7 +3486,18 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
               <Label>Description</Label>
               <RoomDescriptionField roomId={roomId} tabId={tab.id} value={data.description} />
             </div>
-            {roomId && <RoomStageMounts key={roomId} roomId={roomId} data={data} />}
+            {roomId && (
+              <RoomStageMounts
+                key={roomId}
+                roomId={roomId}
+                data={data}
+                selectedSlot={selectedStageSlot}
+                onSelectSlot={(slotId) => {
+                  setSelectedStageSlot(slotId);
+                  setRoomSelection([]);
+                }}
+              />
+            )}
             <div data-workbench-anchor="room.background" className="space-y-3">
               <EditorSectionHeading title="Background" />
               <div className="grid items-start gap-4 @5xl:grid-cols-[minmax(0,1fr)_400px]">

@@ -1742,6 +1742,25 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     snapshot.value_if()->publication.revision =
         core::PresentationSnapshotRevision::from_number(request.apply_sequence);
+    if (document.spatial) {
+        auto spatial = prepare_stage_state(request, *document.spatial, mounted_layouts,
+                                           decoded_id<core::RoomId>(document.room_id));
+        if (!spatial) {
+            release_state(state);
+            return core::Result<FocusedState, core::Diagnostics>::failure(
+                std::move(spatial).error());
+        }
+        state.occurrences = std::move(spatial.value().occurrences);
+        // Explicit mounts replace the legacy visual catalog, but retain the
+        // Room's resolved gameplay metadata, HUD, and script capabilities.
+        state.world_catalog = std::move(spatial.value().world_catalog);
+        snapshot.value_if()->publication.stages =
+            std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
+        state.snapshot = std::move(snapshot.value_if()->publication);
+        state.static_gameplay_values.mode = "room";
+        state.static_gameplay_values.room = state.room_resolution->view;
+        return core::Result<FocusedState, core::Diagnostics>::success(std::move(state));
+    }
     snapshot.value_if()->camera =
         core::PresentationCamera{{.size = document.world.presentation_space.size,
                                   .bounds = document.world.presentation_space.bounds,
@@ -2068,7 +2087,8 @@ core::Result<FocusedPreviewPresenter::FocusedState, core::Diagnostics>
 FocusedPreviewPresenter::prepare_stage_state(
     const core::editor::FocusedEditorDocumentRequest& request,
     const core::editor::TypedEditorStagePreviewDocument& document,
-    std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
+    std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
+    std::optional<core::RoomId> room)
 {
     using Result = core::Result<FocusedState, core::Diagnostics>;
     if (document.composition_context) {
@@ -2285,12 +2305,13 @@ FocusedPreviewPresenter::prepare_stage_state(
                         require_image(frame.image, true);
         }
     };
+    const core::PresentationOwner mount_owner =
+        room ? core::PresentationOwner{core::RoomPresentationOwner{*room}}
+             : core::PresentationOwner{
+                   core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}};
     std::vector<core::StageMount> mounts;
     for (const auto& mount : document.mounts)
-        mounts.push_back(
-            {{core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
-              mount.slot},
-             mount.stage});
+        mounts.push_back({{mount_owner, mount.slot}, mount.stage});
     auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
     if (!occurrences)
         return Result::failure(std::move(occurrences).error());
@@ -2349,6 +2370,9 @@ FocusedPreviewPresenter::prepare_stage_state(
     snapshot.revision = core::PresentationSnapshotRevision::from_number(request.apply_sequence);
     snapshot.stages = std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
     state.snapshot = std::move(snapshot);
+    // The Room candidate owns the single Lua environment and query provider.
+    if (room)
+        return Result::success(std::move(state));
     const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
     if (!generation)
         return Result::failure(
