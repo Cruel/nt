@@ -10,7 +10,7 @@ Status: revised design accepted, 2026-12-05; Linux subject implementation presen
 - `noveltea_project_authoring_session` owns revision-fenced source extraction/semantic graph proof; addon continues linking only it. New host static `noveltea_native_project_compiler` owns existing compiler/codec sources; new host static `noveltea_focused_preview_preparation` consumes compiler and domain/content/runtime contracts for scoped typed preparation and physical staging. JSON conversion at existing host boundaries. No reverse dependency from domain/session/addon to compiler/renderer. Saved revision now; detached exact working revision through native tool service in #715. Reuse canonical lowering, FeatureContractGraph, shader/media/cache infrastructure. Phase 3+ features extend canonical preparation and realization, not duplicate traversal.
 - Mandatory closure includes semantic and resource edges, Layout scripts/module/data dependencies, fonts, shaders, animations, Composition children and Room mount/condition/hook dependencies. Unknown/dynamic dependency without a complete bounded admitted closure fails closed. Unrelated attributable errors do not block. Snapshot immutable bytes into private staging; validate logical paths/manifest; re-observe admitted source revisions and graph proof before publication. No writes to authored sources, localization tracking, saves or gameplay state.
 - Sample integer milliseconds independent of loading latency; authored loop/clamp semantics for motions. Freeze all visual clocks including Layout/Material across admission and readback ticks. Neutral Reactive Drivers, no marker/signal dispatch, no gameplay entrypoint, Room Lifecycle, Scene progression or StageController. Include authored integral Layout surfaces/overlays; no unrelated HUD/editor overlay.
-- Reuse RenderHost surface/readback and ScreenshotService/libpng memory PNG completion, explicit terminal status. Linux pinned bgfx OpenGL surfaceless EGL, zero swapchain extent, no window/audio/Xvfb/browser. Collect Release device identity, reject explicit backend mismatch/unknown. One software retry on auto hardware init failure or pre-response graphics abort; same overall deadline.
+- Reuse RenderHost surface/readback and ScreenshotService/libpng memory PNG completion, explicit terminal status. Linux pinned bgfx OpenGL surfaceless EGL, zero swapchain extent, no window/audio/Xvfb/browser. Collect Release device identity, reject explicit backend mismatch/unknown. One software retry on auto hardware init failure or pre-response graphics abort where an admitted software driver exists; same overall deadline.
 - Pure Conditions/Room compose use existing restricted query/draft-only capabilities. Authored Layout initialization (dedicated Lua, embedded RML scripts, load/init events) may execute once in isolated UI environment with read-only admitted queries and local document/model changes. No gameplay command/cursor/save/file/network authority, interaction simulation or frame callbacks. Static-only capability profile: expression-query mask, zero command mask, no yields; existing sandbox, no wall clock/random/nondeterministic access. Cumulative 1,000,000 Lua instructions across admitted hooks/init (count hook every 1,000 instructions, including RmlUi callbacks and threads; no coroutine/debug bypass; terminal exhaustion latch), plus parent deadline. Unsupported capability or budget failure fails closed. Diagnostic indicates initialization-only semantics. Preserve normal player/editor/UI Test profiles.
 
 ## Public CLI contract
@@ -57,4 +57,30 @@ The [Linux qualification ledger](../../architecture/certifications/cli-focused-r
 records #716 reproduction commands, criteria, actual evidence and outstanding
 gates. It does not authorize Phase 3 until all mandatory gates pass.
 
-Three Linux slices (#708 Stage tracer bullet, #712 remaining subjects, #716 hardening) with green internal checkpoints; #715 independent editor cutover after Linux acceptance; #717 research, not agent-ready. See issue file boundaries and test gates. Retain Phase 1/2 certification evidence and CLI link prohibition. Mandatory clean Linux source/prebuilt/local-cache build, relocated archive, CPU-only no display/no GPU/no Xvfb, ordinary CLI and shader/texture compilation in graphics-library-absent root, fixture pixel checks and repeated fixed-time capture, cancellation/crash/atomicity/drift/FFmpeg failure, existing UI/License/CLI regressions, policy/inventory/Agent Kit/protocol gates. Compare matched-host medians and p95 (30 warm trials, <=10% regression or <=1ms absolute, whichever larger) for ordinary CLI and existing editor workloads; document comparison regions/tolerances before certification; CPU determinism exact decoded pixels. Hardware success conditional on runner, explicit hardware rejection mandatory.
+Three Linux slices (#708 Stage tracer bullet, #712 remaining subjects, #716 hardening) with green internal checkpoints; #715 independent editor cutover after Linux acceptance. See issue file boundaries and test gates. Retain Phase 1/2 certification evidence and CLI link prohibition. Mandatory clean Linux source/prebuilt/local-cache build, relocated archive, CPU-only no display/no GPU/no Xvfb, ordinary CLI and shader/texture compilation in graphics-library-absent root, fixture pixel checks and repeated fixed-time capture, cancellation/crash/atomicity/drift/FFmpeg failure, existing UI/License/CLI regressions, policy/inventory/Agent Kit/protocol gates. Compare matched-host medians and p95 (30 warm trials, <=10% regression or <=1ms absolute, whichever larger) for ordinary CLI and existing editor workloads; document comparison regions/tolerances before certification; CPU determinism exact decoded pixels. Hardware success conditional on runner, explicit hardware rejection mandatory.
+
+### Platform portability follow-ups
+
+The selected design from #717 is delivered independently of Phase 3: shared
+portable parent/worker transport and atomic publication (#737), Windows
+OpenGL/WGL with glsl-330 shaders (#738), then macOS headless Metal with metal
+shaders (#739). Preserve the existing public executable, private worker,
+archive, shared preparation/realization, deadlines and publication contract.
+Windows permits a bgfx-owned hidden HWND, not a visible SDL video window;
+software requires an explicitly admitted compatible worker-local driver.
+Do not bundle Mesa or promise service/session-0 support. macOS has no
+supported software fallback; software requests fail closed. Report actual
+device and acceleration evidence, never infer hardware from a PCI ID or
+platform. Admit the Metal backend in the public and private response schemas
+atomically with its implementation. Until each platform is qualified, its
+existing unsupported rendering contract remains in force.
+
+Required Build coverage uses the existing artifact-consuming jobs and only
+minimal real-PNG smoke tests, once per platform candidate; reuse existing
+Windows Mesa provisioning and existing macOS CLI certification. No extra
+normal Build job, compilation or dependency bootstrap for rendering tests.
+Target 15–30 seconds incremental per platform and measure the critical path.
+Comprehensive native rendering, stress and performance qualification uses
+exact authenticated Build artifacts in Extended Qualification. Preserve
+accepted Linux gates. Record native feasibility and execution evidence in
+the implementation tickets and CI artifacts, not new tracked research reports.
