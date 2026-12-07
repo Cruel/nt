@@ -1,8 +1,9 @@
 # Linux focused rendering qualification (#716)
 
-**Status: open; preliminary Debug evidence only.** This record does not
-authorize #707 closure or Phase 3. A successful Debug witness, or successful
-Release configure, is not a production archive qualification.
+**Status: open; source-built Linux Release installation qualified for the
+focused-rendering, graphics-free and CLI validation-performance gates.**
+The remaining configurations, packaged editor comparison and wider release
+certification are still required before #707 closure or Phase 3.
 
 ## Reproduction and admission
 
@@ -179,10 +180,90 @@ the existing checkout. These are **not** a SHA-bound production archive.
   schema-version and C++ policy passed; `native_windowless_capture` passed
   (1/1). Log: `/tmp/nt-716-policy-player.log`.
 
-Still required before acceptance: clean Release builds with all required
-inputs, complete production chroot and CPU qualification, source-bound archive
-and promotion checks, matched-host validation/editor measurements, candidate
-native/WASM Phase 2 pixel checks, full candidate policy/public/Agent Kit/production/UI/
-license/native authoring/renderer suites, and existing Windows/macOS ordinary
+## Source-built Release installation, 2026-12-06
+
+Tested source identity: `e99c457cad516c77e489a5011e02b088ea4b4c65`.
+The clean Ninja Release configure and source-shaderc CLI build started at
+`c891f4948912a5eb87b107570b079e2eb7ef309b`; all 1,736 build steps completed.
+The intervening commits changed qualification scripts/docs only, not shipped
+C++ implementation. The normal `pnpm -C editor run noveltea:build` script
+reconfigured and rebuilt the source identity-bearing CLI objects for
+`e99c457ca`, linked it, compiled and staged the full glsl-330 shader manifest,
+verified pinned FFmpeg, and passed the relocation smoke in a path containing
+spaces. The CLI reported the exact expected source identity. The initial
+generated Makefiles configuration required clearing the generated FetchContent
+subbuild CMake caches before switching to Ninja; the local package cache was
+retained. Build logs: `/tmp/nt-716-release-configure.log`,
+`/tmp/nt-716-release-build.log`, `/tmp/nt-716-release-stage.log`.
+
+| Installed member | SHA-256 |
+|---|---|
+| CLI | `fc007cd6c07c8d75eebcbbee2b3ba3a801695fb5f2c0882ce8fac1b8e56ffcfb` |
+| Engine worker | `be9e4bad4e642f596c5909d04d1552ca723c653e0b5fdb4f062a5c779a29b4f9` |
+| Private FFmpeg | `e97c607b15e168c0466c8ea875887b21a4e96ed6b1d5be9d3ce0c504a22ebc2b` |
+
+Installed distribution: 102 regular files, 149,193,181 payload bytes.
+The source-built installation passed the following gates:
+
+- Installed direct-C++ executable/worker closure and SHA-256 proof.
+- Physical graphics-library-free chroot: all 19 expected command outcomes,
+  ordinary version/validation/shaderc/texturec/media/semantic Test/package
+  export, render unavailability with old PNG preserved, cold semantic Tests
+  and static package export without the worker, and explicit missing-worker
+  UI Test failure. The only dynamic dependencies for each binary were the
+  loader, libc, libstdc++, libm and libgcc_s. No graphics libraries were copied.
+- CPU-only namespace: all three public, Feature Lab and video/media-cache
+  witnesses returned zero. Software and auto reported OpenGL, Mesa/X.org,
+  llvmpipe (LLVM 15.0.6, 256 bits). Explicit hardware rejection and the public
+  failure/race checks passed. No hardware success claim is made.
+- Relocated Agent Kit, native CLI inventory (51 paths), and existing production
+  regressions passed. The public contract suite initially failed on the
+  obsolete 45-path assertion. Updated `tests/native_cli/contract.py` to require
+  the exact 51-path inventory, render help and usage, plus unsupported-platform
+  status (the latter is exercised on non-Linux runners). The rerun passed
+  against the same Release binary, including native mutation, lifecycle,
+  validation, narrative parity, Runtime Package bytes, font coverage and
+  shader/material diagnostics. The associated test/docs corrections do not
+  change the installed C++ binary.
+- Production qualification unit tests passed (8/8), including packaged editor
+  provenance rejection for incorrect revision, missing files and tampering.
+
+Retained reports in this workspace:
+`build/reports/cli-focused-rendering/source/{no-graphics.json,cpu-render.log,production-regressions.log,public-contract.log,cli-performance.json}`.
+The isolation report retains all member hashes and the actual readelf/ldd
+output. The report describes a local production installation, not a
+Build-uploaded/downloaded release candidate.
+
+Matched-host CLI performance: the accepted baseline CLI SHA-256
+`a189d801b9c67ded8207497abaa8ac429768f8f10313938a05f6e49a70b076c5`
+matches the Phase 2 ledger. Thirty interleaved warm samples per artifact
+passed both thresholds:
+
+| Measurement | Baseline | Candidate |
+|---|---:|---:|
+| Warm validation median (ms) | 3.312 | 3.282 |
+| Warm validation p95 (ms) | 4.398 | 4.162 |
+| Cold standalone validation (ms) | 132.127 | 134.389 |
+| Cold daemon admission (ms) | 128.375 | 107.275 |
+| Installed payload bytes | 142,158,355 | 149,193,181 |
+
+The allowed warm median and p95 limits were 4.312 and 5.398 ms respectively.
+The package increased by 7,034,826 bytes (~4.95%). This is a CLI-only matched
+report; packaged editor release-to-ack remains unmeasured on this candidate.
+
+Pinned alternate build inputs have been downloaded and verified under
+`build/qualification-inputs/`: shaderc r6 archive SHA-256
+`a5feee27f79ee7b7aa57f3b18f03be4692a21ab4245650c9073406d0b954f01e`
+and FFmpeg r3 archive SHA-256
+`cb2640b736c0b179b7e1cf292d69f87a264c1bb505d50b8d94d8febb04178d59`.
+The shaderc archive is extracted at
+`build/qualification-inputs/shaderc/toolchain`. The prebuilt-input Release
+configuration has not yet been built or certified.
+
+Still required before acceptance: prebuilt shaderc and remaining local-cache
+configuration certification, actual CI artifact upload/download and promotion
+checks, matched packaged-editor performance, candidate native/WASM Phase 2
+pixel checks, full candidate UI Test/license/native authoring/renderer and
+remaining production regression suites, and existing Windows/macOS ordinary
 contracts. No Linux acceptance gate is waived. Windows/macOS rendering remains
 unsupported.

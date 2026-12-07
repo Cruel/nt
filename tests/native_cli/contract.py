@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
                                      ('--help', 'narrative', 'validate')]),
         (('validate',), [('validate', '--help'), ('--help', 'validate')]),
         (('comfyui', 'workflows'), [('comfyui', 'workflows', '--help')]),
+        (('render',), [('render', '--help'), ('--help', 'render')]),
+        (('render', 'stage'), [('render', 'stage', '--help'), ('--help', 'render', 'stage')]),
     ]:
         expected = expected_scoped_help(*prefix)
         for cli_args in variants:
@@ -120,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     assert bad.stderr == "[error] CLI_USAGE /: Unknown global option '--wat'.\nUnknown global option '--wat'.\n\n" + help_text
     public_section = help_text.split('\nCommands:\n', 1)[1].split('\nGlobal options:\n', 1)[0]
     public_paths = set(re.findall(r'^  ([a-z][a-z0-9-]*(?: [a-z][a-z0-9-]*)*)', public_section, re.MULTILINE))
-    assert len(public_paths) == 45
+    assert len(public_paths) == 51
     project_commands = {
         'validate', 'fmt', 'project create', 'project import', 'project export',
         'entity inspect', 'entity create', 'entity rename', 'entity delete',
@@ -132,13 +134,24 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         'comfyui status', 'comfyui workflows', 'comfyui verify',
         'narrative coverage',
     }
-    assert project_commands <= public_paths
+    render_commands = {'render status', 'render stage', 'render composition',
+                       'render animation', 'render layout', 'render room'}
     claimed_platform = {'comfyui run', 'platform profiles', 'platform export',
                         'platform template list', 'platform template inspect',
                         'platform template install', 'platform template remove',
                         'platform config init'}
-    for command in public_paths - project_commands - claimed_platform:
-        assert envelope(*command.split(), code=70)['diagnostics'][0]['code'] == 'CLI_NATIVE_CANDIDATE_UNCLAIMED'
+    assert public_paths == project_commands | claimed_platform | render_commands
+    # Syntax and platform availability are public contracts independent of
+    # graphics capability. Linux pixel/readback witnesses live in focused_render.py.
+    for command in render_commands - {'render status'}:
+        result = envelope(*command.split(), code=2)
+        assert result['diagnostics'][0]['code'] == 'CLI_USAGE' and 'render' not in result
+    invalid = envelope('render', 'status', '--backend', 'invalid', code=2)
+    assert invalid['diagnostics'][0]['code'] == 'CLI_USAGE'
+    if sys.platform != 'linux':
+        unavailable = envelope('render', 'status', code=6)
+        assert unavailable['renderStatus']['available'] is False
+        assert unavailable['diagnostics'][0]['code'] == 'render.unsupported_platform'
 
     # One realistic authored fixture, then a small native-created Project for
     # repeated relocated/negative checks (avoid repeatedly parsing Feature Lab).
