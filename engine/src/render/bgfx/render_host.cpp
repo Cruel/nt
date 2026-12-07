@@ -227,7 +227,8 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
         return true;
 
     if (config.windowless) {
-#if !defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if (!defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)) || defined(__ANDROID__) ||    \
+    defined(__EMSCRIPTEN__)
         return false;
 #endif
         if (config.native_window || config.native_display)
@@ -281,7 +282,7 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
     }
     m_initialized = true;
     m_windowless = config.windowless;
-    if (m_windowless && bgfx::getRendererType() != bgfx::RendererType::OpenGL) {
+    if (m_windowless && bgfx::getRendererType() != init.type) {
         shutdown();
         return false;
     }

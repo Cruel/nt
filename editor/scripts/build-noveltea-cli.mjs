@@ -150,14 +150,8 @@ if (prebuiltShadercRoot) {
 }
 
 // The private engine worker is linked separately from the headless CLI. On
-// Linux, stage the runtime shader closure with that exact newly built CLI.
-run(cmake, [
-  '--build',
-  '--preset',
-  preset,
-  '--target',
-  platform === 'linux' ? 'noveltea-stage-engine-worker' : 'noveltea-native-cli',
-]);
+// all desktop hosts, stage the runtime shader closure with that exact newly built CLI.
+run(cmake, ['--build', '--preset', preset, '--target', 'noveltea-stage-engine-worker']);
 for (const filename of [executableName, runnerName]) {
   if (!existsSync(path.join(sourceDirectory, filename)))
     throw new Error(`Native CLI build did not produce ${filename}.`);
@@ -187,14 +181,13 @@ try {
     });
   }
   const cli = path.join(relocatedRoot, executableName);
-  if (platform === 'linux')
-    run(cmake, [
-      '-DNOVELTEA_VERIFY_ONLY=ON',
-      '-DNOVELTEA_SHADER_VARIANTS=glsl-330',
-      `-DNOVELTEA_SHADER_OUTPUT_ROOT=${path.join(relocatedRoot, 'assets', 'system')}`,
-      '-P',
-      path.join(repositoryRoot, 'cmake', 'CompileNovelTeaShaders.cmake'),
-    ]);
+  run(cmake, [
+    '-DNOVELTEA_VERIFY_ONLY=ON',
+    `-DNOVELTEA_SHADER_VARIANTS=${macos ? 'metal' : 'glsl-330'}`,
+    `-DNOVELTEA_SHADER_OUTPUT_ROOT=${path.join(relocatedRoot, 'assets', 'system')}`,
+    '-P',
+    path.join(repositoryRoot, 'cmake', 'CompileNovelTeaShaders.cmake'),
+  ]);
   run(cli, ['--json', '--version'], { cwd: os.tmpdir() });
   run(cli, ['--json', 'media-tool', 'check'], { cwd: os.tmpdir() });
   const project = path.join(relocatedRoot, 'smoke-project');

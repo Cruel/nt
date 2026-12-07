@@ -1,0 +1,195 @@
+#pragma once
+
+// Shared private worker protocol. No graphics or Project-authoring dependencies.
+#include "native_cli_render_transport.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <set>
+
+namespace noveltea::cli::render_transport {
+using Json = nlohmann::json;
+
+inline Json diagnostic(std::string code, std::string message, std::string severity = "error")
+{
+    return {{"code", std::move(code)},
+            {"path", "/"},
+            {"severity", std::move(severity)},
+            {"message", std::move(message)}};
+}
+
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
+constexpr std::size_t wire_limit = 16 * 1024 * 1024;
+// Reproof carries both previously bounded inputs and preparation proof, plus
+// the control envelope. Do not reduce the public inputs/response wire limit.
+constexpr std::size_t control_limit = 2 * wire_limit + 1024 * 1024;
+inline void write_json(const fs::path& path, const Json& value, std::size_t limit = wire_limit)
+{
+    const auto bytes = value.dump();
+    if (bytes.size() > limit)
+        fail(4, "render.request_limit", "Render IPC exceeds its byte limit.");
+    write_private(path, bytes);
+}
+
+inline Json parse_unique_object(std::string_view bytes, int code)
+{
+    bool duplicate = false;
+    std::vector<std::set<std::string>> objects;
+    auto result = Json::parse(
+        bytes,
+        [&](int, Json::parse_event_t event, Json& parsed) {
+            if (event == Json::parse_event_t::object_start)
+                objects.emplace_back();
+            else if (event == Json::parse_event_t::key) {
+                if (!objects.back().insert(parsed.get<std::string>()).second)
+                    duplicate = true;
+            } else if (event == Json::parse_event_t::object_end)
+                objects.pop_back();
+            return true;
+        },
+        false);
+    if (!result.is_object() || duplicate)
+        fail(code, code == 70 ? "render.invalid_response" : "render.invalid_inputs",
+             "Expected a JSON object without duplicate keys.");
+    return result;
+}
+
+inline Json read_json(const fs::path& path, std::size_t limit = wire_limit)
+{
+    return parse_unique_object(read_bounded(path, limit, 70), 70);
+}
+
+inline bool exact_keys(const Json& value, std::initializer_list<const char*> keys)
+{
+    return value.is_object() && value.size() == keys.size() &&
+           std::ranges::all_of(keys, [&](const char* key) { return value.contains(key); });
+}
+
+inline bool valid_diagnostics(const Json& values)
+{
+    if (!values.is_array())
+        return false;
+    for (const auto& value : values) {
+        if (!exact_keys(value, {"code", "path", "message", "severity"}) ||
+            !value["code"].is_string() || !value["path"].is_string() ||
+            !value["message"].is_string() || !value["severity"].is_string() ||
+            (value["severity"] != "error" && value["severity"] != "warning" &&
+             value["severity"] != "info"))
+            return false;
+    }
+    return true;
+}
+
+// The worker is the same-build native backend, not an interchangeable renderer.
+#if defined(__APPLE__)
+inline constexpr std::string_view native_render_backend = "metal";
+#else
+inline constexpr std::string_view native_render_backend = "opengl";
+#endif
+
+inline bool valid_renderer(const Json& value)
+{
+    return exact_keys(value, {"backend", "acceleration", "vendor", "device", "version"}) &&
+           value["backend"].is_string() &&
+           std::string_view(value["backend"].get_ref<const std::string&>()) ==
+               native_render_backend &&
+           (value["acceleration"] == "hardware" || value["acceleration"] == "software" ||
+            value["acceleration"] == "unknown") &&
+           (native_render_backend != "metal" || value["acceleration"] != "software") &&
+           value["vendor"].is_string() && !value["vendor"].get_ref<const std::string&>().empty() &&
+           value["device"].is_string() && !value["device"].get_ref<const std::string&>().empty() &&
+           value["version"].is_string() && !value["version"].get_ref<const std::string&>().empty();
+}
+
+inline Json run_worker(const fs::path& worker, const fs::path& staging, Json request,
+                       const Deadline& deadline, Json& warnings)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        request["timeoutMs"] = deadline.remaining();
+        const auto request_path = staging / "request.json";
+        const auto response_path = staging / "response.json";
+        write_json(request_path, request);
+        const auto process = supervise(deadline, worker, {request_path, response_path});
+        const bool has_response = fs::exists(fs::symlink_status(response_path));
+        Json response;
+        bool retryable = false;
+        if (!has_response) {
+            if (process.status == 0 || process.status == 2)
+                fail(70, "render.invalid_response", "Worker did not return its required response.");
+            retryable = process.status >= 128;
+            response = {{"ok", false},
+                        {"exitCode", 6},
+                        {"renderer", nullptr},
+                        {"diagnostics",
+                         Json::array({diagnostic("render.worker_failed",
+                                                 "Worker terminated without a response (status " +
+                                                     std::to_string(process.status) + ").")})}};
+        } else {
+            response = read_json(response_path);
+            const bool frame = request["operation"] == "render-frame";
+            const bool success = response.contains("ok") && response["ok"] == true;
+            if (!(success && frame
+                      ? exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                              "diagnostics", "renderer", "sourceRevision", "width",
+                                              "height", "timeMs", "pngSha256"})
+                      : exact_keys(response, {"schema", "version", "requestId", "ok", "exitCode",
+                                              "diagnostics", "renderer"})) ||
+                response["schema"] != "noveltea.engine-render-response" ||
+                !response["version"].is_number_unsigned() || response["version"] != 1 ||
+                response["requestId"] != request["requestId"] || !response["ok"].is_boolean() ||
+                !response["exitCode"].is_number_integer() ||
+                !valid_diagnostics(response["diagnostics"]) ||
+                !(valid_renderer(response["renderer"]) ||
+                  (!success && response["renderer"].is_null())) ||
+                (success && (process.status != 0 || response["exitCode"] != 0)) ||
+                (!success &&
+                 (process.status != 1 || (response["exitCode"] != 4 && response["exitCode"] != 6 &&
+                                          response["exitCode"] != 70))))
+                fail(70, "render.invalid_response",
+                     "Worker response schema or process identity mismatch.");
+            if (success) {
+                if (request["backend"] != "auto" &&
+                    response["renderer"]["acceleration"] != request["backend"])
+                    fail(70, "render.invalid_response", "Worker returned the wrong renderer.");
+                if (frame &&
+                    (response["sourceRevision"] != request["sourceRevision"] ||
+                     !response["width"].is_number_unsigned() ||
+                     response["width"] != request["width"] ||
+                     !response["height"].is_number_unsigned() ||
+                     response["height"] != request["height"] ||
+                     !response["timeMs"].is_number_unsigned() ||
+                     response["timeMs"] != request["timeMs"] || !response["pngSha256"].is_string()))
+                    fail(70, "render.invalid_response", "Worker frame identity mismatch.");
+            } else if (response["exitCode"] == 6) {
+                for (const auto& item : response["diagnostics"])
+                    retryable |= item["code"] == "render.graphics_init_failed";
+            }
+        }
+        // Windows cannot switch admitted DLLs; macOS has no CPU Metal fallback.
+#if defined(_WIN32) || defined(__APPLE__)
+        (void)warnings;
+        (void)retryable;
+#else
+        if (attempt == 0 && request["backend"] == "auto" && retryable) {
+            for (auto item : response["diagnostics"]) {
+                item["severity"] = "warning";
+                warnings.push_back(std::move(item));
+            }
+            warnings.push_back(diagnostic("render.software_fallback",
+                                          "Retrying with software OpenGL.", "warning"));
+            fs::remove(request_path);
+            fs::remove(response_path);
+            fs::remove(staging / "frame.png");
+            fs::remove_all(staging / "cache");
+            if (request["operation"] == "render-status")
+                fs::remove_all(staging / "resources");
+            request["backend"] = "software";
+            continue;
+        }
+#endif
+        return response;
+    }
+    fail(70, "render.invariant", "Unexpected render retry state.");
+}
+#endif
+} // namespace noveltea::cli::render_transport
