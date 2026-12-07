@@ -31,7 +31,8 @@ std::optional<FeatureResource> resource(const FeatureDependency& key)
         [](const auto& id) -> std::optional<FeatureResource> {
             using T = std::decay_t<decltype(id)>;
             if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
-                          std::is_same_v<T, MaterialId> || std::is_same_v<T, LayoutId>)
+                          std::is_same_v<T, MaterialId> || std::is_same_v<T, LayoutId> ||
+                          std::is_same_v<T, FontFamilyId> || std::is_same_v<T, TextStyleId>)
                 return FeatureResource{id};
             return std::nullopt;
         },
@@ -168,7 +169,8 @@ FeatureResources
 compiled_feature_resources(std::span<const compiled::AssetResource> assets,
                            std::span<const compiled::AnimationResource> animations,
                            std::span<const compiled::LayoutResource> layouts,
-                           std::span<const compiled::MaterialInterfaceResource> materials)
+                           std::span<const compiled::MaterialInterfaceResource> materials,
+                           const compiled::Typography& typography)
 {
     FeatureResources result;
     for (const auto& asset : assets)
@@ -199,6 +201,57 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
             for (const auto& texture : application.textures)
                 edges.emplace_back(texture.source);
         }
+    }
+    const auto sys = FontFamilyId::create("sys").value();
+    result.try_emplace(sys);
+    for (const auto& [id, family] : typography.font_families) {
+        auto& edges = result[id];
+        edges.emplace_back(family.regular);
+        for (const auto* face : {&family.bold, &family.italic, &family.bold_italic})
+            if (*face)
+                edges.emplace_back(**face);
+    }
+    for (const auto& [id, style] : typography.styles) {
+        auto& edges = result[id];
+        if (style.extends)
+            edges.emplace_back(*style.extends);
+        if (style.fields.font_family)
+            edges.emplace_back(*style.fields.font_family);
+        else if (!style.extends)
+            edges.emplace_back(typography.default_font_family.value_or(sys));
+        for (const auto& [locale, overrides] : style.locale_overrides) {
+            (void)locale;
+            if (overrides.font_family)
+                edges.emplace_back(*overrides.font_family);
+        }
+        if (style.fields.material) {
+            edges.emplace_back(style.fields.material->material);
+            for (const auto& texture : style.fields.material->textures)
+                edges.emplace_back(texture.source);
+        }
+        for (const auto& fallback : typography.fallback_font_stack)
+            edges.emplace_back(fallback);
+    }
+    return result;
+}
+
+std::vector<FeatureDependency> compiled_typography_roots(const compiled::Typography& typography)
+{
+    std::vector<FeatureDependency> result;
+    if (typography.default_font_family)
+        result.emplace_back(*typography.default_font_family);
+    if (typography.default_style)
+        result.emplace_back(*typography.default_style);
+    result.insert(result.end(), typography.fallback_font_stack.begin(),
+                  typography.fallback_font_stack.end());
+    // Compiled declarations survive export; their referenced faces must survive with them.
+    for (const auto& [id, family] : typography.font_families) {
+        (void)family;
+        result.emplace_back(id);
+    }
+    for (const auto& [id, style] : typography.styles) {
+        (void)style;
+        result.emplace_back(id);
     }
     return result;
 }
@@ -277,7 +330,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const SpatialDefinitions& definitions, const FeatureResources& resources,
     std::span<const MotionTrackId> extra_motion_roots,
     std::span<const CompositionOverrideRoot> extra_composition_roots,
-    const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources)
+    const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources,
+    std::span<const FeatureDependency> extra_resource_roots)
 {
     FeatureContractGraph graph;
     if (assets)
@@ -476,6 +530,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(std::move(checked.error()));
     }
+    declared.insert(declared.end(), extra_resource_roots.begin(), extra_resource_roots.end());
     auto closure = graph.closure(declared);
     if (!closure)
         return Result<FeatureContractGraph, Diagnostics>::failure(closure.error());

@@ -58,6 +58,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/stage_node_key.hpp
     engine/include/noveltea/core/strong_id.hpp
     engine/include/noveltea/core/text_content.hpp
+    engine/include/noveltea/core/typography.hpp
     engine/include/noveltea/core/typed_save_slot_id.hpp
     engine/include/noveltea/core/wait.hpp
     engine/include/noveltea/math/geometry.hpp
@@ -82,6 +83,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/session_state.cpp
     engine/src/core/spatial_math.cpp
     engine/src/core/spatial_stage.cpp
+    engine/src/core/typography.cpp
     engine/src/render/material.cpp
     engine/src/render/material_contract.cpp
     engine/src/render/material_contract_registry.generated.hpp

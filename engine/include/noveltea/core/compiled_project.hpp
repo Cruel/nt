@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <array>
 #include <memory>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -371,6 +372,63 @@ struct MaterialApplication {
     std::vector<MaterialApplicationParameterOverride> parameters;
     std::vector<MaterialApplicationTextureOverride> textures;
     bool operator==(const MaterialApplication&) const = default;
+};
+
+struct FontFamilyDefinition {
+    AssetId regular;
+    std::optional<AssetId> bold;
+    std::optional<AssetId> italic;
+    std::optional<AssetId> bold_italic;
+    bool synthetic_styles = true;
+};
+
+struct TextOutline {
+    MaterialColorValue color;
+    double size = 0;
+};
+struct TextShadow {
+    MaterialColorValue color;
+    Vector2 offset{};
+    double softness = 0;
+};
+struct TextGlow {
+    MaterialColorValue color;
+    double radius = 0;
+    double intensity = 1;
+};
+
+struct TextStyleFields {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size;
+    std::optional<MaterialColorValue> color;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+    std::map<std::string, std::uint32_t> open_type_features;
+    std::optional<TextOutline> outline;
+    std::optional<TextShadow> shadow;
+    std::optional<TextGlow> glow;
+    std::optional<MaterialApplication> material;
+};
+
+struct TextLocaleOverride {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size_scale;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+};
+
+struct TextStyleDefinition {
+    std::optional<TextStyleId> extends;
+    TextStyleFields fields;
+    std::map<std::string, TextLocaleOverride> locale_overrides;
+};
+
+struct Typography {
+    std::optional<FontFamilyId> default_font_family;
+    std::optional<TextStyleId> default_style;
+    std::vector<FontFamilyId> fallback_font_stack;
+    std::map<FontFamilyId, FontFamilyDefinition> font_families;
+    std::map<TextStyleId, TextStyleDefinition> styles;
 };
 
 struct AspectRatio {
@@ -2467,6 +2525,7 @@ struct CompiledProjectInput {
     std::vector<DialogueDefinition> dialogues;
     std::vector<MapDefinition> maps;
     std::shared_ptr<const SpatialDefinitions> spatial = {};
+    Typography typography = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2494,6 +2553,7 @@ public:
     {
         return m_localization;
     }
+    [[nodiscard]] const compiled::Typography& typography() const noexcept { return m_typography; }
     [[nodiscard]] const compiled::LocalizationCatalog*
     find_localization_catalog(std::string_view locale) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
@@ -2657,6 +2717,7 @@ private:
     std::vector<compiled::MapDefinition> m_maps;
     std::shared_ptr<const SpatialDefinitions> m_spatial;
     std::shared_ptr<const FeatureContractGraph> m_feature_contract;
+    compiled::Typography m_typography;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

@@ -3,8 +3,10 @@
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/typography.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string_view>
 #include <type_traits>
@@ -78,6 +80,7 @@ public:
     Diagnostics run()
     {
         validate_localization();
+        validate_typography();
         validate_traits();
         validate_root_and_resources();
         validate_definitions();
@@ -86,6 +89,124 @@ public:
     }
 
 private:
+    void validate_typography()
+    {
+        const auto& typography = m_input.typography;
+        const auto family = [&](const FontFamilyId& id, const std::string& path) {
+            if (id.text() != "sys" && !typography.font_families.contains(id))
+                error("typography.unknown_family", "Unknown Font Family: " + id.text(), path);
+        };
+        const auto face = [&](const AssetId& id, const std::string& path) {
+            require(m_assets, id, "font asset", path);
+            if (const auto* value = asset(id); value && value->kind != AssetKind::Font)
+                error("typography.invalid_face", "Font Family faces must reference font Assets.",
+                      path);
+        };
+        if (typography.default_font_family)
+            family(*typography.default_font_family, "/typography/defaultFontFamily");
+        for (std::size_t i = 0; i < typography.fallback_font_stack.size(); ++i)
+            family(typography.fallback_font_stack[i],
+                   "/typography/fallbackFontStack/" + std::to_string(i));
+        for (const auto& [id, definition] : typography.font_families) {
+            const auto path = "/typography/fontFamilies/" + id.text();
+            if (id.text() == "sys")
+                error("typography.reserved_family", "The sys Font Family is engine-owned.", path);
+            face(definition.regular, path + "/regular");
+            if (definition.bold)
+                face(*definition.bold, path + "/bold");
+            if (definition.italic)
+                face(*definition.italic, path + "/italic");
+            if (definition.bold_italic)
+                face(*definition.bold_italic, path + "/boldItalic");
+        }
+        if (typography.default_style && !typography.styles.contains(*typography.default_style))
+            error("typography.unknown_style", "Unknown default Text Style.",
+                  "/typography/defaultStyle");
+        for (const auto& [id, style] : typography.styles) {
+            const auto path = "/typography/styles/" + id.text();
+            if (style.fields.font_family)
+                family(*style.fields.font_family, path + "/fontFamily");
+            for (const auto& [locale, overrides] : style.locale_overrides) {
+                const auto locale_path = path + "/localeOverrides/" + locale;
+                if (std::ranges::none_of(m_input.localization.locales,
+                                         [&](const auto& entry) { return entry.locale == locale; }))
+                    error("typography.unknown_locale", "Unknown locale: " + locale, locale_path);
+                if (overrides.font_family)
+                    family(*overrides.font_family, locale_path + "/fontFamily");
+                if (overrides.size_scale &&
+                    (!std::isfinite(*overrides.size_scale) || *overrides.size_scale <= 0))
+                    error("typography.invalid_size_scale",
+                          "Size scale must be positive and finite.", locale_path + "/sizeScale");
+                if (overrides.line_height &&
+                    (!std::isfinite(*overrides.line_height) || *overrides.line_height <= 0))
+                    error("typography.invalid_line_height",
+                          "Line height must be positive and finite.", locale_path + "/lineHeight");
+                if (overrides.letter_spacing && !std::isfinite(*overrides.letter_spacing))
+                    error("typography.invalid_spacing", "Letter spacing must be finite.",
+                          locale_path + "/letterSpacing");
+            }
+            for (const auto& [tag, value] : style.fields.open_type_features) {
+                (void)value;
+                if (tag.size() != 4 ||
+                    std::ranges::any_of(tag, [](char ch) { return ch < 0x20 || ch > 0x7e; }))
+                    error("typography.invalid_feature", "OpenType tags must have four ASCII bytes.",
+                          path + "/openTypeFeatures");
+            }
+            if (style.fields.material) {
+                const auto& application = *style.fields.material;
+                const auto* material = material_interface(application.material);
+                if (!material || material->role != MaterialRole::ActiveText)
+                    error("typography.invalid_material",
+                          "Text Style requires an active-text Material.", path + "/material");
+                std::set<std::string> names;
+                for (const auto& parameter : application.parameters) {
+                    const auto parameter_path = path + "/material/parameters/" + parameter.name;
+                    if (!names.insert(parameter.name).second)
+                        error("typography.duplicate_parameter", "Duplicate Text Style parameter.",
+                              parameter_path);
+                    if (material) {
+                        const auto declaration =
+                            std::ranges::find(material->parameters, parameter.name,
+                                              &MaterialParameterDeclaration::name);
+                        if (declaration == material->parameters.end() ||
+                            declaration->renderer_binding || declaration->type != parameter.type)
+                            error("typography.invalid_parameter",
+                                  "Text Style parameter must match a non-renderer-bound uniform.",
+                                  parameter_path);
+                    }
+                    if (const auto* literal =
+                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
+                        !literal || !material_value_matches(parameter.type, literal->value))
+                        error("typography.invalid_parameter_value",
+                              "Text Style parameters require matching literal values.",
+                              parameter_path);
+                }
+                for (const auto& texture : application.textures) {
+                    const auto texture_path = path + "/material/textures/" + texture.name;
+                    require(m_assets, texture.source, "asset", texture_path);
+                    const auto* source = asset(texture.source);
+                    if (texture.name == "s_textAtlas" ||
+                        (source && source->kind != AssetKind::Image))
+                        error("typography.invalid_texture",
+                              "Text Style texture must use an image Asset and not the text atlas.",
+                              texture_path);
+                }
+            }
+            // Resolve every style even when no current Message selects it.
+            const auto report = [&](const Result<ResolvedTypography, Diagnostics>& result) {
+                if (!result)
+                    for (const auto& diagnostic : result.error())
+                        error(diagnostic.code, diagnostic.message, path);
+            };
+            if (m_input.localization.locales.empty()) {
+                report(resolve_typography(typography, m_input.localization, {}, id));
+            } else {
+                for (const auto& locale : m_input.localization.locales)
+                    report(resolve_typography(typography, m_input.localization, locale.locale, id));
+            }
+        }
+    }
+
     enum class CommandResultKind : std::uint8_t {
         Room,
         Character,

@@ -7,9 +7,10 @@
 
 namespace noveltea::core {
 
-using FeatureDependency =
-    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId, MotionTrackId>;
-using FeatureResource = std::variant<AssetId, AnimationId, MaterialId, LayoutId>;
+using FeatureDependency = std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId,
+                                       LayoutId, MotionTrackId, FontFamilyId, TextStyleId>;
+using FeatureResource =
+    std::variant<AssetId, AnimationId, MaterialId, LayoutId, FontFamilyId, TextStyleId>;
 using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
 
 // The immutable compiled catalog is the resource edge authority. A package
@@ -18,7 +19,11 @@ using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>
 compiled_feature_resources(std::span<const compiled::AssetResource> assets,
                            std::span<const compiled::AnimationResource> animations,
                            std::span<const compiled::LayoutResource> layouts,
-                           std::span<const compiled::MaterialInterfaceResource> materials);
+                           std::span<const compiled::MaterialInterfaceResource> materials,
+                           const compiled::Typography& typography = {});
+
+[[nodiscard]] std::vector<FeatureDependency>
+compiled_typography_roots(const compiled::Typography& typography);
 
 [[nodiscard]] std::vector<MotionTrackId>
 collect_scene_motion_track_roots(std::span<const compiled::SceneDefinition> scenes);
@@ -49,7 +54,8 @@ public:
             std::span<const MotionTrackId> extra_motion_roots = {},
             std::span<const CompositionOverrideRoot> extra_composition_roots = {},
             const CompositionAssetKinds* assets = nullptr,
-            const std::set<FeatureResource>& spatial_3d_resources = {});
+            const std::set<FeatureResource>& spatial_3d_resources = {},
+            std::span<const FeatureDependency> extra_resource_roots = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }

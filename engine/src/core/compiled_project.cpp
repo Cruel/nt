@@ -868,7 +868,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                                   scene.identity.id.text()));
         }
     }
-    if (input.spatial || !scene_motion_roots.empty()) {
+    const auto typography_roots = compiled_typography_roots(input.typography);
+    if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty()) {
         for (const auto& [room, mounts] : spatial.room_mounts) {
             const auto room_index = rooms_index.find(room);
             if (room_index == rooms_index.end())
@@ -919,8 +920,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
         auto graph = FeatureContractGraph::compile(
             spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
-                                       input.material_interfaces),
-            motion_roots, composition_roots.value(), &asset_kinds);
+                                       input.material_interfaces, input.typography),
+            motion_roots, composition_roots.value(), &asset_kinds, {}, typography_roots);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
@@ -954,7 +955,7 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
       m_undefined_interaction_program(std::move(input.undefined_interaction_program)),
       m_scenes(std::move(input.scenes)), m_dialogues(std::move(input.dialogues)),
       m_maps(std::move(input.maps)), m_spatial(std::move(input.spatial)),
-      m_feature_contract(std::move(features))
+      m_feature_contract(std::move(features)), m_typography(std::move(input.typography))
 {
     Diagnostics unused;
 #define INDEX(id_type, singular, plural, expression, label)                                        \

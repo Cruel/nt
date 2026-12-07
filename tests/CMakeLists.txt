@@ -130,6 +130,7 @@ add_executable(noveltea_domain_tests
     core/loading_progress_tests.cpp
     core/result_tests.cpp
     core/runtime_value_tests.cpp
+    core/typography_tests.cpp
 )
 target_link_libraries(noveltea_domain_tests PRIVATE
     noveltea_domain

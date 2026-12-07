@@ -1,4 +1,5 @@
 #include <noveltea/core/compiled_project.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 
@@ -453,6 +454,59 @@ TEST_CASE("compiled project rejects an invalid project default Room transition")
     auto result = CompiledProject::create(std::move(input));
     REQUIRE_FALSE(result);
     CHECK(result.error().front().code == "compiled_project.invalid_navigation_transition");
+}
+
+TEST_CASE("Typography resource roots retain faces, inheritance, and locale families",
+          "[typography]")
+{
+    auto input = project_input();
+    const auto regular = id<AssetId>("regular");
+    const auto bold = id<AssetId>("bold");
+    const auto alternate = id<AssetId>("alternate");
+    const auto family = id<FontFamilyId>("family");
+    const auto fallback = id<FontFamilyId>("fallback");
+    const auto body = id<TextStyleId>("body");
+    const auto child = id<TextStyleId>("child");
+    for (const auto& asset : {regular, bold, alternate})
+        input.assets.push_back(
+            {asset, compiled::AssetKind::Font, "fonts/" + asset.text() + ".ttf"});
+    input.typography.font_families.emplace(family, compiled::FontFamilyDefinition{regular, bold});
+    input.typography.font_families.emplace(fallback, compiled::FontFamilyDefinition{alternate});
+    input.typography.styles[body].fields.font_family = family;
+    input.typography.styles[child].extends = body;
+    input.typography.styles[child].locale_overrides["en"].font_family = fallback;
+    input.typography.default_style = child;
+
+    const auto result = CompiledProject::create(input);
+    REQUIRE(result);
+    const auto* graph = result.value().feature_contract();
+    REQUIRE(graph);
+    const std::vector<FeatureDependency> roots{child};
+    const auto demand = graph->runtime_demand(roots);
+    REQUIRE(demand);
+    for (const auto& resource :
+         {FeatureResource{regular}, FeatureResource{bold}, FeatureResource{alternate},
+          FeatureResource{family}, FeatureResource{fallback}, FeatureResource{body},
+          FeatureResource{child}}) {
+        CHECK(demand.value().resources.contains(resource));
+        CHECK(graph->package_inclusion().resources.contains(resource));
+    }
+
+    SECTION("Missing face")
+    {
+        input.typography.font_families.at(family).bold = id<AssetId>("missing");
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
+    SECTION("Style cycle")
+    {
+        input.typography.styles[body].extends = child;
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
+    SECTION("Unknown locale")
+    {
+        input.typography.styles[child].locale_overrides["xx"].font_family = fallback;
+        CHECK_FALSE(CompiledProject::create(std::move(input)));
+    }
 }
 
 TEST_CASE("compiled project construction rejects structurally invalid public input")
