@@ -1,4 +1,5 @@
 #include "noveltea/renderer.hpp"
+#include "noveltea/active_text_layout.hpp"
 
 #include "bgfx_geometry_submission.hpp"
 #include "bgfx_world_mesh.hpp"
@@ -344,7 +345,9 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
 {
     if (command.text) {
-        auto prepared = m_prepare_text ? m_prepare_text(*command.text) : std::nullopt;
+        auto paint = *command.text;
+        paint.opacity *= command.color.a;
+        auto prepared = m_prepare_text ? m_prepare_text(paint) : std::nullopt;
         if (!prepared)
             return false;
         (*prepared)(view, std::nullopt);
@@ -683,18 +686,6 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     auto prepared = retain_direct_canvas(batches);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
-    // Validate glyph residency and custom Material bindings at admission,
-    // including text which the reveal track initially hides.
-    for (const auto* batch : batches)
-        for (const auto& command : batch->commands())
-            if (command.text) {
-                auto paint = *command.text;
-                paint.reveal = 1;
-                if (!m_prepare_text(paint))
-                    return Result::failure(
-                        {{.code = "stage.text_submission_failed",
-                          .message = "Stage Text candidate cannot prepare all glyphs"}});
-            }
     if (binding_samples && !binding_samples->empty()) {
         const QuadBatch* samples[] = {binding_samples};
         auto bindings = retain_direct_canvas(samples);
@@ -707,6 +698,19 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     if (!m_render_host->direct_canvas.reserve(std::max(quad_budget, count), quad_vertex_layout()))
         return Result::failure({{.code = "stage.transient_capacity",
                                  .message = "Direct Canvas geometry reservation unavailable"}});
+    std::uint64_t text_vertices = 0, text_indices = 0;
+    for (const auto* batch : batches)
+        for (const auto& command : batch->commands())
+            if (command.text && command.text->layout) {
+                // Same conservative stride/alignment allowance as the surface
+                // executor, including shadow and both decoration quads.
+                text_vertices += 64 * command.text->layout->glyphs.size();
+                text_indices += 24 * command.text->layout->glyphs.size();
+            }
+    if (text_vertices && !world_transient_capacity(text_vertices, text_indices))
+        return Result::failure(
+            {{.code = "stage.transient_capacity",
+              .message = "Direct Canvas full-reveal Text geometry exceeds transient capacity"}});
     return Result::success();
 }
 

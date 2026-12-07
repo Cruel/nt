@@ -14,6 +14,7 @@
 namespace noveltea {
 
 struct ActiveTextLayout;
+struct StageTextMaterialResources;
 
 // Shaped text is retained by the Stage occurrence. Camera/parent transforms
 // and reveal are sampled independently of shaping, in the same draw stream.
@@ -25,6 +26,8 @@ struct StageTextPaint {
     double time_seconds = 0.0;
     float opacity = 1.0f;
     bool world_depth = false;
+    std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
+    bool culled = false;
 };
 
 enum class GameLayer : uint8_t {

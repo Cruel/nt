@@ -198,11 +198,10 @@ public:
         draw_text(m_text.layout_text(text, effective_scale()), viewport_local_target);
     }
     void draw_text(const TextLayout& layout, bool viewport_local_target);
-    std::optional<PreparedStageTextDraw>
-    prepare_active_text(const ActiveTextLayout& layout, FontHandle font,
-                        const ShaderMaterialProject* materials,
-                        bgfx_backend::BgfxMaterialBinder* material_binder,
-                        bool viewport_local_target, const StageTextPaint* stage = nullptr);
+    std::optional<PreparedStageTextDraw> prepare_active_text(
+        const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
+        bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
+        const StageTextPaint* stage = nullptr, bool validation_only = false);
 
 private:
     const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase, bool requires_sdf)
@@ -463,11 +462,10 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     }
 }
 
-std::optional<PreparedStageTextDraw>
-BgfxTextRenderer::prepare_active_text(const ActiveTextLayout& layout, FontHandle font,
-                                      const ShaderMaterialProject* materials,
-                                      bgfx_backend::BgfxMaterialBinder* material_binder,
-                                      bool viewport_local_target, const StageTextPaint* stage)
+std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
+    const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
+    bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
+    const StageTextPaint* stage, bool validation_only)
 {
     if (!bgfx::isValid(m_program) || material_binder == nullptr) {
         return std::nullopt;
@@ -757,12 +755,18 @@ BgfxTextRenderer::prepare_active_text(const ActiveTextLayout& layout, FontHandle
             .prepared = &prepared,
             .text_style_uniforms = pack_text_style(batch.key),
         };
-        if (batch.key.kind == ActiveTextBindingKind::Material && materials) {
+        if (batch.key.kind == ActiveTextBindingKind::Material && (materials || stage)) {
             const auto parsed = parse_material_id(batch.key.material_id);
             if (parsed.ok()) {
                 std::vector<ShaderProgramDiagnostic> diagnostics;
-                const auto bound = material_binder->bind_material(*materials, *parsed.id,
-                                                                  bind_inputs, &diagnostics);
+                const auto bound =
+                    stage
+                        ? (stage->material_resources ? material_binder->bind_stage_text_material(
+                                                           materials, *parsed.id, bind_inputs,
+                                                           *stage->material_resources, &diagnostics)
+                                                     : bgfx_backend::BgfxMaterialBindResult{})
+                        : material_binder->bind_material(*materials, *parsed.id, bind_inputs,
+                                                         &diagnostics);
                 log_diagnostics("mat:" + batch.key.material_id, diagnostics);
                 if (bound.ok && bgfx::isValid(bound.program))
                     return bound.program;
@@ -809,6 +813,17 @@ BgfxTextRenderer::prepare_active_text(const ActiveTextLayout& layout, FontHandle
                     return false;
                 continue;
             }
+            bgfx_backend::PreparedMaterialBindings bindings;
+            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas, bindings);
+            if (!bgfx::isValid(program)) {
+                if (stage)
+                    return false;
+                continue;
+            }
+            // Admission warms the complete shaped layout and captures its exact
+            // Material resources without consuming transient draw buffers.
+            if (validation_only)
+                continue;
             bgfx::TransientVertexBuffer tvb;
             bgfx::TransientIndexBuffer tib;
             if (!bgfx::allocTransientBuffers(&tvb, vertex_layout,
@@ -820,13 +835,6 @@ BgfxTextRenderer::prepare_active_text(const ActiveTextLayout& layout, FontHandle
             }
             std::memcpy(tvb.data, vertices.data(), vertices.size() * sizeof(TextVertex));
             std::memcpy(tib.data, indices.data(), indices.size() * sizeof(uint16_t));
-            bgfx_backend::PreparedMaterialBindings bindings;
-            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas, bindings);
-            if (!bgfx::isValid(program)) {
-                if (stage)
-                    return false;
-                continue;
-            }
             draws.push_back({tvb, tib, program, std::move(bindings)});
         }
         return true;
@@ -987,18 +995,21 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
     }
 }
 
-std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const StageTextPaint& paint)
+std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const StageTextPaint& paint,
+                                                                       bool validation_only)
 {
     auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
     if (!text || !paint.layout)
         return std::nullopt;
+    if (paint.culled && !validation_only)
+        return PreparedStageTextDraw{[](std::uint16_t, std::optional<RasterScissor>) {}};
     auto inputs = m_shader_standard_inputs;
     inputs.paint_dimensions = {paint.layout->bounds.width, paint.layout->bounds.height};
     inputs.time_seconds = static_cast<float>(paint.time_seconds);
     text->set_standard_inputs(inputs);
     return text->prepare_active_text(*paint.layout, FontHandle{m_default_text_font},
                                      m_shader_materials, m_render_host->material_binder.get(),
-                                     false, &paint);
+                                     false, &paint, validation_only);
 }
 
 } // namespace noveltea

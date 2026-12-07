@@ -241,7 +241,7 @@ public:
     void draw_text(const TextRun& run);
     void draw_active_text(const ActiveTextLayout& layout);
     [[nodiscard]] std::optional<PreparedStageTextDraw>
-    prepare_stage_text_draw(const StageTextPaint& paint);
+    prepare_stage_text_draw(const StageTextPaint& paint, bool validation_only = false);
     TextMetrics measure_text(FontHandle font, std::string_view text, float size) const;
 
     const char* renderer_name() const;

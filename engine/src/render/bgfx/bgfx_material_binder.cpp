@@ -1,6 +1,7 @@
 #include "render/bgfx/bgfx_material_binder.hpp"
 
 #include "noveltea/render/material_contract.hpp"
+#include "noveltea/assets/asset_cache_keys.hpp"
 
 #include <SDL3/SDL_log.h>
 
@@ -284,7 +285,8 @@ bgfx::UniformHandle BgfxMaterialBinder::sampler_handle(std::string_view name)
 bgfx::TextureHandle
 BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureSampler sampler,
                                        std::vector<ShaderProgramDiagnostic>* diagnostics,
-                                       PreparedMaterialBindings* prepared)
+                                       PreparedMaterialBindings* prepared,
+                                       const StageTextMaterialResources::Binding* retained)
 {
     const bgfx::TextureHandle fallback =
         prepared ? bgfx::TextureHandle{UINT16_MAX} : m_fallback_texture;
@@ -295,7 +297,17 @@ BgfxMaterialBinder::texture_for_source(std::string_view source, MaterialTextureS
     }
 
     const assets::TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
-    const auto* lease = m_assets.leased_texture_on_owner(request, m_asset_lookup_scope);
+    const assets::AssetLease<assets::TextureAsset>* lease = nullptr;
+    if (retained) {
+        const auto identity = assets::make_texture_cache_key(request, {}).stable_identity;
+        const auto found = std::ranges::find_if(retained->textures, [&](const auto& candidate) {
+            return candidate.cache_key().stable_identity == identity;
+        });
+        if (found != retained->textures.end())
+            lease = &*found;
+    } else {
+        lease = m_assets.leased_texture_on_owner(request, m_asset_lookup_scope);
+    }
     if (lease == nullptr) {
         add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::MissingCompiledVariant, {},
                        "mandatory material texture lease is not resident for '" +
@@ -540,7 +552,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                 : std::string_view{assignment->source};
         const MaterialTextureSampler filtering =
             assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear;
-        const auto texture = texture_for_source(source, filtering, diagnostics, inputs.prepared);
+        const auto texture = texture_for_source(source, filtering, diagnostics, inputs.prepared,
+                                                inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {
             if (inputs.prepared)
                 return {};
@@ -626,6 +639,45 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_material(
     }
     return bind_resolved_material(material_id, *material, *resolved.program, program, inputs,
                                   diagnostics);
+}
+
+BgfxMaterialBindResult BgfxMaterialBinder::bind_stage_text_material(
+    const ShaderMaterialProject* project, const MaterialId& material_id,
+    const BgfxMaterialBindInputs& inputs, StageTextMaterialResources& resources,
+    std::vector<ShaderProgramDiagnostic>* diagnostics)
+{
+    if (!inputs.prepared || inputs.role != ShaderRole::ActiveText)
+        return {};
+    if (const auto found = resources.bindings.find(material_id.string());
+        found != resources.bindings.end()) {
+        const auto& binding = found->second;
+        binding.material.mark_used_on_owner();
+        binding.program.mark_used_on_owner();
+        const auto* material = binding.material->definition;
+        const bgfx::ProgramHandle program{binding.program->handle};
+        if (!material || !bgfx::isValid(program))
+            return {};
+        auto retained_inputs = inputs;
+        retained_inputs.retained_text_binding = &binding;
+        inputs.prepared->material_lease = binding.material;
+        inputs.prepared->program_lease = binding.program;
+        return bind_resolved_material(material_id, *material, binding.resolution, program,
+                                      retained_inputs, diagnostics);
+    }
+    if (!project)
+        return {};
+    const auto resolved =
+        resolve_material_shader_program(*project, material_id, m_programs.active_variant());
+    if (!resolved.program)
+        return {};
+    const auto bound = bind_material(*project, material_id, inputs, diagnostics);
+    if (bound.ok && inputs.prepared->material_lease && inputs.prepared->program_lease)
+        resources.bindings.emplace(
+            material_id.string(),
+            StageTextMaterialResources::Binding{*resolved.program, *inputs.prepared->material_lease,
+                                                *inputs.prepared->program_lease,
+                                                inputs.prepared->texture_leases});
+    return bound;
 }
 
 BgfxMaterialBindResult

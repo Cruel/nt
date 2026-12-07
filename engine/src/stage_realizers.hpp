@@ -87,6 +87,9 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
 std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
     const core::MountedStage& stage, core::StageOccurrenceId binding_node,
     core::MotionTrackRefKind track_kind, const core::StageNodePath& target);
+core::Result<void, core::Diagnostics>
+validate_text_reveal_targets(const core::MountedStage& stage, core::StageOccurrenceId binding_node,
+                             core::MotionTrackRefKind track_kind, const core::MotionTrack& track);
 void accumulate_motion_track_sample(const core::MountedStage& stage,
                                     core::StageOccurrenceId binding_node,
                                     core::MotionTrackRefKind track_kind,

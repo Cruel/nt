@@ -161,6 +161,8 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
 {
     using Result = core::Result<void, core::Diagnostics>;
     StageMotionNodeSamples samples;
+    for (const auto& [key, text] : frame.texts)
+        samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
     for (auto& [occ, motion] : frame.ambient_motions) {
         (void)occ;
         const auto stage = std::ranges::find_if(
@@ -304,8 +306,10 @@ void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
     };
     map(draw.corners);
     draw.projected = core::multiply(mapping, draw.projected);
-    if (command.text)
+    if (command.text) {
         command.text->transform = core::multiply(mapping, command.text->transform);
+        command.text->culled = false;
+    }
     auto corners = command.affine_corners.value_or(draw.corners);
     if (command.affine_corners)
         map(corners);
@@ -335,6 +339,9 @@ sample_static_stage_motion(const core::StageSnapshot& snapshot, const core::Moun
         if (!resolved.value())
             continue;
         const auto& [track, kind] = *resolved.value();
+        auto targets = validate_text_reveal_targets(stage, occurrence, kind, track);
+        if (!targets)
+            return Result::failure(std::move(targets).error());
         auto prepared = core::prepare_motion_track(track);
         if (!prepared)
             return Result::failure(std::move(prepared).error());
@@ -373,6 +380,33 @@ std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
         current = found->occurrence;
     }
     return current;
+}
+
+core::Result<void, core::Diagnostics>
+validate_text_reveal_targets(const core::MountedStage& stage, core::StageOccurrenceId binding_node,
+                             core::MotionTrackRefKind track_kind, const core::MotionTrack& track)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto channels = core::motion_track_channels(track);
+    if (!channels)
+        return Result::failure(std::move(channels).error());
+    for (const auto& channel : channels.value()) {
+        if (channel.property != core::MotionProperty::TextReveal)
+            continue;
+        const auto target =
+            resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
+        const auto found =
+            target ? std::ranges::find(stage.nodes, *target, &core::MountedStageNode::occurrence)
+                   : stage.nodes.end();
+        if (found == stage.nodes.end() ||
+            std::ranges::none_of(found->attachments, [](const auto& attachment) {
+                return std::holds_alternative<core::StageText>(attachment);
+            }))
+            return Result::failure(
+                {{.code = "motion.text_reveal_target",
+                  .message = "textReveal requires a mounted Stage Text attachment"}});
+    }
+    return Result::success();
 }
 
 void accumulate_motion_track_sample(const core::MountedStage& stage,
@@ -519,6 +553,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 auto prepared = m_resources.resolve_stage_text(*text, "stage/text");
                 if (!prepared)
                     return Result::failure(std::move(prepared).error());
+                candidate->ambient_samples.eval.text_effect_padding.emplace(
+                    node.occurrence, prepared.value().effect_padding);
                 candidate->texts.emplace(StageSpriteKey{node.occurrence, i},
                                          std::move(prepared).value());
             }
@@ -528,6 +564,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!resolved.value())
                 continue;
             auto& [track, kind] = *resolved.value();
+            auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
+            if (!targets)
+                return Result::failure(std::move(targets).error());
             RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
                                                     kind,      std::nullopt,    {}};
             if (previous) {
@@ -1568,6 +1607,9 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     logical_to_world[0] = static_cast<float>(1 / text.pixels_per_meter);
                     logical_to_world[5] = -logical_to_world[0];
                     paint->transform = core::multiply(*matrix, logical_to_world);
+                    // Reactive pose sampling can bring an otherwise culled
+                    // quad into the view; do not reuse its stale cull flag.
+                    paint->culled = false;
                 }
                 const auto center =
                     batch.commands[i].text

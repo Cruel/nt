@@ -104,6 +104,14 @@ The Canvas and World realizers retain the shaped glyph layout and sample
 reveal independently of shaping. Static focused rendering can sample a Stage,
 Composition, or Text Style through the same glyph renderer.
 
+Prepared Text occurrences retain the exact Material, shader program and texture
+leases used during admission. Validation checks the entire shaped layout,
+including hidden glyphs, without allocating duplicate transient geometry.
+Canvas and World geometry use the authored rectangle expanded by a conservative
+logical-pixel SDF/outline/glow/shadow envelope. Offscreen text can skip glyph
+submission while retaining its geometry for selection and framing. Custom
+vertex displacement does not alter the authoritative bounds or World depth sort.
+
 The `text-style` Composition input kind requires a nonempty `allowedStyles`
 set and a typed `{kind: text-style, id: ...}` value. Native validation checks
 each declared alternative's font coverage for the bound authored Message.

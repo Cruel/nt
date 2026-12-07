@@ -5,6 +5,7 @@
 #include "noveltea/render/quad_batch.hpp"
 #include "noveltea/render/render_surface.hpp"
 #include "noveltea/render/shader_manifest.hpp"
+#include "noveltea/render/stage_text_resources.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 
 #include <bgfx/bgfx.h>
@@ -91,6 +92,7 @@ struct BgfxMaterialBindInputs {
     uint8_t first_texture_stage = 0;
     PreparedMaterialBindings* prepared = nullptr;
     std::array<std::array<float, 4>, 4> text_style_uniforms{};
+    const StageTextMaterialResources::Binding* retained_text_binding = nullptr;
 };
 
 struct BgfxMaterialBindResult {
@@ -119,6 +121,12 @@ public:
                   std::vector<ShaderProgramDiagnostic>* diagnostics = nullptr);
 
     [[nodiscard]] BgfxMaterialBindResult
+    bind_stage_text_material(const ShaderMaterialProject* project, const MaterialId& material_id,
+                             const BgfxMaterialBindInputs& inputs,
+                             StageTextMaterialResources& resources,
+                             std::vector<ShaderProgramDiagnostic>* diagnostics = nullptr);
+
+    [[nodiscard]] BgfxMaterialBindResult
     bind_system_material(const ShaderMaterialProject& project, const MaterialId& material_id,
                          bgfx::ProgramHandle program, const BgfxMaterialBindInputs& inputs,
                          std::vector<ShaderProgramDiagnostic>* diagnostics = nullptr);
@@ -144,7 +152,8 @@ private:
     [[nodiscard]] bgfx::TextureHandle
     texture_for_source(std::string_view source, MaterialTextureSampler sampler,
                        std::vector<ShaderProgramDiagnostic>* diagnostics,
-                       PreparedMaterialBindings* prepared);
+                       PreparedMaterialBindings* prepared,
+                       const StageTextMaterialResources::Binding* retained = nullptr);
     [[nodiscard]] BgfxMaterialBindResult
     bind_resolved_material(const MaterialId& material_id, const MaterialDefinition& material,
                            const ShaderProgramResolution& resolution, bgfx::ProgramHandle program,

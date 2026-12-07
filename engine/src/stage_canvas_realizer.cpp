@@ -186,7 +186,8 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
                          .transform = transform,
                          .reveal = text.reveal,
                          .feather = text.reveal_feather_glyphs,
-                         .world_depth = world};
+                         .world_depth = world,
+                         .material_resources = prepared.material_resources};
     if (clock)
         paint.time_seconds = std::chrono::duration<double>(clock->gameplay_time).count();
     if (motion) {
@@ -208,10 +209,11 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
                         const Clock& clock, const StageMotionNodeSamples* motion)
 {
     QuadCommand command;
-    command.rect = draw.text->bounds;
+    command.rect = draw.visual.bounds;
     command.affine_corners = draw.corners;
     command.text =
         stage_text_paint(*draw.text, prepared, draw.node, draw.projected, clock, motion, false);
+    command.text->culled = draw.text_culled;
     return command;
 }
 

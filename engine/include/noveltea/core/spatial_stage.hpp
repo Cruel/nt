@@ -440,8 +440,10 @@ struct CanvasSpriteDraw {
     CanvasPlacement canvas;
     Mat4 projected = identity_matrix;
     // Text participates in the same ordered geometry stream as Visuals. The
-    // neutral Visual carries authored bounds only, never a raster source.
+    // neutral Visual carries authored bounds plus prepared effect padding,
+    // never a raster source. Keep culled draws available for editor framing.
     std::optional<StageText> text = std::nullopt;
+    bool text_culled = false;
 };
 
 struct CanvasInputTarget {
@@ -481,6 +483,8 @@ struct StageEvaluationSamples {
     std::map<StageOccurrenceId, TransformOverride> motion_additive = {};
     std::map<StageOccurrenceId, TransformOverride> disposable = {};
     std::map<StageOccurrenceId, bool> visibility = {};
+    // Prepared logical-pixel envelope, independent of reveal and GPU effects.
+    std::map<StageOccurrenceId, float> text_effect_padding = {};
 };
 
 // The target viewport is in logical pixels; a ViewportOutput maps its normalized
@@ -513,6 +517,7 @@ struct WorldDraw {
     WorldPrimitive shape;
     bool transparent;
     std::optional<LayoutSurface> layout_surface = std::nullopt;
+    bool text_culled = false;
 };
 
 struct WorldInputTarget {

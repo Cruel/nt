@@ -1,5 +1,6 @@
 #include "noveltea/world_presentation.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
+#include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 #include "media/video_alpha_session.hpp"
 
@@ -489,6 +490,7 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
             aliases.insert(run.style.font_alias);
     }
     PreparedStageText prepared;
+    prepared.material_resources = std::make_shared<StageTextMaterialResources>();
     for (const auto& alias : aliases) {
         if (alias == kSystemFontAlias || alias.empty())
             continue; // The renderer owns the permanent safe system face.
@@ -532,6 +534,27 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         if (!glyph.has_shaped_glyph || !glyph.shaped_glyph.font || glyph.shaped_glyph.glyph_id == 0)
             return fail("stage.text_glyph_unavailable",
                         "Stage Text contains an unshaped or missing glyph");
+    // Padding follows the admitted typography rather than the reveal sample or
+    // any custom vertex shader displacement. SDF spread is eight raster pixels;
+    // also allow for the renderer's outline, glow and offset shadow envelope.
+    for (const auto& glyph : layout.glyphs) {
+        const auto& style = glyph.text_style;
+        const auto& shaped = glyph.shaped_glyph;
+        const float logical_per_pixel =
+            shaped.logical_pixel_size / std::max(shaped.raster_pixel_size, 1.0f);
+        const float spread = 8.0f * logical_per_pixel * std::max(1.0f, glyph.scale);
+        const float halo = std::max(std::clamp(style.outline_size, 0.0f, 6.0f),
+                                    std::clamp(style.glow_radius, 0.0f, 6.0f));
+        const float shadow =
+            style.shadow.a > 0.0f
+                ? std::max(std::abs(style.shadow_offset.x), std::abs(style.shadow_offset.y)) +
+                      1.0f + std::clamp(style.shadow_softness, 0.0f, 6.0f)
+                : 0.0f;
+        prepared.effect_padding =
+            std::max(prepared.effect_padding, spread + std::max(halo, shadow));
+    }
+    if (!std::isfinite(prepared.effect_padding))
+        return fail("stage.text_bounds_invalid", "Stage Text effect padding is not finite");
     prepared.layout = std::make_shared<const ActiveTextLayout>(std::move(layout));
     return Result::success(std::move(prepared));
 }

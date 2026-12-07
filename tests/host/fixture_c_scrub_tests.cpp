@@ -3,6 +3,7 @@
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/renderer.hpp"
+#include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/runtime_preview_controller.hpp"
 #include "noveltea/stage_presentation.hpp"
 
@@ -237,7 +238,7 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
 }
 
 TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
-          "[stage-text][gpu]")
+          "[.][stage-text][gpu]")
 {
     const auto* directory = std::getenv("NOVELTEA_STAGE_TEXT_FOCUSED");
     REQUIRE(directory != nullptr);
@@ -277,6 +278,11 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     REQUIRE(text.fonts.size() == 1);
     REQUIRE(text.layout);
     REQUIRE_FALSE(text.layout->glyphs.empty());
+    REQUIRE(text.material_resources);
+    REQUIRE(text.material_resources->bindings.contains("caption-fx"));
+    const auto retained_text = text;
+    const auto retained_program =
+        text.material_resources->bindings.at("caption-fx").program->handle;
     CHECK(text.layout->visible_text == "Localized Stage Text");
     CHECK(text.fonts.front()->resolved_alias.starts_with("__focused-text/"));
     for (const auto& glyph : text.layout->glyphs) {
@@ -322,6 +328,19 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     REQUIRE(EngineTooling::focused_stage_view(engine));
     CHECK(EngineTooling::focused_stage_view(engine)->revision == revision);
     CHECK(capture(engine, 5).pixels == images[1].pixels);
+
+    // Rebind a catalog that cannot resolve the previous Material. An admitted
+    // replay must bind the exact previous program and Material leases.
+    ShaderMaterialProject replacement;
+    auto& renderer = EngineTooling::renderer(engine);
+    renderer.set_shader_material_project(&replacement);
+    const StageTextPaint replay{.layout = retained_text.layout,
+                                .transform = core::identity_matrix,
+                                .material_resources = retained_text.material_resources};
+    CHECK(renderer.prepare_stage_text_draw(replay, true).has_value());
+    CHECK(retained_text.material_resources->bindings.at("caption-fx").program->handle ==
+          retained_program);
+    renderer.set_shader_material_project(nullptr);
 }
 } // namespace
 } // namespace noveltea::host

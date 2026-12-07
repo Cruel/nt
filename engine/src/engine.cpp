@@ -61,6 +61,25 @@ using presentation::RuntimeLayoutProjectSource;
 
 namespace {
 
+core::Result<void, core::Diagnostics> admit_stage_text_resources(Renderer& renderer,
+                                                                 const RealizedStageFrame& frame)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    // Include hidden occurrences and all reveal clusters before publishing.
+    // Validation warms atlas pages and retains exact material resources, but
+    // does not allocate a second copy of the transient draw geometry.
+    for (const auto& [_, text] : frame.texts) {
+        StageTextPaint paint{.layout = text.layout,
+                             .transform = core::identity_matrix,
+                             .material_resources = text.material_resources};
+        if (!renderer.prepare_stage_text_draw(paint, true))
+            return Result::failure(
+                {{.code = "stage.text_submission_failed",
+                  .message = "Stage Text candidate cannot prepare all glyphs and Materials"}});
+    }
+    return Result::success();
+}
+
 core::StageViewOverrides
 resolve_workspace_views(const RealizedStageFrame& frame,
                         const std::map<core::StageNodeKey, core::StageViewOverride>& keyed_views);
@@ -1355,6 +1374,9 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                             return render_stage_layout_surface(pass, document, true);
                         };
                         const auto admit_geometry = [&]() {
+                            auto text = admit_stage_text_resources(m_renderer, candidate);
+                            if (!text)
+                                return text;
                             auto direct = m_stage_transitions.direct_canvas_demand(
                                 candidate, snapshot.revision, operation);
                             include_stage_replay_demand(direct);
@@ -3926,6 +3948,9 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
                                   const core::editor::FocusedEditorDocumentRequest* request)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    auto text = admit_stage_text_resources(m_renderer, frame);
+    if (!text)
+        return text;
     DirectCanvasDemand direct;
     direct.add_frame(frame);
     auto bindings = m_focused_stage.direct_canvas_binding_samples(direct);
@@ -4012,6 +4037,9 @@ void Engine::Impl::resize_stage_presentation()
     auto resized =
         m_stage_presentation.resize(viewport, true, [&](const RealizedStageFrame& candidate) {
             using Result = core::Result<void, core::Diagnostics>;
+            auto text = admit_stage_text_resources(m_renderer, candidate);
+            if (!text)
+                return text;
             const auto direct = m_stage_transitions.direct_canvas_demand(
                 candidate, current && current->snapshot == candidate.snapshot
                                ? m_stage_presentation.revision()

@@ -86,7 +86,7 @@ int main(int argc, char** argv)
             std::cout << prepared.prepared->request_wire.dump();
             return 0;
         }
-        if (argc == 7 && std::string_view(argv[1]) == "--emit-interactive-witness") {
+        if ((argc == 7 || argc == 8) && std::string_view(argv[1]) == "--emit-interactive-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";
             const auto output = fs::absolute(argv[6]);
@@ -102,7 +102,7 @@ int main(int argc, char** argv)
                                              .request_id = "native-interactive-witness"};
             options.subject = argv[3];
             options.locale = snapshot.locale;
-            options.shader_variant = "essl-300";
+            options.shader_variant = argc == 8 ? argv[7] : "essl-300";
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
             const auto prepared =
                 cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);

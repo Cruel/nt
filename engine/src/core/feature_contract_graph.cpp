@@ -134,18 +134,18 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
     }
 }
 
-bool has_local_target(const std::vector<StageNode>& roots, const StageNodePath& path)
+const StageNode* local_target(const std::vector<StageNode>& roots, const StageNodePath& path)
 {
-    if (path.empty())
-        return false;
+    const StageNode* target = nullptr;
     auto* children = &roots;
     for (const auto& id : path) {
         const auto found = std::ranges::find(*children, id, &StageNode::id);
         if (found == children->end())
-            return false;
+            return nullptr;
+        target = &*found;
         children = &found->children;
     }
-    return true;
+    return target;
 }
 
 Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>& tracks,
@@ -159,9 +159,16 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
         if (!channels)
             return Result<void, Diagnostics>::failure(channels.error());
         for (const auto& channel : channels.value()) {
-            if (!has_local_target(nodes, channel.target))
+            const auto* target = local_target(nodes, channel.target);
+            if (!target)
                 return graph_error<void>("motion.missing_target",
                                          "Unknown local Motion Track target");
+            if (channel.property == MotionProperty::TextReveal &&
+                std::ranges::none_of(target->attachments, [](const auto& attachment) {
+                    return std::holds_alternative<StageText>(attachment);
+                }))
+                return graph_error<void>("motion.text_reveal_target",
+                                         "textReveal requires a Stage Text attachment");
         }
     }
     return Result<void, Diagnostics>::success();

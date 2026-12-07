@@ -1616,9 +1616,9 @@ FocusedPreviewPresenter::build_asset_requests(
         for (const auto& [_, typed] : room->world_catalog.text_fonts->requests)
             result.push_back(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
-    // Static subjects using only built-in shader programs do not carry a
+    // Subjects using only built-in shader programs do not carry a
     // project-compiled shader resource from which to infer the variant.
-    if (request.static_only && !active_shader_variant && m_dependencies.active_shader_variant) {
+    if (!active_shader_variant && m_dependencies.active_shader_variant) {
         const auto variant = m_dependencies.active_shader_variant();
         if (!variant.empty())
             active_shader_variant = std::string(variant);

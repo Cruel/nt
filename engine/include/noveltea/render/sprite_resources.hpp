@@ -21,6 +21,8 @@ struct StageText;
 struct PreparedStageText {
     std::shared_ptr<const ActiveTextLayout> layout;
     std::vector<assets::AssetLease<assets::FontAsset>> fonts;
+    std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
+    float effect_padding = 0;
 };
 
 // The GPU alpha page and its CPU hit mask must remain paired for a retained

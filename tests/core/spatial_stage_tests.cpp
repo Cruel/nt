@@ -230,6 +230,22 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     CHECK(draw.corners[0].y == Approx(30));
     CHECK(draw.corners[2].x == Approx(45));
     CHECK(draw.corners[2].y == Approx(40));
+    StageEvaluationSamples padded;
+    padded.text_effect_padding.emplace(draw.node, 4.0f);
+    const auto padded_canvas = evaluate_canvas_output(
+        snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100}, {}, padded);
+    REQUIRE(padded_canvas);
+    const auto& padded_draw = padded_canvas.value().sprites.front();
+    CHECK(padded_draw.visual.bounds == Rect{-4, -4, 28, 28});
+    CHECK(padded_draw.corners[0].x == Approx(33));
+    CHECK(padded_draw.corners[2].y == Approx(42));
+    CHECK_FALSE(padded_draw.text_culled);
+    padded.disposable[draw.node].position = Vec3{1000, 0, 0};
+    const auto offscreen = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                  {0, 0, 100, 100}, {}, padded);
+    REQUIRE(offscreen);
+    REQUIRE(offscreen.value().sprites.size() == 1);
+    CHECK(offscreen.value().sprites.front().text_culled);
     CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
     CHECK_FALSE(
         pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
@@ -377,6 +393,54 @@ TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
         CHECK(std::get<StageText>(item.attachment) == text);
         CHECK(std::get<Rect>(item.shape) == Rect{0, -1, 1, 1});
     }
+    StageEvaluationSamples world_padding;
+    for (const auto& item : world.value().draws)
+        world_padding.text_effect_padding.emplace(item.node, 4.0f);
+    world_padding.disposable[world.value().draws.front().node].position = Vec3{100, 0, -8};
+    const auto padded_world =
+        evaluate_world_output(world_snapshot.stages.front(), world_snapshot.outputs.front(),
+                              {0, 0, 100, 100}, {}, world_padding);
+    REQUIRE(padded_world);
+    REQUIRE(padded_world.value().draws.size() == 2);
+    for (const auto& item : padded_world.value().draws) {
+        const auto shape = std::get<Rect>(item.shape);
+        CHECK(shape.x == Approx(-0.2f));
+        CHECK(shape.y == Approx(-1.2f));
+        CHECK(shape.width == Approx(1.4f));
+        CHECK(shape.height == Approx(1.4f));
+        CHECK(item.text_culled == (item.node == world.value().draws.front().node));
+    }
+
+    // A standalone track's self target must actually own Text; the same
+    // preset can be valid on a different occurrence. Inline tracks resolve
+    // absolute authored paths within their owning record.
+    const auto reveal_id = id<MotionTrackId>("reveal");
+    const auto reveal_track = [&](StageNodePath target) {
+        return MotionTrack{
+            .id = reveal_id,
+            .duration_ms = 1000,
+            .root =
+                MotionSegment{1000,
+                              MotionKeyframes{{std::move(target), MotionProperty::TextReveal, {}},
+                                              {{0, 0.0}, {1000, 1.0}}}},
+            .loop = MotionTrackLoop::Once,
+            .blend = MotionBlend::Replace};
+    };
+    source.motion_tracks.emplace(reveal_id, reveal_track({}));
+    auto& world_stage = source.stages.at(world_id);
+    world_stage.nodes[1].motion = StageNodeMotionBinding{reveal_id};
+    REQUIRE(FeatureContractGraph::compile(source, {}));
+    world_stage.nodes[0].motion = StageNodeMotionBinding{reveal_id};
+    auto invalid = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "motion.text_reveal_target");
+    world_stage.nodes[0].motion.reset();
+    world_stage.motion_tracks.push_back(reveal_track({id<StageNodeId>("label")}));
+    REQUIRE(FeatureContractGraph::compile(source, {}));
+    world_stage.motion_tracks.front() = reveal_track({id<StageNodeId>("camera")});
+    invalid = FeatureContractGraph::compile(source, {});
+    REQUIRE_FALSE(invalid);
+    CHECK(invalid.error().front().code == "motion.text_reveal_target");
 }
 
 TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[spatial]")

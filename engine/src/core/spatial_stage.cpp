@@ -53,6 +53,47 @@ bool valid_rectangle(Rect rect)
            std::isfinite(rect.height) && rect.width > 0 && rect.height > 0;
 }
 
+Rect padded_text_bounds(const StageText& text, StageOccurrenceId node,
+                        const StageEvaluationSamples& samples)
+{
+    auto bounds = text.bounds;
+    if (const auto padding = samples.text_effect_padding.find(node);
+        padding != samples.text_effect_padding.end()) {
+        bounds.x -= padding->second;
+        bounds.y -= padding->second;
+        bounds.width += 2 * padding->second;
+        bounds.height += 2 * padding->second;
+    }
+    return bounds;
+}
+
+bool outside_canvas(const std::array<Vec2, 4>& corners, Rect viewport)
+{
+    const auto all = [&](auto predicate) { return std::ranges::all_of(corners, predicate); };
+    return all([&](Vec2 p) { return p.x < viewport.x; }) ||
+           all([&](Vec2 p) { return p.x > viewport.x + viewport.width; }) ||
+           all([&](Vec2 p) { return p.y < viewport.y; }) ||
+           all([&](Vec2 p) { return p.y > viewport.y + viewport.height; });
+}
+
+bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
+{
+    const auto clip = multiply(camera.projection, multiply(camera.view, world));
+    // Test all four corners against each canonical homogeneous clip plane.
+    // Do not divide by W: a quad crossing the near plane must remain visible.
+    std::array<bool, 6> outside{true, true, true, true, true, true};
+    for (float x : {shape.x, shape.x + shape.width})
+        for (float y : {shape.y, shape.y + shape.height}) {
+            const float w = clip[3] * x + clip[7] * y + clip[15];
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const float p = clip[axis] * x + clip[axis + 4] * y + clip[axis + 12];
+                outside[2 * axis] &= p < -w;
+                outside[2 * axis + 1] &= p > w;
+            }
+        }
+    return std::ranges::any_of(outside, [](bool value) { return value; });
+}
+
 bool valid_source_uv(Rect uv)
 {
     return valid_rectangle(uv) && uv.x >= 0 && uv.y >= 0 && uv.x + uv.width <= 1.000001f &&
@@ -314,6 +355,8 @@ public:
         if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, 0, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
+        if (!validate_text_motion_targets())
+            return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
         std::set<StageNodeAddress> cameras;
         for (const auto& node : m_nodes)
             if (std::any_of(node.effective().attachments.begin(),
@@ -375,10 +418,67 @@ public:
         if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
                    &composition.contract, inputs.value(), path + "/nodes"))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
+        if (!validate_text_motion_targets())
+            return Result<void, Diagnostics>::failure(std::move(m_errors));
         return Result<void, Diagnostics>::success();
     }
 
 private:
+    bool validate_text_motion_targets()
+    {
+        // Record track paths are relative to the binding occurrence, including
+        // descendants introduced by Composition expansion. Resolve them using
+        // the same parent-before-child order as the runtime sampler.
+        std::optional<std::map<std::pair<std::size_t, StageNodeId>, std::size_t>> children;
+        std::map<const MotionTrack*, std::set<MotionChannel>> channels_by_track;
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            const auto& effective = m_nodes[i].effective();
+            const MotionTrack* track = nullptr;
+            if (effective.motion && effective.motion->track) {
+                if (const auto found = m_definitions.motion_tracks.find(*effective.motion->track);
+                    found != m_definitions.motion_tracks.end())
+                    track = &found->second;
+            } else if (effective.ambient_motion) {
+                track = &*effective.ambient_motion;
+            }
+            if (!track)
+                continue;
+            auto found = channels_by_track.find(track);
+            if (found == channels_by_track.end()) {
+                auto channels = motion_track_channels(*track);
+                if (!channels) {
+                    m_errors = std::move(channels).error();
+                    return false;
+                }
+                found = channels_by_track.emplace(track, std::move(channels).value()).first;
+            }
+            for (const auto& channel : found->second) {
+                if (channel.property != MotionProperty::TextReveal)
+                    continue;
+                std::size_t target = i;
+                if (!channel.target.empty() && !children) {
+                    children.emplace();
+                    for (std::size_t j = 0; j < m_nodes.size(); ++j)
+                        if (m_nodes[j].parent_index)
+                            children->emplace(
+                                std::pair{*m_nodes[j].parent_index, m_nodes[j].definition->id}, j);
+                }
+                for (const auto& segment : channel.target) {
+                    const auto child = children->find({target, segment});
+                    if (child == children->end())
+                        return error("motion.text_reveal_target", "textReveal target is missing");
+                    target = child->second;
+                }
+                if (std::ranges::none_of(
+                        m_nodes[target].effective().attachments,
+                        [](const auto& a) { return std::holds_alternative<StageText>(a); }))
+                    return error("motion.text_reveal_target",
+                                 "textReveal requires a Stage Text attachment");
+            }
+        }
+        return true;
+    }
+
     bool error(std::string code, std::string message)
     {
         m_errors.push_back(spatial_error(std::move(code), std::move(message)));
@@ -1453,7 +1553,10 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                      node.canvas,
                      projected});
             } else if (const auto* text = std::get_if<StageText>(&attachment)) {
-                const auto& b = text->bounds;
+                const auto b = padded_text_bounds(*text, node.occurrence, samples);
+                if (!valid_rectangle(b))
+                    return fail<CanvasStageOutputFrame>("stage.text_bounds_invalid",
+                                                        "Invalid padded Stage Text bounds");
                 const auto point = [&](float x, float y) {
                     const auto p = transform_point(projected, {x, y, 0});
                     return Vec2{p.x, p.y};
@@ -1470,6 +1573,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                      node.canvas,
                      projected,
                      *text});
+                auto& draw = frame.sprites.back();
+                draw.text_culled = outside_canvas(draw.corners, target_viewport);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && region->admits_input && admits_input) {
                 regions.push_back({node.occurrence, *region, world, *view});
@@ -1638,11 +1743,15 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     frame.draws.back().layout_surface = *layout_surface;
             } else if (const auto* text = std::get_if<StageText>(&attachment)) {
                 const auto scale = static_cast<float>(1.0 / text->pixels_per_meter);
-                const auto& b = text->bounds;
+                const auto b = padded_text_bounds(*text, node.occurrence, samples);
                 const Rect shape{b.x * scale, -(b.y + b.height) * scale, b.width * scale,
                                  b.height * scale};
+                if (!valid_rectangle(shape))
+                    return fail<WorldStageOutputFrame>("stage.text_bounds_invalid",
+                                                       "Invalid padded Stage Text bounds");
                 // Text sorts by node origin, independent of bounds or shader displacement.
                 append_draw(i, *text, shape, true, {});
+                frame.draws.back().text_culled = outside_world(shape, *world, *matrices);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && region->admits_input) {
                 regions.push_back({node.occurrence, *region, *world, panel});

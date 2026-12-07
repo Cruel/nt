@@ -200,8 +200,11 @@ std::vector<Draw> draws(const RealizedStageOutput& output)
 void set_corners(Draw& draw, const std::array<Vec2, 4>& corners)
 {
     if (draw.command.text && draw.sprite.text) {
-        const auto& b = draw.sprite.text->bounds;
+        const auto& b = draw.sprite.visual.bounds;
         auto& matrix = draw.command.text->transform;
+        // Transition corners can carry an offscreen endpoint into view.
+        // Disable stale culling for disposable corner interpolation.
+        draw.command.text->culled = false;
         matrix[0] = (corners[1].x - corners[0].x) / b.width;
         matrix[1] = (corners[1].y - corners[0].y) / b.width;
         matrix[4] = (corners[3].x - corners[0].x) / b.height;
@@ -318,6 +321,14 @@ core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFra
                                                "Camera sample has no retained mesh command")});
         auto command = batch.commands[previous->second];
         command.world = draw.world;
+        if (command.text) {
+            const auto& text = std::get<core::StageText>(draw.attachment);
+            auto logical_to_world = core::identity_matrix;
+            logical_to_world[0] = static_cast<float>(1 / text.pixels_per_meter);
+            logical_to_world[5] = -logical_to_world[0];
+            command.text->transform = core::multiply(draw.world, logical_to_world);
+            command.text->culled = draw.text_culled;
+        }
         sampled.commands.push_back(std::move(command));
     }
     output.geometry = std::move(geometry).value();
@@ -735,6 +746,12 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                 const auto* target_node = operation_node(*target, stage, *selected);
                 if (!target_node)
                     continue;
+                auto targets = stage_detail::validate_text_reveal_targets(
+                    stage, target_node->occurrence, value.track_kind, value.track);
+                if (!targets) {
+                    preparation_failure = std::move(targets).error();
+                    return std::nullopt;
+                }
                 StageMotionEffect effect{*selected,
                                          target_node->key,
                                          value.track,

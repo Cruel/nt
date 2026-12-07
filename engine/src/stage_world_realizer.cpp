@@ -94,6 +94,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 .text = stage_text_paint(*text, found->second, draw.node,
                                          core::multiply(draw.world, logical_to_world), clock,
                                          motion, true)};
+            command.text->culled = draw.text_culled;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             command.editor_occurrence = draw.node;
 #endif

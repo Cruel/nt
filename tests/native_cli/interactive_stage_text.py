@@ -23,6 +23,13 @@ def main():
             shutil.copy2(lab / "records/assets" / (font + ".yaml"), root / "records/assets" / (font + ".yaml"))
         for filename in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
             shutil.copy2(lab / "assets/fonts" / filename, root / "assets/fonts" / filename)
+        (root / "records/materials/caption-fx.yaml").write_text('''id: caption-fx
+label: Caption Effect
+data:
+  base: {kind: preset, preset: active-text}
+  parameters: {}
+  textures: {}
+''')
         (root / "typography.yaml").write_text('''fontFamilies:
   caption-family:
     regular: {$ref: {collection: assets, id: dejavusans}}
@@ -32,6 +39,7 @@ styles:
     fontFamily: caption-family
     size: 96
     color: "#ffffff"
+    material: {material: {$ref: {collection: materials, id: caption-fx}}, parameters: {}, textures: {}}
 ''')
         (root / "i18n/messages.yaml").write_text('''messages:
   17111111-1111-4111-8111-111111111111:
@@ -75,7 +83,8 @@ data:
         transport.mkdir()
         mount.mkdir()
         subprocess.run([str(preparation), "--emit-interactive-witness", str(root),
-                        "stage", "text-stage", "en", str(transport)], check=True, timeout=120)
+                        "stage", "text-stage", "en", str(transport), "glsl-330"],
+                       check=True, timeout=120)
         document = json.loads((transport / "focused-document.json").read_text())
         assert document["data"]["sampleTimeMs"] is None
         assert document["data"]["localization"]["defaultLocale"] == "en"
