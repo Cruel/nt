@@ -103,18 +103,16 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const nativeWorkingRevision = useCommandStore((state) =>
-    projectSessionId === null
-      ? undefined
-      : state.nativeProjectSessionId !== projectSessionId ||
-          state.nativeProjectionRevision !== projectRevision ||
-          (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
-          state.nativeMutationFailure
-        ? null
-        : state.nativeWorkingRevision,
+    projectSessionId === null ||
+    state.nativeProjectSessionId !== projectSessionId ||
+    state.nativeProjectionRevision !== projectRevision ||
+    (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
+    state.nativeMutationFailure
+      ? null
+      : state.nativeWorkingRevision,
   );
   const publication = useProjectStore((state) => state.lastMutationPublication);
   const graph = useFocusedPreviewDependencyGraphSnapshot();
-  const sourceAnalysis = useMemo(() => [], []);
   const previousGraph = useMemo(
     () => (graph && projectInstanceId ? nativeRendererGraphService.previousSnapshot() : null),
     [graph, projectInstanceId],
@@ -200,7 +198,6 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       graph,
       previousGraph,
       prepareOverlayRetirement,
-      sourceAnalysis,
       root,
       inputs: effectiveInputs,
       lease,
@@ -227,7 +224,6 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     effectiveInputs,
     graph,
     previousGraph,
-    sourceAnalysis,
     lease,
     project,
     projectSessionId,

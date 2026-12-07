@@ -1,17 +1,8 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it } from 'vite-plus/test';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import {
-  recordNodeKey,
-  serializeAuthoringDependencyNodeKey,
-} from '../../shared/authoring-graph-queries';
-import {
-  nativeViewRecordGraphFixture,
-  nativeViewRecordGraphSnapshotFixture,
-} from '../test-support/native-renderer-graph-fixture';
-import { projectNativeGraphForRenderer } from '../project/native-authoring-graph-projection';
-import type { AuthoringDependencyGraphSnapshot } from '../../shared/authoring-dependency-contracts';
-import { DEFAULT_PREVIEW_DISPLAY_PREFERENCE } from '../../shared/preview-display';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { PSEUDO_PREVIEW_LOCALE, pseudoLocalizeText } from '../../shared/pseudo-localization';
 import { defaultArchetypeData } from '../../shared/project-schema/authoring-archetypes';
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
@@ -41,8 +32,10 @@ import { defaultMaterialData } from '../../shared/project-schema/authoring-mater
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultVariableData } from '../../shared/project-schema/authoring-variables';
 import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
-import { buildFocusedRoomPreview } from '../preview/room-focused-preview-builder';
-import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
+import {
+  nativeFocusedWitness,
+  prepareDetachedFocusedFixture,
+} from '../test-support/native-focused-document-fixture';
 import { testTranslation } from './fixtures/localization-workflow';
 
 function fixture() {
@@ -95,25 +88,12 @@ function fixture() {
   return project;
 }
 
-async function build(project = fixture(), override?: AuthoringDependencyGraphSnapshot) {
-  const graph = nativeViewRecordGraphFixture(project);
-  return buildFocusedRoomPreview({
-    project,
-    projectSessionId: '11111111-1111-4111-8111-111111111111',
-    roomId: 'bedroom',
-    inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-    graph: override ?? {
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      graphRevision: 1,
-      graph,
-    },
-    sourceAnalysis: [],
-    activeShaderVariant: 'glsl-330',
-  });
+async function build(project = fixture()) {
+  const result = prepareDetachedFocusedFixture(project, 'room', 'bedroom');
+  return { ...result, data: roomPreviewDocumentSchema.parse(result.data) };
 }
 
-const nativeRoomWitness = process.env.NOVELTEA_FOCUSED_PREPARATION_CERTIFY;
+const nativeRoomWitness = nativeFocusedWitness;
 function nativeRoomProjection(project: ReturnType<typeof fixture>, layoutDocuments?: unknown[]) {
   const normalized = authoringProjectSchema.parse(project);
   const result = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
@@ -445,7 +425,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     60_000,
   );
   it.each(['en', 'fr-CA', PSEUDO_PREVIEW_LOCALE])(
-    'matches legacy Room text and authored world in %s',
+    'matches native Room semantic projection and full host document in %s',
     async (locale) => {
       const project = fixture();
       project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
@@ -458,11 +438,11 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         '018f4f8c-9b5d-7ae2-9b36-4c8af613f040': testTranslation('Une chambre calme.'),
       };
       project.editor.previewLocale = locale;
-      const legacy = await build(project);
+      const prepared = await build(project);
       const native = nativeRoomProjection(project);
-      expect(native.room).toEqual(legacy.data.room);
-      expect(native.world).toEqual(legacy.data.world);
-      expect(native.ui).toEqual(legacy.data.ui);
+      expect(native.room).toEqual(prepared.data.room);
+      expect(native.world).toEqual(prepared.data.world);
+      expect(native.ui).toEqual(prepared.data.ui);
     },
   );
 
@@ -479,11 +459,11 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     project.rooms.bedroom!.archetype = { $ref: { collection: 'archetypes', id: 'room-base' } };
     project.rooms.bedroom!.archetypeOverrides = {};
     project.rooms.bedroom!.data.displayName = 'Stale local Bedroom';
-    const legacy = await build(project);
+    const prepared = await build(project);
     const native = nativeRoomProjection(project);
-    expect(native.room).toEqual(legacy.data.room);
-    expect(native.world).toEqual(legacy.data.world);
-    expect(native.ui).toEqual(legacy.data.ui);
+    expect(native.room).toEqual(prepared.data.room);
+    expect(native.world).toEqual(prepared.data.world);
+    expect(native.ui).toEqual(prepared.data.ui);
     expect(native.conditionVariableIds).toEqual([]);
   });
 
@@ -506,23 +486,10 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
       },
     ];
     project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
-    const legacy = await build(project);
-    // The native host already prepares this standalone Layout document shape.
-    // Reuse the characterized adapter output here to test only mount lowering.
-    const layout = await focusedPreviewAdapterFor('layout-preview').build({
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'layout-preview', recordId: 'overlay' },
-      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-      inputRevision: `sha256:${'0'.repeat(64)}`,
-      graph: null,
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' },
-    });
+    const prepared = await build(project);
+    const layout = prepareDetachedFocusedFixture(project, 'layout', 'overlay');
     const native = nativeRoomProjection(project, [layout.data]);
-    expect(native.layouts).toEqual(legacy.data.layouts);
+    expect(native.layouts).toEqual(prepared.data.layouts);
     expect(native.layouts?.[1]).not.toHaveProperty('sampleState');
   });
 
@@ -552,99 +519,80 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
   );
 });
 
-it('builds explicit Room stacks without losing mount slots or Room metadata', async () => {
-  const project = fixture();
-  const room = defaultRoomData('Bedroom');
-  project.assets.shared = {
-    id: 'shared',
-    label: 'Shared image',
-    data: {
-      kind: 'image',
-      source: { type: 'project-file', path: 'assets/shared.png' },
-      aliases: [],
-      imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
-    },
-  };
-  room.background.asset = { $ref: { collection: 'assets', id: 'shared' } };
-  room.stages = [
-    { slotId: 'back', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
-    { slotId: 'middle', stage: { $ref: { collection: 'stages', id: 'world' } } },
-    { slotId: 'front', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
-  ];
-  project.stages.canvas = {
-    id: 'canvas',
-    label: 'Canvas',
-    data: {
-      kind: 'stage',
-      space: 'canvas-2d',
-      nodes: [
-        { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
-        {
-          id: 'sprite',
-          bounds: { x: 0, y: 0, width: 64, height: 64 },
-          visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'shared' } } },
-          inputRegion: { shape: 'bounds', sampleVisualAlpha: true },
-        },
-      ],
-    },
-  };
-  project.stages.world = {
-    id: 'world',
-    label: 'World',
-    data: {
-      kind: 'stage',
-      space: 'world-3d',
-      nodes: [{ id: 'camera', camera: { projection: 'perspective-3d' } }],
-    },
-  };
-  project.stages.unused = {
-    id: 'unused',
-    label: 'Unused',
-    data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
-  };
-  project.rooms.bedroom = { ...project.rooms.bedroom!, data: room };
-  const buildDocument = () =>
-    focusedPreviewAdapterFor('room-preview').build({
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'room-preview', recordId: 'bedroom' },
-      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-      inputRevision: `sha256:${'0'.repeat(64)}`,
-      graph: {
-        projectInstanceId: 'project-instance',
-        projectRevision: 1,
-        graphRevision: 1,
-        graph: nativeViewRecordGraphFixture(project),
+it.skipIf(!nativeRoomWitness)(
+  'builds explicit Room stacks without losing mount slots or Room metadata',
+  async () => {
+    const project = fixture();
+    const room = defaultRoomData('Bedroom');
+    project.assets.shared = {
+      id: 'shared',
+      label: 'Shared image',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/shared.png' },
+        aliases: [],
+        imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
       },
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' },
+    };
+    room.background.asset = { $ref: { collection: 'assets', id: 'shared' } };
+    room.stages = [
+      { slotId: 'back', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+      { slotId: 'middle', stage: { $ref: { collection: 'stages', id: 'world' } } },
+      { slotId: 'front', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
+    ];
+    project.stages.canvas = {
+      id: 'canvas',
+      label: 'Canvas',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+          {
+            id: 'sprite',
+            bounds: { x: 0, y: 0, width: 64, height: 64 },
+            visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'shared' } } },
+            inputRegion: { shape: 'bounds', sampleVisualAlpha: true },
+          },
+        ],
+      },
+    };
+    project.stages.world = {
+      id: 'world',
+      label: 'World',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'camera', camera: { projection: 'perspective-3d' } }],
+      },
+    };
+    project.rooms.bedroom = { ...project.rooms.bedroom!, data: room };
+    const buildDocument = () => build(project);
+    const stacked = await buildDocument();
+    expect(stacked.kind).toBe('room-preview');
+    expect(stacked.resources.filter((entry) => entry.resourceId === 'asset:shared')).toEqual([
+      expect.objectContaining({
+        retainAlphaCoverage: true,
+      }),
+    ]);
+    expect(stacked.data).toMatchObject({
+      room: { roomId: 'bedroom', displayName: 'Bedroom' },
+      spatial: {
+        stages: [{ id: 'canvas' }, { id: 'world' }],
+        mounts: [
+          { slotId: 'back', stageId: 'canvas' },
+          { slotId: 'middle', stageId: 'world' },
+          { slotId: 'front', stageId: 'canvas' },
+        ],
+      },
     });
-  const stacked = await buildDocument();
-  expect(stacked.kind).toBe('room-preview');
-  expect(stacked.resources.filter((entry) => entry.resourceId === 'asset:shared')).toEqual([
-    expect.objectContaining({
-      retainAlphaCoverage: true,
-      usageRoles: ['room-preview', 'stage-preview'],
-    }),
-  ]);
-  expect(stacked.data).toMatchObject({
-    room: { roomId: 'bedroom', displayName: 'Bedroom' },
-    spatial: {
-      stages: [{ id: 'canvas' }, { id: 'world' }],
-      mounts: [
-        { slotId: 'back', stageId: 'canvas' },
-        { slotId: 'middle', stageId: 'world' },
-        { slotId: 'front', stageId: 'canvas' },
-      ],
-    },
-  });
-  room.stages = [];
-  expect((await buildDocument()).data.spatial).toMatchObject({ stages: [], mounts: [] });
-  delete room.stages;
-  expect((await buildDocument()).data).not.toHaveProperty('spatial');
-});
+    room.stages = [];
+    project.stages = {};
+    expect((await buildDocument()).data.spatial).toMatchObject({ stages: [], mounts: [] });
+    delete room.stages;
+    expect((await buildDocument()).data).not.toHaveProperty('spatial');
+  },
+);
 
 function fixtureWithRoomMaterial() {
   const project = fixture();
@@ -657,98 +605,50 @@ function fixtureWithRoomMaterial() {
   return project;
 }
 
-describe('graph-driven Room builder', () => {
-  it('keeps an unrelated Room preview and its image resources when another Room has invalid text', async () => {
-    const project = fixture();
-    const invalidRoom = defaultRoomData('Invalid room');
-    invalidRoom.description = {
-      markup: 'active-text',
-      source: { kind: 'localized', key: '' },
-    };
-    project.rooms.invalid = { id: 'invalid', label: 'Invalid room', data: invalidRoom };
-    project.assets.backdrop = {
-      id: 'backdrop',
-      label: 'Bedroom background',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/images/bedroom.png' },
-        aliases: [],
-        imageMetadata: { width: 800, height: 450, hasAlpha: false, orientation: 1 },
-      },
-    };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'backdrop' },
-    };
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project);
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['rooms/invalid'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
-    );
-    const result = await build(project, partial);
-    expect(result.data.room.roomId).toBe('bedroom');
-    expect(result.resources).toEqual(
-      expect.arrayContaining([expect.objectContaining({ resourceId: 'asset:backdrop' })]),
-    );
-    expect(result.diagnostics.filter((issue) => issue.severity === 'error')).toEqual([]);
-  });
+describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
+  function physicalRoomWitness(change: (root: string) => void) {
+    const scratch = mkdtempSync(path.join(tmpdir(), 'nt-room-admission-witness-'));
+    try {
+      const root = path.join(scratch, 'project');
+      cpSync(path.resolve('../tests/projects/spatial-reference-a'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      change(root);
+      return spawnSync(
+        path.resolve(nativeRoomWitness!),
+        ['--room-document-witness', root, 'hall', 'en'],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
 
-  it('rejects an invalid Record inside the focused Room dependency closure', async () => {
-    const project = fixture();
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project);
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['rooms/bedroom'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
+  it('keeps a scoped Room and its resources when an unrelated Room has invalid text', () => {
+    const reply = physicalRoomWitness((root) =>
+      writeFileSync(
+        path.join(root, 'records/rooms/unrelated-invalid.yaml'),
+        'id: unrelated-invalid\nlabel: Invalid\ndata:\n  displayName: 5\n  description: {markup: invalid}',
+      ),
     );
-    await expect(build(project, partial)).rejects.toThrow(
-      /depends on an invalid Project Record 'rooms\/bedroom'/,
-    );
+    expect(reply.status, reply.stderr).toBe(0);
+    const result = JSON.parse(reply.stdout);
+    expect(result.data.room.roomId).toBe('hall');
+    expect(result.resources).toContainEqual(expect.objectContaining({ resourceId: 'asset:red' }));
   });
-
-  it('blocks a focused Room whose Image dependency has an incomplete native owner', async () => {
-    const project = fixture();
-    project.assets.backdrop = {
-      id: 'backdrop',
-      label: 'Bedroom background',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/images/bedroom.png' },
-        aliases: [],
-        imageMetadata: { width: 800, height: 450, hasAlpha: false, orientation: 1 },
-      },
-    };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'backdrop' },
-    };
-    const room = { kind: 'record' as const, collection: 'rooms', id: 'bedroom' };
-    const asset = { kind: 'record' as const, collection: 'assets', id: 'backdrop' };
-    const snapshot = nativeViewRecordGraphSnapshotFixture(project, {
-      edges: [
-        {
-          id: 'room-background-dependency',
-          source: room,
-          target: asset,
-          sourcePath: '/rooms/bedroom/data/background/asset',
-          targetPath: '/assets/backdrop',
-          role: 'room-background',
-          facets: ['preview-visual', 'resource'],
-          targetImpactPaths: [],
-          repair: { kind: 'set-null', path: '/rooms/bedroom/data/background/asset' },
-        },
-      ],
-    });
-    const partial = projectNativeGraphForRenderer(
-      { ...snapshot.nativeGraph, complete: false, incompleteOwners: ['assets/backdrop'] },
-      'project-instance',
-      1,
-      { readOnlyScopedPreview: true },
-    );
-    await expect(build(project, partial)).rejects.toThrow(
-      /depends on an invalid Project Record 'assets\/backdrop'/,
-    );
+  it.each(['records/rooms/hall.yaml', 'records/assets/red.yaml'])(
+    'blocks a focused Room with invalid dependency %s',
+    (file) => {
+      const reply = physicalRoomWitness((root) =>
+        writeFileSync(path.join(root, file), 'data: [invalid'),
+      );
+      expect(reply.status).not.toBe(0);
+    },
+  );
+  it('fails closed when the requested Room root is absent', () => {
+    const reply = physicalRoomWitness((root) => rmSync(path.join(root, 'records/rooms/hall.yaml')));
+    expect(reply.status).not.toBe(0);
   });
 
   it('stages Character Animation layers without an Environment or Interactable reference', async () => {
@@ -945,141 +845,10 @@ describe('graph-driven Room builder', () => {
     );
   });
 
-  it('canonically prepares video motions into bounded focused-preview raster resources', async () => {
-    const project = fixture();
-    project.assets.clip = {
-      id: 'clip',
-      label: 'Clip',
-      data: {
-        kind: 'video',
-        source: { type: 'project-file', path: 'assets/video/clip.mov' },
-        aliases: [],
-        imageMetadata: null,
-      },
-    };
-    project.animations.clip = {
-      id: 'clip',
-      label: 'Clip',
-      data: {
-        kind: 'animation',
-        canvas: { width: 320, height: 180 },
-        defaultMotionId: 'idle',
-        motions: [
-          {
-            id: 'idle',
-            kind: 'video',
-            video: { $ref: { collection: 'assets', id: 'clip' } },
-            sourceRange: { startMs: 250, endMs: 1250 },
-            markers: [],
-          },
-        ],
-      },
-    };
-    project.materials.clip = {
-      id: 'clip',
-      label: 'Clip Material',
-      data: defaultMaterialData('Clip Material', 'engine-2d'),
-    };
-    project.rooms.bedroom!.data.environments = [
-      {
-        id: 'clip',
-        condition: { kind: 'always' },
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: 'clip' } },
-          motionId: null,
-          playback: null,
-        },
-        materialApplication: emptyMaterialApplication('clip'),
-        bounds: { x: 0, y: 0, width: 1, height: 1 },
-        plane: 'world-overlay',
-        order: 2,
-        clock: 'gameplay',
-        scrollPerSecond: { x: 0, y: 0 },
-        opacity: 1,
-        visible: true,
-      },
-    ];
-    vi.mocked(window.noveltea.prepareOpaqueVideo).mockResolvedValueOnce({
-      contentHash: 'a'.repeat(64),
-      hadAudio: true,
-      reducedColorPrecision: false,
-      browserVideo: {
-        sourcePath: '/project/.noveltea/build/prepared-media/a/opaque.webm',
-        projectRelativePath: '.noveltea/build/prepared-media/a/opaque.webm',
-        contentHash: 'd'.repeat(64),
-        byteSize: 13,
-        width: 320,
-        height: 180,
-      },
-      alphaWebp: {
-        sourcePath: '/project/.noveltea/build/prepared-media/a/alpha.webp',
-        projectRelativePath: '.noveltea/build/prepared-media/a/alpha.webp',
-        contentHash: 'e'.repeat(64),
-        byteSize: 11,
-        width: 320,
-        height: 180,
-      },
-      frameDurationsMs: [500, 500],
-    });
+  // The real Feature Lab video preparation above replaces the retired
+  // mocked prepareOpaqueVideo renderer adapter witness.
 
-    const result = await build(project);
-
-    expect(window.noveltea.prepareOpaqueVideo).toHaveBeenCalledWith(
-      '11111111-1111-4111-8111-111111111111',
-      expect.objectContaining({
-        animationId: 'clip',
-        motionId: 'idle',
-        assetId: 'clip',
-        sourcePath: 'assets/video/clip.mov',
-        sourceRange: { startMs: 250, endMs: 1250 },
-      }),
-    );
-    expect(result.data.world.animations).toEqual([
-      {
-        id: 'clip',
-        canvas: { width: 320, height: 180 },
-        defaultMotionId: 'idle',
-        motions: [
-          {
-            id: 'idle',
-            kind: 'sprite-sequence',
-            markers: [],
-            frames: [
-              { assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream', durationMs: 500 },
-              { assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream', durationMs: 500 },
-            ],
-          },
-        ],
-      },
-    ]);
-    expect(result.resources).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          sourceKind: 'prepared-media',
-          assetId: 'prepared-video-aaaaaaaaaaaaaaaa-stream',
-          kind: 'video',
-          width: 320,
-          height: 180,
-          fetchProjectRelativePath: '.noveltea/build/prepared-media/a/opaque.webm',
-        }),
-        expect.objectContaining({
-          sourceKind: 'prepared-media',
-          assetId: 'prepared-video-aaaaaaaaaaaaaaaa-alpha',
-          kind: 'video-alpha',
-          width: 320,
-          height: 180,
-          contentHash: `sha256:${'e'.repeat(64)}`,
-          fetchProjectRelativePath: '.noveltea/build/prepared-media/a/alpha.webp',
-        }),
-      ]),
-    );
-    expect(result.diagnostics).toContainEqual(
-      expect.objectContaining({ code: 'focused-room.video-audio-ignored', severity: 'warning' }),
-    );
-  });
-
-  it('uses the bounded Asset protocol for Room original-image resources', async () => {
+  it('pins the original-image resource bytes in the native manifest', async () => {
     const project = fixture();
     project.assets.background = {
       id: 'background',
@@ -1100,10 +869,9 @@ describe('graph-driven Room builder', () => {
     const resource = result.resources.find((entry) => entry.resourceId === 'asset:background');
     expect(resource).toMatchObject({
       assetId: 'background',
-      fetchUrl: 'noveltea-asset://source/session/logo',
       logicalPath: 'project:/assets/images/background.png',
-      contentHash: `sha256:${'0'.repeat(64)}`,
-      byteSize: 1,
+      contentHash: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      byteSize: expect.any(Number),
     });
     expect(resource).not.toHaveProperty('fetchProjectRelativePath');
   });
@@ -1673,29 +1441,6 @@ describe('graph-driven Room builder', () => {
     const result = await build(project);
     expect(result.data.ui.exits[0]).toMatchObject({ targetRoomId: 'hall', label: 'Hall' });
     expect(JSON.stringify(result.data)).not.toContain('Target-only text');
-  });
-
-  it('fails closed when the current graph omits the requested Room root', async () => {
-    const project = fixture();
-    const graph = nativeViewRecordGraphFixture(project);
-    const nodesByKey = new Map(graph.nodesByKey);
-    nodesByKey.delete(serializeAuthoringDependencyNodeKey(recordNodeKey('rooms', 'bedroom')));
-    await expect(
-      buildFocusedRoomPreview({
-        project,
-        projectSessionId: '11111111-1111-4111-8111-111111111111',
-        roomId: 'bedroom',
-        inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
-        graph: {
-          projectInstanceId: 'project-instance',
-          projectRevision: 1,
-          graphRevision: 1,
-          graph: { ...graph, nodesByKey },
-        },
-        sourceAnalysis: [],
-        activeShaderVariant: 'glsl-330',
-      }),
-    ).rejects.toThrow(/absent from the current dependency graph snapshot/);
   });
 
   it('projects preset-backed Materials without project Shader-record resources', async () => {

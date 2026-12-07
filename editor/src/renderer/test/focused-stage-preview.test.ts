@@ -5,9 +5,12 @@ import {
   stagePreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
+import {
+  nativeFocusedWitness,
+  prepareDetachedFocusedFixture,
+} from '../test-support/native-focused-document-fixture';
 
-describe('focused Stage preview', () => {
+describe.skipIf(!nativeFocusedWitness)('native focused Stage preview', () => {
   it('sends standalone Composition context without synthesizing authored Stage data', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {
@@ -23,21 +26,9 @@ describe('focused Stage preview', () => {
       displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE,
       testInputs: { offset: [12, 34] },
     });
-    const context = {
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'composition-preview' as const, recordId: 'panel' },
-      inputs,
-      inputRevision: `sha256:${'0'.repeat(64)}` as const,
-      graph: null,
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' as const },
-    };
-    const adapter = focusedPreviewAdapterFor('composition-preview');
-    const first = await adapter.build(context);
-    expect(await adapter.build(context)).toEqual(first);
+    const build = () => prepareDetachedFocusedFixture(project, 'composition', 'panel', inputs);
+    const first = build();
+    expect(build()).toEqual(first);
     expect(first.kind).toBe('composition-preview');
     expect(first.data).toMatchObject({
       schema: 'noveltea.composition-preview',
@@ -81,12 +72,9 @@ describe('focused Stage preview', () => {
         ],
       },
     };
-    project.compositions.unused = {
-      id: 'unused',
-      label: 'Unused',
-      data: { kind: 'composition', nodes: [] },
-    };
-    for (const id of ['drift', 'unused']) {
+    // Source-closure pruning is certified using a real ProjectSession. This
+    // detached fixture represents its admitted Stage/Composition closure.
+    for (const id of ['drift']) {
       project['motion-tracks'][id] = {
         id,
         label: id,
@@ -110,21 +98,8 @@ describe('focused Stage preview', () => {
       displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE,
       sampleTimeMs: 75,
     });
-    const context = {
-      project,
-      projectSessionId: '11111111-1111-4111-8111-111111111111',
-      projectInstanceId: 'project-instance',
-      projectRevision: 1,
-      root: { kind: 'stage-preview' as const, recordId: 'world' },
-      inputs,
-      inputRevision: `sha256:${'0'.repeat(64)}` as const,
-      graph: null,
-      sourceAnalysis: [],
-      hostCapabilities: { activeShaderVariant: 'glsl-330' as const },
-    };
-    const adapter = focusedPreviewAdapterFor('stage-preview');
-    const first = await adapter.build(context);
-    const second = await adapter.build(context);
+    const first = prepareDetachedFocusedFixture(project, 'stage', 'world', inputs);
+    const second = prepareDetachedFocusedFixture(project, 'stage', 'world', inputs);
     expect(first).toEqual(second);
     expect(first.resources).toEqual([]);
     expect(first.data).toMatchObject({

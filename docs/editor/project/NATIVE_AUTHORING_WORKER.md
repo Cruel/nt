@@ -255,12 +255,18 @@ evidence. Typed query edges invalidate the preview when their consumed values
 change, without introducing gameplay-body traversal into the resource closure.
 The shared host prepares the Room's Stage mounts, Layouts, images, shaders,
 animations and video resources. Managed inline Lua messages use the native
-message projection for the selected locale. The legacy builders remain as
-differential witnesses pending duplicate removal and packaged WASM/performance
-certification. Exact literal recognition is not a general Lua data-flow
+message projection for the selected locale. The duplicate renderer Stage,
+Composition, Room and Layout semantic builders are retired. Their tests now
+use native detached-document witnesses for normalized semantic fixtures and
+real ProjectSession witnesses for physical/working-source admission. The
+renderer adapter owns only routing, input validation and transport identity.
+Exact literal recognition is not a general Lua data-flow
 analysis; computed queries need explicit dependencies. The coordinator waits
 for native session acknowledgement rather than selecting a legacy builder
-during Project rotation.
+during Project rotation. Explicit computed Lua dependencies contribute typed
+preview impact edges; a record query consumes its declared Variable value or
+property-bearing record fields, and an Interactable instance-property query
+observes the manifest instance registry.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

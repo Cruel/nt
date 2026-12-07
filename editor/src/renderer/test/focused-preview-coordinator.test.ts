@@ -34,23 +34,28 @@ const appliedResult: AppliedPreviewDocumentResult = {
   resourceStageGeneration: 0,
 };
 
-vi.mock('@/preview/focused-preview-adapters', () => ({
-  canonicalFocusedPreviewInputRevision: () => revision,
-  validateFocusedPreviewInputs: (_kind: string, inputs: unknown) => inputs,
-  focusedPreviewAdapterFor: (kind: string) => ({
-    topologyDependent: false,
-    owningPath: () => (kind === 'stage-preview' ? '/stages/hall' : '/rooms/room-a'),
-    build: (input: { projectInstanceId: string; projectRevision: number }) => {
-      const override = adapterBuild(input);
-      if (override instanceof Promise) return override;
-      return {
-        ...focusedDocument,
-        projectInstanceId: input.projectInstanceId,
-        projectRevision: input.projectRevision,
-      };
-    },
-  }),
-}));
+vi.mock('@/preview/focused-preview-adapters', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@/preview/focused-preview-adapters')>();
+  return {
+    canonicalFocusedPreviewInputRevision: () => revision,
+    validateFocusedPreviewInputs: (_kind: string, inputs: unknown) => inputs,
+    focusedPreviewAdapterFor: (kind: string) => ({
+      topologyDependent: false,
+      owningPath: () => (kind === 'stage-preview' ? '/stages/hall' : '/rooms/room-a'),
+      build: (input: import('@/preview/focused-preview-adapters').FocusedPreviewBuildContext) => {
+        if (input.nativeWorkingRevision !== undefined)
+          return original.focusedPreviewAdapterFor(input.root.kind).build(input);
+        const override = adapterBuild(input);
+        if (override instanceof Promise) return override;
+        return {
+          ...focusedDocument,
+          projectInstanceId: input.projectInstanceId,
+          projectRevision: input.projectRevision,
+        };
+      },
+    }),
+  };
+});
 
 let frames: FrameRequestCallback[];
 
@@ -272,7 +277,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
           projectRevision,
           affectedPaths,
           graph: nativeRoomGraph(projectRevision, 'old', projectRevision, {}, certificate),
-          sourceAnalysis: [],
           root: { kind: 'stage-preview', recordId: 'hall' },
           inputs: {},
           lease,
@@ -368,7 +372,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         nativeWorkingRevision: n,
         affectedPaths,
         graph: nativeRoomGraph(n, 'old', n, {}, 7),
-        sourceAnalysis: [],
         root: { kind: 'stage-preview', recordId: 'hall' },
         inputs: { displayPreference: { mode: 'project' }, sampleTimeMs: null },
         lease,
@@ -458,7 +461,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
           projectRevision: n,
           affectedPaths: paths,
           graph: nativeRoomGraph(n, 'old', n, {}, 7),
-          sourceAnalysis: [],
           root: { kind: 'stage-preview', recordId: 'hall' },
           inputs: {},
           lease,
@@ -540,7 +542,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: n,
         affectedPaths: ['/stages/hall/data/nodes/0/transform'],
         graph: nativeRoomGraph(n, 'old', n, {}, 7),
-        sourceAnalysis: [],
         root: { kind: 'stage-preview', recordId: 'hall' },
         inputs: {},
         lease,
@@ -584,7 +585,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         affectedPaths,
         graph,
         previousGraph,
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -614,7 +614,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: 1,
         affectedPaths: [],
         graph,
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -639,7 +638,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: 1,
         affectedPaths: ['/'], // Stale mutation publication, not a source change set.
         graph: nativeRoomGraph(1, 'old', generation, revisions),
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -677,7 +675,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: 1,
         affectedPaths: [],
         graph: withoutOwnership,
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -739,7 +736,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: 1,
         affectedPaths: [],
         graph,
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -768,7 +764,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectRevision: 1,
       affectedPaths: ['/'],
       graph: null,
-      sourceAnalysis: [],
       root: { kind: 'room-preview', recordId: 'room-a' },
       inputs: { displayPreference: { mode: 'project' } },
       lease,
@@ -793,7 +788,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         projectRevision: 1,
         affectedPaths: ['/'],
         graph: null,
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease,
@@ -826,7 +820,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectRevision: 1,
       affectedPaths: ['/'],
       graph: null,
-      sourceAnalysis: [],
       root: { kind: 'room-preview', recordId: 'room-a' },
       inputs: { displayPreference: { mode: 'project' } },
       lease,
@@ -872,7 +865,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
         nativeWorkingRevision: 1,
         affectedPaths: ['/'],
         graph: nativeRoomGraph(1, 'old', 1, {}, 7),
-        sourceAnalysis: [],
         root: { kind: 'room-preview', recordId: 'room-a' },
         inputs: { displayPreference: { mode: 'project' } },
         lease: createLease(applyFull),
@@ -910,7 +902,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectRevision: 1,
       affectedPaths: ['/'],
       graph: null,
-      sourceAnalysis: [],
       root: { kind: 'room-preview', recordId: 'room-a' },
       inputs: { displayPreference: { mode: 'project' } },
       lease,
@@ -943,7 +934,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectRevision: 1,
       affectedPaths: ['/'],
       graph: null,
-      sourceAnalysis: [],
       root: { kind: 'room-preview' as const, recordId: 'room-a' },
       inputs: {},
       lease,
@@ -972,7 +962,6 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
       projectRevision: 1,
       affectedPaths: ['/'],
       graph: null,
-      sourceAnalysis: [],
       root: { kind: 'room-preview', recordId: 'room-a' },
       inputs: { displayPreference: { mode: 'project' } },
       lease: createLease(applyFocusedEditorDocument),

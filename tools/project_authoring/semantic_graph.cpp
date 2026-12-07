@@ -370,7 +370,8 @@ struct Builder {
         item["role"] = selected_role;
         item["facets"] = Json::array({"reference-integrity", "tooling-reference"});
         const bool source_edge = selected_role == "source-recognized-reference" ||
-                                 selected_role == "lua-recognized-reference";
+                                 selected_role == "lua-recognized-reference" ||
+                                 selected_role == "lua-explicit-reference";
         if (source_edge) {
             // Physical resource and Lua lookup edges describe reference
             // management, packaging and preview/runtime impact, not a
@@ -381,7 +382,7 @@ struct Builder {
                 item["facets"].push_back("resource");
                 item["facets"].push_back("preview-ui");
             }
-            if (source_kind == "lua-focused-query")
+            if (source_kind == "lua-focused-query" || selected_role == "lua-explicit-reference")
                 item["facets"].push_back("preview-ui");
         }
         if (selected_role == "localization-text") {
@@ -409,7 +410,7 @@ struct Builder {
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);
         if (source_edge) {
             consumed = {target_path + "/@identity"};
-            if (source_kind == "lua-focused-query") {
+            if (source_kind == "lua-focused-query" || selected_role == "lua-explicit-reference") {
                 const auto family = member_string(target, "collection");
                 if (family == "variables")
                     consumed = impact_paths("variable-ref", target_path);
@@ -421,6 +422,8 @@ struct Builder {
                                 target_path + "/traits",
                                 target_path + "/archetype",
                                 target_path + "/archetypeOverrides"};
+                if (member_string(target, "kind") == "project-field")
+                    consumed = {target_path};
             }
             if (source_kind == "lua-import" || source_kind == "script" ||
                 source_kind == "stylesheet" || source_kind.starts_with("template")) {
@@ -606,6 +609,34 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
     }
     if (!value.is_object())
         return;
+    // These are schema-typed explicit dependencies, not ordinary Lua string
+    // literals. The preview query edge must consume the value as well as the
+    // identity so computed lookups refresh after a working edit.
+    if (const auto pos = path.rfind("/additionalDependencies/targets/");
+        pos != path.npos &&
+        path.find('/', pos + std::string_view("/additionalDependencies/targets/").size()) ==
+            path.npos) {
+        const auto kind = member_string(value, "kind");
+        std::string family, id;
+        if (kind == "record") {
+            family = member_string(value, "collection");
+            id = member_string(value, "id");
+        } else if (kind == "property-value" && value.contains("owner")) {
+            family = member_string(value.at("owner"), "kind") + "s";
+            id = member_string(value.at("owner"), "id");
+        }
+        if (kind == "property-value" && family == "interactables" && !id.empty()) {
+            // Interactable properties belong to manifest instances, not the
+            // similarly named Definition record. Observe the instance registry.
+            graph.edge(owner, project_key("/interactableInstances"), path, "/interactableInstances",
+                       "lua-explicit-reference", "blocked", "lua-focused-query");
+            return;
+        }
+        if (collection_known(family) && !id.empty())
+            graph.edge(owner, record_key(family, id), path, "/" + family + "/" + escape_pointer(id),
+                       "lua-explicit-reference", "blocked", "lua-focused-query");
+        return;
+    }
     if (member_string(owner, "collection") == "tests" && value.contains("type") &&
         (path.find("/data/steps/") != std::string::npos &&
              path.find("/expectations/") != std::string::npos ||
@@ -1053,7 +1084,7 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
                   "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud",
                   "/settings/ui/systemLayouts/pause-menu", "/settings/inventory/defaultLayout",
                   "/settings/interaction/defaultVerbMenuLayout", "/localization/defaultLocale",
-                  "/localization/sourceLocale"}) {
+                  "/localization/sourceLocale", "/interactableInstances"}) {
                 result.graph.node(project_key(field), field, field);
             }
             if (manifest_json.contains("entrypoint")) {
@@ -2847,6 +2878,16 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             // as a Stage/Layout resource dependency.
             if (member_string(edge, "sourcePath").ends_with("/@focused-query"))
                 return;
+            if (member_string(edge, "role") == "lua-explicit-reference") {
+                if (subject != "room" || !interactive_editor)
+                    return;
+                const auto family = member_string(edge.at("target"), "collection");
+                if (family != "rooms" && family != "characters" && family != "interactables" &&
+                    family != "variables")
+                    return; // query-only identity is admitted below
+                if (!graph.nodes.contains(edge.at("target").to_string()))
+                    return; // an Interactable query can address a manifest instance
+            }
             const auto& target = edge.at("target");
             if (!graph.nodes.contains(target.to_string()))
                 throw std::runtime_error("Missing focused dependency: " +

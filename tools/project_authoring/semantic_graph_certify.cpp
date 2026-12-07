@@ -387,6 +387,35 @@ int main(int argc, char** argv)
                 "purposes without semantic validation dependencies");
         require(focused_variable && !lexical_variable_edge,
                 "Focused query impact consumes Variable values, not unrelated lexical literals.");
+        {
+            auto dynamic = ProjectSession::open_editor(fixture.root, error);
+            require(dynamic != nullptr, error);
+            const auto patched = dynamic->patch(
+                0,
+                {{RoomPatch::Operation::Replace, "/rooms/active-text/data/description",
+                  R"json({"markup":"plain","source":{"kind":"lua-expression","source":"local key = 'board-' .. 'title'; return Game.prop(key)","additionalDependencies":{"targets":[{"kind":"record","collection":"variables","id":"board-title"},{"kind":"property-value","owner":{"kind":"room","id":"layout-counter"},"propertyId":"panel-label"}]}}})json"}});
+            require(patched.accepted, "Explicit focused Lua dependency working edit failed");
+            const auto graph = query(*dynamic, 1);
+            bool variable = false, property = false;
+            for (const auto& edge : graph.at("edges").array_range()) {
+                if (edge.at("role") != "lua-explicit-reference" ||
+                    edge.at("source").at("id") != "active-text")
+                    continue;
+                const auto& paths = edge.at("targetImpactPaths");
+                const auto& facets = edge.at("facets");
+                require(std::find(facets.array_range().begin(), facets.array_range().end(),
+                                  Json("preview-ui")) != facets.array_range().end(),
+                        "Explicit query must be a focused preview dependency");
+                variable |= std::find(paths.array_range().begin(), paths.array_range().end(),
+                                      Json("/variables/board-title/data/value")) !=
+                            paths.array_range().end();
+                property |= std::find(paths.array_range().begin(), paths.array_range().end(),
+                                      Json("/rooms/layout-counter/localProperties")) !=
+                            paths.array_range().end();
+            }
+            require(variable && property,
+                    "Explicit computed Variable/property lookups must observe their values");
+        }
         const auto& style_owners = base.at("sourceOwners").at("assets/ui/shared.rcss");
         require(std::find(style_owners.array_range().begin(), style_owners.array_range().end(),
                           Json("/assets/counter-shared-style")) !=

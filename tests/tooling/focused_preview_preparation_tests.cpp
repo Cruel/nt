@@ -2,6 +2,7 @@
 #include "native_focused_room_projection.hpp"
 #include "native_authoring_messages.hpp"
 #include "pseudo_localization.hpp"
+#include "source_authority.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <chrono>
@@ -44,6 +45,47 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--detached-document-witness") {
+            // A normalized, already-detached test fixture. Source-admission
+            // itself is exercised by the real ProjectSession witnesses below.
+            const auto root = fs::canonical(argv[2]);
+            const auto private_root = root / "private";
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = nlohmann::json::parse(input);
+            authoring::ProjectSession::FocusedWorkingPreparation snapshot;
+            snapshot.accepted = true;
+            snapshot.graph_generation = 1;
+            snapshot.project_json = request.at("project").dump();
+            snapshot.locale = request.at("locale").get<std::string>();
+            for (const auto& entry : fs::recursive_directory_iterator(root)) {
+                if (!entry.is_regular_file())
+                    continue;
+                std::ifstream file(entry.path(), std::ios::binary);
+                const std::string bytes{std::istreambuf_iterator<char>(file),
+                                        std::istreambuf_iterator<char>()};
+                snapshot.source_revisions.emplace(
+                    entry.path().lexically_relative(root).generic_string(),
+                    authoring::exact_source_revision(bytes));
+            }
+            fs::create_directory(private_root);
+            cli::FocusedStageOptions options{.id = request.at("recordId").get<std::string>(),
+                                             .request_id = "detached-test-witness"};
+            options.subject = request.at("subject").get<std::string>();
+            options.locale = snapshot.locale;
+            options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            options.inputs = request.value("testInputs", nlohmann::json::object());
+            options.space = request.value("space", std::string("canvas-2d"));
+            if (request.contains("sampleTimeMs") && !request.at("sampleTimeMs").is_null())
+                options.editor_sample_time_ms = request.at("sampleTimeMs").get<std::uint64_t>();
+            const auto prepared = cli::prepare_focused_stage(snapshot, root, private_root, options);
+            std::string diagnostics;
+            for (const auto& item : prepared.diagnostics)
+                diagnostics += item.message + "\n";
+            require(prepared.prepared.has_value(), diagnostics);
+            std::cout << prepared.prepared->request_wire.dump();
+            return 0;
+        }
         if (argc == 7 && std::string_view(argv[1]) == "--emit-interactive-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";

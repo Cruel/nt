@@ -1,7 +1,4 @@
-import type {
-  AuthoringDependencyGraphDiagnostic,
-  AuthoringDependencyGraphSnapshot,
-} from '../../shared/authoring-dependency-contracts';
+import type { AuthoringDependencyGraphSnapshot } from '../../shared/authoring-dependency-contracts';
 import {
   findPreviewRootsImpactedByPathUnion,
   findPreviewRootsImpactedByPaths,
@@ -21,16 +18,11 @@ import type {
   PreviewRootKey,
   StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
-import {
-  stageTransformDeltaSchema,
-  transportPinnedFocusedDocument,
-} from '../../shared/focused-preview-contracts';
-import { nativeFocusedWorkingRequestSchema } from '../../main/services/native-authoring-worker-contract';
+import { stageTransformDeltaSchema } from '../../shared/focused-preview-contracts';
 import { effectivePreviewLocale } from '../../shared/preview-locale';
 import { sha256PrefixedUtf8 } from '../../shared/web-crypto';
 import { certifiedGraphGeneration, directStageTransforms } from './stage-transform-delta';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
-import type { AuthoringSourceAnalysisArtifact } from '../../shared/project-schema/authoring-lua-analysis';
 import type { PreviewHostLease } from './preview-host-pool';
 import { measureProjectEdit } from '@/commands/project-edit-timings';
 import {
@@ -58,7 +50,6 @@ export interface FocusedPreviewDesiredState {
   prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
   graph: AuthoringDependencyGraphSnapshot | null;
   previousGraph?: AuthoringDependencyGraphSnapshot | null;
-  sourceAnalysis: readonly AuthoringSourceAnalysisArtifact<AuthoringDependencyGraphDiagnostic>[];
   root: PreviewRootKey;
   inputs: unknown;
   lease: PreviewHostLease;
@@ -196,6 +187,20 @@ export class FocusedPreviewFreshnessCoordinator {
         owner.startsWith(`${path}/`),
     );
     if (direct) return true;
+    // These Project-level inputs are part of the admitted Room query state,
+    // rather than standalone record resources. Trait defaults and manifest
+    // instance overrides can change an explicitly admitted property without
+    // changing its Definition record. This conservative boundary does not
+    // participate in the Stage transform-delta fast path.
+    if (
+      state.root.kind === 'room-preview' &&
+      state.affectedPaths.some((path) =>
+        ['/traits', '/interactableInstances'].some(
+          (prefix) => path === prefix || path.startsWith(prefix + '/'),
+        ),
+      )
+    )
+      return true;
     if (
       !state.graph ||
       state.graph.projectInstanceId !== state.projectInstanceId ||
@@ -280,62 +285,18 @@ export class FocusedPreviewFreshnessCoordinator {
     state: FocusedPreviewDesiredState,
     prepared: NonNullable<Awaited<ReturnType<FocusedPreviewFreshnessCoordinator['prepareBuild']>>>,
   ): Promise<FocusedRecordPreviewDocument> {
-    if (state.nativeWorkingRevision !== undefined && state.root.kind !== 'shader-preview') {
-      if (!state.projectSessionId || state.nativeWorkingRevision === null)
-        throw new Error('Native focused preview requires an acknowledged Project revision.');
-      const { displayPreference, ...previewInputs } = prepared.inputs as Record<string, unknown>;
-      const request = nativeFocusedWorkingRequestSchema.parse({
-        subject:
-          state.root.kind === 'stage-preview'
-            ? 'stage'
-            : state.root.kind === 'composition-preview'
-              ? 'composition'
-              : state.root.kind === 'room-preview'
-                ? 'room'
-                : 'layout',
-        recordId: state.root.recordId,
-        locale: effectivePreviewLocale(state.project),
-        displayPreference,
-        previewInputs,
-      });
-      const result = await window.noveltea.nativeProjectPrepareFocusedWorking(
-        state.projectSessionId,
-        state.nativeWorkingRevision,
-        request,
-        prepared.activeShaderVariant,
-      );
-      if (result.workingRevision !== state.nativeWorkingRevision)
-        throw new Error('Native focused preview returned a stale working revision.');
-      if (result.status === 'blocked')
-        throw new Error(
-          result.diagnostics.map((item) => item.message).join('\n') ||
-            'Native focused preparation was blocked.',
-        );
-      if (
-        result.document.kind !== state.root.kind ||
-        result.document.recordId !== state.root.recordId ||
-        result.document.resourceRevision !== result.resourceRevision
-      )
-        throw new Error('Native focused preview returned a mismatched document.');
-      return transportPinnedFocusedDocument(result.document, result.fetchPaths, {
-        projectInstanceId: state.projectInstanceId,
-        projectRevision: state.projectRevision,
-        inputRevision: prepared.inputRevision,
-      });
-    }
     const hostCapabilities: FocusedPreviewHostCapabilities = {
       activeShaderVariant: prepared.activeShaderVariant,
     };
     return prepared.adapter.build({
       project: state.project,
       projectSessionId: state.projectSessionId,
+      nativeWorkingRevision: state.nativeWorkingRevision,
       projectInstanceId: state.projectInstanceId,
       projectRevision: state.projectRevision,
       root: state.root,
       inputs: prepared.inputs,
       inputRevision: prepared.inputRevision,
-      graph: state.graph,
-      sourceAnalysis: state.sourceAnalysis,
       hostCapabilities,
     });
   }
