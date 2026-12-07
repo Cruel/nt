@@ -151,8 +151,11 @@ Room rendering resolves the isolated initial declared world using the native
 Room resolver, including pure Conditions and Room compose hooks. It renders
 the authored ordered Stage mounts or the implicit Room Canvas, and admits
 authored Layouts without the unrelated built-in gameplay HUD. It never enters
-a gameplay Room or runs lifecycle programs. Room accepts the common render
-options, not state overrides or camera selection.
+a gameplay Room or runs lifecycle programs. The query world retains declared
+properties, traits, inventories, features and locations independently of the
+visual resources needed by the selected Room. Unrelated Room and entity
+presentation is not a mandatory resource dependency. Room accepts the common
+render options, not state overrides or camera selection.
 
 The selected locale applies to localized Asset realizations and managed
 Messages in integral Layout documents, with the declared font stack.

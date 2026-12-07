@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "character_archetype_semantics.hpp"
 #include "semantic_graph_dependencies.hpp"
 #include "validation_work_instrumentation.hpp"
 
@@ -54,6 +55,70 @@ std::string member_string(const Json& value, std::string_view key)
     return value.is_object() && value.contains(name) && value.at(name).is_string()
                ? value.at(name).as<std::string>()
                : std::string{};
+}
+
+// Initial-world queries need identity, traits, property contracts, features,
+// inventories and locations, not the presentation of every entity in the
+// Project. Use the generated canonical configuration defaults for the latter;
+// do not invent a second gameplay model or remove any queryable state.
+bool focused_query_data_field(std::string_view field)
+{
+    return field == "kind" || field == "displayName" || field == "features" ||
+           field == "inventories" || field == "initialWorldState" || field == "stackable" ||
+           field == "stackLimit";
+}
+
+Json focused_query_data(const Json& effective)
+{
+    const auto kind = member_string(effective, "kind");
+    const auto defaults = archetype_template_json(kind);
+    if (!defaults)
+        throw std::runtime_error("Cannot project static Room query configuration: " + kind);
+    auto data = Json::parse(*defaults).at("data");
+    for (const auto& field : effective.object_range())
+        if (focused_query_data_field(field.key()))
+            data.insert_or_assign(field.key(), field.value());
+    return data;
+}
+
+// Preserve the authored archetype and property override authority. Replace
+// only its data configuration, using the existing effective resolver rather
+// than interpreting inheritance a second time.
+void focused_replace_archetype_data(Json& overrides, const Json& data)
+{
+    std::vector<std::string> erase;
+    for (const auto& field : overrides.object_range())
+        if (field.key() == "/data" || field.key().starts_with("/data/"))
+            erase.emplace_back(field.key());
+    for (const auto& key : erase)
+        overrides.erase(key);
+    overrides.insert_or_assign("/data", data);
+}
+
+// Diagnostics on discarded visual fields of a query-only owner cannot
+// revoke the state projection. Keep record-wide/ambiguous diagnostics,
+// and all identity, property, inventory, location and inheritance errors.
+bool focused_query_diagnostic(std::string_view relative)
+{
+    constexpr std::string_view effective = "/data/effectiveConfiguration";
+    if (relative.starts_with(effective))
+        relative.remove_prefix(effective.size());
+    for (const std::string_view prefix : {"/data/overrides/", "/archetypeOverrides/"}) {
+        if (!relative.starts_with(prefix))
+            continue;
+        const auto encoded = relative.substr(prefix.size());
+        if (encoded.starts_with("~1data~1")) {
+            const auto tail = encoded.substr(8);
+            return focused_query_data_field(tail.substr(0, tail.find_first_of("~/")));
+        }
+        return true;
+    }
+    if (!relative.starts_with("/data/"))
+        return true;
+    const auto field = relative.substr(6);
+    const auto name = field.substr(0, field.find('/'));
+    return name == "instanceKind" || name == "base" || name == "overrides" ||
+           name == "effectiveConfiguration" || focused_query_data_field(name);
 }
 
 Json record_key(std::string_view family, std::string_view id)
@@ -569,12 +634,17 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
         graph.edge(owner, nested_key("rooms", room, "room-placement", placement), path,
                    "/rooms/" + escape_pointer(room) + "/data/placements");
     }
-    if (value.contains("room") && value.contains("exit") && value.at("room").is_string() &&
-        value.at("exit").is_string()) {
-        const auto room = value.at("room").as<std::string>();
+    if (value.contains("room") && value.contains("exit") && value.at("exit").is_string() &&
+        (value.at("room").is_string() || path.ends_with("/inputRegion/target"))) {
+        const auto& room_ref = value.at("room");
+        const auto room = room_ref.is_string() ? room_ref.as<std::string>()
+                          : room_ref.is_object() && room_ref.contains("$ref")
+                              ? member_string(room_ref.at("$ref"), "id")
+                              : std::string{};
         const auto exit = value.at("exit").as<std::string>();
-        graph.edge(owner, nested_key("rooms", room, "room-exit", exit), path,
-                   "/rooms/" + escape_pointer(room) + "/data/exits");
+        if (!room.empty())
+            graph.edge(owner, nested_key("rooms", room, "room-exit", exit), path,
+                       "/rooms/" + escape_pointer(room) + "/data/exits");
     }
     // Flow discriminants are authoritative only in explicitly typed target
     // positions. An arbitrary {kind,id} object is not a reference.
@@ -2579,6 +2649,47 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             return path == prefix || (path.starts_with(prefix) && path.size() > prefix.size() &&
                                       path[prefix.size()] == '/');
         };
+        const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
+            if (deleted_records_.contains(owner))
+                throw std::runtime_error("Focused dependency was deleted: " + owner);
+            if (const auto working = records_.find(owner); working != records_.end())
+                return working->second->snapshot();
+            if (const auto saved = validation_records_.find(owner);
+                saved != validation_records_.end())
+                return saved->second->snapshot();
+            throw std::runtime_error("Focused dependency has no admitted source: " + owner);
+        };
+        const auto normalized_record = [&](const std::string& owner) {
+            const auto state = pin_record(owner);
+            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
+                throw std::runtime_error("Invalid focused dependency: " + owner);
+            return Json::parse(state.normalized_json);
+        };
+        const AuthoringRecordResolver resolve_record =
+            [&](std::string_view family, std::string_view record_id) -> std::optional<std::string> {
+            try {
+                return normalized_record(std::string(family) + "/" + std::string(record_id))
+                    .to_string();
+            } catch (const std::exception&) {
+                return std::nullopt;
+            }
+        };
+        const auto ref_id = [](const Json& value) {
+            if (value.is_string())
+                return value.as<std::string>();
+            return value.is_object() && value.contains("$ref")
+                       ? member_string(value.at("$ref"), "id")
+                       : std::string{};
+        };
+        const auto effective_record = [&](const std::string& family, const Json& record) {
+            if (!record.contains("archetype") || ref_id(record.at("archetype")).empty())
+                return record;
+            const auto effective =
+                validate_archetype_owner(family, record.to_string(), resolve_record);
+            if (effective.effective_json.empty())
+                throw std::runtime_error("Cannot resolve focused " + family + " Archetype.");
+            return Json::parse(effective.effective_json);
+        };
         const auto root_key = record_key(collection, id).to_string();
         if (!graph.nodes.contains(root_key))
             throw std::runtime_error("Focused " + std::string(subject) +
@@ -2614,31 +2725,96 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         // in Room presentation. These state roots are mandatory, unlike
         // the unrelated shell Layouts or authored gameplay entrypoint.
         Builder initial_world;
+        std::set<std::string> presentation_owners;
+        std::map<std::string, Json> query_records;
         if (subject == "room") {
+            const auto selected_owner = "rooms/" + std::string(id);
+            const auto selected = effective_record("rooms", normalized_record(selected_owner));
+            const auto& selected_data = selected.at("data");
+            presentation_owners.insert(selected_owner);
+            std::set<std::string> cast, placed_instances;
+            for (const auto& entry : selected_data.at("cast").array_range())
+                cast.insert(ref_id(entry.at("character")));
+            for (const auto& entry : selected_data.at("interactables").array_range())
+                placed_instances.insert(ref_id(entry.at("interactable")));
+            const auto in_room = [&](const Json& location) {
+                return member_string(location, "kind") == "room" &&
+                       ref_id(location.at("room")) == id;
+            };
             for (const auto& [_, node] : graph.nodes) {
                 const auto owner = owner_of(node.at("key"));
                 if (owner.starts_with("characters/") || owner.starts_with("variables/") ||
                     owner == "traits")
                     result.owners.insert(owner);
+                if (member_string(node.at("key"), "kind") != "record")
+                    continue;
+                if (owner.starts_with("characters/")) {
+                    const auto character = normalized_record(owner);
+                    if (cast.contains(member_string(character, "id")) ||
+                        in_room(character.at("data").at("initialWorldState").at("location")))
+                        presentation_owners.insert(owner);
+                } else if (owner.starts_with("rooms/")) {
+                    // Other valid Room identities are observable by arbitrary
+                    // read-only property queries. An unrelated malformed Room
+                    // is not admitted; a referenced one still fails closed.
+                    const auto state = pin_record(owner);
+                    if (state.valid && !state.normalized_json.empty() &&
+                        state.conflicting_paths.empty())
+                        result.owners.insert(owner);
+                }
             }
             const auto manifest = source_->snapshot();
             if (!manifest.valid || manifest.normalized_json.empty())
                 throw std::runtime_error("Focused Room manifest is invalid.");
             const auto project = Json::parse(manifest.normalized_json);
-            if (project.contains("interactableInstances"))
+            if (project.contains("interactableInstances")) {
                 walk(project.at("interactableInstances"), "/interactableInstances",
                      project_key("/interactableInstances"), initial_world);
+                for (const auto& instance : project.at("interactableInstances").object_range())
+                    if (placed_instances.contains(std::string(instance.key())) ||
+                        in_room(instance.value().at("location")))
+                        presentation_owners.insert("interactables/" +
+                                                   ref_id(instance.value().at("definition")));
+            }
+            // An Archetype used by a possible rendered occurrence must
+            // retain its full configuration and all inherited resources.
+            std::vector<std::string> visible(presentation_owners.begin(),
+                                             presentation_owners.end());
+            for (std::size_t i = 0; i < visible.size(); ++i) {
+                const auto record = normalized_record(visible[i]);
+                const auto& configuration =
+                    visible[i].starts_with("archetypes/") ? record.at("data") : record;
+                const auto field = visible[i].starts_with("archetypes/") ? "base" : "archetype";
+                const auto archetype =
+                    configuration.contains(field) ? ref_id(configuration.at(field)) : std::string{};
+                if (!archetype.empty()) {
+                    const auto owner = "archetypes/" + archetype;
+                    if (presentation_owners.insert(owner).second)
+                        visible.push_back(owner);
+                }
+            }
             for (const auto& edge : initial_world.edges.array_range())
                 settings_edges.push_back(&edge);
         }
         std::vector<std::string> pending(result.owners.begin(), result.owners.end());
         std::set<std::string> identity_owners;
+        std::map<std::string, std::set<std::string>> query_exits;
         const auto admit_edge = [&](const Json& edge) {
             const auto& target = edge.at("target");
             if (!graph.nodes.contains(target.to_string()))
                 throw std::runtime_error("Missing focused dependency: " +
                                          member_string(edge, "targetPath"));
             const auto owner = owner_of(target);
+            if (subject == "room" && !presentation_owners.contains(owner) &&
+                member_string(target, "kind") == "nested" &&
+                member_string(target, "family") == "room-exit" &&
+                query_exits[owner].insert(member_string(target, "id")).second) {
+                // A static Stage cannot dispatch its input target, but the
+                // compiled contract still checks the exact exit identity.
+                // If its query-only Room was already projected, revisit it.
+                if (query_records.erase(owner))
+                    pending.push_back(owner);
+            }
             // Static Stage previews never dispatch Input Regions. The target
             // identity must exist, but its Room's exits, mounts, and gameplay
             // references do not become part of the presentation closure.
@@ -2654,6 +2830,60 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         for (const auto* edge : settings_edges)
             admit_edge(*edge);
         for (std::size_t i = 0; i < pending.size(); ++i) {
+            const auto owner = pending[i];
+            if (subject == "room" && !presentation_owners.contains(owner) &&
+                (owner.starts_with("rooms/") || owner.starts_with("characters/") ||
+                 owner.starts_with("interactables/") || owner.starts_with("archetypes/"))) {
+                // Only traverse retained state fields of query-only owners.
+                // Their original bytes remain pinned, including inherited
+                // Archetype sources. The compiled worker receives an
+                // ordinary canonical configuration, not a partial record.
+                auto record = normalized_record(owner);
+                const auto slash = owner.find('/');
+                const auto family = owner.substr(0, slash);
+                const auto record_id = owner.substr(slash + 1);
+                if (family == "archetypes") {
+                    const auto effective = validate_archetype_dependencies(
+                        record_id, record.to_string(), resolve_record);
+                    if (effective.effective_json.empty())
+                        throw std::runtime_error("Cannot resolve focused query Archetype: " +
+                                                 owner);
+                    const auto configuration = Json::parse(effective.effective_json);
+                    focused_replace_archetype_data(record.at("data").at("overrides"),
+                                                   focused_query_data(configuration.at("data")));
+                } else {
+                    const auto effective = effective_record(family, record);
+                    auto data = focused_query_data(effective.at("data"));
+                    if (family == "rooms" && query_exits.contains(owner))
+                        for (const auto& exit : effective.at("data").at("exits").array_range()) {
+                            if (!query_exits.at(owner).contains(member_string(exit, "id")))
+                                continue;
+                            auto identity = exit;
+                            identity.insert_or_assign("condition",
+                                                      Json::parse(R"({"kind":"always"})"));
+                            identity.insert_or_assign("onRejected", Json::array());
+                            identity.insert_or_assign("transition", Json::null());
+                            data.at("exits").push_back(std::move(identity));
+                        }
+                    if (record.contains("archetype") && !ref_id(record.at("archetype")).empty()) {
+                        auto override_data = data;
+                        if (family == "characters")
+                            override_data.erase("initialWorldState");
+                        focused_replace_archetype_data(record.at("archetypeOverrides"),
+                                                       override_data);
+                    }
+                    record.insert_or_assign("data", std::move(data));
+                }
+                Builder projected;
+                const auto key = record_key(family, record_id);
+                walk(record, record_pointer(owner), key, projected);
+                if (family == "rooms" || family == "interactables")
+                    collect_nested(record, family, record_id, projected);
+                for (const auto& edge : projected.edges.array_range())
+                    admit_edge(edge);
+                query_records.emplace(owner, std::move(record));
+                continue;
+            }
             if (const auto found = outgoing.find(pending[i]); found != outgoing.end())
                 for (const auto* edge : found->second)
                     admit_edge(*edge);
@@ -2733,16 +2963,6 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     result.owners.insert("assets/" + font_id);
                 }
         }
-        const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
-            if (deleted_records_.contains(owner))
-                throw std::runtime_error("Focused dependency was deleted: " + owner);
-            if (const auto working = records_.find(owner); working != records_.end())
-                return working->second->snapshot();
-            if (const auto saved = validation_records_.find(owner);
-                saved != validation_records_.end())
-                return saved->second->snapshot();
-            throw std::runtime_error("Focused dependency has no admitted source: " + owner);
-        };
         for (const auto& owner : identity_owners) {
             if (result.owners.contains(owner))
                 continue;
@@ -2763,7 +2983,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto split = owner.find('/');
             const auto family = owner.substr(0, split);
             const auto record_id = owner.substr(split + 1);
-            auto record = Json::parse(state.normalized_json);
+            auto record = query_records.contains(owner) ? query_records.at(owner)
+                                                        : Json::parse(state.normalized_json);
             if (family == "layouts") {
                 const auto prefix = "records/layouts/" + record_id + "/layout.";
                 paths.insert(prefix + "yaml");
@@ -2803,7 +3024,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 continue;
             for (const auto& owner_path : entry.value().array_range())
                 for (const auto& owner : result.owners)
-                    if (owner_path.as<std::string>() == record_pointer(owner)) {
+                    if (!query_records.contains(owner) &&
+                        owner_path.as<std::string>() == record_pointer(owner)) {
                         paths.insert(entry.key());
                         if (owner.starts_with("assets/") || owner.starts_with("scripts/"))
                             required_paths.insert(entry.key());
@@ -2811,19 +3033,27 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         }
         for (const auto& [path, owners] : text_source_owners_)
             for (const auto& owner : owners)
-                if (result.owners.contains(owner) && !path.starts_with("inline/"))
+                if (result.owners.contains(owner) && !query_records.contains(owner) &&
+                    !path.starts_with("inline/"))
                     paths.insert(path);
         for (const auto& incomplete : proof.incomplete_owners) {
-            if (incomplete == "project" || result.owners.contains(incomplete) ||
+            if (incomplete == "project" ||
+                (result.owners.contains(incomplete) && !query_records.contains(incomplete)) ||
                 identity_owners.contains(incomplete) || paths.contains(incomplete))
                 throw std::runtime_error("Incomplete focused dependency: " + incomplete);
             if (const auto found = text_source_owners_.find(incomplete);
                 found != text_source_owners_.end())
                 for (const auto& owner : found->second)
-                    if (result.owners.contains(owner))
+                    if (result.owners.contains(owner) && !query_records.contains(owner))
                         throw std::runtime_error("Incomplete focused text source: " + incomplete);
         }
         const auto in_scope = [&](const Diagnostic& diagnostic) {
+            for (const auto& [owner, _] : query_records) {
+                const auto prefix = record_pointer(owner);
+                if (within(diagnostic.path, prefix))
+                    return focused_query_diagnostic(
+                        std::string_view(diagnostic.path).substr(prefix.size()));
+            }
             if (paths.contains(diagnostic.source_path) || paths.contains(diagnostic.path) ||
                 within(diagnostic.path, "/settings/text") ||
                 within(diagnostic.path, "/settings/display") ||

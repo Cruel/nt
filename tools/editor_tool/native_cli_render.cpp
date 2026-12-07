@@ -718,6 +718,12 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
                 options.stage.locale, options.input_owners);
             if (!snapshot.accepted) {
                 result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
+                for (const auto& item : snapshot.diagnostics)
+                    if (item.severity == "error") {
+                        auto entry = diagnostic(item.code, item.message);
+                        entry["path"] = item.path;
+                        result["diagnostics"].push_back(std::move(entry));
+                    }
             } else {
                 auto prepared = prepare_focused_stage(snapshot, root, staging, options.stage);
                 result["exitCode"] = prepared.exit_code;

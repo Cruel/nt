@@ -359,6 +359,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // Do not introduce dependencies on unselected locale variants.
             presentation_project["localization"]["assets"] = Json::object();
             presentation_project["localization"]["defaultLocale"] = locale;
+            for (auto& [id, definition] : presentation_project["localization"]["locales"].items())
+                if (id != locale)
+                    definition["fontStack"] = Json::array();
             // The synthetic entrypoint satisfies the compiled Project shape
             // but is never executed by the detached worker.
             presentation_project["entrypoint"] = {{"kind", "room"}, {"id", options.id}};

@@ -106,8 +106,7 @@ void replace_all(std::string& value, std::string_view needle, std::string_view r
     }
 }
 
-std::string static_layout_default_style(const assets::AssetManager& assets,
-                                        std::string prefix = {})
+std::string static_layout_default_style(const assets::AssetManager& assets, std::string prefix = {})
 {
     const auto& alias = assets.font_config().default_alias;
     std::string family = alias == kSystemFontAlias ? std::string(kSystemFontDisplayName) : alias;
@@ -1757,8 +1756,8 @@ FocusedPreviewPresenter::prepare_room_state(
                                       &core::editor::TypedEditorLayoutPreviewDocument::layout_id);
                 if (found == document.spatial->layouts.end())
                     return false;
-            auto layout =
-                standalone_layout_definition(*found, static_layout_default_style(m_dependencies.assets));
+                auto layout = standalone_layout_definition(
+                    *found, static_layout_default_style(m_dependencies.assets));
                 layout.instance_id = std::move(instance);
                 layout.mount_kind = kind;
                 layout.standalone_fragment_host = false;
@@ -2563,7 +2562,8 @@ FocusedPreviewPresenter::prepare_stage_state(
                     auto prefix = m_dependencies.standalone_layout_style_prefix(
                         layout->layout_kind == core::editor::EditorPreviewLayoutKind::Fragment);
                     if (request.static_only)
-                        prefix = static_layout_default_style(m_dependencies.assets, std::move(prefix));
+                        prefix =
+                            static_layout_default_style(m_dependencies.assets, std::move(prefix));
                     auto definition = standalone_layout_definition(*layout, std::move(prefix));
                     definition.instance_id = "surface-" + std::to_string(node.occurrence.number());
                     definition.surface_node = node.occurrence;

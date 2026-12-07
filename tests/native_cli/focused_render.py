@@ -320,7 +320,8 @@ def worker_witness(preparation, worker, source_root):
     print("Relocated private Stage worker witness passed.")
 
 
-def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False):
+def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
+                   room_query_only=False):
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
@@ -367,7 +368,7 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
 
-        if feature_lab_only:
+        if feature_lab_only or room_query_only:
             # Use a fresh detached copy; no dependency on a previously
             # prepared video or any modifications to the pinned fixture.
             lab = base / "feature-lab"
@@ -402,6 +403,135 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             require(not (lab / ".noveltea/build/prepared-media").exists(),
                     "Unrelated video preparation escaped Room demand")
 
+            if room_query_only:
+                # A query-only Room must retain its real declared properties,
+                # but its unrelated broken background must not be admitted.
+                other = lab / "records/rooms/feature-lab-home.yaml"
+                other.write_text(other.read_text().replace(
+                    "localProperties: []", """localProperties:
+  - id: static-query-witness
+    label: Static query witness
+    type: integer
+    nullable: false
+    value: 23""").replace(
+                    '    color: "#071018"', '    color: "#071018"\n    asset: missing-query-only-image'))
+                room = lab / "records/rooms/properties-and-traits.yaml"
+                room.write_text(room.read_text().replace("  exits:\n", """  scriptHooks:
+    - hook: compose
+      handler:
+        module: static-render-compose
+        export: compose
+    - hook: after-enter
+      handler:
+        module: static-render-compose
+        export: forbidden
+  props:
+    - id: static-conditional-marker
+      placementId: static-conditional-marker
+      asset: pilot-button-sprite
+      order: 100
+      condition:
+        kind: all
+        conditions:
+          - kind: variable-comparison
+            variable: world-composition-enabled
+            operator: truthy
+          - kind: property-comparison
+            owner:
+              kind: room
+              room: feature-lab-home
+            propertyId: static-query-witness
+            operator: equal
+            value: 23
+          - kind: trait-presence
+            owner:
+              kind: interactable
+              interactable:
+                $ref:
+                  registry: interactableInstances
+                  id: state-specimen-instance
+            trait: lab-layered
+            present: true
+          - kind: location-comparison
+            subject:
+              kind: character
+              character: state-witness
+            operator: equal
+            location:
+              kind: room
+              room:
+                kind: room
+                room: properties-and-traits
+          - kind: inventory-quantity-comparison
+            inventory:
+              kind: owner-inventory
+              owner:
+                kind: interactable
+                interactable:
+                  $ref:
+                    registry: interactableInstances
+                    id: workbench-aggregate-bin
+              inventoryId: pocket
+            matcher:
+              definition: lab-supply
+              traits: []
+              properties: []
+            operator: equal
+            quantity: 3
+          - kind: lua-predicate
+            source: noveltea.project.character('state-witness'):prop('shared-state') == 7
+            additionalDependencies:
+              targets: []
+  exits:
+""").replace("  placements:\n", """  placements:
+    - id: static-conditional-marker
+      bounds:
+        x: 0.02
+        "y": 0.82
+        width: 0.1
+        height: 0.12
+      presentation:
+        label: null
+        layout: null
+"""))
+                (lab / "records/scripts/static-render-compose.yaml").write_text(
+                    "id: static-render-compose\nlabel: Static render compose\ndata:\n"
+                    "  source:\n    kind: project-file\n    path: scripts/static-render-compose.lua\n")
+                (lab / "scripts/static-render-compose.lua").write_text("""
+local function compose(_, presentation)
+  local other = assert(noveltea.project.room('feature-lab-home'))
+  local value, present, err = other:prop('static-query-witness')
+  assert(value == 23 and present and err == nil)
+  local witness = assert(noveltea.project.character('state-witness'))
+  local shared, has_shared, shared_err = witness:prop('shared-state')
+  assert(shared == 7 and has_shared and shared_err == nil)
+  local enabled, found, problem = Game.prop('world-composition-enabled')
+  assert(found and problem == nil)
+  assert(presentation.set_character_visible('state-witness', enabled))
+end
+return { compose = compose, forbidden = function() error('Room lifecycle ran') end }
+""")
+                # The false condition and compose hook both hide a distinct
+                # occurrence. Toggle only the authored initial property:
+                # no gameplay entry, state override or simulation.
+                render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
+                _, _, hidden = decode_png(output)
+                variable = lab / "records/variables/world-composition-enabled.yaml"
+                variable.write_text(variable.read_text().replace("value: false", "value: true"))
+                render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
+                _, _, shown = decode_png(output)
+                for name, bounds in (("conditional prop", (10, 222, 57, 253)),
+                                     ("composed character", (337, 82, 431, 228))):
+                    x0, y0, x1, y1 = bounds
+                    require(any(pixel(hidden, width, x, y) != pixel(shown, width, x, y)
+                                for y in range(y0, y1) for x in range(x0, x1)),
+                            f"Initial-world query did not change {name} pixels")
+                previous = output.read_bytes()
+                render("room", "feature-lab-home", "--width", "480", expected=4)
+                require(output.read_bytes() == previous,
+                        "Missing selected Room dependency replaced existing output")
+                return
+
             # Real authored raster motions, with exact canvas and looping.
             alpha = []
             for t in (250, 1750, 3250):
@@ -434,21 +564,24 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                         for y in range(740, 900, 2) for x in range(32, 452, 2)),
                     "Fragment host did not realize authored text/image at its authored position")
 
-            # The upstream fixture names a font it does not declare.
-            # Assert fail-closed behavior, then correct only the detached
-            # copy to use the admitted Project font. No silent substitution.
-            previous = output.read_bytes()
-            failure = render("layout", "notice-board", "--width", "480", expected=4)
-            require(any("Lato" in d["message"] for d in failure["diagnostics"]) and
-                    output.read_bytes() == previous, "Missing font did not fail atomically")
-            css = lab / "records/layouts/notice-board/layout.rcss"
-            css.write_text(css.read_text().replace("font-family: Lato;", "font-family: dejavusans;"))
+            # The authored notice board declares its font. Verify the
+            # real fixture first, then inject an unavailable face into a
+            # detached copy to protect fail-closed initialization.
             render("layout", "notice-board", "--width", "480")
             width, height, pixels = decode_png(output)
             require((width, height) == (480, 270) and
                     any(pixel(pixels, width, x, y) == (52, 96, 128)
                         for y in range(height) for x in range(width)),
                     "Notice board authored button color absent")
+            previous = output.read_bytes()
+            css = lab / "records/layouts/notice-board/layout.rcss"
+            authored_css = css.read_text()
+            css.write_text(authored_css.replace("font-family: dejavusans;",
+                                                "font-family: unavailable-test-font;"))
+            failure = render("layout", "notice-board", "--width", "480", expected=4)
+            require(any("unavailable-test-font" in d["message"] for d in failure["diagnostics"]) and
+                    output.read_bytes() == previous, "Missing font did not fail atomically")
+            css.write_text(authored_css)
             return
 
         if media_only:
@@ -1031,12 +1164,13 @@ if __name__ == "__main__":
     parser.add_argument("--preparation", type=Path)
     parser.add_argument("--media-only", action="store_true")
     parser.add_argument("--feature-lab-only", action="store_true")
+    parser.add_argument("--room-query-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
         public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
-                       args.feature_lab_only)
+                       args.feature_lab_only, args.room_query_only)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")
