@@ -269,7 +269,9 @@ ProcessResult supervise(const Deadline& deadline, const std::function<int()>& ch
             _exit(child());
         } catch (const std::exception& error) {
             const auto message = std::string(error.what()) + "\n";
-            (void)write(STDERR_FILENO, message.data(), message.size());
+            // Best-effort diagnostics; the exit status is authoritative.
+            const auto written = write(STDERR_FILENO, message.data(), message.size());
+            (void)written;
             _exit(127);
         }
     }
@@ -940,7 +942,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                           renderer.at("acceleration").get<std::string>() + ").";
             } else {
                 auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
-                if (digest(png) != response.at("pngSha256"))
+                if (Json(digest(png)) != response.at("pngSha256"))
                     fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
                 const auto width = request.at("width").get<std::uint32_t>();
                 const auto height = request.at("height").get<std::uint32_t>();

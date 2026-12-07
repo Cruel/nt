@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     installed = root / binary.name
     shutil.copy2(binary, installed)
     env = {**os.environ, 'PATH': str(root), 'NOVELTEA_NO_DAEMON': '1'}
+    # Discovery tests must start without the CI-wide pinned media override.
+    # The cases below explicitly install either a mock override or a bundled tool.
+    env.pop('NOVELTEA_FFMPEG', None)
 
     def run(*args, environment=env, cwd=root):
         return subprocess.run([str(installed), *args], cwd=cwd, env=environment,
