@@ -15,16 +15,20 @@ import { performance } from 'node:perf_hooks';
 
 // #716 compares independently built, explicitly identified artifacts on one
 // host. Keep the #519 compatibility gate below unchanged for its callers.
-async function matchedHost(args) {
+async function matchedHost(args, cliOnly = false) {
   assert.equal(
     args.length,
-    10,
-    'Usage: --matched-host BASE_CLI_SHA CANDIDATE_SHA BASE_EDITOR_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR BASE_STAGE_MANIFEST CANDIDATE_STAGE_MANIFEST REPORT',
+    cliOnly ? 5 : 10,
+    cliOnly
+      ? 'Usage: --matched-cli BASE_CLI_SHA CANDIDATE_SHA BASE_CLI CANDIDATE_CLI REPORT'
+      : 'Usage: --matched-host BASE_CLI_SHA CANDIDATE_SHA BASE_EDITOR_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR BASE_STAGE_MANIFEST CANDIDATE_STAGE_MANIFEST REPORT',
   );
-  const [baselineSha, candidateSha, baselineEditorSha, ...paths] = args;
+  const [baselineSha, candidateSha] = args;
+  const baselineEditorSha = cliOnly ? undefined : args[2];
+  const paths = cliOnly ? args.slice(2, 4) : args.slice(3, -1);
   assert.match(baselineSha, /^[a-f0-9]{40}$/);
   assert.match(candidateSha, /^[a-f0-9]{40}$/);
-  assert.match(baselineEditorSha, /^[a-f0-9]{40}$/);
+  if (!cliOnly) assert.match(baselineEditorSha, /^[a-f0-9]{40}$/);
   assert.notEqual(baselineSha, candidateSha);
   const [
     baselineCli,
@@ -33,8 +37,8 @@ async function matchedHost(args) {
     candidateEditor,
     baselineManifest,
     candidateManifest,
-    reportPath,
   ] = paths.map((p) => path.resolve(p));
+  const reportPath = path.resolve(args.at(-1));
   const repository = path.resolve(import.meta.dirname, '../..');
   assert.equal(readProductionSourceRevision(repository), candidateSha);
   const scratch = await createCertificationRoot('nt-716-');
@@ -45,6 +49,7 @@ async function matchedHost(args) {
   );
   const report = {
     format: 'noveltea.focused-render.performance.v1',
+    scope: cliOnly ? 'cli-only' : 'cli-and-packaged-editor',
     host: {
       platform: process.platform,
       arch: process.arch,
@@ -133,8 +138,10 @@ async function matchedHost(args) {
         'git:' + sha,
       );
       side.result.cliSha256 = await sha256(cli);
-      side.result.editorProof = await assertPackagedEditorRevision(editor, manifest, editorSha);
-      side.result.editorManifest = manifest;
+      if (!cliOnly) {
+        side.result.editorProof = await assertPackagedEditorRevision(editor, manifest, editorSha);
+        side.result.editorManifest = manifest;
+      }
       side.result.packageBytes = await size(path.dirname(cli));
       side.result.coldStandaloneMs = invoke(side, [
         '--no-daemon',
@@ -154,6 +161,7 @@ async function matchedHost(args) {
     for (const side of sides) {
       side.result.validation = summarize(side.result.warmMs);
       invoke(side, ['daemon', 'stop']);
+      if (cliOnly) continue;
       const run = spawnSync(
         process.execPath,
         [path.join(import.meta.dirname, 'benchmark-packaged-project-fields.mjs'), side.editor],
@@ -180,10 +188,18 @@ async function matchedHost(args) {
       const evidence = JSON.parse(line.slice(marker.length));
       assert.equal(evidence.success, true);
       assert.equal(evidence.stage.graphCalls, 0);
+      side.result.editorEnvironment = evidence.environment;
       side.result.stage = evidence.stage.phases['noveltea.project-edit.stage-release-to-ack'];
       assert.ok(side.result.stage.count >= 30);
     }
-    for (const workload of ['validation', 'stage']) {
+    if (!cliOnly) {
+      assert.deepEqual(
+        sides[0].result.editorEnvironment,
+        sides[1].result.editorEnvironment,
+        'Packaged editor benchmark environments differ',
+      );
+    }
+    for (const workload of cliOnly ? ['validation'] : ['validation', 'stage']) {
       for (const metric of ['medianMs', 'p95Ms']) {
         const [baseline, candidate] = sides.map((side) => side.result[workload][metric]);
         assert.ok(Number.isFinite(baseline) && Number.isFinite(candidate));
@@ -219,9 +235,14 @@ async function matchedHost(args) {
   }
 }
 
-if (process.argv[2] === '--matched-host') {
-  await matchedHost(process.argv.slice(3));
-  console.log('Matched-host focused-render performance gate PASSED.');
+if (['--matched-host', '--matched-cli'].includes(process.argv[2])) {
+  const cliOnly = process.argv[2] === '--matched-cli';
+  await matchedHost(process.argv.slice(3), cliOnly);
+  console.log(
+    cliOnly
+      ? 'Matched-host CLI validation portion PASSED; packaged editor comparison remains required.'
+      : 'Matched-host focused-render performance gate PASSED.',
+  );
   process.exit(0);
 }
 

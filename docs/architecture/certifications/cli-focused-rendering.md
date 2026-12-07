@@ -115,6 +115,11 @@ reports. For an accepted baseline, retain the editor's package manifest as
 well as the hashes in the report. No performance conclusion can be drawn
 without actual baseline and candidate artifacts.
 
+To qualify the CLI portion separately before the candidate editor package is
+available, use `--matched-cli BASE_CLI_SHA CANDIDATE_SHA BASE_CLI CANDIDATE_CLI REPORT`
+with the same script. This report is explicitly marked `cli-only` and does not
+close the packaged editor performance gate.
+
 The local accepted Phase 2 baseline artifacts were located and verified:
 
 | Artifact | Source revision |
