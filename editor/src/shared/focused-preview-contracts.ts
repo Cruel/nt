@@ -118,6 +118,10 @@ const manifestBase = {
   logicalPath: z.string().min(1),
   contentHash: sha256Schema,
   byteSize: z.number().int().nonnegative().safe(),
+  pinnedFetchPath: z
+    .string()
+    .regex(/^__focused-prepared\/[a-f0-9]{32}\/(?:0|[1-9]\d*)$/u)
+    .optional(),
 };
 const safeProjectRelativePathSchema = z
   .string()
@@ -145,7 +149,7 @@ const projectLogicalPathSchema = z
 
 const authoringManifestBase = {
   ...manifestBase,
-  fetchUrl: z.string().startsWith('noveltea-asset://source/'),
+  fetchUrl: z.string().startsWith('noveltea-asset://source/').optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(/^asset:.+$/),
   sourceKind: z.literal('authoring-asset'),
@@ -166,6 +170,12 @@ const authoringManifestEntrySchema = z
     }),
   ])
   .superRefine((entry, context) => {
+    if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchUrl))
+      context.addIssue({
+        code: 'custom',
+        path: ['fetchUrl'],
+        message: 'Exactly one focused fetch authority is required.',
+      });
     if (entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/'))
       context.addIssue({
         code: 'custom',
@@ -182,19 +192,25 @@ const authoringManifestEntrySchema = z
 
 const projectSourceManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().startsWith('source:'),
   sourceKind: z.literal('project-source'),
-  kind: z.literal('lua'),
+  kind: z.enum(['lua', 'rcss']),
 }).superRefine((entry, context) => {
-  if (entry.resourceId !== `source:${entry.fetchProjectRelativePath}`)
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
+  if (entry.resourceId !== `source:${entry.logicalPath.slice('project:/'.length)}`)
     context.addIssue({
       code: 'custom',
       path: ['resourceId'],
       message: 'Project source resourceId must equal source:<project-relative-path>.',
     });
-  if (entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
+  if (!entry.pinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
     context.addIssue({
       code: 'custom',
       path: ['logicalPath'],
@@ -206,7 +222,7 @@ const shaderResourceIdPattern = /^shader:.+:(vertex|fragment):(glsl-330|essl-300
 
 const shaderManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(shaderResourceIdPattern),
   sourceKind: z.literal('shader-compiled-output'),
@@ -215,6 +231,12 @@ const shaderManifestEntrySchema = strict({
   shaderVariant: shaderVariantSchema,
   kind: z.literal('shader-binary'),
 }).superRefine((entry, context) => {
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
   if (entry.resourceId !== `shader:${entry.shaderId}:${entry.shaderStage}:${entry.shaderVariant}`)
     context.addIssue({
       code: 'custom',
@@ -225,7 +247,7 @@ const shaderManifestEntrySchema = strict({
 
 const preparedMediaManifestEntrySchema = strict({
   ...manifestBase,
-  fetchProjectRelativePath: safeProjectRelativePathSchema,
+  fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
   logicalPath: projectLogicalPathSchema,
   resourceId: z.string().regex(/^asset:.+$/),
   sourceKind: z.literal('prepared-media'),
@@ -235,10 +257,16 @@ const preparedMediaManifestEntrySchema = strict({
   width: z.number().int().min(1).max(8192),
   height: z.number().int().min(1).max(8192),
 }).superRefine((entry, context) => {
+  if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
+    context.addIssue({
+      code: 'custom',
+      path: ['fetchProjectRelativePath'],
+      message: 'Exactly one focused fetch authority is required.',
+    });
   if (
     !entry.assetId.startsWith('prepared-video-') ||
     !entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/') ||
-    entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`
+    (!entry.pinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
   )
     context.addIssue({
       code: 'custom',
@@ -355,6 +383,9 @@ export const projectNativeManifest = (
             byteSize: entry.byteSize,
             kind: entry.kind,
             sampling: entry.sampling,
+            ...(entry.pinnedFetchPath && entry.retainAlphaCoverage === true
+              ? { retainAlphaCoverage: true }
+              : {}),
           }
         : {
             resourceId: entry.resourceId,
@@ -431,7 +462,8 @@ export const focusedRecordPreviewDocumentSchema = strict({
       });
     resourceIds.add(entry.resourceId);
     const fetchAuthority =
-      entry.sourceKind === 'authoring-asset' ? entry.fetchUrl : entry.fetchProjectRelativePath;
+      entry.pinnedFetchPath ??
+      (entry.sourceKind === 'authoring-asset' ? entry.fetchUrl : entry.fetchProjectRelativePath);
     for (const [map, path, label] of [
       [fetchPaths, fetchAuthority, 'fetch authority'],
       [logicalPaths, entry.logicalPath, 'logical path'],
@@ -475,6 +507,37 @@ export const focusedEditorDocumentRequestEnvelopeSchema = strict({
 export type FocusedEditorDocumentRequestEnvelope = z.infer<
   typeof focusedEditorDocumentRequestEnvelopeSchema
 >;
+
+/** Adapt host-prepared semantic output to the existing editor transport.
+ * The renderer supplies only its local routing identity and revision, never
+ * a resource identity or a second semantic projection. */
+export function transportPinnedFocusedDocument(
+  envelope: FocusedEditorDocumentRequestEnvelope,
+  fetchPaths: Readonly<Record<string, string>>,
+  identity: Pick<
+    FocusedRecordPreviewDocument,
+    'projectInstanceId' | 'projectRevision' | 'inputRevision'
+  >,
+): FocusedRecordPreviewDocument {
+  if (
+    Object.keys(fetchPaths).length !== envelope.resources.length ||
+    envelope.resources.some((entry) => !Object.hasOwn(fetchPaths, entry.resourceId))
+  )
+    throw new Error('Focused pinned resource registration does not cover the host manifest.');
+  return focusedRecordPreviewDocumentSchema.parse({
+    ...identity,
+    kind: envelope.kind,
+    recordId: envelope.recordId,
+    revision: envelope.revision,
+    resourceRevision: envelope.resourceRevision,
+    resources: envelope.resources.map((entry) => ({
+      ...entry,
+      usageRoles: [],
+      pinnedFetchPath: fetchPaths[entry.resourceId],
+    })),
+    data: envelope.data,
+  });
+}
 
 export function encodeFocusedEditorDocumentRequest(
   request: FocusedEditorDocumentRequestEnvelope,

@@ -2605,10 +2605,9 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
     }
 }
 
-ProjectSession::FocusedWorkingPreparation
-ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
-                                        std::string_view id, std::string_view locale,
-                                        const std::set<std::string>& input_owners)
+ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_working(
+    std::uint64_t expected_revision, std::string_view subject, std::string_view id,
+    std::string_view locale, const std::set<std::string>& input_owners, bool interactive_editor)
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
@@ -2715,6 +2714,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             if (!owner.empty())
                 outgoing[owner].push_back(&edge);
             else if (within(member_string(edge, "sourcePath"), "/settings/text") ||
+                     (interactive_editor &&
+                      within(member_string(edge, "sourcePath"), "/settings/cursors")) ||
                      (subject == "room" &&
                       (within(member_string(edge, "sourcePath"), "/bootstrapModule") ||
                        within(member_string(edge, "sourcePath"), "/settings/cursors"))))

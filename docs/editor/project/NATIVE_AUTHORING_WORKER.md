@@ -210,8 +210,24 @@ participate in the closure. The worker and main working adapter reject stale
 accepted replies; the standalone addon does not link the host compiler or engine.
 The snapshot's XXH3-128 `sourceRevision` identifies the detached admission
 evidence, not the SHA-256 focused document or Stage transform delta revision.
-This operation is a source-admission boundary only; the interactive host
-preparation and renderer cutover are separate steps of #715.
+The private host operation `__editor-native prepare-focused-working` consumes
+this detached evidence for interactive Stage, Composition and Layout documents.
+It uses the shared focused compiler/preparer and never calls the engine PNG
+worker. Interactive documents preserve a live or scrubbed Stage sample time,
+editor display geometry, and live Layout source, sample state and cursor
+settings; CLI rendering keeps its separate static context.
+
+The main-owned focused preparation service rechecks the working admission and
+Project capability before and after registering the staged resources. The
+existing loopback preview server takes ownership of the private resource tree,
+validates size and SHA-256 at registration and fetch, and revokes it on Project
+rotation, bounded generation eviction or explicit release. The widget's opaque
+`__focused-prepared` fetch paths do not participate in native resource identity
+or the Stage transform delta revision chain. The typed preload operation exposes
+the prepared document and fetch map, not the detached Project or private host
+paths. Interactive Room projection, pseudo-locale parity and the production
+renderer cutover are still pending; the existing renderer path remains active
+until replacement witnesses pass.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

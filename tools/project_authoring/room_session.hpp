@@ -440,7 +440,8 @@ public:
     FocusedWorkingPreparation
     prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
                             std::string_view id, std::string_view locale = {},
-                            const std::set<std::string>& input_owners = {});
+                            const std::set<std::string>& input_owners = {},
+                            bool interactive_editor = false);
     RoomSessionResult publish_material_compiler_result(std::uint64_t revision,
                                                        std::string_view material_id,
                                                        std::string_view native_tool_result_json);

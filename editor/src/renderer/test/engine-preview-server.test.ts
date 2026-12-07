@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -11,6 +12,7 @@ vi.mock('electron', () => ({
 }));
 
 import { EnginePreviewServer } from '../../main/engine-preview-server';
+import type { NativePreviewResourceManifestEntry } from '../../shared/focused-preview-contracts';
 
 const temporaryRoots: string[] = [];
 const servers: EnginePreviewServer[] = [];
@@ -212,5 +214,50 @@ describe('EnginePreviewServer', () => {
     });
     server.setProjectFilePath(path.join(root, 'other', 'project.yaml'));
     await expect(registering).rejects.toThrow(/Project changed during asset registration/);
+  });
+
+  it('serves only pinned focused bytes and revokes registrations on Project rotation', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-focused-preview-server-'));
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'noveltea-focused-preview-staging-'));
+    temporaryRoots.push(root, staging);
+    fs.writeFileSync(path.join(root, 'index.html'), '<!doctype html><title>Preview</title>');
+    fs.mkdirSync(path.join(staging, 'resources', 'scripts'), { recursive: true });
+    const source = path.join(staging, 'resources', 'scripts', 'dirty.lua');
+    const bytes = 'return "unsaved"';
+    fs.writeFileSync(source, bytes);
+    process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
+    const server = new EnginePreviewServer();
+    servers.push(server);
+    server.setProjectFilePath(path.join(root, 'project.yaml'), 'current');
+    const session = await server.getSession();
+    const expectedGeneration = server.captureFocusedGeneration('current');
+    const resource: NativePreviewResourceManifestEntry = {
+      resourceId: 'source:scripts/dirty.lua',
+      sourceKind: 'project-source',
+      logicalPath: 'project:/scripts/dirty.lua',
+      contentHash: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+      byteSize: Buffer.byteLength(bytes),
+      kind: 'lua',
+    };
+    const options = {
+      projectSessionId: 'current',
+      expectedGeneration,
+      privateRoot: staging,
+      resources: [resource],
+    };
+    const registering = await server.registerFocusedAssets(options);
+    const relative = registering.fetchPaths[resource.resourceId]!;
+    expect(relative).toMatch(/^__focused-prepared\/[a-f0-9]{32}\/0$/);
+    const fetchPinned = (token = session.sessionToken) =>
+      fetch(`${session.origin}/project-assets/${relative}?sessionToken=${token}`);
+    expect(await (await fetchPinned()).text()).toBe(bytes);
+    fs.writeFileSync(source, 'x'.repeat(bytes.length));
+    expect((await fetchPinned()).status).toBe(404);
+    await expect(server.registerFocusedAssets(options)).rejects.toThrow(/digest changed/);
+    server.setProjectFilePath(path.join(root, 'project.yaml'), 'next');
+    expect((await fetchPinned()).status).toBe(403);
+    const next = await server.getSession();
+    expect((await fetchPinned(next.sessionToken)).status).toBe(404);
+    await expect(server.registerFocusedAssets(options)).rejects.toThrow(/not active/);
   });
 });

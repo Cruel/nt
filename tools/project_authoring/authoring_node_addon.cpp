@@ -1056,7 +1056,7 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             const auto prepared = session.project->prepare_focused_working(
-                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners);
+                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners, true);
             Json result = Json::object();
             result["accepted"] = prepared.accepted;
             result["error"] = prepared.error;

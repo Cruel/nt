@@ -145,6 +145,7 @@ const ipcWitnesses = {
   NATIVE_PROJECT_VALIDATE: 'native-editor-session-controller.test.ts',
   NATIVE_PROJECT_SEMANTIC_GRAPH: 'native-renderer-graph-runtime.test.ts',
   NATIVE_PROJECT_PREPARE_RUNTIME: 'native-authoring-worker.test.ts',
+  NATIVE_PROJECT_PREPARE_FOCUSED_WORKING: 'native-focused-preview-preparation.test.ts',
   NATIVE_PROJECT_TEST_READINESS: 'native-editor-test-readiness.test.ts',
   NATIVE_PROJECT_RUN_TEST: 'native-authoring-worker.test.ts',
   NATIVE_PROJECT_RUN_SUITE: 'native-authoring-worker.test.ts',

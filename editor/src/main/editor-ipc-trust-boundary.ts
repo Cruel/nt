@@ -1,3 +1,4 @@
+import { nativeFocusedWorkingRequestSchema } from './services/native-authoring-worker-contract';
 import { z } from 'zod';
 import { EDITOR_IPC_FAILURE, EditorIpcBoundaryError } from '../shared/editor-ipc-boundary';
 import {
@@ -866,6 +867,12 @@ export const nativeProjectUseDiskUnitArgumentsSchema = z.tuple([
     .max(256)
     .regex(/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*){1,2}$/u),
   z.enum(['conflicts', 'discard']).optional(),
+]);
+export const nativeProjectPrepareFocusedWorkingArgumentsSchema = z.tuple([
+  projectSessionIdSchema,
+  z.number().int().nonnegative().safe(),
+  nativeFocusedWorkingRequestSchema,
+  shaderVariantSchema,
 ]);
 export const nativeProjectPrepareRuntimeArgumentsSchema = z.tuple([
   projectSessionIdSchema,

@@ -18,6 +18,12 @@ export function prepareMedia(args: readonly string[]) {
   return runMediaPreparation(installedMediaTool(resolveNovelTeaCliPath()), args);
 }
 
+export function prepareFocusedWorkingArtifact(
+  payload: import('./native-focused-preview-preparation').FocusedHostPreparationRequest,
+) {
+  return invokeNovelTeaNativeOperation('prepare-focused-working', payload);
+}
+
 // These operations consume compiled runtime inputs; Project admission belongs
 // to the caller's native session, not to this downstream tool transport.
 export function runPlaybackSpec(project: unknown, spec: unknown) {

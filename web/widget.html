@@ -1897,8 +1897,12 @@ thead, tbody, tfoot {
         resourceIds.add(entry.resourceId);
         const hasAssetFetchUrl = typeof entry.fetchUrl === 'string' && entry.fetchUrl.startsWith('noveltea-asset://source/');
         const hasProjectFetchPath = safeProjectAssetPath(entry.fetchProjectRelativePath);
+        const hasPinnedFetchPath = typeof entry.pinnedFetchPath === 'string' &&
+          /^__focused-prepared\/[a-f0-9]{32}\/(?:0|[1-9]\d*)$/.test(entry.pinnedFetchPath);
         const hasCanonicalFetchAuthority =
-          entry.sourceKind === 'authoring-asset'
+          entry.pinnedFetchPath !== undefined
+            ? hasPinnedFetchPath && entry.fetchUrl === undefined && entry.fetchProjectRelativePath === undefined
+            : entry.sourceKind === 'authoring-asset'
             ? hasAssetFetchUrl && !hasProjectFetchPath
             : hasProjectFetchPath && !hasAssetFetchUrl;
         if (!focusedLogicalRelativePath(entry.logicalPath) || !hasCanonicalFetchAuthority) {
@@ -1910,7 +1914,7 @@ thead, tbody, tfoot {
         }
         total += entry.byteSize;
         if (total > focusedDocumentLimits.maxTotalResourceBytes) throw new Error('Focused preview resources exceed the aggregate limit.');
-        for (const [paths, path, label] of [[logicalPaths, entry.logicalPath, 'logical path'], [fetchPaths, entry.fetchProjectRelativePath || entry.fetchUrl, 'fetch authority']]) {
+        for (const [paths, path, label] of [[logicalPaths, entry.logicalPath, 'logical path'], [fetchPaths, entry.pinnedFetchPath || entry.fetchProjectRelativePath || entry.fetchUrl, 'fetch authority']]) {
           const previous = paths.get(path);
           if (previous && previous !== entry.resourceId) throw new Error(`Conflicting focused preview ${label} '${path}'.`);
           paths.set(path, entry.resourceId);
@@ -1928,20 +1932,20 @@ thead, tbody, tfoot {
           }
         } else if (entry.sourceKind === 'prepared-media') {
           if (typeof entry.assetId !== 'string' || !entry.assetId.startsWith('prepared-video-') ||
-              entry.resourceId !== `asset:${entry.assetId}` || entry.kind !== 'video' ||
+              entry.resourceId !== `asset:${entry.assetId}` || !['video', 'video-alpha'].includes(entry.kind) ||
               !Number.isInteger(entry.width) || entry.width < 1 || entry.width > 8192 ||
               !Number.isInteger(entry.height) || entry.height < 1 || entry.height > 8192 ||
               entry.sampling !== 'linear' || entry.retainAlphaCoverage ||
               !entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/') ||
-              entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`) {
+              (!hasPinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)) {
             throw new Error('Focused preview private video stream identity is invalid.');
           }
         } else if (entry.sourceKind === 'project-source') {
           if (
-            entry.kind !== 'lua' ||
+            !['lua', 'rcss'].includes(entry.kind) ||
             entry.sampling !== undefined ||
-            entry.resourceId !== `source:${entry.fetchProjectRelativePath}` ||
-            entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`
+            entry.resourceId !== `source:${focusedLogicalRelativePath(entry.logicalPath)}` ||
+            (!hasPinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
           ) {
             throw new Error(`Focused preview Project source identity is invalid: '${entry.resourceId}'.`);
           }
@@ -1980,7 +1984,9 @@ thead, tbody, tfoot {
       const fetched = [];
       for (const entry of changed) {
         if (message.applySequence !== focusedApplySequence) throw new Error('Focused preview request was superseded before staging completed.');
-        const fetchUrl = entry.sourceKind === 'authoring-asset'
+        const fetchUrl = entry.pinnedFetchPath
+          ? projectAssetFetchUrl(entry.pinnedFetchPath)
+          : entry.sourceKind === 'authoring-asset'
           ? entry.fetchUrl
           : projectAssetFetchUrl(entry.fetchProjectRelativePath);
         const response = await fetch(fetchUrl, { cache: 'no-store', signal });

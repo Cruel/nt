@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <span>
 #include <stdexcept>
@@ -284,7 +285,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
     try {
         if (!snapshot.accepted || !snapshot.graph_generation)
             throw Failure(4, "Focused source snapshot was not admitted.");
-        if (options.id.empty() || options.request_id.empty() || options.time_ms > 86'400'000)
+        const bool interactive = options.context == FocusedPreparationContext::InteractiveEditor;
+        if (options.id.empty() || options.request_id.empty() || options.time_ms > 86'400'000 ||
+            (options.editor_sample_time_ms && *options.editor_sample_time_ms > 86'400'000) ||
+            (!interactive && (options.editor_sample_time_ms || options.editor_display)))
             throw Failure(4, "Invalid focused Stage options.");
         if (fs::is_symlink(fs::symlink_status(private_root)) || !fs::is_directory(private_root) ||
             !fs::is_empty(private_root))
@@ -302,6 +306,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
         const bool room = options.subject == "room";
+        if (interactive && (animation || room || options.camera || options.motion ||
+                            options.width || options.height))
+            throw Failure(4, "Unsupported interactive focused preparation options.");
         const auto* collection = animation           ? "animations"
                                  : composition       ? "compositions"
                                  : standalone_layout ? "layouts"
@@ -351,7 +358,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const auto& reference =
             animation ? project.at("animations").at(options.id).at("data").at("canvas")
                       : display.at("referenceResolution");
-        const auto [width, height] = output_extent(reference, options);
+        auto [width, height] = interactive ? std::pair{reference.at("width").get<std::uint32_t>(),
+                                                       reference.at("height").get<std::uint32_t>()}
+                                           : output_extent(reference, options);
+        std::string profile_name = "CLI static preview";
+        if (interactive) {
+            // Editor display profiles describe a logical viewport, not a
+            // CLI capture allocation. Keep the authored display limit.
+            if (!width || !height || width > 10'000 || height > 10'000)
+                throw Failure(4, "Invalid interactive reference resolution.");
+            profile_name = "project";
+            if (const auto& preference = options.editor_display) {
+                const auto longest = std::max(preference->aspect_width, preference->aspect_height);
+                const auto shortest = std::min(preference->aspect_width, preference->aspect_height);
+                if (!shortest || longest > 9'007'199'254'740'991ULL)
+                    throw Failure(4, "Invalid interactive display aspect ratio.");
+                const auto long_axis = std::max(width, height);
+                const auto short_axis = static_cast<std::uint32_t>(std::max(
+                    1.0, std::floor(double(long_axis) * double(shortest) / double(longest) + 0.5)));
+                width = preference->portrait ? short_axis : long_axis;
+                height = preference->portrait ? long_axis : short_axis;
+                profile_name = "custom-" + std::to_string(preference->aspect_width) + "x" +
+                               std::to_string(preference->aspect_height) +
+                               (preference->portrait ? "-portrait" : "-landscape");
+            }
+        }
         auto presentation_project = project;
         if (room) {
             // The pinned manifest already resolves localized assets to the
@@ -483,7 +514,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                      {"shaderVariant", options.shader_variant}});
             }
         const Json environment{{"profile",
-                                {{"name", "CLI static preview"},
+                                {{"name", profile_name},
                                  {"nativeResolution", {{"width", width}, {"height", height}}},
                                  {"scalePolicy", {{"ui", "inherit"}, {"text", "inherit"}}}}},
                                {"project",
@@ -516,6 +547,40 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     throw Failure(4, "Unadmitted focused Material texture: " + source);
                 texture["source"] = "project:/" + asset_paths.at(image->second.text());
             }
+        Json cursors{{"defaultCursor", "none"},
+                     {"pointerCursor", "none"},
+                     {"hotspotCursor", "none"},
+                     {"named", Json::array()}};
+        if (interactive && !layouts.empty()) {
+            const auto& authored = settings.at("cursors");
+            const auto& defaults = authored.at("defaults");
+            const auto cursor_name = [](const Json& target) -> std::string {
+                if (target.at("kind") == "system")
+                    return target.at("cursor").get<std::string>();
+                if (target.at("kind") == "named")
+                    return target.at("id").get<std::string>();
+                return "none";
+            };
+            cursors["defaultCursor"] = cursor_name(defaults.at("default"));
+            cursors["pointerCursor"] = cursor_name(defaults.at("pointer"));
+            cursors["hotspotCursor"] = defaults.at("hotspot").at("kind") == "inherit"
+                                           ? cursors.at("pointerCursor")
+                                           : Json(cursor_name(defaults.at("hotspot")));
+            for (const auto& cursor : authored.at("named")) {
+                const auto id = cursor.at("image").at("$ref").at("id").get<std::string>();
+                const auto& asset = project.at("assets").at(id).at("data");
+                if (asset.at("kind") != "image" || !asset.contains("imageMetadata") ||
+                    asset.at("imageMetadata").is_null())
+                    throw Failure(4, "Focused cursor Image Asset is invalid: " + id);
+                const auto& metadata = asset.at("imageMetadata");
+                cursors["named"].push_back({{"id", cursor.at("id")},
+                                            {"logicalPath", "project:/" + asset_paths.at(id)},
+                                            {"width", metadata.at("width")},
+                                            {"height", metadata.at("height")},
+                                            {"hotspotX", cursor.at("hotspotX")},
+                                            {"hotspotY", cursor.at("hotspotY")}});
+            }
+        }
         Json layout_documents = Json::array();
         const auto source_component = [&](const Json& source) -> Json {
             if (source.at("kind") == "inline")
@@ -527,6 +592,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         for (const auto& layout : layouts) {
             const auto id = layout.at("id").get<std::string>();
             auto rml = source_component(layout.at("rml"));
+            const auto& authored = project.at("layouts").at(id).at("data");
+            // Live Layouts execute authored source, not the compiled message-ID
+            // rewrite used by the isolated static runtime.
+            if (interactive && rml.at("kind") == "inline")
+                rml["text"] = authored.at("rml").at("sourceText");
             std::string inline_id = id;
             for (auto& character : inline_id)
                 if (!((character >= 'a' && character <= 'z') ||
@@ -537,13 +607,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             auto source_url =
                 rml.value("logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
             const auto companion_base = "records/layouts/" + id + "/layout.";
-            if (!rml.contains("logicalPath") && staging.revisions.contains(companion_base + "rml"))
+            if (!interactive && !rml.contains("logicalPath") &&
+                staging.revisions.contains(companion_base + "rml"))
                 source_url = "project:/" + companion_base + "rml";
             // The compiled Layout carries inline companion text, but authored RML
             // can also link to its admitted sibling stylesheet. Preserve the
             // canonical relative URL and pin that file in the private mount.
             const auto companion_rcss = companion_base + "rcss";
-            if (staging.revisions.contains(companion_rcss) &&
+            if (!interactive && staging.revisions.contains(companion_rcss) &&
                 !staging.resource_paths.contains(companion_rcss)) {
                 const auto bytes = read_bounded(checked_path(staging.sources, companion_rcss),
                                                 Limits{}.max_source_bytes, 4);
@@ -568,18 +639,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                  {"script", layout.at("script")},
                  {"rml", std::move(rml)},
                  {"rcss", source_component(layout.at("rcss"))},
-                 {"lua", source_component(layout.at("lua"))},
+                 {"lua", interactive ? Json{{"kind", "inline"},
+                                            {"text", authored.at("lua").at("sourceText")}}
+                                     : source_component(layout.at("lua"))},
                  {"scalePolicy", layout.at("scalePolicy")},
                  {"contract", layout.value("contract", Json{{"inputs", Json::array()},
                                                             {"signals", Json::array()},
                                                             {"state", nullptr}})},
-                 {"sampleState", Json::object()},
+                 {"sampleState", interactive ? authored.at("sampleState") : Json::object()},
                  {"environment", std::move(layout_environment)},
-                 {"cursors",
-                  {{"defaultCursor", "none"},
-                   {"pointerCursor", "none"},
-                   {"hotspotCursor", "none"},
-                   {"named", Json::array()}}},
+                 {"cursors", cursors},
                  {"shaderMaterials", materials}});
             for (const auto& script : layout.at("dependencies").at("scripts")) {
                 const auto logical = script.get<std::string>();
@@ -622,6 +691,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             {"defaultFont", settings.at("text").at("defaultFont").is_null()
                                 ? Json(nullptr)
                                 : Json(settings.at("text").at("defaultFont").at("$ref").at("id"))}};
+        if (interactive) {
+            data.erase("localization");
+            data.erase("defaultFont");
+            data["sampleTimeMs"] = options.editor_sample_time_ms
+                                       ? Json(*options.editor_sample_time_ms)
+                                       : Json(nullptr);
+        }
         if (composition) {
             data["schema"] = "noveltea.composition-preview";
             data.erase("stages");
@@ -872,9 +948,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (selected == documents.end())
                 throw Failure(4, "Focused Layout is absent from the typed document.");
             auto layout = *selected;
-            layout["localization"] = data.at("localization");
-            layout["defaultFont"] = data.at("defaultFont");
-            layout["sampleTimeMs"] = options.time_ms;
+            if (!interactive) {
+                layout["localization"] = data.at("localization");
+                layout["defaultFont"] = data.at("defaultFont");
+                layout["sampleTimeMs"] = options.time_ms;
+            }
             auto decoded =
                 core::editor::decode_editor_preview_document_text("layout-preview", layout.dump());
             if (!decoded)
@@ -938,5 +1016,132 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
     if (owns_resources)
         fs::remove_all(staging.resources, ignored);
     return result;
+}
+
+nlohmann::json prepare_editor_focused_working(std::string_view request_text)
+{
+    try {
+        const auto request = Json::parse(request_text, nullptr, false);
+        const auto object = [](const Json& owner, const char* key) -> const Json& {
+            if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_object())
+                throw Failure(4, std::string("Expected focused object: ") + key);
+            return owner.at(key);
+        };
+        const auto string = [](const Json& owner, const char* key) {
+            if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_string())
+                throw Failure(4, std::string("Expected focused string: ") + key);
+            return owner.at(key).get<std::string>();
+        };
+        const auto integer = [](const Json& owner, const char* key) {
+            if (!owner.is_object() || !owner.contains(key) || !owner.at(key).is_number_unsigned() ||
+                owner.at(key).get<std::uint64_t>() > 9'007'199'254'740'991ULL)
+                throw Failure(4, std::string("Expected focused unsigned integer: ") + key);
+            return owner.at(key).get<std::uint64_t>();
+        };
+        const auto strings = [&](const Json& owner, const char* key) {
+            std::map<std::string, std::string> result;
+            for (const auto& [path, value] : object(owner, key).items()) {
+                if (!value.is_string())
+                    throw Failure(4, std::string("Invalid focused source map: ") + key);
+                result.emplace(path, value.get<std::string>());
+            }
+            return result;
+        };
+        const auto expected = integer(request, "expectedWorkingRevision");
+        const auto& detached = object(request, "snapshot");
+        const auto admission_revision = string(detached, "sourceRevision");
+        if (!detached.contains("accepted") || detached.at("accepted") != true ||
+            integer(detached, "workingRevision") != expected ||
+            !admission_revision.starts_with("xxh3-128:") || admission_revision.size() != 41)
+            throw Failure(5, "Detached focused working revision was not admitted.");
+        authoring::ProjectSession::FocusedWorkingPreparation snapshot;
+        snapshot.accepted = true;
+        snapshot.working_revision = expected;
+        snapshot.graph_generation = integer(detached, "graphGeneration");
+        if (*snapshot.graph_generation == 0)
+            throw Failure(4, "Focused graph generation is missing.");
+        snapshot.project_json = object(detached, "project").dump();
+        snapshot.source_revisions = strings(detached, "sourceRevisions");
+        snapshot.text_overlays = strings(detached, "textOverlays");
+        snapshot.shader_overlays = strings(detached, "shaderOverlays");
+        snapshot.localized_assets = strings(detached, "localizedAssets");
+        snapshot.locale = string(detached, "locale");
+        if (!detached.contains("owners") || !detached.at("owners").is_array())
+            throw Failure(4, "Focused graph owners are missing.");
+        for (const auto& owner : detached.at("owners")) {
+            if (!owner.is_string())
+                throw Failure(4, "Invalid focused graph owner.");
+            snapshot.owners.insert(owner.get<std::string>());
+        }
+        const auto& preview = object(request, "request");
+        FocusedStageOptions options;
+        options.context = FocusedPreparationContext::InteractiveEditor;
+        options.id = string(preview, "recordId");
+        options.subject = string(preview, "subject");
+        options.locale = string(preview, "locale");
+        options.request_id = string(request, "requestId");
+        options.shader_variant = string(request, "shaderVariant");
+        if (options.shader_variant != "glsl-330" && options.shader_variant != "essl-300" &&
+            options.shader_variant != "metal")
+            throw Failure(4, "Unsupported focused Shader variant.");
+        const auto family = options.subject == "stage"         ? "stages/"
+                            : options.subject == "composition" ? "compositions/"
+                            : options.subject == "layout"      ? "layouts/"
+                                                               : "";
+        if (std::string_view(family).empty() || !snapshot.owners.contains(family + options.id))
+            throw Failure(4, "Focused request does not match its admitted graph root.");
+        const auto& inputs = object(preview, "previewInputs");
+        if (options.subject != "layout") {
+            if (!inputs.contains("sampleTimeMs"))
+                throw Failure(4, "Focused sample time is missing.");
+            if (!inputs.at("sampleTimeMs").is_null())
+                options.editor_sample_time_ms = integer(inputs, "sampleTimeMs");
+        }
+        if (options.subject == "composition") {
+            options.space = string(inputs, "space");
+            if (options.space != "canvas-2d" && options.space != "world-3d")
+                throw Failure(4, "Invalid focused Composition space.");
+            options.inputs = object(inputs, "testInputs");
+        }
+        const auto& display = object(preview, "displayPreference");
+        const auto mode = string(display, "mode");
+        if (mode == "custom") {
+            const auto& ratio = object(display, "aspectRatio");
+            const auto orientation = string(display, "orientation");
+            if (orientation != "portrait" && orientation != "landscape")
+                throw Failure(4, "Invalid focused display orientation.");
+            options.editor_display = FocusedEditorDisplayPreference{
+                integer(ratio, "width"), integer(ratio, "height"), orientation == "portrait"};
+        } else if (mode != "project")
+            throw Failure(4, "Invalid focused display mode.");
+        const auto root = fs::u8path(string(request, "projectRoot"));
+        const auto staging = fs::u8path(string(request, "privateRoot"));
+        const auto prepared = prepare_focused_stage(snapshot, root, staging, options);
+        Json diagnostics = Json::array();
+        for (const auto& diagnostic : prepared.diagnostics) {
+            const auto severity = diagnostic.severity == core::ErrorSeverity::Info      ? "info"
+                                  : diagnostic.severity == core::ErrorSeverity::Warning ? "warning"
+                                                                                        : "error";
+            diagnostics.push_back(
+                {{"code", diagnostic.code},
+                 {"message", diagnostic.message},
+                 {"path", diagnostic.json_pointer.empty() ? "/" : diagnostic.json_pointer},
+                 {"severity", severity}});
+        }
+        if (!prepared.prepared)
+            return {{"ok", false}, {"diagnostics", std::move(diagnostics)}};
+        return {{"ok", true},
+                {"workingRevision", expected},
+                {"admissionSourceRevision", admission_revision},
+                {"sourceRevision", prepared.prepared->source_revision},
+                {"document", prepared.prepared->request_wire},
+                {"diagnostics", std::move(diagnostics)}};
+    } catch (const std::exception& error) {
+        return {{"ok", false},
+                {"diagnostics", Json::array({{{"code", "focused.preparation.failed"},
+                                              {"message", error.what()},
+                                              {"path", "/"},
+                                              {"severity", "error"}}})}};
+    }
 }
 } // namespace noveltea::cli

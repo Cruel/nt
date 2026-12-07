@@ -11,6 +11,17 @@
 
 namespace noveltea::cli {
 
+enum class FocusedPreparationContext {
+    StaticRender,
+    InteractiveEditor
+};
+
+struct FocusedEditorDisplayPreference {
+    std::uint64_t aspect_width = 0;
+    std::uint64_t aspect_height = 0;
+    bool portrait = false;
+};
+
 struct FocusedStageOptions {
     std::string id;
     std::string request_id;
@@ -24,6 +35,9 @@ struct FocusedStageOptions {
     std::optional<std::string> motion;
     std::string space = "canvas-2d";
     nlohmann::json inputs = nlohmann::json::object();
+    FocusedPreparationContext context = FocusedPreparationContext::StaticRender;
+    std::optional<std::uint64_t> editor_sample_time_ms;
+    std::optional<FocusedEditorDisplayPreference> editor_display;
 };
 
 struct PreparedFocusedStage {
@@ -45,7 +59,7 @@ struct FocusedPreparationResult {
 
 // private_root must be an empty, caller-owned private directory. The caller
 // owns its lifetime and is responsible for re-proving the session generation
-// and source revisions immediately before publishing the eventual PNG.
+// and source revisions immediately before publishing the result.
 [[nodiscard]] FocusedPreparationResult
 prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
                       const std::filesystem::path& project_root,
@@ -55,5 +69,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
 [[nodiscard]] bool verify_focused_source_revisions(
     const authoring::ProjectSession::FocusedWorkingPreparation& snapshot,
     const std::filesystem::path& project_root, const std::function<bool()>& cancelled = {});
+
+// Private main-to-host operation. The caller owns the empty staging directory,
+// authenticates the working-session identity, and rechecks it before publication.
+[[nodiscard]] nlohmann::json prepare_editor_focused_working(std::string_view request_text);
 
 } // namespace noveltea::cli

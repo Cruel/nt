@@ -15,6 +15,7 @@
 #include "tooling_native_project_asset.hpp"
 #include "tooling_native_project_shader_validation.hpp"
 #include "native_compiled_project.hpp"
+#include "native_focused_preview_preparation.hpp"
 #include "native_runtime_artifact.hpp"
 #include "native_runtime_physical.hpp"
 #include "tooling_native_c.h"
@@ -3782,6 +3783,16 @@ int run_editor_native_operation(std::string_view operation)
     }
     if (std::cin.bad())
         throw std::runtime_error("Could not read editor native operation request.");
+
+    // The host compiler links the shared focused preparation target, not the
+    // graphics worker. Do not reopen the saved Project for this operation.
+    if (operation == "prepare-focused-working") {
+        const auto response = noveltea::cli::prepare_editor_focused_working(request).dump();
+        if (response.size() > 16 * 1024 * 1024)
+            throw std::runtime_error("Focused editor preparation response exceeds 16 MiB.");
+        std::cout << response;
+        return std::cout ? 0 : 1;
+    }
 
     const auto temporary_root = std::filesystem::temp_directory_path();
     std::mt19937_64 random(std::random_device{}());

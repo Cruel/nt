@@ -1,7 +1,11 @@
 import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import {
+  prepareNativeFocusedWorking,
+  type FocusedHostPreparationRequest,
+} from '../../main/services/native-focused-preview-preparation';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
 import { NativeAuthoringWorkingProject } from '../../main/services/native-authoring-working-project';
 import {
@@ -9,6 +13,15 @@ import {
   nativeFocusedWorkingRequestSchema,
   type NativeFocusedWorkingRequest,
 } from '../../main/services/native-authoring-worker-contract';
+import {
+  transportPinnedFocusedDocument,
+  projectNativeManifest,
+} from '../../shared/focused-preview-contracts';
+import { EnginePreviewServer } from '../../main/engine-preview-server';
+
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getAppPath: () => process.cwd() },
+}));
 
 const stageRequest = {
   subject: 'stage',
@@ -17,6 +30,136 @@ const stageRequest = {
   displayPreference: { mode: 'project' },
   previewInputs: { sampleTimeMs: null },
 } satisfies NativeFocusedWorkingRequest;
+
+function hostFixture() {
+  const proof = {
+    accepted: true,
+    error: '',
+    workingRevision: 3,
+    graphGeneration: 1,
+    owners: ['stages/layered'],
+    project: { stages: { layered: {} } },
+    locale: 'en',
+    sourceRevision: 'xxh3-128:' + '0'.repeat(32),
+    sourceRevisions: {},
+    textOverlays: {},
+    shaderOverlays: {},
+    localizedAssets: {},
+    diagnostics: [],
+  };
+  const sourceRevision = 'sha256:' + '1'.repeat(64);
+  const resourceRevision = 'sha256:' + '2'.repeat(64);
+  const reply = (payload: FocusedHostPreparationRequest) => ({
+    ok: true,
+    workingRevision: 3,
+    admissionSourceRevision: proof.sourceRevision,
+    sourceRevision,
+    document: {
+      protocol: 'noveltea.focused-editor-document',
+      protocolVersion: 1,
+      requestId: payload.requestId,
+      applySequence: 1,
+      projectInstanceId: sourceRevision,
+      resourceStageGeneration: 1,
+      kind: 'stage-preview',
+      recordId: 'layered',
+      revision: 'sha256:' + '3'.repeat(64),
+      resourceRevision,
+      resources: [],
+      data: {},
+    },
+    diagnostics: [],
+  });
+  const release = vi.fn(async () => undefined);
+  const registration = vi.fn(async () => ({ fetchPaths: {}, release }));
+  const invoke = vi.fn(async (payload: FocusedHostPreparationRequest) => reply(payload));
+  const capture = vi.fn(async () => proof);
+  const isCurrent = vi.fn(() => true);
+  const generation = vi.fn(() => 1);
+  const options = {
+    projectSessionId: 'current',
+    projectRoot: '/trusted/project',
+    expectedWorkingRevision: 3,
+    request: stageRequest,
+    shaderVariant: 'essl-300' as const,
+    previewServer: { captureFocusedGeneration: generation, registerFocusedAssets: registration },
+    captureSnapshot: capture,
+    isCurrent,
+    invoke,
+  };
+  return {
+    options,
+    proof,
+    reply,
+    release,
+    registration,
+    invoke,
+    capture,
+    isCurrent,
+    generation,
+    resourceRevision,
+  };
+}
+
+describe('focused main-owned preparation', () => {
+  it('registers resources only from the exact admitted working snapshot', async () => {
+    const fixture = hostFixture();
+    const prepared = await prepareNativeFocusedWorking(fixture.options);
+    try {
+      expect(prepared).toMatchObject({
+        status: 'prepared',
+        workingRevision: 3,
+        resourceRevision: fixture.resourceRevision,
+      });
+      expect(fixture.capture).toHaveBeenCalledTimes(2);
+      expect(fixture.invoke.mock.calls[0]![0].snapshot).toEqual(fixture.proof);
+      expect(fixture.registration).toHaveBeenCalledTimes(1);
+      expect(fixture.release).not.toHaveBeenCalled();
+    } finally {
+      await rm(fixture.invoke.mock.calls[0]![0].privateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not register a host reply carrying the wrong admission proof', async () => {
+    const fixture = hostFixture();
+    fixture.invoke.mockImplementationOnce(async (payload) => ({
+      ...fixture.reply(payload),
+      admissionSourceRevision: 'xxh3-128:' + '4'.repeat(32),
+    }));
+    await expect(prepareNativeFocusedWorking(fixture.options)).rejects.toThrow(/identity mismatch/);
+    expect(fixture.registration).not.toHaveBeenCalled();
+    await expect(
+      readFile(path.join(fixture.invoke.mock.calls[0]![0].privateRoot, 'request.json')),
+    ).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('revokes registered resources if working evidence changes during registration', async () => {
+    const fixture = hostFixture();
+    fixture.capture.mockResolvedValueOnce(fixture.proof).mockResolvedValueOnce({
+      ...fixture.proof,
+      sourceRevision: 'xxh3-128:' + '5'.repeat(32),
+    });
+    try {
+      await expect(prepareNativeFocusedWorking(fixture.options)).rejects.toThrow(
+        /source evidence changed/,
+      );
+      expect(fixture.registration).toHaveBeenCalledTimes(1);
+      expect(fixture.release).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(fixture.invoke.mock.calls[0]![0].privateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects another preview generation before registering resources', async () => {
+    const fixture = hostFixture();
+    fixture.invoke.mockImplementationOnce(async (payload) => {
+      fixture.generation.mockReturnValue(2);
+      return fixture.reply(payload);
+    });
+    await expect(prepareNativeFocusedWorking(fixture.options)).rejects.toThrow(/superseded/);
+    expect(fixture.registration).not.toHaveBeenCalled();
+  });
+});
 
 describe('native focused working transport admission', () => {
   it('rejects foreign resource families and preview inputs on the wrong subject', () => {
@@ -63,6 +206,86 @@ describe('native focused working transport admission', () => {
 });
 
 const addon = process.env.NOVELTEA_AUTHORING_NODE_ADDON;
+const cli = process.env.NOVELTEA_CLI;
+describe.skipIf(!addon || !cli)('real native host and pinned editor transport', () => {
+  it('prepares the acknowledged unsaved working Stage without a renderer Project or PNG worker', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-host-'));
+    const server = new EnginePreviewServer();
+    const priorPreviewRoot = process.env.NOVELTEA_ENGINE_PREVIEW_ROOT;
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/spatial-reference-a'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      const source = path.join(root, 'records/stages/layered.yaml');
+      const saved = await readFile(source, 'utf8');
+      process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = root;
+      const { writeFile } = await import('node:fs/promises');
+      await writeFile(path.join(root, 'index.html'), '<!doctype html>');
+      server.setProjectFilePath(path.join(root, 'project.yaml'), 'focused-working');
+      const session = await server.getSession();
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        {
+          addonPath: path.resolve(addon!),
+          workerScript: path.resolve(
+            process.cwd(),
+            'dist-electron/authoring-worker/native-authoring-worker.cjs',
+          ),
+          pollIntervalMs: 0,
+        },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('focused-working');
+      const edited = await working.applyAction(
+        [{ op: 'replace', path: '/stages/layered/label', value: 'Unsaved native host Stage' }],
+        [],
+      );
+      expect(edited.accepted, edited.error).toBe(true);
+      const revision = edited.workingRevision;
+      const result = await prepareNativeFocusedWorking({
+        projectSessionId: 'focused-working',
+        projectRoot: root,
+        expectedWorkingRevision: revision,
+        request: stageRequest,
+        shaderVariant: 'essl-300',
+        previewServer: server,
+        captureSnapshot: () => working.prepareFocusedWorking(revision, stageRequest),
+        isCurrent: () => working.workingRevision() === revision,
+      });
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+      if (result.status !== 'prepared') throw new Error('Expected native focused document.');
+      expect(result.document.data).toMatchObject({ sampleTimeMs: null });
+      expect(result.document.data).not.toHaveProperty('localization');
+      expect(result.document.resources.length).toBeGreaterThan(0);
+      const document = transportPinnedFocusedDocument(result.document, result.fetchPaths, {
+        projectInstanceId: 'renderer-project',
+        projectRevision: 7,
+        inputRevision: 'sha256:' + '9'.repeat(64),
+      });
+      expect(document.revision).toBe(result.document.revision);
+      expect(document.resourceRevision).toBe(result.resourceRevision);
+      expect(projectNativeManifest(document.resources)).toEqual(result.document.resources);
+      const red = document.resources.find((entry) => entry.resourceId === 'asset:red');
+      expect(red?.pinnedFetchPath).toMatch(/^__focused-prepared\//);
+      const response = await fetch(
+        `${session.origin}/project-assets/${red!.pinnedFetchPath}?sessionToken=${session.sessionToken}`,
+      );
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer())).toEqual(
+        await readFile(path.join(root, 'assets/images/red.png')),
+      );
+      expect(await readFile(source, 'utf8')).toBe(saved);
+    } finally {
+      await bridge?.closeAndWait();
+      await server.stop();
+      if (priorPreviewRoot === undefined) delete process.env.NOVELTEA_ENGINE_PREVIEW_ROOT;
+      else process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = priorPreviewRoot;
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
 describe.skipIf(!addon)('focused preparation through the real native working worker', () => {
   it('captures unsaved edits, rejects stale revisions and does not mutate saved sources', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-working-'));

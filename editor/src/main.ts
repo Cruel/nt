@@ -55,6 +55,7 @@ import {
   nativeProjectPatchArgumentsSchema,
   nativeProjectPrepareExportArgumentsSchema,
   nativeProjectPrepareRuntimeArgumentsSchema,
+  nativeProjectPrepareFocusedWorkingArgumentsSchema,
   nativeProjectReconcileArgumentsSchema,
   nativeProjectWorkingSourceImportArgumentsSchema,
   nativeProjectRunSuiteArgumentsSchema,
@@ -1715,6 +1716,27 @@ void app.whenReady().then(async () => {
         projectSessionId,
         expectedRevision,
         knownGraphGeneration,
+      );
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.NATIVE_PROJECT_PREPARE_FOCUSED_WORKING,
+    (arguments_) => nativeProjectPrepareFocusedWorkingArgumentsSchema.parse(arguments_),
+    (projectSessionId, expectedRevision, request, shaderVariant) => {
+      if (!nativeEditorAdmission)
+        throw new Error('Native focused preparation is not enabled for this editor.');
+      const projectRoot = activeProjectSessions.requireActiveProjectRoot(projectSessionId);
+      enginePreviewServer.setProjectFilePath(
+        path.join(projectRoot, 'project.yaml'),
+        projectSessionId,
+      );
+      return nativeEditorAdmission.prepareFocusedWorking(
+        projectSessionId,
+        expectedRevision,
+        request,
+        shaderVariant,
+        enginePreviewServer,
       );
     },
   );

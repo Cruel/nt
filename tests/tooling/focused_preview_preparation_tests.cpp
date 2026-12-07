@@ -124,6 +124,74 @@ int main(int argc, char** argv)
         const auto repeated = cli::prepare_focused_stage(snapshot, root, repeated_dir, options);
         require(repeated.prepared && repeated.prepared->request_wire == prepared.request_wire,
                 "Repeated fixed-input preparation produced a different document or manifest.");
+        {
+            const auto interactive_dir = fixture.directory / "interactive";
+            fs::create_directory(interactive_dir);
+            cli::FocusedStageOptions live{.id = "layered", .request_id = "live"};
+            live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            live.editor_display = cli::FocusedEditorDisplayPreference{4, 3, true};
+            const auto admitted =
+                session->prepare_focused_working(0, "stage", "layered", "", {}, true);
+            require(admitted.accepted, admitted.error);
+            const auto candidate =
+                cli::prepare_focused_stage(admitted, root, interactive_dir, live);
+            require(candidate.prepared.has_value(), candidate.diagnostics.empty()
+                                                        ? "Interactive Stage failed."
+                                                        : candidate.diagnostics.front().message);
+            const auto& data = candidate.prepared->request_wire.at("data");
+            const auto& profile = data.at("environment").at("profile");
+            require(data.at("sampleTimeMs").is_null() && !data.contains("localization") &&
+                        !data.contains("defaultFont") &&
+                        profile.at("name") == "custom-4x3-portrait" &&
+                        candidate.prepared->width == candidate.prepared->height * 3 / 4,
+                    "Interactive Stage retained static execution or lost the editor profile.");
+            const auto scrub_dir = fixture.directory / "scrub";
+            fs::create_directory(scrub_dir);
+            live.editor_sample_time_ms = 750;
+            const auto scrub = cli::prepare_focused_stage(admitted, root, scrub_dir, live);
+            require(scrub.prepared &&
+                        scrub.prepared->request_wire.at("data").at("sampleTimeMs") == 750 &&
+                        scrub.prepared->request_wire.at("resourceRevision") ==
+                            candidate.prepared->request_wire.at("resourceRevision"),
+                    "Interactive scrubbing changed physical resource identity.");
+            const auto private_dir = fixture.directory / "host-operation";
+            fs::create_directory(private_dir);
+            const std::string proof = "xxh3-128:" + std::string(32, 'a');
+            nlohmann::json request{{"expectedWorkingRevision", admitted.working_revision},
+                                   {"requestId", "detached-host"},
+                                   {"shaderVariant", "glsl-330"},
+                                   {"projectRoot", root.string()},
+                                   {"privateRoot", private_dir.string()},
+                                   {"snapshot",
+                                    {{"accepted", true},
+                                     {"workingRevision", admitted.working_revision},
+                                     {"sourceRevision", proof},
+                                     {"graphGeneration", *admitted.graph_generation},
+                                     {"project", nlohmann::json::parse(admitted.project_json)},
+                                     {"sourceRevisions", admitted.source_revisions},
+                                     {"textOverlays", admitted.text_overlays},
+                                     {"shaderOverlays", admitted.shader_overlays},
+                                     {"localizedAssets", admitted.localized_assets},
+                                     {"owners", admitted.owners},
+                                     {"locale", admitted.locale}}},
+                                   {"request",
+                                    {{"subject", "stage"},
+                                     {"recordId", "layered"},
+                                     {"locale", admitted.locale},
+                                     {"displayPreference", {{"mode", "project"}}},
+                                     {"previewInputs", {{"sampleTimeMs", nullptr}}}}}};
+            request["expectedWorkingRevision"] = admitted.working_revision + 1;
+            const auto wrong = cli::prepare_editor_focused_working(request.dump());
+            require(wrong.at("ok") == false && fs::is_empty(private_dir),
+                    "Host operation accepted a mismatched working revision.");
+            request["expectedWorkingRevision"] = admitted.working_revision;
+            const auto reply = cli::prepare_editor_focused_working(request.dump());
+            require(reply.at("ok") == true, "Detached host operation failed: " + reply.dump());
+            require(reply.at("admissionSourceRevision") == proof &&
+                        reply.at("document").at("requestId") == "detached-host" &&
+                        reply.at("document").at("data").at("sampleTimeMs").is_null(),
+                    "Host operation lost the detached admission identity.");
+        }
         const auto selected_dir = fixture.directory / "selected";
         fs::create_directory(selected_dir);
         options.camera = "camera";
@@ -235,6 +303,29 @@ int main(int argc, char** argv)
                         wire.at("data").contains("localization") &&
                         !wire.at("data").contains("stages"),
                     "Standalone Layout did not retain its native subject and fixed context.");
+            const auto live_dir = world.directory / "live-layout";
+            fs::create_directory(live_dir);
+            cli::FocusedStageOptions live{.id = "monitor", .request_id = "live-layout"};
+            live.subject = "layout";
+            live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto live_snapshot =
+                world_session->prepare_focused_working(0, "layout", "monitor", "", {}, true);
+            require(live_snapshot.accepted, live_snapshot.error);
+            const auto live_layout =
+                cli::prepare_focused_stage(live_snapshot, world_root, live_dir, live);
+            require(live_layout.prepared.has_value(),
+                    live_layout.diagnostics.empty() ? "Interactive Layout failed."
+                                                    : live_layout.diagnostics.front().message);
+            const auto& live_data = live_layout.prepared->request_wire.at("data");
+            require(!live_data.contains("sampleTimeMs") && !live_data.contains("localization") &&
+                        !live_data.contains("defaultFont") &&
+                        live_data.at("script").at("enabled") == true &&
+                        live_data.at("sourceUrl") ==
+                            "project:/__noveltea_inline_layout_monitor.rml" &&
+                        live_data.at("rml").at("text").get<std::string>().find("onclick") !=
+                            std::string::npos &&
+                        live_data.at("cursors").at("hotspotCursor") == "pointer",
+                    "Live Layout lost interactive source, event behavior or cursor settings.");
         }
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;

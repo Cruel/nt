@@ -187,6 +187,19 @@ const api: NovelTeaElectronApi = {
       shaderVariant,
       previewLocale,
     ),
+  nativeProjectPrepareFocusedWorking: (
+    projectSessionId,
+    expectedRevision,
+    request,
+    shaderVariant,
+  ) =>
+    invokeGuarded(
+      IPC_CHANNELS.NATIVE_PROJECT_PREPARE_FOCUSED_WORKING,
+      projectSessionId,
+      expectedRevision,
+      request,
+      shaderVariant,
+    ),
   nativeProjectTestReadiness: (projectSessionId, expectedRevision, testId) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_TEST_READINESS,

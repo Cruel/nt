@@ -188,6 +188,12 @@ interface NovelTeaElectronApiContract {
     shaderVariant: import('./shader-variants').ShaderVariant,
     previewLocale?: string | null,
   ): Promise<import('./editor-runtime-cache').EditorPreviewRuntimePreparationResult>;
+  nativeProjectPrepareFocusedWorking(
+    projectSessionId: string,
+    expectedRevision: number,
+    request: import('../main/services/native-authoring-worker-contract').NativeFocusedWorkingRequest,
+    shaderVariant: import('./shader-variants').ShaderVariant,
+  ): Promise<import('../main/services/native-focused-preview-preparation').PreparedFocusedWorking>;
   nativeProjectTestReadiness(
     projectSessionId: string,
     expectedRevision: number,

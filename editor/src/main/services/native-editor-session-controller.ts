@@ -15,6 +15,11 @@ import {
 } from './native-authoring-runtime-preparation';
 import { projectWithPreviewLocale, effectivePreviewLocale } from '../../shared/preview-locale';
 import { PSEUDO_PREVIEW_LOCALE } from '../../shared/pseudo-localization';
+import {
+  prepareNativeFocusedWorking,
+  type PreparedFocusedWorking,
+} from './native-focused-preview-preparation';
+import type { EnginePreviewServer } from '../engine-preview-server';
 import type { ShaderVariant } from '../../shared/shader-variants';
 import type { EditorRuntimePreparationResult } from '../../shared/editor-runtime-cache';
 import type {
@@ -40,7 +45,10 @@ import {
   nativeWorkingSourceProjection,
 } from './native-working-source-publisher';
 import type { WorkingSourceRepresentations } from '../../shared/editor-tooling';
-import type { NativeAuthoringPatchResult } from './native-authoring-worker-contract';
+import type {
+  NativeAuthoringPatchResult,
+  NativeFocusedWorkingRequest,
+} from './native-authoring-worker-contract';
 import {
   planOfflineWorkingSourceImport,
   workingSourceRevision,
@@ -89,6 +97,7 @@ export class NativeEditorSessionController {
       NativeAuthoringWorkingProject,
       | 'open'
       | 'prepareCompleteWorking'
+      | 'prepareFocusedWorking'
       | 'validateWorking'
       | 'semanticGraph'
       | 'applyRevisionedPatches'
@@ -1433,6 +1442,34 @@ export class NativeEditorSessionController {
     }
     if (generation !== this.generation || revision !== this.currentRevision(projectSessionId))
       throw new Error('Native Project changed during saved-source copy verification.');
+  }
+
+  /** Admit focused documents from the exact working Project, without
+   * compiling or copying an entire runtime package. */
+  async prepareFocusedWorking(
+    projectSessionId: string,
+    expectedRevision: number,
+    request: NativeFocusedWorkingRequest,
+    shaderVariant: ShaderVariant,
+    previewServer: Pick<EnginePreviewServer, 'captureFocusedGeneration' | 'registerFocusedAssets'>,
+  ): Promise<PreparedFocusedWorking> {
+    if (!this.isAdmitted(projectSessionId) || this.working.workingRevision() !== expectedRevision)
+      throw new Error('Stale native focused working preparation revision.');
+    const generation = this.generation;
+    const projectRoot = this.authority.requireActiveProjectRoot(projectSessionId);
+    return prepareNativeFocusedWorking({
+      projectSessionId,
+      expectedWorkingRevision: expectedRevision,
+      projectRoot,
+      request,
+      shaderVariant,
+      previewServer,
+      captureSnapshot: () => this.working.prepareFocusedWorking(expectedRevision, request),
+      isCurrent: () =>
+        generation === this.generation &&
+        this.isAdmitted(projectSessionId) &&
+        this.working.workingRevision() === expectedRevision,
+    });
   }
 
   /** Prepare playable content from the native complete Project, including
