@@ -3,6 +3,7 @@ import { nativeCheck, nativeOperation } from './native-schema-operations';
 import { cldrCardinalCategories } from '../cldr-cardinal-rules';
 import { withSchemaDocumentation } from './schema-documentation';
 import { isReservedSystemMessageKey, systemMessageDefinitionForKey } from './system-messages';
+import { entityIdSchema } from './authoring-common';
 
 function isAsciiAlpha(character: string): boolean {
   if (character.length !== 1) return false;
@@ -143,13 +144,12 @@ const assetRefSchema = z
     $ref: z.object({ collection: z.literal('assets'), id: z.string().min(1) }).strict(),
   })
   .strict();
-const fontAssetRefSchema = assetRefSchema;
 
 export const localeDefinitionSchema = z
   .object({
     supported: z.boolean(),
     parentLocale: localeIdSchema.nullable(),
-    fontStack: z.array(fontAssetRefSchema).nullable(),
+    fontStack: z.array(entityIdSchema).nullable(),
     displayName: nativeOperation('string.trim', z.string().trim()).min(1).optional(),
   })
   .strict();

@@ -972,7 +972,7 @@ const projectAccessibilityScaleSchema = z.object({
   }),
 });
 const projectAudioSchema = z.object({ audio: projectAudioSettingsSchema });
-const projectDefaultFontSchema = z.object({ assetId: entityIdSchema.nullable() });
+const projectDefaultFontSchema = z.object({ familyId: entityIdSchema.nullable() });
 const projectTitleScreenSchema = z.object({
   titleImageId: entityIdSchema.nullable().optional(),
   showProjectTitle: z.boolean().optional(),

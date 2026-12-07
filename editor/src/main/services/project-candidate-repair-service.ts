@@ -111,6 +111,7 @@ async function candidateRecognition(
     ['i18n/project.yaml', 'i18n'],
     ['editor.yaml', 'editor'],
     ['traits.yaml', 'traits'],
+    ['typography.yaml', 'typography'],
   ] as const) {
     // Match native inspect_repair_candidate: symlinked context directories
     // cannot establish evidence for the selected Project root.
@@ -141,6 +142,13 @@ async function candidateRecognition(
           Array.isArray(trait.ownerKinds) &&
           Array.isArray(trait.properties),
       )
+    )
+      evidence++;
+    if (
+      kind === 'typography' &&
+      ordinaryObject(value.fontFamilies) &&
+      ordinaryObject(value.styles) &&
+      (Object.keys(value.fontFamilies).length > 0 || Object.keys(value.styles).length > 0)
     )
       evidence++;
     if (evidence >= 2) return 'strong';

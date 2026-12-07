@@ -2613,7 +2613,7 @@ const compiledLocaleSchema = strict({
   nativeName: z.string().min(1),
   displayName: z.string().min(1),
   rightToLeft: z.boolean(),
-  fontStack: z.array(assetReferenceSchema),
+  fontStack: z.array(entityIdSchema),
   pluralCategories: z.array(z.enum(['zero', 'one', 'two', 'few', 'many', 'other'])).min(1),
   pluralRules: z.array(
     strict({
@@ -2713,10 +2713,6 @@ const runtimeSettingsSchema = strict({
     }),
   ),
   roomNavigationTransition: roomNavigationTransitionSchema,
-  text: strict({
-    defaultFont: assetReferenceSchema.nullable(),
-    fontStack: z.array(assetReferenceSchema),
-  }),
   titleScreen: strict({
     showAuthor: z.boolean(),
     showProjectTitle: z.boolean(),

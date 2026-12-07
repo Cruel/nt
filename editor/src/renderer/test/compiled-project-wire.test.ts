@@ -134,7 +134,6 @@ function representativeWireFixture() {
       },
       inventory: { playerInventory: 'player', defaultLayout: null },
       interaction: { defaultVerbMenuLayout: null },
-      text: { defaultFont: null, fontStack: [] },
       titleScreen: {
         titleImage: null,
         showProjectTitle: true,
@@ -686,11 +685,10 @@ describe('compiled project wire', () => {
 
   it('requires current font-stack fields within Compiled Project Format V1', () => {
     const fixture = representativeWireFixture();
-    const { fontStack: _textFontStack, ...textWithoutFontStack } = fixture.settings.text;
     expect(
       compiledProjectWireSchema.safeParse({
         ...fixture,
-        settings: { ...fixture.settings, text: textWithoutFontStack },
+        settings: { ...fixture.settings, text: { defaultFont: null, fontStack: [] } },
       }).success,
     ).toBe(false);
 

@@ -211,7 +211,6 @@ struct RuntimeSettings {
     DisplaySettings display;
     AccessibilitySettings accessibility;
     std::vector<SystemLayout> system_layouts;
-    TextSettings text;
     TitleScreenSettings title_screen;
     RoomNavigationTransition room_navigation_transition;
     AudioMixSettings audio;

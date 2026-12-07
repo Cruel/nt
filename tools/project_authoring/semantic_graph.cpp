@@ -241,9 +241,7 @@ std::string reference_role(std::string_view path, std::string_view target_collec
         return "layout-material";
     if (has("/settings/ui/systemLayouts/") || has("/settings/inventory/defaultLayout/"))
         return "system-layout";
-    if (has("/settings/text/defaultFont/"))
-        return "default-font";
-    if (has("/settings/text/fontStack/") || has("/localization/locales/") && has("/fontStack/"))
+    if (has("/typography/fontFamilies/"))
         return "font-stack";
     if (target_collection == "variables")
         return "variable-ref";
@@ -889,9 +887,8 @@ RecordGraphContribution record_contribution(const std::string& owner,
     if (family == "rooms" || family == "interactables")
         collect_nested(result.record, family, id, result.graph);
     if (family == "rooms")
-        for (const char* field :
-             {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
-              "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud"})
+        for (const char* field : {"/settings/display", "/settings/accessibility",
+                                  "/settings/ui/systemLayouts/game-hud"})
             result.graph.edge(key, project_key(field), "/" + owner, field, "explicit-ref");
     if (result.record.contains("traits") && result.record.at("traits").is_array()) {
         std::size_t index = 0;
@@ -1080,9 +1077,9 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
             // Every fixed Project setting has a stable path independent of
             // whether the authored YAML explicitly includes its default.
             for (const char* field :
-                 {"/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
-                  "/settings/text/fontStack", "/settings/ui/systemLayouts/game-hud",
-                  "/settings/ui/systemLayouts/pause-menu", "/settings/inventory/defaultLayout",
+                 {"/settings/display", "/settings/accessibility",
+                  "/settings/ui/systemLayouts/game-hud", "/settings/ui/systemLayouts/pause-menu",
+                  "/settings/inventory/defaultLayout",
                   "/settings/interaction/defaultVerbMenuLayout", "/localization/defaultLocale",
                   "/localization/sourceLocale", "/interactableInstances"}) {
                 result.graph.node(project_key(field), field, field);
@@ -2787,7 +2784,7 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             const auto owner = owner_of(edge.at("source"));
             if (!owner.empty())
                 outgoing[owner].push_back(&edge);
-            else if (within(member_string(edge, "sourcePath"), "/settings/text") ||
+            else if (within(member_string(edge, "sourcePath"), "/typography") ||
                      (interactive_editor &&
                       within(member_string(edge, "sourcePath"), "/settings/cursors")) ||
                      (interactive_editor && subject == "room" &&
@@ -3106,18 +3103,19 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                 current = member_string(locales.at(current), "parentLocale");
             }
         }
-        // Canonical font selection uses the active locale's explicit stack,
-        // or the Project text stack already admitted above. Unlike messages
-        // and Asset realizations, font stacks do not inherit parent locales.
+        // Font Family declarations own their faces; the typography owner is
+        // already traversed above. Locale stacks name families, not Assets.
         {
             const auto& definition = locales.at(physical_locale);
             if (definition.contains("fontStack") && definition.at("fontStack").is_array())
                 for (const auto& font : definition.at("fontStack").array_range()) {
-                    const auto font_id = member_string(font.at("$ref"), "id");
-                    if (font_id.empty() ||
-                        !graph.nodes.contains(record_key("assets", font_id).to_string()))
-                        throw std::runtime_error("Missing focused locale font: " + font_id);
-                    result.owners.insert("assets/" + font_id);
+                    const auto family_id = font.as<std::string>();
+                    if (family_id != "sys" &&
+                        !graph.nodes.contains(
+                            project_key("/typography/fontFamilies/" + escape_pointer(family_id))
+                                .to_string()))
+                        throw std::runtime_error("Missing focused locale Font Family: " +
+                                                 family_id);
                 }
         }
         for (const auto& owner : identity_owners) {
@@ -3212,7 +3210,7 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                         std::string_view(diagnostic.path).substr(prefix.size()));
             }
             if (paths.contains(diagnostic.source_path) || paths.contains(diagnostic.path) ||
-                within(diagnostic.path, "/settings/text") ||
+                within(diagnostic.path, "/typography") ||
                 within(diagnostic.path, "/settings/display") ||
                 within(diagnostic.path, "/settings/accessibility"))
                 return true;
@@ -3472,7 +3470,7 @@ bool ProjectSession::advance_semantic_graph_owners(const std::set<std::string>& 
     auto& resident = *semantic_graph_;
     // Optional root membership and its complete dependency contribution are
     // rebuilt together. Typography edits are infrequent configuration edits.
-    if (affected.contains("typography"))
+    if (affected.contains("typography") || affected.contains("i18n/project.yaml"))
         return false;
     std::set<std::string> structural, fixed;
     for (const auto& owner : affected) {
@@ -3885,6 +3883,8 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             return disk->second;
         return std::nullopt;
     }();
+    const auto system_font_path = std::string("/typography/fontFamilies/sys");
+    graph.node(project_key(system_font_path), system_font_path, "System font");
     if (typography_state) {
         if (!typography_state->valid || typography_state->normalized_json.empty()) {
             incomplete.push_back("typography");
@@ -3898,15 +3898,16 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             const auto style_path = [](const std::string& id) {
                 return "/typography/styles/" + escape_pointer(id);
             };
-            graph.node(project_key(family_path("sys")), family_path("sys"), "System font");
             for (const auto& family : typography.at("fontFamilies").object_range()) {
                 const auto path = family_path(std::string(family.key()));
                 graph.node(project_key(path), path, std::string(family.key()));
+                graph.edge(root, project_key(path), path, path, "typography-family");
                 walk(family.value(), path, project_key(path), graph);
             }
             for (const auto& style : typography.at("styles").object_range()) {
                 const auto path = style_path(std::string(style.key()));
                 graph.node(project_key(path), path, std::string(style.key()));
+                graph.edge(root, project_key(path), path, path, "typography-style");
                 walk(style.value(), path, project_key(path), graph);
                 const auto family_edge = [&](const Json& fields, const std::string& source) {
                     const auto family = member_string(fields, "fontFamily");
@@ -3949,6 +3950,24 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             }
         }
     }
+    if (const auto config = localization_source("i18n/project.yaml");
+        config && config->contains("locales") && config->at("locales").is_object())
+        for (const auto& locale : config->at("locales").object_range()) {
+            const auto path = "/localization/locales/" + escape_pointer(locale.key());
+            const auto key = project_key(path);
+            graph.node(key, path, std::string(locale.key()));
+            if (!locale.value().contains("fontStack") || !locale.value().at("fontStack").is_array())
+                continue;
+            std::size_t index = 0;
+            for (const auto& family : locale.value().at("fontStack").array_range()) {
+                if (!family.is_string())
+                    continue;
+                const auto target =
+                    "/typography/fontFamilies/" + escape_pointer(family.as<std::string>());
+                graph.edge(key, project_key(target), path + "/fontStack/" + std::to_string(index++),
+                           target, "typography-family");
+            }
+        }
     Json occurrences = Json::array();
     std::map<std::string, std::string> supplemental_sources;
     const auto& named_cursors = manifest_graph.named_cursors;

@@ -16,12 +16,6 @@ settings:
     defaultLayout: null
   interaction:
     defaultVerbMenuLayout: null
-  text:
-    defaultFont:
-      $ref:
-        collection: assets
-        id: body-font
-    fontStack: []
   titleScreen:
     titleImage: null
     showProjectTitle: true

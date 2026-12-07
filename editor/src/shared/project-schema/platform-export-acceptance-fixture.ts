@@ -120,9 +120,16 @@ export function createPlatformExportAcceptanceFixture() {
   project.editor.recordMetadata.assets = Object.fromEntries(
     assets.map(([id]) => [id, { tags: ['export-fixture'] }]),
   );
-  project.settings.text = {
-    defaultFont: { $ref: { collection: 'assets', id: 'body-font' } },
-    fontStack: [],
+  project.typography = {
+    defaultFontFamily: 'body-font',
+    fontFamilies: {
+      'body-font': {
+        regular: { $ref: { collection: 'assets', id: 'body-font' } },
+        syntheticStyles: true,
+      },
+    },
+    fallbackFontStack: [],
+    styles: {},
   };
   const app = project.settings.app as Record<string, unknown>;
   app.icon = { $ref: { collection: 'assets', id: 'app-icon' } };

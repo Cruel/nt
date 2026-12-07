@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 
 #include <charconv>
 
@@ -220,3 +221,18 @@ Typography decode_typography(Decoder& decoder, const Json& document)
 }
 
 } // namespace noveltea::core::compiled::wire::detail
+
+namespace noveltea::core {
+
+Result<compiled::Typography, Diagnostics> decode_compiled_typography(const nlohmann::json& document,
+                                                                     std::string source_path)
+{
+    compiled::wire::detail::Decoder decoder(std::move(source_path));
+    auto result = compiled::wire::detail::decode_typography(decoder, document);
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return Result<compiled::Typography, Diagnostics>::failure(std::move(diagnostics));
+    return Result<compiled::Typography, Diagnostics>::success(std::move(result));
+}
+
+} // namespace noveltea::core

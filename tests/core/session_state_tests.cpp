@@ -238,7 +238,6 @@ CompiledProject project()
                       compiled::WorldRasterPolicy::Capped},
                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
                      {},
-                     {std::nullopt},
                      {false, true, "Start", "", std::nullopt}},
         .entrypoint = child,
         .bootstrap_module = id<ScriptId>("bootstrap"),

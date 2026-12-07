@@ -205,6 +205,13 @@ export function resolveProjectDiagnosticTarget(
     return target(settingsTab, 'projectSettings.metadata');
   }
 
+  if (collection === 'typography') {
+    if (id === 'defaultFontFamily')
+      return fieldTarget(settingsTab, 'projectSettings.field.defaultFont');
+    if (id === 'fallbackFontStack')
+      return fieldTarget(settingsTab, 'projectSettings.field.fontStack');
+    return target(settingsTab, 'projectSettings.runtime');
+  }
   if (collection === 'settings') {
     if (id === 'startup') return target(settingsTab, 'projectSettings.startup');
     if (id === 'ui') {

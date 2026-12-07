@@ -852,6 +852,27 @@ TEST_CASE("Mixed LTR and RTL text emits visual bidi runs")
     CHECK(layout.lines.front().visual_runs.size() >= 3);
 }
 
+TEST_CASE("Typography OpenType features and tracking affect HarfBuzz shaping")
+{
+    auto assets = make_assets();
+    noveltea::text::TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{std::string(kSystemFontAsset)});
+    REQUIRE(font);
+    auto text = make_text(font, "AV");
+    const auto kerned = engine.measure_text(text).width;
+    text.style.open_type_features = {{"kern", 0}};
+    const auto unkerned = engine.measure_text(text).width;
+    CHECK(unkerned > kerned);
+    text.style.letter_spacing = 3.0f;
+    CHECK(engine.measure_text(text).width == Catch::Approx(unkerned + 6.0f));
+    text.value = "A\nV";
+    text.style.line_height = 1.5f;
+    const auto layout = engine.layout_text(text);
+    CHECK(layout.metrics.line_count == 2);
+    CHECK(layout.metrics.line_height == Catch::Approx(36.0f));
+    CHECK(layout.metrics.height == Catch::Approx(72.0f));
+}
+
 TEST_CASE("Bundled demo font does not claim Hebrew visual coverage")
 {
     auto assets = make_assets();

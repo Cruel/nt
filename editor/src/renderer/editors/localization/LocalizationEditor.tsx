@@ -353,9 +353,9 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   const localeEntries = Object.entries(localization.locales).sort(([a], [b]) => a.localeCompare(b));
   const fontAssets =
     surface === 'languages'
-      ? Object.values(project.assets)
-          .filter((asset) => parseAssetData(asset.data)?.kind === 'font')
-          .sort((a, b) => a.label.localeCompare(b.label))
+      ? ['sys', ...Object.keys(project.typography?.fontFamilies ?? {})]
+          .sort()
+          .map((id) => ({ id, label: id }))
       : [];
   const localizableAssets =
     surface === 'assets'
@@ -493,8 +493,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
       {
         op: 'replace',
         path: `/localization/locales/${escapeJsonPointerToken(locale)}/fontStack`,
-        value:
-          assetIds === null ? null : assetIds.map((id) => ({ $ref: { collection: 'assets', id } })),
+        value: assetIds,
       },
     ]);
   }
@@ -502,7 +501,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
   function addLocaleFont(locale: string, assetId: string) {
     if (!assetId) return;
     const stack = localization.locales[locale]?.fontStack ?? [];
-    const ids = stack.map((ref) => ref.$ref.id);
+    const ids = stack;
     if (!ids.includes(assetId)) setLocaleFontStack(locale, [...ids, assetId]);
   }
 
@@ -511,7 +510,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
     if (!stack) return;
     setLocaleFontStack(
       locale,
-      stack.map((ref) => ref.$ref.id).filter((id) => id !== assetId),
+      stack.filter((id) => id !== assetId),
     );
   }
 
@@ -1832,10 +1831,7 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                                 {t('localizationEditor.languages.addFallback')}
                               </option>
                               {fontAssets
-                                .filter(
-                                  (asset) =>
-                                    !definition.fontStack?.some((ref) => ref.$ref.id === asset.id),
-                                )
+                                .filter((asset) => !definition.fontStack?.includes(asset.id))
                                 .map((asset) => (
                                   <option key={asset.id} value={asset.id}>
                                     {asset.label} ({asset.id})
@@ -1845,14 +1841,14 @@ export function LocalizationEditor({ tab }: WorkbenchEditorProps) {
                             <div className="flex flex-wrap gap-1">
                               {(definition.fontStack ?? []).map((ref) => (
                                 <Button
-                                  key={ref.$ref.id}
+                                  key={ref}
                                   type="button"
                                   size="sm"
                                   variant="secondary"
-                                  onClick={() => removeLocaleFont(locale, ref.$ref.id)}
+                                  onClick={() => removeLocaleFont(locale, ref)}
                                   title={t('localizationEditor.languages.removeFallback')}
                                 >
-                                  {project.assets[ref.$ref.id]?.label ?? ref.$ref.id} ×
+                                  {ref} ×
                                 </Button>
                               ))}
                             </div>

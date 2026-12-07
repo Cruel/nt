@@ -1,0 +1,23 @@
+fallbackFontStack:
+  - dejavusans
+  - ipag
+fontFamilies:
+  dejavusans:
+    regular:
+      $ref:
+        collection: assets
+        id: dejavusans
+    bold:
+      $ref:
+        collection: assets
+        id: dejavusans-bold
+    italic:
+      $ref:
+        collection: assets
+        id: dejavusans-oblique
+  ipag:
+    regular:
+      $ref:
+        collection: assets
+        id: ipag
+styles: {}

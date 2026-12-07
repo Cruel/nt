@@ -1,0 +1,9 @@
+defaultFontFamily: body-font
+fallbackFontStack: []
+fontFamilies:
+  body-font:
+    regular:
+      $ref:
+        collection: assets
+        id: body-font
+styles: {}

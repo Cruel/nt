@@ -341,6 +341,25 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     imported = envelope('project', 'import', str(archive), str(root / 'imported'))
     assert Path(imported['projectFilePath']).is_file()
     assert Path(imported['projectFilePath']).read_bytes() == (created / 'project.yaml').read_bytes()
+    assert not (Path(imported['projectFilePath']).parent / 'typography.yaml').exists()
+
+    # Optional fixed-root authority: a previous absent-file proof must not
+    # hide a newly created Typography from a portable Project bundle.
+    typography = created / 'typography.yaml'
+    typography.write_text('defaultStyle: body\nstyles:\n  body:\n    fontFamily: sys\n    size: 28\n')
+    typography_archive = root / 'typography.ntproject'
+    envelope('--project', str(created), 'project', 'export', '--output',
+             str(typography_archive))
+    imported_typography = root / 'imported-typography'
+    envelope('project', 'import', str(typography_archive), str(imported_typography))
+    assert (imported_typography / 'typography.yaml').read_bytes() == typography.read_bytes()
+    typography.unlink()
+    removed_archive = root / 'removed-typography.ntproject'
+    envelope('--project', str(created), 'project', 'export', '--output',
+             str(removed_archive))
+    removed_typography = root / 'imported-removed-typography'
+    envelope('project', 'import', str(removed_archive), str(removed_typography))
+    assert not (removed_typography / 'typography.yaml').exists()
     print('Native CLI physical mutation, lifecycle and validation contracts passed.')
 
     # Native-only public authoring seam for #529: no Story catalog or runtime

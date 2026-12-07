@@ -540,10 +540,6 @@
         "role": "licenses"
       }
     ],
-    "text": {
-      "defaultFont": null,
-      "fontStack": []
-    },
     "titleScreen": {
       "showAuthor": false,
       "showProjectTitle": true,

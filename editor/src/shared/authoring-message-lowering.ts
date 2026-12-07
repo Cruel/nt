@@ -258,10 +258,7 @@ export function compileLocalization(
       parentLocale: definition.parentLocale,
       supported: definition.supported,
       ...localePresentationMetadata(locale, definition.displayName),
-      fontStack: (definition.fontStack ?? project.settings.text.fontStack).map((ref) => ({
-        kind: 'asset' as const,
-        id: ref.$ref.id,
-      })),
+      fontStack: definition.fontStack ?? project.typography?.fallbackFontStack ?? [],
     })),
     catalogs: sortedEntries(localization.locales).map(([locale]) => ({
       locale,

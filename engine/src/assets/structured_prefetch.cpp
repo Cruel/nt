@@ -763,7 +763,7 @@ struct StructuredAssetDependencyIndex::Impl {
         }
         const auto& room = *found->second;
         const auto& project = package->project();
-        if (const auto* graph = project.feature_contract()) {
+        if (const auto* graph = project.feature_contract(); graph && project.spatial()) {
             const auto& mounts = project.spatial()->room_mounts;
             if (const auto slots = mounts.find(id); slots != mounts.end()) {
                 std::vector<core::StageId> predicted;
@@ -1044,6 +1044,30 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     core::Diagnostics current_diagnostics;
 
     DescriptorAccumulator current(&seen);
+    // Project-level typography may be used by ActiveText even when there is
+    // no authored Stage. Its declared faces and default Materials belong to
+    // the mandatory publication, not just export's resource closure.
+    const auto& typography_project = m_index.m_impl->package->project();
+    if (const auto* graph = typography_project.feature_contract()) {
+        auto roots = core::compiled_typography_roots(typography_project.typography());
+        for (const auto& locale : typography_project.localization().locales)
+            roots.insert(roots.end(), locale.font_stack.begin(), locale.font_stack.end());
+        m_index.m_impl->append_spatial_resources(current, graph->runtime_demand(roots),
+                                                 current_diagnostics);
+        // Acquire the configured family itself as well as its face Assets.
+        // A Font Family ID need not equal any of its Asset IDs.
+        for (const auto& [id, family] : typography_project.typography().font_families) {
+            (void)family;
+            FontAssetRequest request{.alias = id.text(),
+                                     .source_path = std::nullopt,
+                                     .style = TextFontRegular,
+                                     .language = "und",
+                                     .size = 0.0f};
+            current.add(
+                {.request = request,
+                 .cache_key = make_font_cache_key(request, m_index.m_impl->source_generation)});
+        }
+    }
     if (const auto* snapshot = context.current_presentation) {
         if (snapshot->stages) {
             const auto& project = m_index.m_impl->package->project();

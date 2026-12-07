@@ -2,6 +2,7 @@
 #include "noveltea/core/data_asset_codec.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/core/typography.hpp"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_iostream.h>
@@ -20,6 +21,54 @@
 #include <utility>
 
 namespace noveltea::assets {
+
+FontAssetConfig project_font_config(const core::CompiledProject& project, std::string_view locale)
+{
+    FontAssetConfig config;
+    const auto& typography = project.typography();
+    for (const auto& definition : project.localization().locales)
+        if (auto resolved = core::compiled::resolve_typography(typography, project.localization(),
+                                                               definition.locale, std::nullopt))
+            config.locale_styles.emplace(definition.locale, std::move(resolved).value());
+    config.select_locale(std::string(locale));
+    for (const auto& id : typography.fallback_font_stack)
+        config.fallback_aliases.push_back(id.text());
+    // Preserve Asset aliases for pre-#722 inline markup and Layout dependencies.
+    for (const auto& asset : project.assets()) {
+        if (asset.kind != core::compiled::AssetKind::Font || asset.id.text() == "sys")
+            continue;
+        const auto id = core::FontFamilyId::create(asset.id.text());
+        if (id && typography.font_families.contains(id.value()))
+            continue;
+        config.families.push_back({.alias = asset.id.text(),
+                                   .regular = FontDesc{.asset_path = "project:/" + asset.path},
+                                   .bold = std::nullopt,
+                                   .italic = std::nullopt,
+                                   .bold_italic = std::nullopt});
+    }
+    const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
+        if (id)
+            if (const auto* asset = project.find_asset(*id))
+                return FontDesc{.asset_path = "project:/" + asset->path};
+        return std::nullopt;
+    };
+    for (const auto& [id, family] : typography.font_families) {
+        if (const auto regular = face(family.regular))
+            config.families.push_back({.alias = id.text(),
+                                       .regular = *regular,
+                                       .bold = face(family.bold),
+                                       .italic = face(family.italic),
+                                       .bold_italic = face(family.bold_italic),
+                                       .synthetic_styles = family.synthetic_styles});
+    }
+    for (const auto& definition : project.localization().locales) {
+        LocaleFontStackAssetConfig stack{.locale = definition.locale, .aliases = {}};
+        for (const auto& id : definition.font_stack)
+            stack.aliases.push_back(id.text());
+        config.locale_fallbacks.push_back(std::move(stack));
+    }
+    return config;
+}
 namespace {
 
 std::string filesystem_path_to_utf8(const std::filesystem::path& path)
@@ -1086,7 +1135,7 @@ void AssetManager::set_font_locale(std::string locale)
 {
     if (m_font_config.active_locale == locale)
         return;
-    m_font_config.active_locale = std::move(locale);
+    m_font_config.select_locale(std::move(locale));
     bump_source_generation_on_owner();
 }
 

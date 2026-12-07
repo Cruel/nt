@@ -1149,11 +1149,22 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
             collect_native_usages(manifest.at(pointer), path, "@project:" + path, id, collection,
                                   usages);
     };
-    for (const auto* path :
-         {"/bootstrapModule", "/entrypoint", "/undefinedInteractionProgram", "/prefetchHints",
-          "/settings/display", "/settings/accessibility", "/settings/text/defaultFont",
-          "/settings/text/fontStack", "/settings/cursors", "/settings/inventory/defaultLayout"})
+    for (const auto* path : {"/bootstrapModule", "/entrypoint", "/undefinedInteractionProgram",
+                             "/prefetchHints", "/settings/display", "/settings/accessibility",
+                             "/settings/cursors", "/settings/inventory/defaultLayout"})
         project_field(path);
+    if (std::filesystem::is_regular_file(root / "typography.yaml")) {
+        std::string error;
+        if (auto typography = RoomSession::open_typography_source(root, error)) {
+            const auto state = typography->snapshot();
+            if (state.valid)
+                collect_native_usages(Json::parse(state.normalized_json), "/typography",
+                                      "@project:/typography", id, collection, usages);
+            else
+                return failure("Native usages cannot certify Typography references.");
+        } else
+            return failure("Native usages cannot open Typography: " + error);
+    }
     const auto systems = Json::json_pointer("/settings/ui/systemLayouts");
     if (manifest.contains(systems))
         for (const auto& [role, _] : manifest.at(systems).items())

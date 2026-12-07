@@ -2368,6 +2368,27 @@ void typography_roundtrip(const std::filesystem::path& fixture)
     require(project != nullptr, "Cannot reopen Typography: " + error);
     require(prepare().at("typography").at("styles").at("body").at("size") == 24,
             "Saved Typography admitted on reopen");
+    const auto reject = [&](const std::string& value, std::string_view code) {
+        const auto invalid = project->patch(
+            project->working_revision(), {{RoomPatch::Operation::Replace, "/typography", value}});
+        require(invalid.accepted && !invalid.snapshot.valid &&
+                    std::any_of(invalid.snapshot.diagnostics.begin(),
+                                invalid.snapshot.diagnostics.end(),
+                                [&](const auto& diagnostic) { return diagnostic.code == code; }),
+                "Typography must reject invalid semantic references: " + std::string(code));
+        const auto restored = project->patch(
+            project->working_revision(),
+            {{RoomPatch::Operation::Replace, "/typography",
+              R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}}})"}});
+        require(restored.accepted && restored.snapshot.valid, "Typography recovery failed.");
+    };
+    reject(R"({"styles":{"a":{"extends":"b"},"b":{"extends":"a"}}})", "typography.extends_cycle");
+    reject(R"({"styles":{"a":{"localeOverrides":{"zz-ZZ":{"sizeScale":1}}}}})",
+           "typography.unknown_locale");
+    reject(R"({"styles":{"a":{"fontFamily":"missing"}}})", "typography.unknown_family");
+    reject(
+        R"({"styles":{"a":{"material":{"material":{"$ref":{"collection":"materials","id":"missing"}}}}}})",
+        "typography.unknown_material");
     auto edited =
         project->patch(project->working_revision(),
                        {{RoomPatch::Operation::Replace, "/typography/styles/body/size", "30"}});

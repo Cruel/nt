@@ -1988,7 +1988,7 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
             {"schema",      "contentMode",   "layoutId",        "layoutKind",   "templateId",
              "sourceUrl",   "defaultParent", "scopedStyles",    "script",       "rml",
              "rcss",        "lua",           "scalePolicy",     "contract",     "sampleState",
-             "environment", "cursors",       "shaderMaterials", "localization", "defaultFont",
+             "environment", "cursors",       "shaderMaterials", "localization", "typography",
              "sampleTimeMs"},
             diagnostics, "/");
         namespace wire = compiled::wire::detail;
@@ -1996,9 +1996,8 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
         if (const auto* localization = json_access::member(document, "localization"))
             result.localization =
                 wire::decode_localization(static_decoder, *localization, "/localization");
-        if (const auto* font = json_access::member(document, "defaultFont");
-            font && !font->is_null())
-            result.default_font = static_decoder.id<AssetId>(*font, "/defaultFont");
+        if (json_access::member(document, "typography"))
+            result.typography = wire::decode_typography(static_decoder, document);
         if (const auto* sample = json_access::member(document, "sampleTimeMs")) {
             if (!sample->is_number_unsigned() || sample->get<std::uint64_t>() > 86'400'000)
                 diagnostics.push_back(error("editor_preview.invalid_sample_time",
@@ -2836,13 +2835,13 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "defaultFont"},
+                      "typography"},
                      diagnostics, "/");
     else
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "defaultFont"},
+                      "typography"},
                      diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") !=
         (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
@@ -2932,8 +2931,8 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     decoder.duplicate_ids(result.animations, "/animations", [](const auto& a) { return a.id; });
     if (const auto* localization = json_access::member(document, "localization"))
         result.localization = wire::decode_localization(decoder, *localization, "/localization");
-    if (const auto* font = json_access::member(document, "defaultFont"); font && !font->is_null())
-        result.default_font = decoder.id<AssetId>(*font, "/defaultFont");
+    if (json_access::member(document, "typography"))
+        result.typography = wire::decode_typography(decoder, document);
     auto spatial_diagnostics = decoder.take_diagnostics();
     diagnostics.insert(diagnostics.end(), std::make_move_iterator(spatial_diagnostics.begin()),
                        std::make_move_iterator(spatial_diagnostics.end()));

@@ -763,13 +763,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             {"layouts", std::move(layout_documents)},
             {"shaderMaterials", materials},
             {"sampleTimeMs", options.time_ms},
-            {"localization", std::move(compiled_localization)},
-            {"defaultFont", settings.at("text").at("defaultFont").is_null()
-                                ? Json(nullptr)
-                                : Json(settings.at("text").at("defaultFont").at("$ref").at("id"))}};
+            {"localization", std::move(compiled_localization)}};
+        if (project.contains("typography"))
+            data["typography"] = lower_typography(project.at("typography"));
         if (interactive) {
             data.erase("localization");
-            data.erase("defaultFont");
+            data.erase("typography");
             data["sampleTimeMs"] = options.editor_sample_time_ms
                                        ? Json(*options.editor_sample_time_ms)
                                        : Json(nullptr);
@@ -1050,7 +1049,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             auto layout = *selected;
             if (!interactive) {
                 layout["localization"] = data.at("localization");
-                layout["defaultFont"] = data.at("defaultFont");
+                if (data.contains("typography"))
+                    layout["typography"] = data.at("typography");
                 layout["sampleTimeMs"] = options.time_ms;
             }
             auto decoded =

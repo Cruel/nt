@@ -63,7 +63,7 @@ describe('authoring project settings', () => {
     const project = createAuthoringProject();
     const settings = projectSettingsFromProject(project);
     expect(settings.ui.systemLayouts).toEqual({});
-    expect(settings.text.defaultFont).toBeNull();
+    expect(project.typography).toBeUndefined();
     expect(settings.titleScreen).toMatchObject({
       showProjectTitle: true,
       showAuthor: false,
@@ -288,10 +288,6 @@ describe('authoring project settings', () => {
       data: defaultLayoutData('Main Layout'),
     };
     project.settings.ui = { systemLayouts: { title: layoutRecordRef('main') } };
-    project.settings.text = {
-      defaultFont: assetRef('main-font'),
-      fontStack: [assetRef('main-font')],
-    };
     project.settings.titleScreen = {
       titleImage: assetRef('logo'),
       showProjectTitle: true,
@@ -303,17 +299,6 @@ describe('authoring project settings', () => {
     expect(
       validateTypedProjectSettings(project).filter((diagnostic) => diagnostic.severity === 'error'),
     ).toEqual([]);
-
-    project.settings.text = {
-      defaultFont: assetRef('logo'),
-      fontStack: [assetRef('logo')],
-    };
-    expect(validateTypedProjectSettings(project)).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ severity: 'error', path: '/settings/text/defaultFont/$ref' }),
-        expect.objectContaining({ severity: 'error', path: '/settings/text/fontStack/0/$ref' }),
-      ]),
-    );
   });
 
   it('rejects legacy project-scoped ComfyUI settings', () => {

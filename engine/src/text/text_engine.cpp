@@ -422,6 +422,10 @@ struct TextEngine::Impl {
                              -static_cast<float>(positions[i].y_advance) / 64.0f * inverse_scale};
             glyph.offset = {static_cast<float>(positions[i].x_offset) / 64.0f * inverse_scale,
                             -static_cast<float>(positions[i].y_offset) / 64.0f * inverse_scale};
+            // Tracking applies once per shaping cluster, never between a base
+            // character and its combining marks or components of a ligature.
+            if (i + 1 == glyph_count || infos[i + 1].cluster != infos[i].cluster)
+                glyph.advance.x += text.style.letter_spacing;
             shaped.width += glyph.advance.x;
             shaped.glyphs.push_back(glyph);
         }
@@ -751,7 +755,9 @@ TextLayout TextEngine::layout_text(const Text& text, float scale) const
         physical_font_metrics.line_gap * inverse_scale,
         physical_font_metrics.line_height * inverse_scale,
     };
-    const float line_height = std::max(font_metrics.line_height, text.style.size);
+    const float line_height = text.style.line_height > 0.0f
+                                  ? std::max(text.style.size * text.style.line_height, 1.0f)
+                                  : std::max(font_metrics.line_height, text.style.size);
     const TextBreaks breaks = collect_text_breaks(text.value, text.language);
     const SBCodepointSequence sequence{SBStringEncodingUTF8, text.value.data(), text.value.size()};
     SbAlgorithmPtr algorithm(SBAlgorithmCreate(&sequence));
@@ -1065,6 +1071,8 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
             out.metrics.line_height = std::max(span.size, 1.0f);
             out.metrics.ascender = out.metrics.line_height;
         }
+        if (span.line_height > 0.0f)
+            out.metrics.line_height = std::max(span.size * span.line_height, 1.0f);
         resolved_spans.push_back(std::move(out));
     }
     if (resolved_spans.empty()) {
@@ -1087,7 +1095,9 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
         text.value = styled_text.value;
         text.font = font.face;
         text.style.size = span.span.size;
+        text.style.letter_spacing = span.span.letter_spacing;
         text.style.open_type_features = span.span.open_type_features;
+        text.style.line_height = span.span.line_height;
         text.language = styled_text.language;
         auto shaped =
             m_impl->shape(text, begin, end, direction, span.physical_size, span.inverse_scale);

@@ -3589,6 +3589,140 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
         state.diagnostics.insert(state.diagnostics.end(), locales.diagnostics.begin(),
                                  locales.diagnostics.end());
     }
+    // Optional Typography is a Project root, not a record collection. Check
+    // its cross-owner references in the same global semantic generation as
+    // localization and Material dependencies, including an unsaved deletion.
+    if (localization_cache_->accepted) {
+        Json typography = Json::object();
+        typography["fontFamilies"] = Json::object();
+        typography["styles"] = Json::object();
+        typography["fallbackFontStack"] = Json::array();
+        if (!deleted_records_.contains("typography")) {
+            std::optional<RoomSessionSnapshot> source;
+            if (const auto working = records_.find("typography"); working != records_.end())
+                source = working->second->snapshot();
+            else if (!validation_view_active_ &&
+                     std::filesystem::is_regular_file(root_ / "typography.yaml")) {
+                std::string error;
+                if (auto disk = RoomSession::open_typography_source(root_, error))
+                    source = disk->snapshot();
+            }
+            if (source && source->valid)
+                typography = Json::parse(source->normalized_json);
+            else if (source && !source->valid) {
+                state.valid = false;
+                for (auto diagnostic : source->diagnostics) {
+                    diagnostic.path = "/typography" + diagnostic.path;
+                    state.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
+        }
+        const auto localization = Json::parse(localization_cache_->effective_json);
+        const auto& locales = localization.at("locales");
+        const auto& families = typography.at("fontFamilies");
+        const auto& styles = typography.at("styles");
+        const auto issue = [&](std::string path, std::string code, std::string message,
+                               std::string source = "typography.yaml") {
+            state.valid = false;
+            state.diagnostics.push_back({std::move(path),
+                                         std::move(code),
+                                         std::move(message),
+                                         "error",
+                                         std::move(source),
+                                         {},
+                                         {}});
+        };
+        const auto family_ref = [&](const Json& value, const std::string& path,
+                                    const std::string& source = "typography.yaml") {
+            const auto id = value.as<std::string>();
+            if (id != "sys" && !families.contains(id))
+                issue(path, "typography.unknown_family", "Unknown Font Family: " + id, source);
+        };
+        if (families.contains("sys"))
+            issue("/typography/fontFamilies/sys", "typography.reserved_family",
+                  "The sys Font Family is reserved by the engine.");
+        for (const auto& family : families.object_range()) {
+            const auto path = "/typography/fontFamilies/" + pointer_token(family.key());
+            for (const auto* field : {"regular", "bold", "italic", "boldItalic"}) {
+                if (!family.value().contains(field))
+                    continue;
+                const auto id = family.value().at(field).at("$ref").at("id").as<std::string>();
+                const auto asset = resolve_record("assets", id);
+                if (!asset || Json::parse(*asset).at("data").at("kind") != "font")
+                    issue(path + "/" + field, "typography.invalid_face",
+                          "Font Family face must reference a font Asset: " + id);
+            }
+        }
+        if (typography.contains("defaultFontFamily"))
+            family_ref(typography.at("defaultFontFamily"), "/typography/defaultFontFamily");
+        if (typography.contains("defaultStyle") &&
+            !styles.contains(typography.at("defaultStyle").as<std::string>()))
+            issue("/typography/defaultStyle", "typography.unknown_style",
+                  "Unknown default Text Style.");
+        std::size_t index = 0;
+        for (const auto& font : typography.at("fallbackFontStack").array_range())
+            family_ref(font, "/typography/fallbackFontStack/" + std::to_string(index++));
+        for (const auto& locale : locales.object_range()) {
+            if (!locale.value().contains("fontStack") || !locale.value().at("fontStack").is_array())
+                continue;
+            index = 0;
+            for (const auto& font : locale.value().at("fontStack").array_range())
+                family_ref(font,
+                           "/localization/locales/" + pointer_token(locale.key()) + "/fontStack/" +
+                               std::to_string(index++),
+                           "i18n/project.yaml");
+        }
+        for (const auto& style : styles.object_range()) {
+            const auto path = "/typography/styles/" + pointer_token(style.key());
+            const auto& fields = style.value();
+            if (fields.contains("fontFamily"))
+                family_ref(fields.at("fontFamily"), path + "/fontFamily");
+            if (fields.contains("localeOverrides"))
+                for (const auto& locale : fields.at("localeOverrides").object_range()) {
+                    const auto locale_path =
+                        path + "/localeOverrides/" + pointer_token(locale.key());
+                    if (!locales.contains(locale.key()))
+                        issue(locale_path, "typography.unknown_locale", "Unknown Project locale.");
+                    if (locale.value().contains("fontFamily"))
+                        family_ref(locale.value().at("fontFamily"), locale_path + "/fontFamily");
+                }
+            if (fields.contains("material")) {
+                const auto id =
+                    fields.at("material").at("material").at("$ref").at("id").as<std::string>();
+                const auto material = resolve_record("materials", id);
+                if (!material) {
+                    issue(path + "/material/material", "typography.unknown_material",
+                          "Unknown Text Style Material: " + id);
+                } else {
+                    const auto effective =
+                        resolve_material(id, *material, resolve_record, root_, shader_overlays_);
+                    if (!effective.accepted ||
+                        Json::parse(effective.effective_json).at("role") != "active-text")
+                        issue(path + "/material/material", "typography.invalid_material",
+                              "Text Style requires an active-text Material: " + id);
+                }
+            }
+            std::set<std::string> visited;
+            std::string current(style.key());
+            while (styles.contains(current)) {
+                if (!visited.insert(current).second) {
+                    issue(path + "/extends", "typography.extends_cycle",
+                          "Text Style inheritance cycle.");
+                    break;
+                }
+                const auto& ancestor = styles.at(current);
+                if (!ancestor.contains("extends"))
+                    break;
+                const auto parent = ancestor.at("extends").as<std::string>();
+                if (!styles.contains(parent)) {
+                    issue("/typography/styles/" + pointer_token(current) + "/extends",
+                          "typography.unknown_style", "Unknown parent Text Style: " + parent);
+                    break;
+                }
+                current = parent;
+            }
+        }
+    }
     // Exact Instance membership is manifest-owned; its Definition and Inventory
     // owners are independent records. A dirty manifest or inspected Definition
     // invalidates the dependent inventory/quantity/containment closure.
@@ -4986,6 +5120,9 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                  {"/project", "/settings", "/bootstrapModule", "/entrypoint",
                   "/undefinedInteractionProgram", "/prefetchHints", "/export/assetMemoryPolicies"})
                 add("project", path);
+            if ((records_.contains("typography") && records_.at("typography")->snapshot().dirty) ||
+                deleted_records_.contains("typography"))
+                add("typography", "/");
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the
             // pre-edit membership as well as the current membership.

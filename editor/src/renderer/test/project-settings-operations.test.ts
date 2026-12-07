@@ -65,7 +65,7 @@ describe('project settings operations', () => {
     }).state;
     const font = executeCommand(state, {
       type: 'project.setDefaultFont',
-      payload: { assetId: 'main-font' },
+      payload: { familyId: 'main-font' },
     });
     expect(font.ok).toBe(true);
     expect(font.state.document).toMatchObject({
@@ -74,13 +74,13 @@ describe('project settings operations', () => {
       bootstrapModule: { $ref: { collection: 'scripts', id: 'boot-alt' } },
       settings: {
         ui: { systemLayouts: { title: { $ref: { collection: 'layouts', id: 'main' } } } },
-        text: { defaultFont: { $ref: { collection: 'assets', id: 'main-font' } } },
       },
+      typography: { defaultFontFamily: 'main-font' },
     });
     const undone = undoCommand(font.state);
     expect(
-      (undone.state.document as ReturnType<typeof projectWithSettingsTargets>).settings.text,
-    ).toEqual({ defaultFont: null, fontStack: [] });
+      (undone.state.document as ReturnType<typeof projectWithSettingsTargets>).typography,
+    ).toBeUndefined();
   });
 
   it('rejects assigning an existing Layout with a custom Mount Contract to a system role', () => {
@@ -118,7 +118,7 @@ describe('project settings operations', () => {
     expect(result.ok).toBe(true);
     result = executeCommand(result.state, {
       type: 'project.setDefaultFont',
-      payload: { assetId: 'logo' },
+      payload: { familyId: 'logo' },
     });
     expect(result.ok).toBe(true);
     result = executeCommand(result.state, {
@@ -136,9 +136,9 @@ describe('project settings operations', () => {
       entrypoint: { kind: 'room', id: 'missing' },
       settings: {
         ui: { systemLayouts: { title: { $ref: { collection: 'layouts', id: 'missing' } } } },
-        text: { defaultFont: { $ref: { collection: 'assets', id: 'logo' } } },
         app: { icon: { $ref: { collection: 'assets', id: 'main-font' } } },
       },
+      typography: { defaultFontFamily: 'logo' },
     });
     expect(
       validateProjectSettingsAuthoringState(
@@ -148,7 +148,6 @@ describe('project settings operations', () => {
       expect.arrayContaining([
         expect.objectContaining({ path: '/entrypoint', severity: 'error' }),
         expect.objectContaining({ path: '/settings/ui/systemLayouts/title/$ref' }),
-        expect.objectContaining({ path: '/settings/text/defaultFont/$ref' }),
         expect.objectContaining({ path: '/settings/app/icon/$ref' }),
       ]),
     );

@@ -277,7 +277,7 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                 return 2;
             localized_stage.emplace();
             localized_stage->localization = layout.localization;
-            localized_stage->default_font = layout.default_font;
+            localized_stage->typography = layout.typography;
         } else if (subject == "room") {
             auto room = core::editor::decode_editor_room_preview_document_text(document->data_json);
             if (!room)

@@ -912,8 +912,13 @@ while True:
         localization_policy = world_project / "i18n/project.yaml"
         saved_policy = localization_policy.read_bytes()
         localization_policy.write_text(saved_policy.decode() +
-                                       "  fr: {supported: true, parentLocale: en, fontStack: [{$ref: {collection: assets, id: dejavusans}}]}\n"
-                                       "  fr-FR: {supported: true, parentLocale: fr, fontStack: [{$ref: {collection: assets, id: dejavusans}}]}\n")
+                                       "  fr: {supported: true, parentLocale: en, fontStack: [dejavusans]}\n"
+                                       "  fr-FR: {supported: true, parentLocale: fr, fontStack: [dejavusans]}\n")
+        typography_path = world_project / "typography.yaml"
+        assert not typography_path.exists()
+        typography_path.write_text(
+            "fontFamilies:\n  dejavusans:\n"
+            "    regular: {$ref: {collection: assets, id: dejavusans}}\n")
         font = source_root / "tests/projects/feature-lab"
         (world_project / "assets/fonts").mkdir(exist_ok=True)
         shutil.copy2(font / "assets/fonts/DejaVuSans.ttf", world_project / "assets/fonts")
@@ -990,6 +995,7 @@ while True:
         for name, contents in saved_monitor.items():
             (monitor / name).write_bytes(contents)
         localization_policy.write_bytes(saved_policy)
+        typography_path.unlink()
         messages_file.write_bytes(saved_messages)
         (locale_dir / "fr.yaml").unlink()
         (world_project / "records/assets/dejavusans.yaml").unlink()

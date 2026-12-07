@@ -207,6 +207,10 @@ bool matches_context_source(const fs::path& file, std::string_view kind)
         return value.value("chapters", Json()).is_object() &&
                value.value("tags", Json()).is_object() &&
                value.value("recordMetadata", Json()).is_object();
+    if (kind == "typography")
+        return value.value("fontFamilies", Json()).is_object() &&
+               value.value("styles", Json()).is_object() &&
+               (!value.at("fontFamilies").empty() || !value.at("styles").empty());
     if (kind == "traits") {
         if (value.empty())
             return false;
@@ -488,9 +492,10 @@ RepairCandidateEvidence inspect_repair_candidate(const fs::path& root)
     // Source recognition requires parsed, canonical content, not the presence
     // of a directory, filename, or an unrelated Project's symlink target.
     for (const auto& [relative, kind] :
-         std::array<std::pair<const char*, const char*>, 3>{{{"i18n/project.yaml", "i18n"},
+         std::array<std::pair<const char*, const char*>, 4>{{{"i18n/project.yaml", "i18n"},
                                                              {"editor.yaml", "editor"},
-                                                             {"traits.yaml", "traits"}}}) {
+                                                             {"traits.yaml", "traits"},
+                                                             {"typography.yaml", "typography"}}}) {
         if (std::string_view(kind) == "i18n" && !fs::is_directory(safe_status(root / "i18n")))
             continue;
         if (matches_context_source(root / relative, kind))

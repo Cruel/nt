@@ -409,10 +409,6 @@
         "role": "scene-choice"
       }
     ],
-    "text": {
-      "defaultFont": null,
-      "fontStack": []
-    },
     "titleScreen": {
       "showAuthor": false,
       "showProjectTitle": true,

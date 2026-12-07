@@ -419,12 +419,12 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
                               : std::nullopt;
                       auto font_stack =
                           font_stack_value
-                              ? decoder.array<AssetId>(
+                              ? decoder.array<FontFamilyId>(
                                     *font_stack_value, pointer_child(item_pointer, "fontStack"),
                                     [&](const nlohmann::json& reference,
                                         const std::string& reference_pointer) {
-                                        return decode_reference<AssetId>(
-                                            decoder, reference, reference_pointer, "asset");
+                                        return decoder.id<FontFamilyId>(reference,
+                                                                        reference_pointer);
                                     })
                               : std::nullopt;
                       auto plural_categories =
@@ -726,7 +726,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
 {
     if (!decoder.object(value, pointer,
                         {"accessibility", "audio", "cursors", "display", "interaction", "inventory",
-                         "roomNavigationTransition", "systemLayouts", "text", "titleScreen"}))
+                         "roomNavigationTransition", "systemLayouts", "titleScreen"}))
         return std::nullopt;
     const auto* accessibility_value = decoder.member(value, "accessibility", pointer);
     const auto* display_value = decoder.member(value, "display", pointer);
@@ -735,7 +735,6 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
     const auto* interaction_value = decoder.member(value, "interaction", pointer);
     const auto* inventory_value = decoder.member(value, "inventory", pointer);
     const auto* layouts_value = decoder.member(value, "systemLayouts", pointer);
-    const auto* text_value = decoder.member(value, "text", pointer);
     const auto* title_value = decoder.member(value, "titleScreen", pointer);
     const auto* transition_value = decoder.member(value, "roomNavigationTransition", pointer);
     std::optional<DisplaySettings> display;
@@ -1158,31 +1157,6 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
                                  : std::nullopt;
                   })
             : std::nullopt;
-    std::optional<TextSettings> text;
-    if (text_value &&
-        decoder.object(*text_value, pointer_child(pointer, "text"), {"defaultFont", "fontStack"})) {
-        const auto text_pointer = pointer_child(pointer, "text");
-        const auto* font_value = decoder.member(*text_value, "defaultFont", text_pointer);
-        const auto* font_stack_value = decoder.member(*text_value, "fontStack", text_pointer);
-        std::optional<AssetId> font;
-        bool font_ok = font_value != nullptr;
-        if (font_value && !font_value->is_null()) {
-            font = decode_reference<AssetId>(decoder, *font_value,
-                                             pointer_child(text_pointer, "defaultFont"), "asset");
-            font_ok = font.has_value();
-        }
-        auto font_stack =
-            font_stack_value
-                ? decoder.array<AssetId>(
-                      *font_stack_value, pointer_child(text_pointer, "fontStack"),
-                      [&](const nlohmann::json& reference, const std::string& reference_pointer) {
-                          return decode_reference<AssetId>(decoder, reference, reference_pointer,
-                                                           "asset");
-                      })
-                : std::nullopt;
-        if (font_ok && font_stack)
-            text = TextSettings{std::move(font), std::move(*font_stack)};
-    }
     std::optional<TitleScreenSettings> title;
     if (title_value && decoder.object(*title_value, pointer_child(pointer, "titleScreen"),
                                       {"showAuthor", "showProjectTitle", "startLabel", "subtitle",
@@ -1256,12 +1230,11 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
             transition = RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
     }
     if (!display || !accessibility || !cursors || !audio || !inventory || !interaction ||
-        !layouts || !text || !title || !transition)
+        !layouts || !title || !transition)
         return std::nullopt;
-    return RuntimeSettings{std::move(*display), std::move(*accessibility), std::move(*layouts),
-                           std::move(*text),    std::move(*title),         std::move(*transition),
-                           std::move(*audio),   std::move(*inventory),     std::move(*interaction),
-                           std::move(*cursors)};
+    return RuntimeSettings{std::move(*display),   std::move(*accessibility), std::move(*layouts),
+                           std::move(*title),     std::move(*transition),    std::move(*audio),
+                           std::move(*inventory), std::move(*interaction),   std::move(*cursors)};
 }
 
 std::optional<PropertyOwnerRef>

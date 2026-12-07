@@ -67,7 +67,7 @@ export interface SetProjectSystemLayoutPayload {
 }
 
 export interface SetProjectDefaultFontPayload {
-  assetId: string | null;
+  familyId: string | null;
 }
 
 export interface SetProjectTitleScreenPayload {
@@ -288,19 +288,16 @@ export function setProjectDefaultFontPatches(
   document: unknown,
   payload: SetProjectDefaultFontPayload,
 ): EntityOperationResult {
-  if (!projectForCommand(document))
+  const project = projectForCommand(document);
+  if (!project)
     return { patches: [], diagnostics: [error('Current document is not a NovelTea project.')] };
   const patches: JsonPatchOperation[] = [];
   const documentValue = toJsonValue(document);
-  ensureSettingsObject(patches, documentValue, '/settings/text');
-  patches.push(
-    patchValue(
-      documentValue,
-      '/settings/text/defaultFont',
-      payload.assetId === null ? null : assetRef(payload.assetId),
-    ),
-  );
-  return { patches, affectedPaths: ['/settings/text/defaultFont'] };
+  const typography = { fontFamilies: {}, fallbackFontStack: [], styles: {}, ...project.typography };
+  if (payload.familyId === null) delete typography.defaultFontFamily;
+  else typography.defaultFontFamily = payload.familyId;
+  patches.push(patchValue(documentValue, '/typography', typography));
+  return { patches, affectedPaths: ['/typography/defaultFontFamily'] };
 }
 
 export function setProjectTitleScreenPatches(

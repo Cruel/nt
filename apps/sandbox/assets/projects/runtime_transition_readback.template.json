@@ -40,7 +40,6 @@
       },
       "titleImage": null
     },
-    "text": { "defaultFont": null, "fontStack": [] },
     "inventory": {
       "playerInventory": null,
       "defaultLayout": null

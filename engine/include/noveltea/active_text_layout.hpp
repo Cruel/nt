@@ -28,6 +28,8 @@ struct ActiveTextLayoutOptions {
     double time_seconds = 0.0;
     std::string highlight_object_id;
     float highlight_font_size_multiplier = 1.0f;
+    float letter_spacing = 0.0f;
+    std::vector<OpenTypeFeature> open_type_features{};
 };
 
 struct ActiveTextGlyphVisual {

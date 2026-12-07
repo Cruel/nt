@@ -195,6 +195,9 @@ Json operate(const Json& request)
                 } else if (family == "traits") {
                     relative = "traits.yaml";
                     local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                } else if (family == "typography") {
+                    relative = "typography.yaml";
+                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
                 } else if (family == "localization") {
                     relative = "i18n/project.yaml";
                     local = first_end == std::string::npos ? "" : pointer.substr(first_end);

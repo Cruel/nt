@@ -310,6 +310,22 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
     options.language = surface->language;
     options.default_color = surface->text_color;
     options.line_spacing = 1.35f;
+    if (m_assets) {
+        const auto& config = m_assets->font_config();
+        if (const auto found = config.locale_styles.find(config.active_locale);
+            found != config.locale_styles.end()) {
+            const auto& style = found->second;
+            options.default_text_size = static_cast<float>(style.size) * surface->text_scale_factor;
+            options.line_spacing = static_cast<float>(style.line_height);
+            options.letter_spacing =
+                static_cast<float>(style.letter_spacing) * surface->text_scale_factor;
+            for (const auto& [tag, value] : style.open_type_features)
+                options.open_type_features.push_back({tag, value});
+            options.default_color = {
+                static_cast<float>(style.color.r), static_cast<float>(style.color.g),
+                static_cast<float>(style.color.b), static_cast<float>(style.color.a)};
+        }
+    }
     options.reveal_progress = m_playback.reveal_progress;
     options.alpha = m_playback.alpha;
     options.page_index = m_page_index;

@@ -89,7 +89,6 @@ compiled::CompiledProjectInput project_input()
                       compiled::WorldRasterPolicy::Capped},
                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
                      {},
-                     {std::nullopt},
                      {true, true, "Start", "", std::nullopt}},
         .entrypoint = child_id,
         .bootstrap_module = id<ScriptId>("bootstrap"),

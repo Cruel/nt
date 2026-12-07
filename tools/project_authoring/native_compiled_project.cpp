@@ -274,13 +274,10 @@ Json localization(const Json& project, const NativeMessageProjection& messages)
                 {"catalogs", Json::array()}};
     for (const auto& [locale, definition] : all_locales.items()) {
         const auto name = autonym(locale);
-        Json font_stack = Json::array();
-        const Json& fonts =
-            definition.contains("fontStack") && !definition.at("fontStack").is_null()
-                ? definition.at("fontStack")
-                : project.at("settings").at("text").at("fontStack");
-        for (const auto& font : fonts)
-            font_stack.push_back(ref("asset", font));
+        Json font_stack = definition.contains("fontStack") && !definition.at("fontStack").is_null()
+                              ? definition.at("fontStack")
+                              : project.value("typography", Json::object())
+                                    .value("fallbackFontStack", Json::array());
         const Json rules = plural_rules(locale);
         Json categories = Json::array();
         for (const auto& rule : rules)

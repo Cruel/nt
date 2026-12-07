@@ -140,6 +140,24 @@ TEST_CASE("compiled typography wire decodes strictly and resolves effective styl
     }
 }
 
+TEST_CASE("compiled project rejects retired text settings and Asset-based locale stacks",
+          "[typography]")
+{
+    auto document = fixture("minimal");
+    SECTION("legacy Project settings")
+    {
+        document["settings"]["text"] = {{"defaultFont", nullptr},
+                                        {"fontStack", nlohmann::json::array()}};
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("legacy locale Asset reference")
+    {
+        document["localization"]["locales"][0]["fontStack"] =
+            nlohmann::json::array({{{"kind", "asset"}, {"id", "missing"}}});
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("compiled spatial wire preserves mounts and derives optional features", "[spatial]")
 {
     auto document = fixture("minimal");

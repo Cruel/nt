@@ -3,6 +3,7 @@
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "noveltea/text/font.hpp"
@@ -61,6 +62,14 @@ struct FontAssetConfig {
     std::string active_locale;
     std::vector<LocaleFontStackAssetConfig> locale_fallbacks;
     std::vector<FontFamilyAssetDesc> families;
+    std::map<std::string, core::compiled::ResolvedTypography> locale_styles{};
+
+    void select_locale(std::string locale)
+    {
+        active_locale = std::move(locale);
+        if (const auto style = locale_styles.find(active_locale); style != locale_styles.end())
+            default_alias = style->second.font_family.text();
+    }
 };
 
 struct PreparedVideoTextureSample {

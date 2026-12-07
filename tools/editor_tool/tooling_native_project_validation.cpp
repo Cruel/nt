@@ -11,6 +11,10 @@
 #include "../project_authoring/material_semantics.hpp"
 
 #include <noveltea/core/fingerprint.hpp>
+#include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/rich_text.hpp>
+#include <noveltea/core/typography.hpp>
+#include <noveltea/text/font.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -267,19 +271,29 @@ void validate_or_reuse_font_result(OwnerValidation& state, Json& result)
     const auto* revisions = state.session->verified_source_revisions_view();
     if (!revisions)
         return;
-    for (const auto& locale : *state.font_inputs) {
-        for (const auto& font : locale.value("fonts", Json::array())) {
+    const auto prove_fonts = [&](const Json& object) {
+        for (const auto& font : object.value("fonts", Json::array())) {
             if (!font.is_string())
-                return;
+                return false;
             const auto path = font.get<std::string>();
+            if (path == noveltea::kSystemFontAsset)
+                continue; // Separately fenced by retained_font_system_sources_current.
             if (!path.starts_with("project:/"))
-                return; // Unknown external font binding: full physical check.
+                return false; // Unknown external font binding: full physical check.
             const auto relative = path.substr(std::string_view("project:/").size());
             const auto found = revisions->find(relative);
             if (found == revisions->end() || !found->second.starts_with("physical:"))
-                return;
+                return false;
             state.certified_font_sources.emplace(relative, found->second);
         }
+        return true;
+    };
+    for (const auto& locale : *state.font_inputs) {
+        if (!prove_fonts(locale))
+            return;
+        for (const auto& message : locale.at("messages"))
+            if (!prove_fonts(message))
+                return;
     }
     state.certified_font_inputs = *state.font_inputs;
     state.certified_font_result = result["fontCoverageResult"];
@@ -922,26 +936,143 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
         {"ja", "日本語"},     {"ko", "한국어"},     {"nl", "Nederlands"}, {"pl", "polski"},
         {"pt", "português"},  {"ru", "русский"},    {"sv", "svenska"},    {"tr", "Türkçe"},
         {"uk", "українська"}, {"vi", "Tiếng Việt"}, {"zh", "中文"}};
+    namespace core = noveltea::core;
+    namespace typography_model = noveltea::core::compiled;
+    // Only shaping inputs are needed here. Material applications are validated
+    // by the Project's Material/graph stages and cannot affect glyph coverage.
+    Json wire = project.value("typography", Json::object());
+    wire["fontFamilies"] = wire.value("fontFamilies", Json::object());
+    wire["styles"] = wire.value("styles", Json::object());
+    wire["fallbackFontStack"] = wire.value("fallbackFontStack", Json::array());
+    for (auto& family : wire["fontFamilies"]) {
+        family["syntheticStyles"] = family.value("syntheticStyles", true);
+        for (const auto* field : {"regular", "bold", "italic", "boldItalic"})
+            if (family.contains(field))
+                family[field] = {{"kind", "asset"}, {"id", family.at(field).at("$ref").at("id")}};
+    }
+    for (auto& style : wire["styles"])
+        style.erase("material");
+    auto decoded = core::decode_compiled_typography({{"typography", wire}}, "typography.yaml");
+    if (!decoded)
+        throw std::runtime_error("Cannot decode typography for font coverage.");
+    const auto& typography = decoded.value();
+    typography_model::Localization typed_localization{};
+    typed_localization.source_locale = source_locale;
+    typed_localization.default_locale = localization.at("defaultLocale").get<std::string>();
     for (const auto& [locale, definition] : locales.items()) {
+        typography_model::LocaleDefinition typed{};
+        typed.locale = locale;
+        if (const auto parent = definition.value("parentLocale", Json(nullptr)); parent.is_string())
+            typed.parent_locale = parent.get<std::string>();
+        const auto selected = definition.value("fontStack", Json(nullptr));
+        if (selected.is_array())
+            for (const auto& id : selected) {
+                auto parsed = core::FontFamilyId::create(id.get<std::string>());
+                if (!parsed)
+                    throw std::runtime_error("Invalid locale Font Family ID.");
+                typed.font_stack.push_back(std::move(parsed).value());
+            }
+        else
+            typed.font_stack = typography.fallback_font_stack;
+        typed_localization.locales.push_back(std::move(typed));
+    }
+    const auto asset_path = [&](const core::AssetId& id) -> std::string {
+        const auto& assets = project.at("assets");
+        if (!assets.contains(id.text()))
+            throw std::runtime_error("Unknown Font Asset: " + id.text());
+        const auto& asset = assets.at(id.text()).at("data");
+        if (asset.value("kind", std::string{}) != "font")
+            throw std::runtime_error("Font Family face must reference a font Asset: " + id.text());
+        return "project:/" + asset.at("source").at("path").get<std::string>();
+    };
+    const auto usage_formats = sources.value("usageFormats", Json::object());
+    for (const auto& locale_definition : typed_localization.locales) {
+        const auto& locale = locale_definition.locale;
+        const auto& definition = locales.at(locale);
         trace_native_validation("native font inputs: projecting locale");
-        const auto& selected = definition.value("fontStack", Json(nullptr));
-        const auto& stack =
-            selected.is_array() ? selected : project.at("settings").at("text").at("fontStack");
-        Json fonts = Json::array();
-        for (const auto& reference : stack) {
-            if (!reference.is_object() || !reference.contains("$ref") ||
-                !reference.at("$ref").is_object())
-                continue;
-            const auto id = reference.at("$ref").value("id", std::string{});
-            if (!project.at("assets").contains(id))
-                continue;
-            const auto& asset = project.at("assets").at(id).at("data");
-            if (asset.value("kind", std::string{}) != "font")
-                continue;
-            const auto& source = asset.at("source");
-            if (source.contains("path") && source.at("path").is_string())
-                fonts.push_back("project:/" + source.at("path").get<std::string>());
-        }
+        const auto default_style = typography_model::resolve_typography(
+            typography, typed_localization, locale, std::nullopt);
+        if (!default_style)
+            throw std::runtime_error(default_style.error().front().message);
+        const auto stack_for = [&](const std::string& alias, unsigned style_bits) {
+            Json fonts = Json::array();
+            const auto append = [&](const std::string& family_id, bool allow_legacy_asset) {
+                if (family_id == "sys") {
+                    fonts.push_back(noveltea::kSystemFontAsset);
+                    return;
+                }
+                auto id = core::FontFamilyId::create(family_id);
+                if (!id)
+                    throw std::runtime_error("Invalid Font Family ID: " + family_id);
+                if (const auto found = typography.font_families.find(id.value());
+                    found != typography.font_families.end()) {
+                    const auto face = typography_model::select_typography_face(
+                        found->second, (style_bits & core::FontBold) != 0,
+                        (style_bits & core::FontItalic) != 0);
+                    fonts.push_back(asset_path(face.asset));
+                } else if (allow_legacy_asset) {
+                    // Pre-#722 [f=] refers to an Asset alias, not a Font Family ID.
+                    auto legacy = core::AssetId::create(family_id);
+                    if (!legacy)
+                        throw std::runtime_error("Invalid inline font alias: " + family_id);
+                    fonts.push_back(asset_path(legacy.value()));
+                } else {
+                    throw std::runtime_error("Unknown Font Family: " + family_id);
+                }
+            };
+            append(alias, true);
+            for (const auto& id : locale_definition.font_stack)
+                append(id.text(), false);
+            return fonts;
+        };
+        const auto fonts = stack_for(default_style.value().font_family.text(), core::FontRegular);
+        const auto project_use = [&](const Json& message, const Json& format, Json& output) {
+            std::optional<core::TextStyleId> style_id;
+            if (format.contains("style") && format.at("style").is_string()) {
+                auto parsed = core::TextStyleId::create(format.at("style").get<std::string>());
+                if (!parsed)
+                    throw std::runtime_error("Invalid Text Style ID.");
+                style_id = std::move(parsed).value();
+            }
+            const auto resolved = typography_model::resolve_typography(
+                typography, typed_localization, locale, style_id);
+            if (!resolved)
+                throw std::runtime_error(resolved.error().front().message);
+            const auto& style = resolved.value();
+            const auto append = [&](std::string text, const std::string& alias, unsigned bits,
+                                    double size) {
+                if (text.empty())
+                    return;
+                auto use = message;
+                use["text"] = std::move(text);
+                use["fonts"] = stack_for(alias, bits);
+                use["fontSize"] = size;
+                use["letterSpacing"] = style.letter_spacing;
+                use["openTypeFeatures"] = style.open_type_features;
+                use["styleSignature"] = Json{{"family", alias},
+                                             {"fontStyle", bits},
+                                             {"size", size},
+                                             {"lineHeight", style.line_height},
+                                             {"letterSpacing", style.letter_spacing},
+                                             {"openTypeFeatures", style.open_type_features},
+                                             {"syntheticStyles", style.synthetic_styles}}
+                                            .dump();
+                output.push_back(std::move(use));
+            };
+            const auto text = message.at("text").get<std::string>();
+            if (format.value("markup", std::string{}) != "active-text") {
+                append(text, style.font_family.text(), core::FontRegular, style.size);
+                return;
+            }
+            // Use the current runtime grammar, including real bold/italic faces.
+            // #722 replaces this parser atomically; coverage consumes its runs.
+            core::RichTextParseOptions options;
+            options.default_style.font_alias = style.font_family.text();
+            options.default_style.font_size = static_cast<unsigned>(style.size);
+            const auto rich = core::parse_rich_text(text, options);
+            for (const auto& run : rich.runs)
+                append(run.text, run.style.font_alias, run.style.font_style, run.style.font_size);
+        };
         Json messages = Json::array();
         for (const auto& view : sources.at("messages")) {
             const auto id = view.at("id").get<std::string>();
@@ -954,7 +1085,6 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
             const bool translated = target.is_object() && !target.value("useSource", false);
             const auto text = translated ? target.value("text", std::string{})
                                          : view.at("source").get<std::string>();
-            messages.push_back({{"messageId", id}, {"sourcePath", path}, {"text", text}});
             const Json* pattern = nullptr;
             if (translated && target.contains("pattern"))
                 pattern = &target.at("pattern");
@@ -963,8 +1093,19 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                 if (source.contains("pattern"))
                     pattern = &source.at("pattern");
             }
-            if (pattern)
-                append_pattern_texts(*pattern, id, path, messages);
+            auto usages = view.value("usages", Json::array());
+            if (usages.empty())
+                usages.push_back(path);
+            for (const auto& usage : usages) {
+                const auto source_path = usage.get<std::string>();
+                const auto format = usage_formats.value(source_path, Json::object());
+                Json effective =
+                    Json::array({{{"messageId", id}, {"sourcePath", source_path}, {"text", text}}});
+                if (pattern)
+                    append_pattern_texts(*pattern, id, source_path, effective);
+                for (const auto& message : effective)
+                    project_use(message, format, messages);
+            }
         }
         auto language = locale.substr(0, locale.find('-'));
         std::transform(language.begin(), language.end(), language.begin(),
@@ -980,7 +1121,7 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                                 {"text", definition.at("displayName")}});
         result.push_back({{"locale", locale},
                           {"supported", definition.value("supported", false)},
-                          {"fonts", std::move(fonts)},
+                          {"fonts", fonts},
                           {"fingerprint", std::string{}},
                           {"messages", std::move(messages)}});
     }
@@ -1481,6 +1622,14 @@ Json validate(std::string_view request_text)
     // mutation before the public request. Compare the authoritative input
     // generation, not just this request's semantic work counters. Binary
     // Asset edits do not alter this input projection.
+    const auto typography_revision = [](const auto& revisions) {
+        const auto found = revisions.find("typography.yaml");
+        return found == revisions.end() ? std::string("absent") : found->second;
+    };
+    if (state.complete_project && state.session->verified_source_revisions_view() &&
+        typography_revision(state.complete_project_sources) !=
+            typography_revision(*state.session->verified_source_revisions_view()))
+        state.font_inputs.reset();
     if (state.complete_project &&
         state.complete_project_sources != complete_project_source_revisions(
                                               state.session->verified_source_revisions_view()))

@@ -543,7 +543,7 @@ struct TypedEditorLayoutPreviewDocument {
     TypedEditorAuthoredPreviewEnvironment environment;
     // Native one-shot preview metadata; interactive documents omit it.
     std::optional<compiled::Localization> localization;
-    std::optional<AssetId> default_font;
+    std::optional<compiled::Typography> typography;
     std::optional<std::uint64_t> sample_time_ms;
 };
 
@@ -570,7 +570,7 @@ struct TypedEditorStagePreviewDocument {
     // Optional one-shot localization projection. Existing interactive
     // editor Stage documents omit this field.
     std::optional<compiled::Localization> localization;
-    std::optional<AssetId> default_font;
+    std::optional<compiled::Typography> typography;
     struct CompositionContext {
         CompositionId composition;
         StageSpace space;

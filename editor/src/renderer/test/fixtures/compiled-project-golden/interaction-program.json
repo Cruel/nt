@@ -3899,13 +3899,6 @@
         "role": "licenses"
       }
     ],
-    "text": {
-      "defaultFont": {
-        "id": "font-main",
-        "kind": "asset"
-      },
-      "fontStack": []
-    },
     "titleScreen": {
       "showAuthor": false,
       "showProjectTitle": true,
@@ -4000,5 +3993,19 @@
         }
       ]
     }
-  ]
+  ],
+  "typography": {
+    "defaultFontFamily": "font-main",
+    "fallbackFontStack": [],
+    "fontFamilies": {
+      "font-main": {
+        "regular": {
+          "id": "font-main",
+          "kind": "asset"
+        },
+        "syntheticStyles": true
+      }
+    },
+    "styles": {}
+  }
 }

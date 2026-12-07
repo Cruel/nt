@@ -637,10 +637,12 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     std::map<std::string, std::string> named_keys;
     Json presentations = Json::object();
     Json guidance = Json::object();
+    Json usage_formats = Json::object();
     auto* projected_messages = &messages;
     auto* projected_usages = &usages;
     auto* projected_presentations = &presentations;
     auto* projected_guidance = &guidance;
+    auto* projected_usage_formats = &usage_formats;
     for (const auto& [id, source] : localization.at("messages").items()) {
         Json view{{"id", id}, {"kind", source.at("kind")}, {"source", source.at("source")}};
         if (source.value("kind", std::string{}) == "named") {
@@ -662,6 +664,7 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     std::string record_dependencies = Json(named_keys).dump();
     record_dependencies.push_back('\0');
     record_dependencies.append(localization.at("structuredMessageIds").dump());
+    record_dependencies.append("\0typography-usage-v1", 20);
     // Inherited Archetypes, Traits and Variables can change effective text
     // without modifying the consumer's normalized record.
     for (const auto& [owner, snapshot] : record_snapshots)
@@ -680,6 +683,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
             presentations[id] = value;
         for (const auto& [id, value] : fragment.at("guidance").items())
             guidance[id] = value;
+        if (fragment.contains("usageFormats"))
+            for (const auto& [path, format] : fragment.at("usageFormats").items())
+                usage_formats[path] = format;
     };
     const auto add_structured = [&](const std::string& path, const std::string& source,
                                     const Json* location, const Json* parent = nullptr) {
@@ -688,6 +694,12 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         const bool text = location && location->is_object() && location->contains("source") &&
                           location->at("source").is_object();
         const auto markup = text ? location->value("markup", std::string("plain")) : "";
+        if (text) {
+            Json format{{"markup", markup}};
+            if (location->contains("style"))
+                format["style"] = location->at("style");
+            (*projected_usage_formats)[path] = std::move(format);
+        }
         const auto semantic =
             text && markup == "active-text" ? linguistic(source) : normalized_text(source);
         std::string cue_contract;
@@ -773,12 +785,13 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         std::map<std::string, std::set<std::string>> owner_usages;
         Json owner_presentations = Json::object();
         Json owner_guidance = Json::object();
+        Json owner_usage_formats = Json::object();
         projected_messages = &owner_messages;
         projected_usages = &owner_usages;
         projected_presentations = &owner_presentations;
         projected_guidance = &owner_guidance;
+        projected_usage_formats = &owner_usage_formats;
         auto record = Json::parse(snapshot.normalized_json);
-        named_usages(record, "/" + owner, session, named_keys, owner_usages);
         if (message_families.contains(family)) {
             if (family == "rooms" || family == "characters" || family == "interactables") {
                 const auto resolved =
@@ -800,10 +813,25 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                 add_structured(path, source, location, parent);
             }
         }
+        named_usages(record, "/" + owner, session, named_keys, owner_usages);
+        for (const auto& [_, paths] : owner_usages)
+            for (const auto& path : paths)
+                if (path.starts_with("/" + owner + "/") && path.ends_with("/source")) {
+                    const auto relative = path.substr(owner.size() + 1);
+                    const auto* location =
+                        semantic_value(record, relative.substr(0, relative.size() - 7));
+                    if (location && location->is_object() && location->contains("markup")) {
+                        Json format{{"markup", location->at("markup")}};
+                        if (location->contains("style"))
+                            format["style"] = location->at("style");
+                        owner_usage_formats[path] = std::move(format);
+                    }
+                }
         const Json fragment{{"messages", owner_messages},
                             {"usages", owner_usages},
                             {"presentations", owner_presentations},
-                            {"guidance", owner_guidance}};
+                            {"guidance", owner_guidance},
+                            {"usageFormats", owner_usage_formats}};
         session.store_localization_record(owner, snapshot.normalized_json, record_dependencies,
                                           fragment.dump());
         merge_projection(fragment);
@@ -811,6 +839,7 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         projected_usages = &usages;
         projected_presentations = &presentations;
         projected_guidance = &guidance;
+        projected_usage_formats = &usage_formats;
     }
     const auto& settings = project.at("settings").at("titleScreen");
     for (const auto* name : {"subtitle", "startLabel"}) {
@@ -961,6 +990,8 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         output.push_back(view);
     }
     Json response{{"ok", true}, {"locale", locale}, {"messages", std::move(output)}};
+    if (request.value("allowSourceLocale", false))
+        response["usageFormats"] = std::move(usage_formats);
     if (!status.empty())
         response["statusFilter"] = status;
     return response;

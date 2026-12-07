@@ -514,17 +514,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
 
         for (const auto& id : selected_variants)
             payload_assets.insert(id);
-        for (const auto& locale_value : selected) {
-            for (const auto& definition : wire.at("localization").at("locales")) {
-                if (definition.at("locale") != locale_value)
-                    continue;
-                for (const auto& font : definition.at("fontStack")) {
-                    const auto id = string(font, "id");
-                    referenced.insert(id);
-                    payload_assets.insert(id);
-                }
-            }
-        }
+        // Typography's FeatureContractGraph closure above retains all declared
+        // families' faces, including the selected locales' fallback families.
         referenced.insert(selected_variants.begin(), selected_variants.end());
         referenced.insert(fallback_assets.begin(), fallback_assets.end());
 
@@ -551,6 +542,55 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         wire["localization"]["sourceLocale"] = default_locale;
         wire["localization"]["defaultLocale"] = default_locale;
         wire["localization"]["locales"] = std::move(prepared_locales);
+        // Catalogs are flattened for export and unselected locale definitions
+        // are removed. Preserve the effective typography inheritance before
+        // severing the parent chain. Per-style inheritance remains intact.
+        if (wire.contains("typography")) {
+            const auto& definitions = compiled_project.at("localization").at("locales");
+            const auto original_styles = wire.at("typography").at("styles");
+            for (auto& [id, style] : wire["typography"]["styles"].items()) {
+                std::vector<const Json*> ancestors;
+                std::set<std::string> seen;
+                auto ancestor = id;
+                while (!ancestor.empty() && seen.insert(ancestor).second &&
+                       original_styles.contains(ancestor)) {
+                    const auto& definition = original_styles.at(ancestor);
+                    ancestors.push_back(&definition);
+                    ancestor = definition.value("extends", std::string{});
+                }
+                Json overrides = Json::object();
+                for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it)
+                    if ((*it)->contains("localeOverrides"))
+                        for (const auto& [key, fields] : (*it)->at("localeOverrides").items()) {
+                            if (!overrides.contains(key))
+                                overrides[key] = Json::object();
+                            overrides[key].update(fields);
+                        }
+                Json flattened = Json::object();
+                for (const auto& locale : selected) {
+                    std::vector<std::string> chain;
+                    std::set<std::string> visited;
+                    auto current = locale.get<std::string>();
+                    while (!current.empty() && visited.insert(current).second) {
+                        chain.push_back(current);
+                        const auto found = std::find_if(
+                            definitions.begin(), definitions.end(),
+                            [&](const Json& item) { return item.at("locale") == current; });
+                        if (found == definitions.end())
+                            break;
+                        const auto parent = found->value("parentLocale", Json(nullptr));
+                        current = parent.is_string() ? parent.get<std::string>() : std::string{};
+                    }
+                    Json effective = Json::object();
+                    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+                        if (overrides.contains(*it))
+                            effective.update(overrides.at(*it));
+                    if (!effective.empty())
+                        flattened[locale.get<std::string>()] = std::move(effective);
+                }
+                style["localeOverrides"] = std::move(flattened);
+            }
+        }
         wire["localization"]["catalogs"] = Json::array();
         Json text_entries = Json::array();
         for (const auto& catalog : catalogs) {

@@ -107,6 +107,16 @@ function project() {
       imageMetadata: null,
     },
   };
+  next.typography = {
+    fontFamilies: {
+      'main-font': {
+        regular: { $ref: { collection: 'assets', id: 'main-font' } },
+        syntheticStyles: true,
+      },
+    },
+    fallbackFontStack: [],
+    styles: {},
+  };
   next.assets.logo = {
     id: 'logo',
     label: 'Logo',
@@ -1043,13 +1053,13 @@ describe('ProjectSettingsEditor', () => {
           interaction: {
             defaultVerbMenuLayout: { $ref: { collection: 'layouts', id: 'main' } },
           },
-          text: { defaultFont: { $ref: { collection: 'assets', id: 'main-font' } } },
           titleScreen: {
             titleImage: { $ref: { collection: 'assets', id: 'logo' } },
             startLabel: 'Begin',
           },
           app: { icon: { $ref: { collection: 'assets', id: 'logo' } } },
         },
+        typography: { defaultFontFamily: 'main-font' },
       }),
     );
   });

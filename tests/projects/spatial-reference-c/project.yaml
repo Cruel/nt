@@ -14,9 +14,6 @@ settings:
     defaultLayout: null
   interaction:
     defaultVerbMenuLayout: null
-  text:
-    defaultFont: null
-    fontStack: []
   titleScreen:
     titleImage: null
     showProjectTitle: true

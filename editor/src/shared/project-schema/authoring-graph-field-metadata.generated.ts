@@ -7288,10 +7288,6 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/settings/presentation/roomNavigationTransition/durationMs',
   '/settings/presentation/roomNavigationTransition/kind',
   '/settings/presentation/roomNavigationTransition/skippable',
-  '/settings/text/defaultFont/$ref/collection',
-  '/settings/text/defaultFont/$ref/id',
-  '/settings/text/fontStack/*/$ref/collection',
-  '/settings/text/fontStack/*/$ref/id',
   '/settings/titleScreen/showAuthor',
   '/settings/titleScreen/showProjectTitle',
   '/settings/titleScreen/startLabel',
@@ -7678,6 +7674,52 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/traits/*/properties/*/label',
   '/traits/*/properties/*/nullable',
   '/traits/*/properties/*/type',
+  '/typography/defaultFontFamily',
+  '/typography/defaultStyle',
+  '/typography/fallbackFontStack/*',
+  '/typography/fontFamilies/*/bold/$ref/collection',
+  '/typography/fontFamilies/*/bold/$ref/id',
+  '/typography/fontFamilies/*/boldItalic/$ref/collection',
+  '/typography/fontFamilies/*/boldItalic/$ref/id',
+  '/typography/fontFamilies/*/italic/$ref/collection',
+  '/typography/fontFamilies/*/italic/$ref/id',
+  '/typography/fontFamilies/*/regular/$ref/collection',
+  '/typography/fontFamilies/*/regular/$ref/id',
+  '/typography/fontFamilies/*/syntheticStyles',
+  '/typography/styles/*/color',
+  '/typography/styles/*/extends',
+  '/typography/styles/*/fontFamily',
+  '/typography/styles/*/glow/color',
+  '/typography/styles/*/glow/intensity',
+  '/typography/styles/*/glow/radius',
+  '/typography/styles/*/letterSpacing',
+  '/typography/styles/*/lineHeight',
+  '/typography/styles/*/localeOverrides/*/fontFamily',
+  '/typography/styles/*/localeOverrides/*/letterSpacing',
+  '/typography/styles/*/localeOverrides/*/lineHeight',
+  '/typography/styles/*/localeOverrides/*/sizeScale',
+  '/typography/styles/*/material/material/$ref/collection',
+  '/typography/styles/*/material/material/$ref/id',
+  '/typography/styles/*/material/parameters/*/source/facet',
+  '/typography/styles/*/material/parameters/*/source/kind',
+  '/typography/styles/*/material/parameters/*/source/property',
+  '/typography/styles/*/material/parameters/*/source/value',
+  '/typography/styles/*/material/parameters/*/source/value/*',
+  '/typography/styles/*/material/parameters/*/source/value/a',
+  '/typography/styles/*/material/parameters/*/source/value/b',
+  '/typography/styles/*/material/parameters/*/source/value/g',
+  '/typography/styles/*/material/parameters/*/source/value/r',
+  '/typography/styles/*/material/parameters/*/type',
+  '/typography/styles/*/material/textures/*/source/$ref/collection',
+  '/typography/styles/*/material/textures/*/source/$ref/id',
+  '/typography/styles/*/openTypeFeatures/*',
+  '/typography/styles/*/outline/color',
+  '/typography/styles/*/outline/size',
+  '/typography/styles/*/shadow/color',
+  '/typography/styles/*/shadow/offset/x',
+  '/typography/styles/*/shadow/offset/y',
+  '/typography/styles/*/shadow/softness',
+  '/typography/styles/*/size',
   '/undefinedInteractionProgram/completion/id',
   '/undefinedInteractionProgram/completion/kind',
   '/undefinedInteractionProgram/instructions/*/coexist',
@@ -8624,18 +8666,18 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'ooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooonsssssssssovnnnoooo' +
   'oooooooonooonnnnnoyopnnnooooooovsooooooooonyonnnnoooooooooonnnnnnnnnnnnnnnooooooonnnnooooonnoonooooooooooooooooooooooooo' +
   'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooonnooooonoooonnnoooooooooooooooooooooooooonnnnn' +
-  'nnsnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooooooooonnnnnnoooonnnnoooonnnnnnooooooooooooooooooooooo' +
+  'nnsnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooooooooonnnnnnoooonnnnnnnnnnooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnyonnooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnyonnooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonooooooooooooooooooo' +
-  'ooooooooooooooooooosooooooooooooonoooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooosooooooooooooooonooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooooo' +
-  'ooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooonnnnooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooonyon';
+  'oooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoo' +
+  'oooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonoooooooooooonooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonooooooooooooooooooooooooooooooo' +
+  'oooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooonnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -8661,10 +8703,11 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   scenes: 'e4b47ca3',
   schema: '63fb9bb9',
   scripts: 'c85b2d0d',
-  settings: 'f5056147',
+  settings: '3cb8848f',
   stages: '427483e1',
   tests: '2e161d16',
   traits: '371bbceb',
+  typography: '7fd73b83',
   undefinedInteractionProgram: 'da7c64b8',
   variables: 'b023a11b',
   verbs: 'bdbff5bf',
@@ -8694,10 +8737,11 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   scenes: 'e4b47ca3',
   schema: '63fb9bb9',
   scripts: 'c85b2d0d',
-  settings: 'f5056147',
+  settings: '3cb8848f',
   stages: '427483e1',
   tests: '2e161d16',
   traits: '371bbceb',
+  typography: '7fd73b83',
   undefinedInteractionProgram: 'da7c64b8',
   variables: 'b023a11b',
   verbs: 'bdbff5bf',

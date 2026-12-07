@@ -34,7 +34,6 @@ const assetRecordRefSchema = z
   })
   .strict();
 
-const fontAssetRefSchema = assetRecordRefSchema.nullable();
 const imageAssetRefSchema = assetRecordRefSchema.nullable();
 
 export { systemCursorNames, type SystemCursorName } from './authoring-cursor-vocabulary';
@@ -73,13 +72,6 @@ export const DEFAULT_PROJECT_CURSOR_SETTINGS = {
   },
   named: [],
 } satisfies z.input<typeof projectCursorSettingsSchema>;
-
-export const projectTextSettingsSchema = z
-  .object({
-    defaultFont: fontAssetRefSchema.default(null),
-    fontStack: z.array(assetRecordRefSchema),
-  })
-  .strict();
 
 export const projectTitleScreenSettingsSchema = z
   .object({
@@ -318,7 +310,6 @@ export const typedProjectSettingsSchema = z
       })
       .strict()
       .default({ defaultVerbMenuLayout: null }),
-    text: projectTextSettingsSchema.default({ defaultFont: null, fontStack: [] }),
     titleScreen: projectTitleScreenSettingsSchema.default({
       titleImage: null,
       showProjectTitle: true,
@@ -345,7 +336,6 @@ export const typedProjectSettingsSchema = z
   .strict();
 
 export type AssetRecordRef = z.infer<typeof assetRecordRefSchema>;
-export type ProjectTextSettings = z.infer<typeof projectTextSettingsSchema>;
 export type ProjectTitleScreenSettings = z.infer<typeof projectTitleScreenSettingsSchema>;
 export type ProjectAppSettings = z.infer<typeof projectAppSettingsSchema>;
 export type TypedProjectSettings = z.infer<typeof typedProjectSettingsSchema> & {
@@ -428,7 +418,6 @@ function objectValue(value: unknown): Record<string, unknown> {
 export function projectSettingsForEditing(project: AuthoringProject): TypedProjectSettings {
   const raw = objectValue(project.settings);
   const rawUi = objectValue(raw.ui);
-  const rawText = objectValue(raw.text);
   const rawInventory = objectValue(raw.inventory);
   const rawTitleScreen = objectValue(raw.titleScreen);
   const rawApp = objectValue(raw.app);
@@ -467,15 +456,6 @@ export function projectSettingsForEditing(project: AuthoringProject): TypedProje
       defaultLayout: Object.prototype.hasOwnProperty.call(rawInventory, 'defaultLayout')
         ? rawInventory.defaultLayout
         : null,
-    },
-    text: {
-      ...rawText,
-      defaultFont: Object.prototype.hasOwnProperty.call(rawText, 'defaultFont')
-        ? rawText.defaultFont
-        : null,
-      fontStack: Object.prototype.hasOwnProperty.call(rawText, 'fontStack')
-        ? rawText.fontStack
-        : [],
     },
     titleScreen: {
       titleImage: null,
@@ -873,16 +853,6 @@ export function validateTypedProjectSettings(
         `Missing default Inventory Layout '${settings.inventory.defaultLayout.$ref.id}'.`,
       ),
     );
-  validateAssetRef(
-    project,
-    settings.text.defaultFont,
-    '/settings/text/defaultFont',
-    'font',
-    diagnostics,
-  );
-  settings.text.fontStack.forEach((ref, index) =>
-    validateAssetRef(project, ref, `/settings/text/fontStack/${index}`, 'font', diagnostics),
-  );
   validateAssetRef(
     project,
     settings.titleScreen.titleImage,

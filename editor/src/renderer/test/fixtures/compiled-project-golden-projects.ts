@@ -1024,7 +1024,12 @@ export function comprehensiveGoldenProject(): AuthoringProject {
   ];
   project.maps.house = { id: 'house', label: 'House', data: map };
 
-  project.settings.text.defaultFont = projectAssetRef('font-main');
+  project.typography = {
+    defaultFontFamily: 'font-main',
+    fontFamilies: { 'font-main': { regular: projectAssetRef('font-main'), syntheticStyles: true } },
+    fallbackFontStack: [],
+    styles: {},
+  };
   project.settings.titleScreen.titleImage = projectAssetRef('image-main');
   project.settings.ui.systemLayouts.title = layoutRecordRef('hud-assets');
   project.settings.ui.systemLayouts['game-hud'] = layoutRecordRef('hud-inline');

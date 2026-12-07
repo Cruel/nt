@@ -247,7 +247,7 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
   if (
     targetId.startsWith('projectSettings.runtime') ||
     targetId.startsWith('projectSettings.field.systemLayout') ||
-    targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/settings/text/defaultFont']
+    targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
   )
     return 'runtime';
   if (targetId.startsWith('projectSettings.assetMemory')) return 'asset-memory';
@@ -296,7 +296,7 @@ const PROJECT_SETTINGS_FIELD_ANCHORS: Record<string, string> = {
   '/bootstrapModule': 'projectSettings.field.bootstrapModule',
   '/project/name': 'projectSettings.field.projectName',
   '/project/version': 'projectSettings.field.projectVersion',
-  '/settings/text/defaultFont': 'projectSettings.field.defaultFont',
+  '/typography/defaultFontFamily': 'projectSettings.field.defaultFont',
   '/settings/display/referenceResolution/width': 'projectSettings.field.referenceResolutionWidth',
   '/settings/display/referenceResolution/height': 'projectSettings.field.referenceResolutionHeight',
   '/settings/display/worldRasterPolicy': 'projectSettings.field.worldRasterPolicy',
@@ -1426,10 +1426,11 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   const imageAssets = Object.entries(project.assets)
     .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
     .map(([id, asset]) => ({ id, label: asset.label || id }));
-  const fontAssets = Object.entries(project.assets)
-    .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'font')
-    .map(([id, asset]) => ({ id, label: asset.label || id }));
-  const projectFontStack = settings.text.fontStack;
+  const fontAssets = Object.keys(project.typography?.fontFamilies ?? {}).map((id) => ({
+    id,
+    label: id,
+  }));
+  const projectFontStack = project.typography?.fallbackFontStack ?? [];
   const entrypointIsRoom = project.entrypoint?.kind === 'room' ? project.entrypoint.id : null;
   const entrypointCollection = project.entrypoint ? (`${project.entrypoint.kind}s` as const) : null;
   const entrypointRecord =
@@ -1473,7 +1474,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
 
   function setDefaultFont(assetId: string | null) {
     return commandSucceeded(
-      runProjectCommand('project.setDefaultFont', { assetId }, 'Set default font'),
+      runProjectCommand('project.setDefaultFont', { familyId: assetId }, 'Set default Font Family'),
     );
   }
 
@@ -1482,8 +1483,13 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
       runProjectCommand(
         'project.replaceAtPath',
         {
-          path: '/settings/text/fontStack',
-          value: assetIds.map((id) => ({ $ref: { collection: 'assets', id } })),
+          path: '/typography',
+          value: {
+            fontFamilies: {},
+            styles: {},
+            ...currentProject.typography,
+            fallbackFontStack: assetIds,
+          },
         },
         'Set Project font stack',
       ),
@@ -1993,11 +1999,11 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 <select
                   id="default-font"
                   className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  aria-invalid={fieldInvalid('/settings/text/defaultFont')}
+                  aria-invalid={fieldInvalid('/typography/defaultFontFamily')}
                   data-workbench-anchor={
-                    PROJECT_SETTINGS_FIELD_ANCHORS['/settings/text/defaultFont']
+                    PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
                   }
-                  value={valueOrNone(settings.text.defaultFont?.$ref.id)}
+                  value={valueOrNone(project.typography?.defaultFontFamily)}
                   onChange={(event) => setDefaultFont(nullableValue(event.currentTarget.value))}
                 >
                   <option value="__built_in__">Built-in default font</option>
@@ -2020,17 +2026,14 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                   value=""
                   onChange={(event) => {
                     const assetId = event.currentTarget.value;
-                    if (assetId && !projectFontStack.some((ref) => ref.$ref.id === assetId))
-                      void setProjectFontStack([
-                        ...projectFontStack.map((ref) => ref.$ref.id),
-                        assetId,
-                      ]);
+                    if (assetId && !projectFontStack.includes(assetId))
+                      void setProjectFontStack([...projectFontStack, assetId]);
                     event.currentTarget.value = '';
                   }}
                 >
                   <option value="">Add fallback font…</option>
                   {fontAssets
-                    .filter((asset) => !projectFontStack.some((ref) => ref.$ref.id === asset.id))
+                    .filter((asset) => !projectFontStack.includes(asset.id))
                     .map((asset) => (
                       <option key={asset.id} value={asset.id}>
                         {asset.label} ({asset.id})
@@ -2040,10 +2043,10 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 <div className="flex flex-wrap gap-1">
                   {projectFontStack.map((ref, index) => (
                     <div
-                      key={ref.$ref.id}
+                      key={ref}
                       className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
                     >
-                      <span>{project.assets[ref.$ref.id]?.label ?? ref.$ref.id}</span>
+                      <span>{ref}</span>
                       <Button
                         type="button"
                         size="sm"
@@ -2051,11 +2054,11 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                         className="h-5 px-1"
                         disabled={index === 0}
                         onClick={() => {
-                          const ids = projectFontStack.map((entry) => entry.$ref.id);
+                          const ids = [...projectFontStack];
                           [ids[index - 1], ids[index]] = [ids[index]!, ids[index - 1]!];
                           void setProjectFontStack(ids);
                         }}
-                        aria-label={`Move ${ref.$ref.id} earlier`}
+                        aria-label={`Move ${ref} earlier`}
                       >
                         ↑
                       </Button>
@@ -2066,11 +2069,11 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                         className="h-5 px-1"
                         disabled={index === projectFontStack.length - 1}
                         onClick={() => {
-                          const ids = projectFontStack.map((entry) => entry.$ref.id);
+                          const ids = [...projectFontStack];
                           [ids[index], ids[index + 1]] = [ids[index + 1]!, ids[index]!];
                           void setProjectFontStack(ids);
                         }}
-                        aria-label={`Move ${ref.$ref.id} later`}
+                        aria-label={`Move ${ref} later`}
                       >
                         ↓
                       </Button>
@@ -2080,13 +2083,9 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                         variant="ghost"
                         className="h-5 px-1"
                         onClick={() =>
-                          setProjectFontStack(
-                            projectFontStack
-                              .filter((entry) => entry.$ref.id !== ref.$ref.id)
-                              .map((entry) => entry.$ref.id),
-                          )
+                          setProjectFontStack(projectFontStack.filter((entry) => entry !== ref))
                         }
-                        aria-label={`Remove ${ref.$ref.id} from fallback stack`}
+                        aria-label={`Remove ${ref} from fallback stack`}
                       >
                         ×
                       </Button>

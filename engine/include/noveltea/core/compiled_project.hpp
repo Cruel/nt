@@ -178,7 +178,7 @@ struct LocaleDefinition {
     std::string native_name;
     std::string display_name;
     bool right_to_left = false;
-    std::vector<AssetId> font_stack;
+    std::vector<FontFamilyId> font_stack;
     std::vector<std::string> plural_categories{"other"};
     std::vector<PluralRule> plural_rules;
     LocaleNumberFormat number_format;
@@ -623,10 +623,6 @@ struct SystemLayout {
     SystemLayoutRole role;
     std::optional<LayoutId> layout;
 };
-struct TextSettings {
-    std::optional<AssetId> default_font;
-    std::vector<AssetId> font_stack;
-};
 struct TitleScreenSettings {
     bool show_author;
     bool show_project_title;
@@ -720,7 +716,6 @@ struct RuntimeSettings {
     DisplaySettings display;
     AccessibilitySettings accessibility;
     std::vector<SystemLayout> system_layouts;
-    TextSettings text;
     TitleScreenSettings title_screen;
     RoomNavigationTransition room_navigation_transition{TransitionKind::Cut, 0, std::nullopt, true};
     AudioMixSettings audio;

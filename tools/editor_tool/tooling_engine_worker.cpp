@@ -545,38 +545,6 @@ bool has_errors(const Diagnostics& diagnostics)
     return ToolingUiInputSink::has_errors(diagnostics);
 }
 
-noveltea::assets::FontAssetConfig
-project_font_config(const noveltea::core::CompiledProject& project, std::string_view runtime_locale)
-{
-    noveltea::assets::FontAssetConfig config;
-    for (const auto& asset : project.assets()) {
-        if (asset.kind != noveltea::core::compiled::AssetKind::Font)
-            continue;
-        config.families.push_back(noveltea::assets::FontFamilyAssetDesc{
-            .alias = asset.id.text(),
-            .regular = noveltea::FontDesc{.asset_path = "project:/" + asset.path},
-            .bold = std::nullopt,
-            .italic = std::nullopt,
-            .bold_italic = std::nullopt,
-            .synthetic_styles = true});
-    }
-    if (project.settings().text.default_font) {
-        if (const auto* font = project.find_asset(*project.settings().text.default_font))
-            config.default_alias = font->id.text();
-    }
-    for (const auto& font : project.settings().text.font_stack)
-        config.fallback_aliases.push_back(font.text());
-    config.active_locale = std::string(runtime_locale);
-    for (const auto& locale : project.localization().locales) {
-        noveltea::assets::LocaleFontStackAssetConfig stack;
-        stack.locale = locale.locale;
-        for (const auto& font : locale.font_stack)
-            stack.aliases.push_back(font.text());
-        config.locale_fallbacks.push_back(std::move(stack));
-    }
-    return config;
-}
-
 Result<void, Diagnostics> prepare_layout_font_leases(const RuntimePresentationSnapshot& snapshot,
                                                      const noveltea::core::CompiledProject& project,
                                                      noveltea::assets::AssetManager& assets,
@@ -803,8 +771,8 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     noveltea::text::TextFontAssetLoader font_loader(frontend_assets, text_engine);
     frontend_assets.bind_font_loader(&font_loader);
     const auto& runtime_project = running_game.value_if()->get()->package().project();
-    frontend_assets.configure_fonts(
-        project_font_config(runtime_project, running_game.value_if()->get()->runtime_locale()));
+    frontend_assets.configure_fonts(noveltea::assets::project_font_config(
+        runtime_project, running_game.value_if()->get()->runtime_locale()));
     noveltea::script::ScriptRuntime frontend_scripts;
     auto frontend_initialized = frontend_scripts.initialize({&frontend_assets});
     if (!frontend_initialized)

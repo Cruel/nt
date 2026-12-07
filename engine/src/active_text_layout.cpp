@@ -274,12 +274,28 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
                                                                   : metadata.glyph.style.font_alias;
         span.font_style = active_text_style_bits(metadata.glyph.style.font_style);
         span.size = resolved_glyph_size(metadata.glyph, options);
+        span.letter_spacing = options.letter_spacing;
+        span.open_type_features = options.open_type_features;
+        span.line_height = options.line_spacing;
         span.color = to_color(metadata.glyph.style.color);
         if (metadata.glyph.style.color.r == 0 && metadata.glyph.style.color.g == 0 &&
             metadata.glyph.style.color.b == 0 && metadata.glyph.style.color.a == 255) {
             span.color = options.default_color;
         }
         span.alpha = std::clamp(metadata.glyph.alpha, 0.0f, 1.0f);
+        // Rendering color/reveal metadata is resolved from the original
+        // glyph plan after shaping. Adjacent runs with identical shaping
+        // inputs must remain together so HarfBuzz can form ligatures.
+        if (!text.spans.empty()) {
+            auto& previous = text.spans.back();
+            if (previous.source_byte_end == span.source_byte_begin &&
+                previous.font_alias == span.font_alias && previous.font_style == span.font_style &&
+                previous.size == span.size && previous.letter_spacing == span.letter_spacing &&
+                previous.open_type_features == span.open_type_features) {
+                previous.source_byte_end = span.source_byte_end;
+                continue;
+            }
+        }
         text.spans.push_back(std::move(span));
     }
     if (text.spans.empty() && !text.value.empty()) {
@@ -288,6 +304,9 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
         span.source_byte_end = static_cast<uint32_t>(text.value.size());
         span.font_alias = options.default_font_alias;
         span.size = options.default_text_size;
+        span.letter_spacing = options.letter_spacing;
+        span.open_type_features = options.open_type_features;
+        span.line_height = options.line_spacing;
         span.color = options.default_color;
         text.spans.push_back(std::move(span));
     }
@@ -509,6 +528,9 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
             text.font = font;
             text.bounds = {0.0f, 0.0f, 0.0f, 0.0f};
             text.style.size = size;
+            text.style.letter_spacing = options.letter_spacing;
+            text.style.open_type_features = options.open_type_features;
+            text.style.line_height = options.line_spacing;
             text.wrap = TextWrap::NoWrap;
             text.align = TextAlign::Start;
             text.language = options.language;

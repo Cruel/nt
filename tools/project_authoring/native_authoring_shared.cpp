@@ -460,10 +460,6 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     result["interaction"] = {
         {"defaultVerbMenuLayout",
          reference(optional(source.at("interaction"), "defaultVerbMenuLayout"), "layout")}};
-    result["text"] = {
-        {"defaultFont", reference(optional(source.at("text"), "defaultFont"), "asset")},
-        {"fontStack", map_array(array(source.at("text"), "fontStack"),
-                                [](const Json& ref) { return reference(ref, "asset"); })}};
     const auto& title = source.at("titleScreen");
     result["titleScreen"] = {{"titleImage", reference(optional(title, "titleImage"), "asset")},
                              {"showProjectTitle", title.at("showProjectTitle")},

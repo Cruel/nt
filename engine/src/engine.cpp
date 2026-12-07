@@ -9,6 +9,7 @@
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/runtime_locale.hpp"
+#include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/material_codec.hpp"
 #include "noveltea/preview_bridge.hpp"
@@ -1221,31 +1222,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             game.package().shader_materials().value_or(ShaderMaterialProject{});
         const auto& display = project.settings().display;
         prepared.presentation_settings = presentation_settings_from(display);
-        for (const auto& asset : project.assets()) {
-            if (asset.kind != core::compiled::AssetKind::Font)
-                continue;
-            prepared.fonts.families.push_back(assets::FontFamilyAssetDesc{
-                .alias = asset.id.text(),
-                .regular = FontDesc{.asset_path = "project:/" + asset.path},
-                .bold = std::nullopt,
-                .italic = std::nullopt,
-                .bold_italic = std::nullopt,
-                .synthetic_styles = true});
-        }
-        if (project.settings().text.default_font) {
-            if (const auto* font = project.find_asset(*project.settings().text.default_font))
-                prepared.fonts.default_alias = font->id.text();
-        }
-        for (const auto& font : project.settings().text.font_stack)
-            prepared.fonts.fallback_aliases.push_back(font.text());
-        prepared.fonts.active_locale = std::string(game.runtime_locale());
-        for (const auto& locale : project.localization().locales) {
-            assets::LocaleFontStackAssetConfig stack;
-            stack.locale = locale.locale;
-            for (const auto& font : locale.font_stack)
-                stack.aliases.push_back(font.text());
-            prepared.fonts.locale_fallbacks.push_back(std::move(stack));
-        }
+        prepared.fonts = assets::project_font_config(project, game.runtime_locale());
         return prepared;
     };
     const auto apply_resources =
@@ -1295,7 +1272,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             return core::Result<void, core::Diagnostics>::failure(
                 {{.code = "host.game_load_fonts_invalid",
                   .message = "Failed to configure runtime UI font families and fallbacks.",
-                  .source_path = "project.settings.text"}});
+                  .source_path = "typography.yaml"}});
         }
         auto gate_bound = m_mandatory_assets.bind_package_on_owner(
             game.package(), m_renderer.active_shader_variant(),
@@ -2412,7 +2389,7 @@ bool Engine::Impl::prepare_pending_runtime_locale_change(runtime::RunningGame& r
     const std::string target = *m_pending_runtime_locale_change;
     const std::string previous_locale(running_game.runtime_locale());
     auto candidate_fonts = m_assets.font_config();
-    candidate_fonts.active_locale = target;
+    candidate_fonts.select_locale(target);
 
     const auto fail_change = [&](const core::Diagnostic& diagnostic) {
         m_runtime_locale_change_result = core::RuntimeLocaleChangeResultView{
@@ -2540,7 +2517,7 @@ void Engine::Impl::commit_pending_runtime_locale_change(runtime::RunningGame& ru
     const std::string previous_locale(running_game.runtime_locale());
     const auto previous_fonts = m_assets.font_config();
     auto candidate_fonts = previous_fonts;
-    candidate_fonts.active_locale = target;
+    candidate_fonts.select_locale(target);
 
     // The target font set and current visual resources are ready. Publish all commit-critical
     // locale state back-to-back on the owner thread before another render opportunity.
@@ -5186,11 +5163,48 @@ bool EngineTooling::configure_static_stage_localization(
                                         .bold_italic = std::nullopt,
                                         .synthetic_styles = true});
     }
-    if (document.default_font) {
-        if (!admitted.contains(document.default_font->text()))
+    {
+        const auto typography = document.typography.value_or(core::compiled::Typography{});
+        const auto style = core::compiled::resolve_typography(
+            typography, localization, localization.default_locale, std::nullopt);
+        if (!style)
             return false;
-        fonts.default_alias = document.default_font->text();
+        fonts.locale_styles.emplace(localization.default_locale, style.value());
+        fonts.select_locale(localization.default_locale);
+        const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
+            if (!id)
+                return std::nullopt;
+            for (const auto& family : fonts.families)
+                if (family.alias == id->text())
+                    return family.regular;
+            return std::nullopt;
+        };
+        std::vector<assets::FontFamilyAssetDesc> configured;
+        for (const auto& [id, family] : typography.font_families) {
+            const auto regular = face(family.regular);
+            const auto bold = face(family.bold);
+            const auto italic = face(family.italic);
+            const auto bold_italic = face(family.bold_italic);
+            if (!regular || (family.bold && !bold) || (family.italic && !italic) ||
+                (family.bold_italic && !bold_italic))
+                return false;
+            configured.push_back({.alias = id.text(),
+                                  .regular = *regular,
+                                  .bold = bold,
+                                  .italic = italic,
+                                  .bold_italic = bold_italic,
+                                  .synthetic_styles = family.synthetic_styles});
+            admitted.insert(id.text());
+        }
+        for (auto& family : configured) {
+            std::erase_if(fonts.families,
+                          [&](const auto& prior) { return prior.alias == family.alias; });
+            fonts.families.push_back(std::move(family));
+        }
     }
+    admitted.insert("sys");
+    if (!admitted.contains(fonts.default_alias))
+        return false;
     for (const auto& font : active->font_stack) {
         if (!admitted.contains(font.text()))
             return false;

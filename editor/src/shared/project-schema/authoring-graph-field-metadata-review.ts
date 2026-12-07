@@ -482,7 +482,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // authoring schema version. They change the compiled text/localization projection and resource
   // dependency surface, so classify the new leaves explicitly instead of shifting legacy review slots.
   [/^\/layouts\/\*\/data\/dependencies\/data(?:\/|$)/, OWNER],
-  [/^\/settings\/text\/fontStack(?:\/|$)/, OWNER],
+  [/^\/typography(?:\/|$)/, OWNER],
   [/^\/localization\/locales\/\*\/fontStack(?:\/|$)/, OWNER],
   // #265 adds Project-global cursor defaults and named cursor definitions. Every cursor field
   // changes the compiled Project cursor registry or one of its eager Asset dependencies.
@@ -1096,7 +1096,15 @@ const legacySchemaLeafPaths = [
   '/tests/*/data/steps/*/setEntrypoint/entrypoint/$ref/id' as JsonPointer,
   '/tests/*/data/steps/*/uiClick/target' as JsonPointer,
 ].sort();
-const legacyReviewedPaths = legacySchemaLeafPaths.filter((path) => !explicitFieldEffect(path));
+// #720 retires the old defaultFont Asset reference. Preserve only the two
+// historical review slots; the new typography leaves are explicitly classified.
+const legacyReviewedPaths = [
+  ...legacySchemaLeafPaths,
+  '/settings/text/defaultFont/$ref/collection' as JsonPointer,
+  '/settings/text/defaultFont/$ref/id' as JsonPointer,
+]
+  .sort()
+  .filter((path) => !explicitFieldEffect(path));
 // #348 removes the last two retired Material compatibility leaves from this alignment-only tree.
 // Their historical effects were both `none`, so drop those fixed slots instead of retaining obsolete
 // schema paths solely for positional bookkeeping.
@@ -1215,10 +1223,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     scenes: 'e4b47ca3',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
-    settings: 'f5056147',
+    settings: '3cb8848f',
     stages: '427483e1',
     tests: '2e161d16',
     traits: '371bbceb',
+    typography: '7fd73b83',
     undefinedInteractionProgram: 'da7c64b8',
     variables: 'b023a11b',
     verbs: 'bdbff5bf',

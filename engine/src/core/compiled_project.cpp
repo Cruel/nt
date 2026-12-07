@@ -868,7 +868,10 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                                   scene.identity.id.text()));
         }
     }
-    const auto typography_roots = compiled_typography_roots(input.typography);
+    auto typography_roots = compiled_typography_roots(input.typography);
+    for (const auto& locale : input.localization.locales)
+        typography_roots.insert(typography_roots.end(), locale.font_stack.begin(),
+                                locale.font_stack.end());
     if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty()) {
         for (const auto& [room, mounts] : spatial.room_mounts) {
             const auto room_index = rooms_index.find(room);

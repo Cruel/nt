@@ -31,7 +31,9 @@ struct TextSpan {
     float size = 24.0f;
     Color color{1.0f, 1.0f, 1.0f, 1.0f};
     float alpha = 1.0f;
+    float letter_spacing = 0.0f;
     std::vector<OpenTypeFeature> open_type_features{};
+    float line_height = 0.0f;
 };
 
 struct StyledText {

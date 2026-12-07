@@ -254,9 +254,14 @@ export function applyExportLocalizationClosure(
     const compiledLocale = compiledProject.localization.locales.find(
       (item) => item.locale === locale,
     );
-    for (const font of compiledLocale?.fontStack ?? []) {
-      payloadAssetIds.add(font.id);
-      requiredLocalizationAssetIds.add(font.id);
+    for (const id of compiledLocale?.fontStack ?? []) {
+      const family = compiledProject.typography?.fontFamilies[id];
+      if (!family) continue;
+      for (const face of [family.regular, family.bold, family.italic, family.boldItalic]) {
+        if (!face) continue;
+        payloadAssetIds.add(face.id);
+        requiredLocalizationAssetIds.add(face.id);
+      }
     }
   }
 
@@ -272,10 +277,52 @@ export function applyExportLocalizationClosure(
     const definition = compiledProject.localization.locales.find((item) => item.locale === locale);
     return definition ? [{ ...definition, parentLocale: null, supported: true }] : [];
   });
+  // Export materializes locale catalogs and removes locale parent links.
+  // Flatten the same base-to-child style / parent-to-child locale merge
+  // before pruning locale definitions, retaining the style inheritance DAG.
+  const typography = compiledProject.typography;
+  const preparedTypography = typography && {
+    ...typography,
+    styles: Object.fromEntries(
+      Object.entries(typography.styles).map(([id, style]) => {
+        const ancestors: (typeof style)[] = [];
+        const seen = new Set<string>();
+        let current: string | undefined = id;
+        while (current && !seen.has(current)) {
+          seen.add(current);
+          const definition: typeof style | undefined = typography.styles[current];
+          if (!definition) break;
+          ancestors.unshift(definition);
+          current = definition.extends;
+        }
+        const overrides: NonNullable<typeof style.localeOverrides> = {};
+        for (const ancestor of ancestors)
+          for (const [locale, fields] of Object.entries(ancestor.localeOverrides ?? {}))
+            overrides[locale] = { ...overrides[locale], ...fields };
+        const localeOverrides: NonNullable<typeof style.localeOverrides> = {};
+        for (const locale of includedLocales) {
+          const chain: string[] = [];
+          const visited = new Set<string>();
+          let active: string | null = locale;
+          while (active && !visited.has(active)) {
+            visited.add(active);
+            chain.unshift(active);
+            active =
+              compiledProject.localization.locales.find((item) => item.locale === active)
+                ?.parentLocale ?? null;
+          }
+          const effective = Object.assign({}, ...chain.map((key) => overrides[key] ?? {}));
+          if (Object.keys(effective).length) localeOverrides[locale] = effective;
+        }
+        return [id, { ...style, localeOverrides }];
+      }),
+    ),
+  };
 
   return {
     project: {
       ...compiledProject,
+      ...(preparedTypography ? { typography: preparedTypography } : {}),
       localization: {
         sourceLocale: policy.defaultLocale,
         defaultLocale: policy.defaultLocale,

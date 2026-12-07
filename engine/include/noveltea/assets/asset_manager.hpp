@@ -17,9 +17,13 @@
 
 namespace noveltea::core {
 class EditorAssetProfilerService;
+class CompiledProject;
 }
 
 namespace noveltea::assets {
+
+[[nodiscard]] FontAssetConfig project_font_config(const core::CompiledProject& project,
+                                                  std::string_view locale);
 
 class MandatoryPublicationScope;
 

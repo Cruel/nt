@@ -321,7 +321,7 @@ int main(int argc, char** argv)
             const auto& data = candidate.prepared->request_wire.at("data");
             const auto& profile = data.at("environment").at("profile");
             require(data.at("sampleTimeMs").is_null() && !data.contains("localization") &&
-                        !data.contains("defaultFont") &&
+                        !data.contains("typography") &&
                         profile.at("name") == "custom-4x3-portrait" &&
                         candidate.prepared->width == candidate.prepared->height * 3 / 4,
                     "Interactive Stage retained static execution or lost the editor profile.");
@@ -498,7 +498,7 @@ int main(int argc, char** argv)
                                                     : live_layout.diagnostics.front().message);
             const auto& live_data = live_layout.prepared->request_wire.at("data");
             require(!live_data.contains("sampleTimeMs") && !live_data.contains("localization") &&
-                        !live_data.contains("defaultFont") &&
+                        !live_data.contains("typography") &&
                         live_data.at("script").at("enabled") == true &&
                         live_data.at("sourceUrl") ==
                             "project:/__noveltea_inline_layout_monitor.rml" &&
