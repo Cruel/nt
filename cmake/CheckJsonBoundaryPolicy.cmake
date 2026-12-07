@@ -43,6 +43,8 @@ list(APPEND approved_header_paths
     "tools/editor_tool/native_cli_narrative_report.hpp"
     "tools/editor_tool/native_cli_platform.hpp"
     "tools/editor_tool/native_cli_platform_stage.hpp"
+    # Private same-build render request/response IPC; host CLI only.
+    "tools/editor_tool/native_cli_render_protocol.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
     # validate --working decodes the editor's external publication manifest and
     # recovery checkpoint into a disposable CLI-only validation view. This is

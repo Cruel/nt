@@ -2612,6 +2612,14 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
+    // Expected admission failures are result values, not exceptions. The
+    // standalone macOS host CLI has previously aborted while unwinding such
+    // failures; keep them on the ordinary structured-diagnostic path.
+    const auto reject = [&](std::string message) {
+        result.error = std::move(message);
+        result.project_json.clear();
+        return std::move(result);
+    };
     try {
         const std::string collection = subject == "stage"         ? "stages"
                                        : subject == "animation"   ? "animations"
@@ -2620,15 +2628,15 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                        : subject == "room"        ? "rooms"
                                                                   : "";
         if (collection.empty() || id.empty() || (subject != "composition" && !input_owners.empty()))
-            throw std::runtime_error("Unsupported focused Project subject or empty ID.");
+            return reject("Unsupported focused Project subject or empty ID.");
         const auto proof = semantic_graph_proof(expected_revision);
         if (!proof.generation)
-            throw std::runtime_error("Cannot establish focused Project graph generation.");
+            return reject("Cannot establish focused Project graph generation.");
         result.graph_generation = proof.generation;
         const auto& graph = *semantic_graph_;
         const auto physical = source_authority_->scoped_revisions();
         if (!physical)
-            throw std::runtime_error("Cannot establish focused Project source authority.");
+            return reject("Cannot establish focused Project source authority.");
         const auto owner_of = [](const Json& key) -> std::string {
             const auto kind = member_string(key, "kind");
             if (kind == "record")
@@ -2649,27 +2657,40 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             return path == prefix || (path.starts_with(prefix) && path.size() > prefix.size() &&
                                       path[prefix.size()] == '/');
         };
-        const auto pin_record = [&](const std::string& owner) -> RoomSessionSnapshot {
-            if (deleted_records_.contains(owner))
-                throw std::runtime_error("Focused dependency was deleted: " + owner);
+        std::string admission_error;
+        const auto pin_record = [&](const std::string& owner,
+                                    std::string& error) -> std::optional<RoomSessionSnapshot> {
+            if (deleted_records_.contains(owner)) {
+                error = "Focused dependency was deleted: " + owner;
+                return std::nullopt;
+            }
             if (const auto working = records_.find(owner); working != records_.end())
                 return working->second->snapshot();
             if (const auto saved = validation_records_.find(owner);
                 saved != validation_records_.end())
                 return saved->second->snapshot();
-            throw std::runtime_error("Focused dependency has no admitted source: " + owner);
+            error = "Focused dependency has no admitted source: " + owner;
+            return std::nullopt;
         };
-        const auto normalized_record = [&](const std::string& owner) {
-            const auto state = pin_record(owner);
-            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
-                throw std::runtime_error("Invalid focused dependency: " + owner);
-            return Json::parse(state.normalized_json);
+        const auto normalized_record = [&](const std::string& owner,
+                                           std::string& error) -> std::optional<Json> {
+            const auto state = pin_record(owner, error);
+            if (!state)
+                return std::nullopt;
+            if (!state->valid || state->normalized_json.empty() ||
+                !state->conflicting_paths.empty()) {
+                error = "Invalid focused dependency: " + owner;
+                return std::nullopt;
+            }
+            return Json::parse(state->normalized_json);
         };
         const AuthoringRecordResolver resolve_record =
             [&](std::string_view family, std::string_view record_id) -> std::optional<std::string> {
             try {
-                return normalized_record(std::string(family) + "/" + std::string(record_id))
-                    .to_string();
+                std::string error;
+                const auto record =
+                    normalized_record(std::string(family) + "/" + std::string(record_id), error);
+                return record ? std::optional<std::string>{record->to_string()} : std::nullopt;
             } catch (const std::exception&) {
                 return std::nullopt;
             }
@@ -2681,19 +2702,22 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                        ? member_string(value.at("$ref"), "id")
                        : std::string{};
         };
-        const auto effective_record = [&](const std::string& family, const Json& record) {
+        const auto effective_record = [&](const std::string& family,
+                                          const Json& record) -> std::optional<Json> {
             if (!record.contains("archetype") || ref_id(record.at("archetype")).empty())
                 return record;
             const auto effective =
                 validate_archetype_owner(family, record.to_string(), resolve_record);
-            if (effective.effective_json.empty())
-                throw std::runtime_error("Cannot resolve focused " + family + " Archetype.");
+            if (effective.effective_json.empty()) {
+                admission_error = "Cannot resolve focused " + family + " Archetype.";
+                return std::nullopt;
+            }
             return Json::parse(effective.effective_json);
         };
         const auto root_key = record_key(collection, id).to_string();
         if (!graph.nodes.contains(root_key))
-            throw std::runtime_error("Focused " + std::string(subject) +
-                                     " does not exist: " + std::string(id));
+            return reject("Focused " + std::string(subject) +
+                          " does not exist: " + std::string(id));
         // Traverse existing semantic edges by owner, including nested nodes.
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
@@ -2705,7 +2729,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 (family != "assets" && family != "animations" && family != "materials" &&
                  family != "motion-tracks") ||
                 !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
-                throw std::runtime_error("Missing focused Composition input dependency: " + owner);
+                return reject("Missing focused Composition input dependency: " + owner);
             result.owners.insert(owner);
         }
         std::map<std::string, std::vector<const Json*>> outgoing;
@@ -2729,8 +2753,13 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         std::map<std::string, Json> query_records;
         if (subject == "room") {
             const auto selected_owner = "rooms/" + std::string(id);
-            const auto selected = effective_record("rooms", normalized_record(selected_owner));
-            const auto& selected_data = selected.at("data");
+            const auto selected_record = normalized_record(selected_owner, admission_error);
+            if (!selected_record)
+                return reject(admission_error);
+            const auto selected = effective_record("rooms", *selected_record);
+            if (!selected)
+                return reject(admission_error);
+            const auto& selected_data = selected->at("data");
             presentation_owners.insert(selected_owner);
             std::set<std::string> cast, placed_instances;
             for (const auto& entry : selected_data.at("cast").array_range())
@@ -2749,23 +2778,27 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 if (member_string(node.at("key"), "kind") != "record")
                     continue;
                 if (owner.starts_with("characters/")) {
-                    const auto character = normalized_record(owner);
-                    if (cast.contains(member_string(character, "id")) ||
-                        in_room(character.at("data").at("initialWorldState").at("location")))
+                    const auto character = normalized_record(owner, admission_error);
+                    if (!character)
+                        return reject(admission_error);
+                    if (cast.contains(member_string(*character, "id")) ||
+                        in_room(character->at("data").at("initialWorldState").at("location")))
                         presentation_owners.insert(owner);
                 } else if (owner.starts_with("rooms/")) {
                     // Other valid Room identities are observable by arbitrary
                     // read-only property queries. An unrelated malformed Room
                     // is not admitted; a referenced one still fails closed.
-                    const auto state = pin_record(owner);
-                    if (state.valid && !state.normalized_json.empty() &&
-                        state.conflicting_paths.empty())
+                    const auto state = pin_record(owner, admission_error);
+                    if (!state)
+                        return reject(admission_error);
+                    if (state->valid && !state->normalized_json.empty() &&
+                        state->conflicting_paths.empty())
                         result.owners.insert(owner);
                 }
             }
             const auto manifest = source_->snapshot();
             if (!manifest.valid || manifest.normalized_json.empty())
-                throw std::runtime_error("Focused Room manifest is invalid.");
+                return reject("Focused Room manifest is invalid.");
             const auto project = Json::parse(manifest.normalized_json);
             if (project.contains("interactableInstances")) {
                 walk(project.at("interactableInstances"), "/interactableInstances",
@@ -2781,9 +2814,11 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             std::vector<std::string> visible(presentation_owners.begin(),
                                              presentation_owners.end());
             for (std::size_t i = 0; i < visible.size(); ++i) {
-                const auto record = normalized_record(visible[i]);
+                const auto record = normalized_record(visible[i], admission_error);
+                if (!record)
+                    return reject(admission_error);
                 const auto& configuration =
-                    visible[i].starts_with("archetypes/") ? record.at("data") : record;
+                    visible[i].starts_with("archetypes/") ? record->at("data") : *record;
                 const auto field = visible[i].starts_with("archetypes/") ? "base" : "archetype";
                 const auto archetype =
                     configuration.contains(field) ? ref_id(configuration.at(field)) : std::string{};
@@ -2801,9 +2836,11 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         std::map<std::string, std::set<std::string>> query_exits;
         const auto admit_edge = [&](const Json& edge) {
             const auto& target = edge.at("target");
-            if (!graph.nodes.contains(target.to_string()))
-                throw std::runtime_error("Missing focused dependency: " +
-                                         member_string(edge, "targetPath"));
+            if (!graph.nodes.contains(target.to_string())) {
+                admission_error =
+                    "Missing focused dependency: " + member_string(edge, "targetPath");
+                return false;
+            }
             const auto owner = owner_of(target);
             if (subject == "room" && !presentation_owners.contains(owner) &&
                 member_string(target, "kind") == "nested" &&
@@ -2822,13 +2859,15 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 member_string(edge, "sourcePath").find("/inputRegion/target") !=
                     std::string::npos) {
                 identity_owners.insert(owner);
-                return;
+                return true;
             }
             if (!owner.empty() && result.owners.insert(owner).second)
                 pending.push_back(owner);
+            return true;
         };
         for (const auto* edge : settings_edges)
-            admit_edge(*edge);
+            if (!admit_edge(*edge))
+                return reject(admission_error);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto owner = pending[i];
             if (subject == "room" && !presentation_owners.contains(owner) &&
@@ -2838,7 +2877,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 // Their original bytes remain pinned, including inherited
                 // Archetype sources. The compiled worker receives an
                 // ordinary canonical configuration, not a partial record.
-                auto record = normalized_record(owner);
+                auto normalized = normalized_record(owner, admission_error);
+                if (!normalized)
+                    return reject(admission_error);
+                auto record = std::move(*normalized);
                 const auto slash = owner.find('/');
                 const auto family = owner.substr(0, slash);
                 const auto record_id = owner.substr(slash + 1);
@@ -2846,16 +2888,17 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     const auto effective = validate_archetype_dependencies(
                         record_id, record.to_string(), resolve_record);
                     if (effective.effective_json.empty())
-                        throw std::runtime_error("Cannot resolve focused query Archetype: " +
-                                                 owner);
+                        return reject("Cannot resolve focused query Archetype: " + owner);
                     const auto configuration = Json::parse(effective.effective_json);
                     focused_replace_archetype_data(record.at("data").at("overrides"),
                                                    focused_query_data(configuration.at("data")));
                 } else {
                     const auto effective = effective_record(family, record);
-                    auto data = focused_query_data(effective.at("data"));
+                    if (!effective)
+                        return reject(admission_error);
+                    auto data = focused_query_data(effective->at("data"));
                     if (family == "rooms" && query_exits.contains(owner))
-                        for (const auto& exit : effective.at("data").at("exits").array_range()) {
+                        for (const auto& exit : effective->at("data").at("exits").array_range()) {
                             if (!query_exits.at(owner).contains(member_string(exit, "id")))
                                 continue;
                             auto identity = exit;
@@ -2880,19 +2923,21 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 if (family == "rooms" || family == "interactables")
                     collect_nested(record, family, record_id, projected);
                 for (const auto& edge : projected.edges.array_range())
-                    admit_edge(edge);
+                    if (!admit_edge(edge))
+                        return reject(admission_error);
                 query_records.emplace(owner, std::move(record));
                 continue;
             }
             if (const auto found = outgoing.find(pending[i]); found != outgoing.end())
                 for (const auto* edge : found->second)
-                    admit_edge(*edge);
+                    if (!admit_edge(*edge))
+                        return reject(admission_error);
         }
 
         std::set<std::string> paths{"project.yaml"};
         const auto manifest = source_->snapshot();
         if (!manifest.valid || manifest.normalized_json.empty())
-            throw std::runtime_error("Focused Project manifest is invalid.");
+            return reject("Focused Project manifest is invalid.");
         auto project = Json::parse(manifest.normalized_json);
         project.erase("schemaVersion");
         project.insert_or_assign("schema", "noveltea.authoring.project");
@@ -2909,14 +2954,14 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         const auto& localization =
             focused_localization ? *focused_localization : *localization_cache_;
         if (localization.effective_json.empty())
-            throw std::runtime_error("Focused Project localization is unavailable.");
+            return reject("Focused Project localization is unavailable.");
         project.insert_or_assign("localization", Json::parse(localization.effective_json));
         const auto& model = project.at("localization");
         const auto& locales = model.at("locales");
         result.locale =
             locale.empty() ? member_string(model, "defaultLocale") : std::string(locale);
         if (!locales.contains(result.locale))
-            throw std::runtime_error("Unknown focused locale: " + result.locale);
+            return reject("Unknown focused locale: " + result.locale);
         // Localization mappings are Project fields, not edges outgoing from
         // a base Asset record. Select the realization along the declared
         // parent chain, stopping on an explicit useSource, exactly as the
@@ -2938,7 +2983,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                         const auto variant_owner = "assets/" + variant;
                         if (variant.empty() ||
                             !graph.nodes.contains(record_key("assets", variant).to_string()))
-                            throw std::runtime_error("Missing focused localized Asset: " + variant);
+                            return reject("Missing focused localized Asset: " + variant);
                         result.localized_assets.emplace(base_id, variant);
                         result.owners.insert(variant_owner);
                     }
@@ -2959,24 +3004,30 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     const auto font_id = member_string(font.at("$ref"), "id");
                     if (font_id.empty() ||
                         !graph.nodes.contains(record_key("assets", font_id).to_string()))
-                        throw std::runtime_error("Missing focused locale font: " + font_id);
+                        return reject("Missing focused locale font: " + font_id);
                     result.owners.insert("assets/" + font_id);
                 }
         }
         for (const auto& owner : identity_owners) {
             if (result.owners.contains(owner))
                 continue;
-            const auto state = pin_record(owner);
-            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
-                throw std::runtime_error("Invalid focused target identity: " + owner);
+            const auto state = pin_record(owner, admission_error);
+            if (!state)
+                return reject(admission_error);
+            if (!state->valid || state->normalized_json.empty() ||
+                !state->conflicting_paths.empty())
+                return reject("Invalid focused target identity: " + owner);
             paths.insert("records/" + owner + ".yaml");
         }
         for (const auto& owner : result.owners) {
-            const auto state = pin_record(owner);
-            if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
-                throw std::runtime_error("Invalid focused dependency: " + owner);
+            const auto state = pin_record(owner, admission_error);
+            if (!state)
+                return reject(admission_error);
+            if (!state->valid || state->normalized_json.empty() ||
+                !state->conflicting_paths.empty())
+                return reject("Invalid focused dependency: " + owner);
             if (owner == "traits") {
-                project.insert_or_assign("traits", Json::parse(state.normalized_json));
+                project.insert_or_assign("traits", Json::parse(state->normalized_json));
                 paths.insert("traits.yaml");
                 continue;
             }
@@ -2984,7 +3035,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto family = owner.substr(0, split);
             const auto record_id = owner.substr(split + 1);
             auto record = query_records.contains(owner) ? query_records.at(owner)
-                                                        : Json::parse(state.normalized_json);
+                                                        : Json::parse(state->normalized_json);
             if (family == "layouts") {
                 const auto prefix = "records/layouts/" + record_id + "/layout.";
                 paths.insert(prefix + "yaml");
@@ -3040,12 +3091,12 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             if (incomplete == "project" ||
                 (result.owners.contains(incomplete) && !query_records.contains(incomplete)) ||
                 identity_owners.contains(incomplete) || paths.contains(incomplete))
-                throw std::runtime_error("Incomplete focused dependency: " + incomplete);
+                return reject("Incomplete focused dependency: " + incomplete);
             if (const auto found = text_source_owners_.find(incomplete);
                 found != text_source_owners_.end())
                 for (const auto& owner : found->second)
                     if (result.owners.contains(owner) && !query_records.contains(owner))
-                        throw std::runtime_error("Incomplete focused text source: " + incomplete);
+                        return reject("Incomplete focused text source: " + incomplete);
         }
         const auto in_scope = [&](const Diagnostic& diagnostic) {
             for (const auto& [owner, _] : query_records) {
@@ -3083,7 +3134,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         }
         if (std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
                         [](const auto& d) { return d.severity == "error"; }))
-            throw std::runtime_error("Focused Project closure has validation errors.");
+            return reject("Focused Project closure has validation errors.");
 
         for (const auto& path : paths) {
             if (const auto overlay = text_source_overlays_.find(path);
@@ -3101,17 +3152,21 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 // A new unsaved record or companion may have no saved bytes.
                 // Missing file-backed Assets and Scripts are never optional.
                 if (required_paths.contains(path) && !result.text_overlays.contains(path))
-                    throw std::runtime_error("Missing focused physical dependency: " + path);
+                    return reject("Missing focused physical dependency: " + path);
                 if (std::filesystem::exists(root_ / path) ||
                     std::filesystem::is_symlink(root_ / path))
-                    throw std::runtime_error("Unproven focused physical source: " + path);
+                    return reject("Unproven focused physical source: " + path);
                 result.source_revisions.emplace(path, "absent");
                 continue;
             }
             if (revision.starts_with("physical:")) {
                 const auto file = root_ / path;
-                if (std::filesystem::file_size(file) > 128U * 1024U * 1024U)
-                    throw std::runtime_error("Focused source exceeds resource limit: " + path);
+                std::error_code size_error;
+                const auto size = std::filesystem::file_size(file, size_error);
+                if (size_error)
+                    return reject("Cannot inspect focused physical source: " + path);
+                if (size > 128U * 1024U * 1024U)
+                    return reject("Focused source exceeds resource limit: " + path);
                 result.source_revisions.emplace(
                     path, exact_source_revision(read_contained_source(root_, path)));
             } else {
@@ -3123,7 +3178,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             !observed.delta_revisions.empty() || working_revision_ != expected_revision ||
             source_authority_->scoped_revisions() != physical ||
             semantic_graph_proof(expected_revision).generation != proof.generation)
-            throw std::runtime_error("Focused Project source revision changed during preparation.");
+            return reject("Focused Project source revision changed during preparation.");
         result.project_json = project.to_string();
         result.accepted = true;
     } catch (const std::exception& error) {

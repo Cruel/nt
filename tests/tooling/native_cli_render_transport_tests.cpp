@@ -207,6 +207,8 @@ int protocol_child(const std::vector<std::string>& args)
         response["renderer"].erase("version");
     if (mode == "renderer")
         response["renderer"]["backend"] = native_render_backend == "metal" ? "opengl" : "metal";
+    if (mode == "renderer-type")
+        response["renderer"]["backend"] = 17;
     if (mode == "acceleration")
         response["renderer"]["acceleration"] = "unknown";
     if (mode == "frame")
@@ -225,9 +227,9 @@ int protocol_child(const std::vector<std::string>& args)
 
 void protocol_tests(const fs::path& root)
 {
-    for (const auto* mode :
-         {"success", "malformed", "duplicate", "oversized", "absent", "identity", "version",
-          "missing-gl-version", "renderer", "acceleration", "frame", "status", "fallback"}) {
+    for (const auto* mode : {"success", "malformed", "duplicate", "oversized", "absent", "identity",
+                             "version", "missing-gl-version", "renderer", "renderer-type",
+                             "acceleration", "frame", "status", "fallback"}) {
         const auto staging = root / (std::string("protocol-") + mode);
         fs::create_directory(staging);
         const Deadline deadline(15000);

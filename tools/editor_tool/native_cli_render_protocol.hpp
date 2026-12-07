@@ -90,7 +90,9 @@ inline constexpr std::string_view native_render_backend = "opengl";
 inline bool valid_renderer(const Json& value)
 {
     return exact_keys(value, {"backend", "acceleration", "vendor", "device", "version"}) &&
-           value["backend"] == native_render_backend &&
+           value["backend"].is_string() &&
+           std::string_view(value["backend"].get_ref<const std::string&>()) ==
+               native_render_backend &&
            (value["acceleration"] == "hardware" || value["acceleration"] == "software" ||
             value["acceleration"] == "unknown") &&
            (native_render_backend != "metal" || value["acceleration"] != "software") &&

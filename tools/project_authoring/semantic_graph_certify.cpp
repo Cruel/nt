@@ -196,6 +196,19 @@ int main(int argc, char** argv)
             };
             auto focused = prepare();
             require(focused.accepted, "Focused Stage rejected: " + focused.error);
+            const auto missing = session->prepare_focused_working(session->working_revision(),
+                                                                  "stage", "not-a-stage");
+            require(!missing.accepted &&
+                        missing.error.find("does not exist") != std::string::npos &&
+                        missing.project_json.empty(),
+                    "Missing focused subject must return an admission diagnostic");
+            const auto unknown_locale = session->prepare_focused_working(
+                session->working_revision(), "stage", "layered", "unknown");
+            require(!unknown_locale.accepted &&
+                        unknown_locale.error == "Unknown focused locale: unknown" &&
+                        unknown_locale.project_json.empty(),
+                    "Unknown focused locale must return an admission diagnostic");
+            require(prepare().accepted, "Rejected locale must not poison the focused session");
             const auto project = Json::parse(focused.project_json);
             std::string admitted_owners;
             for (const auto& owner : focused.owners)

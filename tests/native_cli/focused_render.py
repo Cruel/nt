@@ -359,7 +359,9 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
     expected_renderer = "metal" if metal else "opengl"
     shader_variant = "metal" if metal else "glsl-330"
     unavailable_backend = "software" if metal else "hardware"
-    if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
+    if media_only and (ffmpeg is None or ffmpeg == Path(".")) and os.environ.get("NOVELTEA_FFMPEG"):
+        # CTest passes an empty --ffmpeg when the tool is staged by the
+        # consuming CI job after configure; argparse maps that to Path(".").
         ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp).resolve()
@@ -434,7 +436,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                         type(status["available"]) is bool and
                         status["available"] == (expected == 0),
                         f"Malformed public status metadata: {status}")
-            require(not any(scratch.iterdir()), "Private render staging leaked")
+            leaked = sorted(str(path.relative_to(scratch)) for path in scratch.iterdir())
+            require(not leaked, f"Private render staging leaked: {leaked}")
             require(not list(base.glob(".noveltea-render-*")), "Sibling output temporary leaked")
             return response
 
@@ -1163,7 +1166,11 @@ while True:
         call(frame_args("not-a-stage", output), 4)
         call([*frame_args("layered", output)[:-4], "--width", "8192", "--height", "8192"], 4)
         call([*baseline, "--camera", "missing-camera"], 4)
-        call([*baseline, "--locale", "unknown"], 4)
+        rejected_locale = call([*baseline, "--locale", "unknown"], 4)
+        require(any(d["code"] == "render.admission" and
+                    "Unknown focused locale: unknown" in d["message"]
+                    for d in rejected_locale["diagnostics"]),
+                f"Missing structured locale admission diagnostic: {rejected_locale}")
         require(output.read_bytes() == sentinel, "Admission failure destroyed previous output")
 
         # Ordinary authoring must stay independent of the private graphics
