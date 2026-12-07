@@ -2,6 +2,8 @@
 
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
+#include "render/bgfx/text/bgfx_glyph_atlas.hpp"
+#include <noveltea/active_text_layout.hpp>
 
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
@@ -16,6 +18,7 @@
 #include <bgfx/bgfx.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -203,7 +206,139 @@ struct SandboxDemoHarness::Impl {
                                  MaterialTextureSampler::ClampNearest);
         batch.draw_textured_quad({1120.0f, 250.0f, 600.0f, 200.0f}, Texture{sampling_texture}, uv,
                                  white, 0.0f, GameLayer::Main, MaterialTextureSampler::ClampLinear);
+        submit_glyph_atlas_samples(batch);
         renderer.draw_2d(batch);
+        submit_decoration_samples();
+    }
+
+    void submit_glyph_atlas_samples(QuadBatch& batch)
+    {
+        if (!sampling_text_engine) {
+            sampling_text_engine = std::make_unique<text::TextEngine>(assets);
+            sampling_font = sampling_text_engine->load_font({std::string(kSystemFontAsset)});
+            if (!sampling_font)
+                sampling_font =
+                    sampling_text_engine->load_font({std::string(kSystemFontProjectAsset)});
+            sampling_atlas = std::make_unique<bgfx_backend::BgfxGlyphAtlas>(
+                *sampling_text_engine, bgfx_backend::GlyphAtlasFormat::R8);
+        }
+        sampling_atlas->begin_frame();
+        const auto glyph_id = sampling_text_engine->glyph_index(sampling_font, 'A');
+        const auto sample = [&](const bgfx_backend::CachedGlyph& glyph, float x, float y,
+                                Rect target) {
+            constexpr float texel = 1.0f / text::GlyphAtlasPool::page_extent;
+            batch.draw_textured_quad(target, Texture{sampling_atlas->texture(glyph.page).idx},
+                                     {glyph.u0 + (x + 0.25f) * texel,
+                                      glyph.v0 + (y + 0.25f) * texel, 0.5f * texel, 0.5f * texel},
+                                     {1, 1, 1, 1}, 0.0f, GameLayer::Main,
+                                     MaterialTextureSampler::ClampNearest);
+        };
+        for (const auto mode : {text::GlyphRasterMode::Grayscale, text::GlyphRasterMode::Sdf}) {
+            const text::GlyphRasterRequest request{24.0f, TextFontRegular, mode, 2};
+            const auto bitmap =
+                sampling_text_engine->rasterize_glyph(sampling_font, glyph_id, request);
+            const auto* glyph = sampling_atlas->ensure(sampling_font, glyph_id, request);
+            if (!bitmap || !glyph || bitmap->coverage.empty())
+                continue;
+            if (mode == text::GlyphRasterMode::Sdf) {
+                if (glyph->sdf_px_range != 8.0f || glyph->raster_pixel_size != 48)
+                    continue;
+                const auto* reused = sampling_atlas->ensure(sampling_font, glyph_id,
+                                                            {96.0f, TextFontRegular, mode, 3});
+                if (reused != glyph)
+                    continue;
+            }
+            const auto max = std::max_element(bitmap->coverage.begin(), bitmap->coverage.end());
+            const auto index = static_cast<size_t>(max - bitmap->coverage.begin());
+            const float target_x = mode == text::GlyphRasterMode::Grayscale ? 200.0f : 800.0f;
+            sample(*glyph, static_cast<float>(index % bitmap->width),
+                   static_cast<float>(index / bitmap->width), {target_x, 650.0f, 160.0f, 100.0f});
+            sample(*glyph, -1.0f, -1.0f, {target_x + 300.0f, 650.0f, 160.0f, 100.0f});
+        }
+
+        // Compare four actual atlas texels with independent CPU coverage references.
+        // Pick an edge texel whose four phase values are well separated, so a
+        // cache-key collision or an incorrect texture upload cannot pass the witness.
+        std::array<text::GlyphBitmap, 4> phases;
+        uint32_t width = UINT32_MAX;
+        uint32_t height = UINT32_MAX;
+        for (uint8_t phase = 0; phase < phases.size(); ++phase) {
+            auto bitmap = sampling_text_engine->rasterize_glyph(
+                sampling_font, glyph_id,
+                {24.0f, TextFontRegular, text::GlyphRasterMode::Grayscale, phase});
+            if (!bitmap || bitmap->coverage.empty())
+                return;
+            width = std::min(width, bitmap->width);
+            height = std::min(height, bitmap->height);
+            phases[phase] = std::move(*bitmap);
+        }
+        int best_score = 0;
+        uint32_t best_x = 0;
+        uint32_t best_y = 0;
+        for (uint32_t y = 0; y < height; ++y) {
+            for (uint32_t x = 0; x < width; ++x) {
+                std::array<int, 4> values{};
+                for (size_t phase = 0; phase < phases.size(); ++phase)
+                    values[phase] = phases[phase].coverage[y * phases[phase].width + x];
+                std::sort(values.begin(), values.end());
+                const int score =
+                    std::min({values[1] - values[0], values[2] - values[1], values[3] - values[2]});
+                if (score > best_score) {
+                    best_score = score;
+                    best_x = x;
+                    best_y = y;
+                }
+            }
+        }
+        if (best_score <= 8)
+            return;
+        for (uint8_t phase = 0; phase < phases.size(); ++phase) {
+            const auto* glyph = sampling_atlas->ensure(
+                sampling_font, glyph_id,
+                {24.0f, TextFontRegular, text::GlyphRasterMode::Grayscale, phase});
+            if (!glyph)
+                return;
+            const float x = 200.0f + 400.0f * phase;
+            const auto coverage = phases[phase].coverage[best_y * phases[phase].width + best_x];
+            sample(*glyph, static_cast<float>(best_x), static_cast<float>(best_y),
+                   {x, 500.0f, 100.0f, 70.0f});
+            batch.draw_colored_quad({x + 160.0f, 500.0f, 100.0f, 70.0f},
+                                    Color::from_rgba8(coverage, 0, 0), 0.0f, GameLayer::Main);
+        }
+    }
+
+    void submit_decoration_samples()
+    {
+        if (!sampling_render_font)
+            sampling_render_font = renderer.load_font({std::string(kSystemFontAsset)});
+        if (!sampling_render_font)
+            sampling_render_font = renderer.load_font({std::string(kSystemFontProjectAsset)});
+        if (!sampling_render_font)
+            return;
+        for (const auto style : {core::FontUnderlined, core::FontStrikeThrough}) {
+            Text text;
+            text.font = sampling_render_font;
+            text.value = "AAAAAA";
+            text.style.size = 64.0f;
+            text.bounds = {style == core::FontUnderlined ? 200.0f : 1120.0f, 850.0f, 600.0f,
+                           150.0f};
+            const auto shaped = renderer.layout_text(text);
+            ActiveTextLayout active;
+            active.bounds = text.bounds;
+            for (const auto& line : shaped.lines) {
+                for (const auto& run : line.visual_runs) {
+                    for (const auto& glyph : run.glyphs) {
+                        ActiveTextGlyphVisual visual;
+                        visual.font_style = style;
+                        visual.color = {0.0f, 1.0f, 0.0f, 1.0f};
+                        visual.shaped_glyph = glyph;
+                        visual.has_shaped_glyph = true;
+                        active.glyphs.push_back(visual);
+                    }
+                }
+            }
+            renderer.draw_active_text(active);
+        }
     }
 
     void submit_text(float time_seconds)
@@ -307,6 +442,10 @@ struct SandboxDemoHarness::Impl {
     std::uint16_t triangle_program = bgfx::kInvalidHandle;
     std::uint16_t checker_texture = bgfx::kInvalidHandle;
     std::uint16_t sampling_texture = bgfx::kInvalidHandle;
+    std::unique_ptr<text::TextEngine> sampling_text_engine;
+    std::unique_ptr<bgfx_backend::BgfxGlyphAtlas> sampling_atlas;
+    FontHandle sampling_font{};
+    FontHandle sampling_render_font{};
     FontHandle demo_font{};
     std::uint64_t start_counter = 0;
     bool event_watch_installed = false;
@@ -366,6 +505,10 @@ void SandboxDemoHarness::shutdown()
     }
     m_impl->destroy_checker_texture();
     m_impl->destroy_sampling_texture();
+    m_impl->sampling_atlas.reset();
+    m_impl->sampling_text_engine.reset();
+    m_impl->sampling_font = {};
+    m_impl->sampling_render_font = {};
     m_impl->destroy_triangle();
     EngineTooling::preview(m_impl->engine).stop_all_preview_audio();
     m_impl->demo_font = {};

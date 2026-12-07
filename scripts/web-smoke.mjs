@@ -22,6 +22,7 @@ function parseArgs(argv) {
     frames: 12,
     minPerfLines: 2,
     label: 'web-debug',
+    glyphAtlasOnly: false,
   };
 
   for (let i = 0; i < argv.length; ++i) {
@@ -43,6 +44,8 @@ function parseArgs(argv) {
       options.minPerfLines = Number(readValue(arg));
     } else if (arg === '--label') {
       options.label = readValue(arg);
+    } else if (arg === '--glyph-atlas-only') {
+      options.glyphAtlasOnly = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log(`usage: node scripts/web-smoke.mjs [options]\n\n` +
         `Options:\n` +
@@ -50,7 +53,8 @@ function parseArgs(argv) {
         `  --threshold <name>       Threshold set from scripts/web-smoke-thresholds.json\n` +
         `  --frames <count>         Runtime frame count URL flag (default: 12)\n` +
         `  --min-perf-lines <count> Required captured [perf] lines (default: 2)\n` +
-        `  --label <text>           Label printed in smoke output\n`);
+        `  --label <text>           Label printed in smoke output\n` +
+        `  --glyph-atlas-only       Qualify R8/SDF and decoration pixels independently\n`);
       process.exit(0);
     } else {
       fail(`unknown argument: ${arg}`);
@@ -232,6 +236,84 @@ const page = await browser.newPage({
 });
 
 try {
+  if (options.glyphAtlasOnly) {
+    const phasesMatch = phases => {
+      if (phases.some(([actual, reference]) => Math.abs(actual - reference) > 8)) {
+        return false;
+      }
+      const values = phases.map(([actual]) => actual).sort((a, b) => a - b);
+      return values.every((value, index) => index === 0 || value - values[index - 1] > 8);
+    };
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    const url = new URL(`http://127.0.0.1:${port}/index.html`);
+    url.searchParams.set('demo', 'texture-sampling');
+    url.searchParams.set('noImgui', '1');
+    await page.goto(url.toString(), { waitUntil: 'load' });
+    // The Web backbuffer can have bucketed capacity larger than the visible
+    // framebuffer. The canvas element's bounding box includes that excess
+    // capacity, whereas the scene's 1920x1080 reference maps to the viewport.
+    // Capture the visible viewport, not the entire oversized canvas element.
+    await page.waitForFunction(
+      () => document.getElementById('status')?.style.display === 'none',
+      null, { timeout: 120000 });
+    const deadline = Date.now() + 120000;
+    let result = null;
+    while (Date.now() < deadline && errors.length === 0) {
+      const screenshot = await page.screenshot({ type: 'png' });
+      result = await page.evaluate(async base64 => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const pixel = (x, y) => {
+          const index = 4 * (Math.floor(y * canvas.height / 1080) * canvas.width +
+            Math.floor(x * canvas.width / 1920));
+          return Array.from(pixels.slice(index, index + 3));
+        };
+        const longestGreen = left => {
+          let longest = 0;
+          for (let y = 850; y < 1000; ++y) {
+            let run = 0;
+            for (let x = left; x < left + 240; ++x) {
+              const [r, g, b] = pixel(x, y);
+              run = g > 180 && r < 30 && b < 30 ? run + 1 : 0;
+              longest = Math.max(longest, run);
+            }
+          }
+          return longest;
+        };
+        return {
+          grayscale: pixel(280, 700),
+          grayGuard: pixel(580, 700),
+          sdf: pixel(880, 700),
+          sdfGuard: pixel(1180, 700),
+          underline: longestGreen(200),
+          strike: longestGreen(1120),
+          phases: Array.from({ length: 4 }, (_, i) => [
+            pixel(250 + i * 400, 535)[0], pixel(410 + i * 400, 535)[0],
+          ]),
+        };
+      }, screenshot.toString('base64'));
+      if (result.grayscale[0] > 230 && result.sdf[0] > 128 &&
+          [...result.grayGuard, ...result.sdfGuard].every(v => v <= 8) &&
+          result.underline > 200 && result.strike > 200 && phasesMatch(result.phases)) {
+        break;
+      }
+      await page.waitForTimeout(250);
+    }
+    if (errors.length || !result || result.grayscale[0] <= 230 || result.sdf[0] <= 128 ||
+        [...result.grayGuard, ...result.sdfGuard].some(v => v > 8) ||
+        result.underline <= 200 || result.strike <= 200 || !phasesMatch(result.phases)) {
+      throw new Error(`glyph atlas readback failed: ${JSON.stringify({result, errors})}`);
+    }
+    console.log(`[web-smoke] glyph atlas readback passed: ${JSON.stringify(result)}`);
+  } else {
   const consoleLines = [];
   const pageErrors = [];
   const perfLines = [];
@@ -393,6 +475,7 @@ try {
   }
   console.log(`[web-smoke] compiled world readback: ${worldPixel.join(',')}`);
   console.log(`[web-smoke] ok (${options.label}): ${perf}`);
+  }
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 
 using namespace noveltea::test::rmlui;
@@ -25,4 +27,56 @@ TEST_CASE("nearest and linear image sampling produce distinct pixel readback")
     const auto linear_right = image.pixel(1430, 350);
     CHECK(linear_left[0] > linear_right[0]);
     CHECK(linear_left[2] < linear_right[2]);
+}
+
+TEST_CASE("R8 grayscale and canonical SDF glyph atlas samples and guard bands")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    const auto grayscale = image.pixel(280, 700);
+    const auto sdf = image.pixel(880, 700);
+    CHECK(grayscale[0] > 230);
+    CHECK(sdf[0] > 128);
+    CHECK(close_to(image.pixel(580, 700), {0, 0, 0}, 8));
+    CHECK(close_to(image.pixel(1180, 700), {0, 0, 0}, 8));
+}
+
+TEST_CASE("ActiveText underline and strike draw continuous metric geometry")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    for (const int left : {200, 1120}) {
+        int longest = 0;
+        for (int y = 850; y < 1000; ++y) {
+            int count = 0;
+            for (int x = left; x < left + 240; ++x) {
+                const auto pixel = image.pixel(x, y);
+                if (pixel[1] > 180 && pixel[0] < 30 && pixel[2] < 30)
+                    longest = std::max(longest, ++count);
+                else
+                    count = 0;
+            }
+        }
+        CHECK(longest > 200);
+    }
+}
+
+TEST_CASE("All four grayscale atlas phase samples match independent CPU coverage")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    std::array<int, 4> values{};
+    for (size_t phase = 0; phase < values.size(); ++phase) {
+        const int x = 250 + 400 * static_cast<int>(phase);
+        const auto actual = image.pixel(x, 535);
+        const auto reference = image.pixel(x + 160, 535);
+        CHECK(std::abs(actual[0] - reference[0]) <= 8);
+        values[phase] = actual[0];
+    }
+    std::sort(values.begin(), values.end());
+    for (size_t i = 1; i < values.size(); ++i)
+        CHECK(values[i] - values[i - 1] > 8);
 }

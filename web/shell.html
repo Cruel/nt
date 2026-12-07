@@ -192,7 +192,7 @@
     arguments: (function() {
       const params = new URLSearchParams(window.location.search);
       const args = [];
-      const validDemos = new Set(['none', 'render2d', 'rmlui', 'text', 'all']);
+      const validDemos = new Set(['none', 'render2d', 'texture-sampling', 'rmlui', 'text', 'all']);
       const demo = (params.get('demo') || '').toLowerCase();
       if (validDemos.has(demo)) args.push('--demo', demo);
       const frames = params.get('frames');

@@ -286,6 +286,7 @@ private:
     void create_text();
     void destroy_text();
     void resize_text();
+    void begin_text_frame();
 
     struct ScissorRect {
         int16_t x = 0, y = 0;

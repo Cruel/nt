@@ -9,6 +9,7 @@
 #include <wordbreak.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 
@@ -66,6 +67,161 @@ std::vector<PositionedGlyph> glyphs_for(const TextLayout& layout)
         }
     }
     return glyphs;
+}
+
+// A test-only GSUB table with two explicit single substitutions. The bundled faces do
+// not declare smcp or tnum. Replacing GSUB in a private in-memory face lets the test
+// distinguish actual feature forwarding from HarfBuzz's unsupported-feature no-op.
+std::vector<uint8_t> font_with_feature_witness(std::vector<uint8_t> bytes, uint16_t lower,
+                                               uint16_t small_cap, uint16_t proportional,
+                                               uint16_t tabular)
+{
+    const auto read16 = [&](size_t i) {
+        return static_cast<uint16_t>((uint16_t{bytes.at(i)} << 8u) | bytes.at(i + 1));
+    };
+    const auto write32 = [&](size_t i, uint32_t value) {
+        for (size_t j = 0; j < 4; ++j)
+            bytes.at(i + j) = static_cast<uint8_t>(value >> (24u - j * 8u));
+    };
+    const auto high = [](uint16_t value) { return static_cast<uint8_t>(value >> 8u); };
+    const auto low = [](uint16_t value) { return static_cast<uint8_t>(value); };
+    const std::vector<uint8_t> gsub{
+        // Header: ScriptList at 10, FeatureList at 32, LookupList at 58.
+        0,
+        1,
+        0,
+        0,
+        0,
+        10,
+        0,
+        32,
+        0,
+        58,
+        // DFLT script, default language, no required feature, optional features 0 and 1.
+        0,
+        1,
+        'D',
+        'F',
+        'L',
+        'T',
+        0,
+        8,
+        0,
+        4,
+        0,
+        0,
+        0,
+        0,
+        255,
+        255,
+        0,
+        2,
+        0,
+        0,
+        0,
+        1,
+        // smcp and tnum feature records, each with one lookup.
+        0,
+        2,
+        's',
+        'm',
+        'c',
+        'p',
+        0,
+        14,
+        't',
+        'n',
+        'u',
+        'm',
+        0,
+        20,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        // Two lookup type 1 (SingleSubst) tables.
+        0,
+        2,
+        0,
+        6,
+        0,
+        28,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        8,
+        0,
+        2,
+        0,
+        8,
+        0,
+        1,
+        high(small_cap),
+        low(small_cap),
+        0,
+        1,
+        0,
+        1,
+        high(lower),
+        low(lower),
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        8,
+        0,
+        2,
+        0,
+        8,
+        0,
+        1,
+        high(tabular),
+        low(tabular),
+        0,
+        1,
+        0,
+        1,
+        high(proportional),
+        low(proportional),
+    };
+    REQUIRE(gsub.size() == 108);
+    size_t record = 0;
+    for (size_t i = 0; i < read16(4); ++i) {
+        const auto offset = 12 + 16 * i;
+        if (bytes.at(offset) == 'G' && bytes.at(offset + 1) == 'S' && bytes.at(offset + 2) == 'U' &&
+            bytes.at(offset + 3) == 'B') {
+            record = offset;
+            break;
+        }
+    }
+    REQUIRE(record != 0);
+    while (bytes.size() % 4 != 0)
+        bytes.push_back(0);
+    uint32_t checksum = 0;
+    for (size_t i = 0; i < gsub.size(); i += 4) {
+        checksum += (uint32_t{gsub[i]} << 24u) | (uint32_t{gsub[i + 1]} << 16u) |
+                    (uint32_t{gsub[i + 2]} << 8u) | gsub[i + 3];
+    }
+    write32(record + 4, checksum);
+    write32(record + 8, static_cast<uint32_t>(bytes.size()));
+    write32(record + 12, static_cast<uint32_t>(gsub.size()));
+    bytes.insert(bytes.end(), gsub.begin(), gsub.end());
+    return bytes;
 }
 
 class ImmediateJobContext final : public noveltea::jobs::JobContext {
@@ -469,10 +625,75 @@ TEST_CASE("TextEngine synthetic raster style has a distinct cache key and bitmap
 
     const auto regular = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontRegular);
     const auto bold = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontBold);
+    const auto italic = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontItalic);
+    const auto combined =
+        engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontBold | TextFontItalic);
     REQUIRE(regular);
     REQUIRE(bold);
+    REQUIRE(italic);
+    REQUIRE(combined);
     CHECK_FALSE(regular->coverage.empty());
     CHECK_FALSE(bold->coverage.empty());
+    CHECK(regular->coverage != bold->coverage);
+    CHECK(regular->coverage != italic->coverage);
+    CHECK(bold->coverage != combined->coverage);
+    CHECK(italic->coverage != combined->coverage);
+    const auto repeated = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontRegular);
+    REQUIRE(repeated);
+    CHECK(repeated->coverage == regular->coverage);
+}
+
+TEST_CASE("Real style faces take precedence over synthetic glyph rasterization")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    noveltea::text::TextEngine engine(assets);
+    FontFamilyDesc family;
+    family.alias = "real-faces";
+    family.regular = FontDesc{"lab:/DejaVuSans.ttf"};
+    family.bold = FontDesc{"lab:/DejaVuSans-Bold.ttf"};
+    family.italic = FontDesc{"lab:/DejaVuSans-Oblique.ttf"};
+    REQUIRE(engine.register_font_family(family));
+    const auto regular = engine.resolve_font(family.alias, TextFontRegular);
+    const auto bold = engine.resolve_font(family.alias, TextFontBold);
+    const auto italic = engine.resolve_font(family.alias, TextFontItalic);
+    const auto combined = engine.resolve_font(family.alias, TextFontBold | TextFontItalic);
+    REQUIRE(regular.face);
+    REQUIRE(bold.face);
+    REQUIRE(italic.face);
+    CHECK(regular.face != bold.face);
+    CHECK(regular.face != italic.face);
+    CHECK(bold.face != italic.face);
+    CHECK(bold.synthetic_style == TextFontRegular);
+    CHECK(italic.synthetic_style == TextFontRegular);
+    CHECK(combined.face == italic.face);
+    CHECK(combined.synthetic_style == TextFontBold);
+
+    StyledText styled;
+    styled.value = "AAAA";
+    styled.bounds = {0, 0, 500, 0};
+    const std::array<uint32_t, 4> styles{TextFontRegular, TextFontBold, TextFontItalic,
+                                         TextFontBold | TextFontItalic};
+    const std::array<ResolvedFont, 4> resolved{regular, bold, italic, combined};
+    for (uint32_t i = 0; i < styles.size(); ++i) {
+        TextSpan span;
+        span.source_byte_begin = i;
+        span.source_byte_end = i + 1;
+        span.font_alias = family.alias;
+        span.font_style = styles[i];
+        styled.spans.push_back(span);
+    }
+    const auto glyphs = glyphs_for(engine.layout_text(styled));
+    REQUIRE(glyphs.size() == styles.size());
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        CHECK(glyphs[i].font == resolved[i].face);
+        CHECK(glyphs[i].synthetic_font_style == resolved[i].synthetic_style);
+        const auto bitmap =
+            engine.rasterize_glyph(glyphs[i].font, glyphs[i].glyph_id, glyphs[i].raster_pixel_size,
+                                   glyphs[i].synthetic_font_style);
+        REQUIRE(bitmap);
+        CHECK_FALSE(bitmap->coverage.empty());
+    }
 }
 
 TEST_CASE("TextEngine preserves UTF-8 byte clusters for multibyte input")
@@ -735,6 +956,274 @@ TEST_CASE("Non-Latin glyph IDs rasterize when the font contains them")
     CHECK(bitmap->width > 0);
     CHECK(bitmap->height > 0);
     CHECK(std::ranges::any_of(bitmap->coverage, [](uint8_t value) { return value != 0; }));
+}
+
+TEST_CASE("Small grayscale glyphs use physical quarter-pixel phases without contaminating the face")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{std::string(kSystemFontAsset)});
+    REQUIRE(font);
+    const auto id = engine.glyph_index(font, 'A');
+    REQUIRE(id != 0);
+    CHECK(physical_subpixel_phase(10.0f) == 0);
+    CHECK(physical_subpixel_phase(10.25f) == 1);
+    CHECK(physical_subpixel_phase(10.5f) == 2);
+    CHECK(physical_subpixel_phase(10.75f) == 3);
+    CHECK(physical_subpixel_phase(-0.25f) == 3);
+    CHECK(physical_subpixel_phase(-0.00000001f) == 3);
+    CHECK(physical_subpixel_phase(7.5f * 1.5f) == 1);
+    CHECK(physical_subpixel_phase(7.25f * 2.0f) == 2);
+    CHECK(select_glyph_raster_mode(24.0f, false) == GlyphRasterMode::Grayscale);
+    CHECK(select_glyph_raster_mode(24.0f * 1.5f, false) == GlyphRasterMode::Sdf);
+    CHECK(select_glyph_raster_mode(16.0f * 2.0f, false) == GlyphRasterMode::Grayscale);
+    CHECK(select_glyph_raster_mode(32.01f, false) == GlyphRasterMode::Sdf);
+    CHECK(select_glyph_raster_mode(12.0f, true) == GlyphRasterMode::Sdf);
+
+    for (float scale : {1.0f, 1.5f, 2.0f}) {
+        GlyphRasterRequest request{16.0f * scale};
+        const auto before = engine.layout_text(make_text(font, "AV", 16.0f), scale);
+        const auto phase_zero = engine.rasterize_glyph(font, id, request);
+        REQUIRE(phase_zero);
+        for (uint8_t phase : {1, 2, 3}) {
+            request.subpixel_phase = phase;
+            const auto shifted = engine.rasterize_glyph(font, id, request);
+            REQUIRE(shifted);
+            CHECK(shifted->coverage != phase_zero->coverage);
+            CHECK(shifted->advance.x == phase_zero->advance.x);
+        }
+        request.subpixel_phase = 0;
+        const auto repeated = engine.rasterize_glyph(font, id, request);
+        REQUIRE(repeated);
+        CHECK(repeated->coverage == phase_zero->coverage);
+        const auto after = engine.layout_text(make_text(font, "AV", 16.0f), scale);
+        CHECK(after.metrics.width == before.metrics.width);
+    }
+}
+
+TEST_CASE("SDF glyphs have canonical dimensions, signed coverage and a zero guard band")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    assets.mount_directory("fixtures", NOVELTEA_SOURCE_DIR "/tests/assets/fonts");
+    TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{std::string(kSystemFontAsset)});
+    REQUIRE(font);
+    const auto id = engine.glyph_index(font, 'A');
+    const auto a = engine.rasterize_glyph(
+        font, id, GlyphRasterRequest{20.0f, TextFontRegular, GlyphRasterMode::Sdf, 3});
+    const auto b = engine.rasterize_glyph(
+        font, id, GlyphRasterRequest{96.0f, TextFontRegular, GlyphRasterMode::Sdf});
+    REQUIRE(a);
+    REQUIRE(b);
+    CHECK(a->raster_pixel_size == 48);
+    CHECK(a->sdf_px_range == 8.0f);
+    CHECK(a->coverage == b->coverage);
+    CHECK(a->bearing_x == b->bearing_x);
+    CHECK(a->bearing_y == b->bearing_y);
+    CHECK(std::ranges::any_of(a->coverage, [](uint8_t v) { return v > 128; }));
+    CHECK(std::ranges::any_of(a->coverage, [](uint8_t v) { return v < 128; }));
+    const auto upload = make_padded_glyph_upload(*a, kSdfGuardBand);
+    REQUIRE(upload.width == a->width + 4);
+    REQUIRE(upload.height == a->height + 4);
+    REQUIRE(upload.r8.size() == static_cast<size_t>(upload.width) * upload.height);
+    for (size_t y = 0; y < upload.height; ++y) {
+        for (size_t x = 0; x < upload.width; ++x) {
+            const size_t i = y * upload.width + x;
+            CHECK(upload.r8[i] == upload.rgba[i * 4 + 3]);
+            if (x < 2 || y < 2 || x >= upload.width - 2 || y >= upload.height - 2)
+                CHECK(upload.r8[i] == 0);
+        }
+    }
+
+    const auto bitmap_font = engine.load_font(FontDesc{"fixtures:/FallbackPrimary.bdf"});
+    REQUIRE(bitmap_font);
+    const auto bitmap_id = engine.glyph_index(bitmap_font, 'A');
+    REQUIRE(bitmap_id != 0);
+    const auto fallback = engine.rasterize_glyph(
+        bitmap_font, bitmap_id, GlyphRasterRequest{8.0f, TextFontRegular, GlyphRasterMode::Sdf});
+    const auto grayscale = engine.rasterize_glyph(bitmap_font, bitmap_id, 8.0f);
+    REQUIRE(fallback);
+    REQUIRE(grayscale);
+    CHECK(fallback->sdf_px_range == 0.0f);
+    CHECK(fallback->raster_pixel_size == 8);
+    CHECK(fallback->coverage == grayscale->coverage);
+}
+
+TEST_CASE("OpenType feature tags reach both plain and styled shaping")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    TextEngine engine(assets);
+    FontFamilyDesc family;
+    family.alias = "body";
+    family.regular = FontDesc{"lab:/DejaVuSans.ttf"};
+    REQUIRE(engine.register_font_family(family));
+    const auto font = engine.resolve_font("body", TextFontRegular).face;
+    REQUIRE(font);
+    auto text = make_text(font, "office", 32.0f);
+    text.style.open_type_features = {{"liga", 1}};
+    const auto enabled = glyphs_for(engine.layout_text(text));
+    text.style.open_type_features = {{"liga", 0}};
+    const auto disabled = glyphs_for(engine.layout_text(text));
+    CHECK(enabled.size() < disabled.size());
+    text.value = "AV";
+    text.style.open_type_features = {{"kern", 0}};
+    const auto unkerned = engine.layout_text(text).metrics.width;
+    text.style.open_type_features = {{"kern", 1}};
+    CHECK(engine.layout_text(text).metrics.width < unkerned);
+
+    StyledText styled;
+    styled.value = "office שלום";
+    styled.bounds = {0, 0, 500, 0};
+    TextSpan span;
+    span.source_byte_end = static_cast<uint32_t>(styled.value.size());
+    span.font_alias = "body";
+    span.open_type_features = {{"liga", 0}, {"kern", 1}, {"tnum", 1}, {"smcp", 1}};
+    styled.spans.push_back(span);
+    const auto without = glyphs_for(engine.layout_text(styled));
+    styled.spans.front().open_type_features.front().value = 1;
+    const auto with = glyphs_for(engine.layout_text(styled));
+    CHECK(with.size() < without.size());
+    for (const auto& glyph : with) {
+        CHECK(is_utf8_boundary(styled.value, glyph.source_byte_begin));
+        CHECK(is_utf8_boundary(styled.value, glyph.source_byte_end));
+    }
+
+    FontFamilyDesc cjk;
+    cjk.alias = "cjk";
+    cjk.regular = FontDesc{"lab:/ipag.ttf"};
+    REQUIRE(engine.register_font_family(cjk));
+    styled.value = "office 日本語 שלום";
+    styled.bounds.width = 105.0f;
+    styled.wrap = TextWrap::Word;
+    styled.fallback_font_aliases = {"cjk"};
+    styled.spans.front().source_byte_end = static_cast<uint32_t>(styled.value.size());
+    const auto multilingual = engine.layout_text(styled);
+    REQUIRE(multilingual.lines.size() > 1);
+    bool rtl = false;
+    for (const auto& line : multilingual.lines) {
+        CHECK(is_utf8_boundary(styled.value, line.source_byte_begin));
+        CHECK(is_utf8_boundary(styled.value, line.source_byte_end));
+        for (const auto& run : line.visual_runs) {
+            rtl |= run.direction == TextDirection::RightToLeft;
+            for (const auto& glyph : run.glyphs) {
+                CHECK(glyph.glyph_id != 0);
+                CHECK(is_utf8_boundary(styled.value, glyph.source_byte_begin));
+                CHECK(is_utf8_boundary(styled.value, glyph.source_byte_end));
+            }
+        }
+    }
+    CHECK(rtl);
+}
+
+TEST_CASE("Explicit smcp and tnum tags activate their own OpenType substitutions")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    TextEngine engine(assets);
+    const FontDesc source{"lab:/DejaVuSans.ttf"};
+    const auto original = engine.load_font(source);
+    REQUIRE(original);
+    const auto lower = engine.glyph_index(original, 'a');
+    const auto small_cap = engine.glyph_index(original, 0x1d00);
+    const auto proportional = engine.glyph_index(original, 0x00b9);
+    const auto tabular = engine.glyph_index(original, '1');
+    REQUIRE(lower != 0);
+    REQUIRE(small_cap != 0);
+    REQUIRE(proportional != 0);
+    REQUIRE(tabular != 0);
+    auto blob = assets.read_binary(source.asset_path.generic_string());
+    REQUIRE(blob);
+    FontFamilySourceBytes sources;
+    sources.regular = font_with_feature_witness(
+        std::move(blob.value->bytes), static_cast<uint16_t>(lower),
+        static_cast<uint16_t>(small_cap), static_cast<uint16_t>(proportional),
+        static_cast<uint16_t>(tabular));
+    FontFamilyDesc desc;
+    desc.alias = "feature-witness";
+    desc.regular = FontDesc{"test:/feature-witness.ttf"};
+    const auto family = engine.register_private_font_family(desc, std::move(sources));
+    REQUIRE(family);
+    const auto face = engine.resolve_font(family, TextFontRegular).face;
+    REQUIRE(face);
+    auto text = make_text(face, "a¹", 32.0f);
+    const auto baseline = glyphs_for(engine.layout_text(text));
+    REQUIRE(baseline.size() == 2);
+    CHECK(baseline[0].glyph_id == lower);
+    CHECK(baseline[1].glyph_id == proportional);
+    text.style.open_type_features = {{"smcp", 1}};
+    const auto small_caps = glyphs_for(engine.layout_text(text));
+    REQUIRE(small_caps.size() == 2);
+    CHECK(small_caps[0].glyph_id == small_cap);
+    CHECK(small_caps[1].glyph_id == proportional);
+    text.style.open_type_features = {{"tnum", 1}};
+    const auto tabular_figures = glyphs_for(engine.layout_text(text));
+    REQUIRE(tabular_figures.size() == 2);
+    CHECK(tabular_figures[0].glyph_id == lower);
+    CHECK(tabular_figures[1].glyph_id == tabular);
+    text.style.open_type_features = {{"smcp", 1}, {"tnum", 1}};
+    const auto both = glyphs_for(engine.layout_text(text));
+    REQUIRE(both.size() == 2);
+    CHECK(both[0].glyph_id == small_cap);
+    CHECK(both[1].glyph_id == tabular);
+    CHECK(both[1].source_byte_begin == 1);
+    CHECK(both[1].source_byte_end == 3);
+}
+
+TEST_CASE("Glyph atlas pins frame references, bounds overflow, and reclaims least-recent pages")
+{
+    using namespace noveltea::text;
+    using Status = GlyphAtlasPool::Status;
+    for (size_t texel_bytes : {1, 4}) {
+        GlyphAtlasPool pool(texel_bytes);
+        constexpr auto extent = GlyphAtlasPool::page_extent - 2 * GlyphAtlasPool::padding;
+        const size_t soft_pages = 8 / texel_bytes;
+        const size_t hard_pages = 16 / texel_bytes;
+        for (size_t i = 0; i < hard_pages; ++i) {
+            const auto tier = i == 0 ? GlyphRasterMode::Sdf : GlyphRasterMode::Grayscale;
+            const auto allocation = pool.allocate(extent, extent, tier);
+            REQUIRE(allocation.rect);
+            CHECK(allocation.rect->page == i);
+            CHECK(allocation.status == (i < soft_pages ? Status::Admitted : Status::Overflow));
+            CHECK_FALSE(allocation.recycled);
+        }
+        CHECK(pool.resident_bytes() == GlyphAtlasPool::hard_budget);
+        CHECK(pool.allocate(extent, extent, GlyphRasterMode::Grayscale).status ==
+              Status::Saturated);
+        CHECK(pool.allocate(65535, extent, GlyphRasterMode::Grayscale).status == Status::Oversized);
+        CHECK(pool.resident_bytes() == GlyphAtlasPool::hard_budget);
+        const auto evicted = pool.begin_frame();
+        CHECK(evicted.size() == hard_pages - soft_pages);
+        REQUIRE_FALSE(evicted.empty());
+        CHECK(evicted.front() == 1);
+        CHECK(std::ranges::find(evicted, 0) == evicted.end());
+        CHECK(pool.resident_bytes() == GlyphAtlasPool::soft_budget);
+        const auto recycled = pool.allocate(extent, extent, GlyphRasterMode::Grayscale);
+        REQUIRE(recycled.rect);
+        CHECK(recycled.recycled);
+        CHECK(recycled.rect->page == hard_pages - soft_pages + 1);
+        CHECK(pool.resident_bytes() == GlyphAtlasPool::soft_budget);
+    }
+}
+
+TEST_CASE("Font decoration metrics use the resolved face and physical size")
+{
+    auto assets = make_assets();
+    noveltea::text::TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{std::string(kSystemFontAsset)});
+    REQUIRE(font);
+    const auto small = engine.metrics(font, 24);
+    const auto large = engine.metrics(font, 48);
+    CHECK(small.underline_position < 0);
+    CHECK(small.strike_position > 0);
+    CHECK(small.underline_thickness > 0);
+    CHECK(small.strike_thickness > 0);
+    CHECK(large.underline_position == Catch::Approx(small.underline_position * 2).margin(0.05));
+    CHECK(large.strike_position == Catch::Approx(small.strike_position * 2).margin(0.05));
 }
 
 TEST_CASE("Wrapping, alignment, justification, and repeated layout are stable")
