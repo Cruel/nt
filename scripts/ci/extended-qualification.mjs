@@ -25,8 +25,8 @@ export function makeReceipt(context, needs, expected = contract.jobs) {
   qualifyResults(needs, expected);
   assert.equal(context.repository, 'Cruel/nt', 'Extended producer repository must be Cruel/nt');
   assert.equal(context.workflow, 'Extended Qualification', 'Unexpected Extended workflow identity');
-  const previewRef = 'refs/heads/ci/build-release-refactor-641';
-  const preview = context.ref === previewRef;
+  const preview = ['refs/heads/ci/build-release-refactor-641',
+    'refs/heads/ci/cli-render-qualification-737-739'].includes(context.ref);
   assert.ok(context.ref === 'refs/heads/master' || (preview && ['workflow_dispatch', 'push'].includes(context.event)),
     'Extended source must be master, except explicit nonpublishing integration-branch preview');
   assert.ok(['schedule', 'workflow_dispatch', ...(preview ? ['push'] : [])].includes(context.event), 'Unexpected Extended trigger');
@@ -108,7 +108,11 @@ export function selectWindowsTestArtifact(run, jobs, artifacts, sourceSha, runId
   assert.ok(Number.isSafeInteger(run.repository.id) && run.repository.id > 0);
   assert.equal(run.head_repository.id, run.repository.id);
   assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0);
-  assert.equal(run.head_branch, preview ? 'ci/build-release-refactor-641' : 'master');
+  if (preview) {
+    assert.ok(['ci/build-release-refactor-641', 'ci/cli-render-qualification-737-739'].includes(run.head_branch));
+  } else {
+    assert.equal(run.head_branch, 'master');
+  }
   assert.ok((preview ? ['push', 'workflow_dispatch'] : ['push']).includes(run.event));
   assert.equal(run.head_sha, sourceSha);
   assert.equal(run.status, 'completed');

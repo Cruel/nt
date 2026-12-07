@@ -280,7 +280,7 @@ export function verifyTrustedDiagnosticRun(manifest, run) {
 export function verifyPreviewCandidateRun(manifest, run) {
   const producer = manifest.producer;
   validateProducer(producer);
-  demand(producer.ref === 'refs/heads/ci/build-release-refactor-641' &&
+  demand(['refs/heads/ci/build-release-refactor-641', 'refs/heads/ci/cli-render-qualification-737-739'].includes(producer.ref) &&
     ['push', 'workflow_dispatch'].includes(producer.event),
     'Only the source-owned premerge Build branch can provide preview candidates.');
   demand(run?.id === producer.runId && run.run_attempt === producer.runAttempt,
@@ -291,7 +291,7 @@ export function verifyPreviewCandidateRun(manifest, run) {
     run.head_repository?.full_name === TRUSTED_REPOSITORY,
     'Premerge producer repository mismatch.');
   demand(run.head_sha === manifest.sourceSha &&
-    run.head_branch === 'ci/build-release-refactor-641' &&
+    producer.ref === `refs/heads/${run.head_branch}` &&
     run.event === producer.event, 'Premerge producer source/event mismatch.');
   demand(run.status === 'completed' && run.conclusion === 'success',
     'Premerge Build has not successfully completed.');

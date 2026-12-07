@@ -7,8 +7,8 @@ on:
   # branch. This exact path-scoped push enables one premerge campaign without
   # deploying an unqualified workflow definition to master.
   push:
-    branches: [ci/build-release-refactor-641]
-    paths: [docs/build/ATOMIC_CUTOVER_ACCEPTANCE.md]
+    branches: [ci/build-release-refactor-641, ci/cli-render-qualification-737-739]
+    paths: [docs/build/ATOMIC_CUTOVER_ACCEPTANCE.md, .github/workflows/extended-qualification.yml]
   workflow_dispatch:
     inputs:
       sha:
@@ -46,7 +46,7 @@ env:
 jobs:
   source:
     name: Authorize source and eligible Build (trusted master or nonpublishing cutover preview)
-    if: github.repository == 'Cruel/nt' && (github.ref == 'refs/heads/master' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/ci/build-release-refactor-641'))
+    if: github.repository == 'Cruel/nt' && (github.ref == 'refs/heads/master' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.ref == 'refs/heads/ci/build-release-refactor-641' || github.ref == 'refs/heads/ci/cli-render-qualification-737-739')))
     runs-on: ubuntu-24.04
     # Linux cold Build qualification may run for 150 minutes; permit queue
     # headroom but fail immediately on any terminal unsuccessful Build.
@@ -86,9 +86,9 @@ jobs:
             echo 'preview=false' >> "$GITHUB_OUTPUT"
           else
             [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_EVENT_NAME" == push ]] || exit 1
-            [[ "$GITHUB_REF" == refs/heads/ci/build-release-refactor-641 ]] || exit 1
+            [[ "$GITHUB_REF" == refs/heads/ci/build-release-refactor-641 || "$GITHUB_REF" == refs/heads/ci/cli-render-qualification-737-739 ]] || exit 1
             [[ "$REQUESTED_SHA" == "$GITHUB_SHA" ]] || { echo 'Preview must qualify the exact workflow branch HEAD.' >&2; exit 1; }
-            source_branch=ci/build-release-refactor-641
+            source_branch="${GITHUB_REF#refs/heads/}"
             permitted_events='push|workflow_dispatch'
             if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
               [[ "$PREVIEW_BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo 'Explicit Build run ID is required for manual preview.' >&2; exit 1; }

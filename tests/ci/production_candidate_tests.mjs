@@ -86,6 +86,14 @@ test('Release preview consumers authenticate the original branch Build independe
   assert.throws(() => verifyPreviewCandidateRun({ ...manifest, producer: {
     ...producer, ref: 'refs/heads/master',
   } }, run));
+  const renderBranch = 'ci/cli-render-qualification-737-739';
+  const renderManifest = { ...manifest, producer: {
+    ...producer, ref: `refs/heads/${renderBranch}`,
+  } };
+  const renderRun = { ...run, head_branch: renderBranch };
+  assert.equal(verifyPreviewCandidateRun(renderManifest, renderRun), true);
+  assert.throws(() => verifyPreviewCandidateRun(renderManifest, run));
+  assert.throws(() => verifyTrustedProducerRun(renderManifest, renderRun), /master/);
 });
 
 test('runtime launch archives are reconstructed from verified production player trees', () => {

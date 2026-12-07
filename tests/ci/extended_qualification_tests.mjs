@@ -43,6 +43,11 @@ test('a successful exact-SHA qualification seals only the complete required job 
   assert.ok(verifyReceipt(receipt, sha, 108));
   assert.throws(() => verifyReceipt(receipt, selected), /different commit/);
   assert.throws(() => verifyReceipt(receipt, sha, 109), /run ID mismatch/);
+  const preview = makeReceipt({
+    ...context, ref: 'refs/heads/ci/cli-render-qualification-737-739', event: 'push',
+  }, results());
+  assert.equal(preview.mode, 'preview');
+  assert.throws(() => verifyReceipt(preview, sha));
 });
 
 test('Release acceptance rejects an unsigned or unsuccessful Actions run even with a valid receipt', () => {
