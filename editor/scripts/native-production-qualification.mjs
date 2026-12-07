@@ -74,7 +74,7 @@ export async function assertPackagedEditorRevision(executable, manifestPath, exp
   const { extractFile } = await import('@electron/asar');
   const root = path.dirname(executable);
   const asar = path.join(root, 'resources/app.asar');
-  const digest = value => createHash('sha256').update(value).digest('hex');
+  const digest = (value) => createHash('sha256').update(value).digest('hex');
   const verified = new Set();
   for (const entry of manifest.files) {
     assert.equal(typeof entry.path, 'string');
@@ -82,12 +82,16 @@ export async function assertPackagedEditorRevision(executable, manifestPath, exp
       continue;
     // electron-builder.config.mjs deliberately excludes build-only provenance
     // metadata from the ASAR, not the executable bundles it authenticates.
-    if (entry.path.startsWith('app/dist-electron/') &&
-        entry.path.endsWith('/native-production-provenance.json'))
+    if (
+      entry.path.startsWith('app/dist-electron/') &&
+      entry.path.endsWith('/native-production-provenance.json')
+    )
       continue;
-    assert.ok(!entry.path.includes('\\') &&
-      entry.path.split('/').every(part => part && part !== '.' && part !== '..'),
-      'Unsafe editor stage file path.');
+    assert.ok(
+      !entry.path.includes('\\') &&
+        entry.path.split('/').every((part) => part && part !== '.' && part !== '..'),
+      'Unsafe editor stage file path.',
+    );
     assert.equal(entry.type, 'file', 'Expected a regular editor runtime file.');
     assert.ok(!verified.has(entry.path), 'Duplicate editor runtime file.');
     const actual = entry.path.startsWith('app/')
@@ -107,8 +111,12 @@ export async function assertPackagedEditorRevision(executable, manifestPath, exp
   ]) {
     assert.ok(verified.has(required), `Missing packaged editor benchmark input: ${required}`);
   }
-  return { revision: expectedRevision, manifestSha256: digest(bytes),
-    appAsarSha256: digest(await readFile(asar)), verifiedFiles: verified.size };
+  return {
+    revision: expectedRevision,
+    manifestSha256: digest(bytes),
+    appAsarSha256: digest(await readFile(asar)),
+    verifiedFiles: verified.size,
+  };
 }
 
 /** Require the installed direct-C++ executable and its private engine worker.

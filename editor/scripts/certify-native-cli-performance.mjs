@@ -7,31 +7,59 @@ import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { createCertificationRoot } from './certification-temp-root.mjs';
-import { assertPackagedEditorRevision, readProductionSourceRevision } from './native-production-qualification.mjs';
+import {
+  assertPackagedEditorRevision,
+  readProductionSourceRevision,
+} from './native-production-qualification.mjs';
 import { performance } from 'node:perf_hooks';
 
 // #716 compares independently built, explicitly identified artifacts on one
 // host. Keep the #519 compatibility gate below unchanged for its callers.
 async function matchedHost(args) {
-  assert.equal(args.length, 10,
-    'Usage: --matched-host BASE_CLI_SHA CANDIDATE_SHA BASE_EDITOR_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR BASE_STAGE_MANIFEST CANDIDATE_STAGE_MANIFEST REPORT');
+  assert.equal(
+    args.length,
+    10,
+    'Usage: --matched-host BASE_CLI_SHA CANDIDATE_SHA BASE_EDITOR_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR BASE_STAGE_MANIFEST CANDIDATE_STAGE_MANIFEST REPORT',
+  );
   const [baselineSha, candidateSha, baselineEditorSha, ...paths] = args;
   assert.match(baselineSha, /^[a-f0-9]{40}$/);
   assert.match(candidateSha, /^[a-f0-9]{40}$/);
   assert.match(baselineEditorSha, /^[a-f0-9]{40}$/);
   assert.notEqual(baselineSha, candidateSha);
-  const [baselineCli, candidateCli, baselineEditor, candidateEditor,
-    baselineManifest, candidateManifest, reportPath] = paths.map(p => path.resolve(p));
+  const [
+    baselineCli,
+    candidateCli,
+    baselineEditor,
+    candidateEditor,
+    baselineManifest,
+    candidateManifest,
+    reportPath,
+  ] = paths.map((p) => path.resolve(p));
   const repository = path.resolve(import.meta.dirname, '../..');
   assert.equal(readProductionSourceRevision(repository), candidateSha);
   const scratch = await createCertificationRoot('nt-716-');
-  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !key.startsWith('NOVELTEA_') && !key.startsWith('LD_')));
-  const report = { format: 'noveltea.focused-render.performance.v1', host: {
-    platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model,
-    logicalCpus: os.cpus().length, memory: os.totalmem(), release: os.release(),
-  }, sides: [], comparisons: [] };
-  const sha256 = async file => createHash('sha256').update(await readFile(file)).digest('hex');
+  const cleanEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !key.startsWith('NOVELTEA_') && !key.startsWith('LD_'),
+    ),
+  );
+  const report = {
+    format: 'noveltea.focused-render.performance.v1',
+    host: {
+      platform: process.platform,
+      arch: process.arch,
+      cpu: os.cpus()[0]?.model,
+      logicalCpus: os.cpus().length,
+      memory: os.totalmem(),
+      release: os.release(),
+    },
+    sides: [],
+    comparisons: [],
+  };
+  const sha256 = async (file) =>
+    createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex');
   async function size(directory) {
     let bytes = 0;
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -44,7 +72,10 @@ async function matchedHost(args) {
   function invoke(side, args) {
     const start = performance.now();
     const run = spawnSync(side.cli, ['--json', ...args], {
-      cwd: scratch, env: side.env, encoding: 'utf8', timeout: 120_000,
+      cwd: scratch,
+      env: side.env,
+      encoding: 'utf8',
+      timeout: 120_000,
       maxBuffer: 16 * 1024 * 1024,
     });
     const milliseconds = performance.now() - start;
@@ -56,10 +87,13 @@ async function matchedHost(args) {
     assert.equal(value.exitCode, 0);
     return { milliseconds, value };
   }
-  const summarize = values => {
+  const summarize = (values) => {
     const sorted = [...values].sort((a, b) => a - b);
-    return { count: sorted.length, medianMs: sorted[Math.floor(sorted.length / 2)],
-      p95Ms: sorted[Math.ceil(sorted.length * .95) - 1] };
+    return {
+      count: sorted.length,
+      medianMs: sorted[Math.floor(sorted.length / 2)],
+      p95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1],
+    };
   };
   const sides = [];
   try {
@@ -71,19 +105,43 @@ async function matchedHost(args) {
       const project = path.join(home, 'project');
       const runtime = path.join(home, 'runtime');
       await mkdir(runtime, { recursive: true, mode: 0o700 });
-      await cp(path.join(repository, 'editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project'),
-        project, { recursive: true, filter: file => path.basename(file) !== '.noveltea' });
-      const side = { cli, editor, project, env: { ...cleanEnv, HOME: home,
-        XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'),
-        XDG_RUNTIME_DIR: runtime }, result: { label, sha, cli, editor, warmMs: [] } };
+      await cp(
+        path.join(
+          repository,
+          'editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project',
+        ),
+        project,
+        { recursive: true, filter: (file) => path.basename(file) !== '.noveltea' },
+      );
+      const side = {
+        cli,
+        editor,
+        project,
+        env: {
+          ...cleanEnv,
+          HOME: home,
+          XDG_CONFIG_HOME: path.join(home, 'config'),
+          XDG_CACHE_HOME: path.join(home, 'cache'),
+          XDG_RUNTIME_DIR: runtime,
+        },
+        result: { label, sha, cli, editor, warmMs: [] },
+      };
       sides.push(side);
       report.sides.push(side.result);
-      assert.equal(invoke(side, ['--no-daemon', 'daemon', 'status']).value.daemon.build, 'git:' + sha);
+      assert.equal(
+        invoke(side, ['--no-daemon', 'daemon', 'status']).value.daemon.build,
+        'git:' + sha,
+      );
       side.result.cliSha256 = await sha256(cli);
       side.result.editorProof = await assertPackagedEditorRevision(editor, manifest, editorSha);
       side.result.editorManifest = manifest;
       side.result.packageBytes = await size(path.dirname(cli));
-      side.result.coldStandaloneMs = invoke(side, ['--no-daemon', '--project', project, 'validate']).milliseconds;
+      side.result.coldStandaloneMs = invoke(side, [
+        '--no-daemon',
+        '--project',
+        project,
+        'validate',
+      ]).milliseconds;
       await rm(path.join(project, '.noveltea/cache'), { recursive: true, force: true });
       side.result.coldDaemonMs = invoke(side, ['--project', project, 'validate']).milliseconds;
       for (let i = 0; i < 5; i++) invoke(side, ['--project', project, 'validate']);
@@ -96,18 +154,28 @@ async function matchedHost(args) {
     for (const side of sides) {
       side.result.validation = summarize(side.result.warmMs);
       invoke(side, ['daemon', 'stop']);
-      const run = spawnSync(process.execPath, [path.join(import.meta.dirname,
-        'benchmark-packaged-project-fields.mjs'), side.editor], {
-        cwd: repository, encoding: 'utf8', timeout: 600_000, maxBuffer: 16 * 1024 * 1024,
-        env: { ...cleanEnv, NOVELTEA_FIELD_BENCHMARK_STAGE: '1',
-          NOVELTEA_FIELD_BENCHMARK_RECORDS: '5000', NOVELTEA_FIELD_BENCHMARK_DISPLAY: 'xvfb' },
-      });
+      const run = spawnSync(
+        process.execPath,
+        [path.join(import.meta.dirname, 'benchmark-packaged-project-fields.mjs'), side.editor],
+        {
+          cwd: repository,
+          encoding: 'utf8',
+          timeout: 600_000,
+          maxBuffer: 16 * 1024 * 1024,
+          env: {
+            ...cleanEnv,
+            NOVELTEA_FIELD_BENCHMARK_STAGE: '1',
+            NOVELTEA_FIELD_BENCHMARK_RECORDS: '5000',
+            NOVELTEA_FIELD_BENCHMARK_DISPLAY: 'xvfb',
+          },
+        },
+      );
       assert.ifError(run.error);
       side.result.editorLog = run.stdout;
       side.result.editorStderr = run.stderr;
       assert.equal(run.status, 0, run.stderr);
       const marker = 'NOVELTEA_FIELD_BENCHMARK_RESULT=';
-      const line = run.stdout.split('\n').find(line => line.startsWith(marker));
+      const line = run.stdout.split('\n').find((line) => line.startsWith(marker));
       assert.ok(line, 'Missing packaged editor benchmark result');
       const evidence = JSON.parse(line.slice(marker.length));
       assert.equal(evidence.success, true);
@@ -117,19 +185,33 @@ async function matchedHost(args) {
     }
     for (const workload of ['validation', 'stage']) {
       for (const metric of ['medianMs', 'p95Ms']) {
-        const [baseline, candidate] = sides.map(side => side.result[workload][metric]);
+        const [baseline, candidate] = sides.map((side) => side.result[workload][metric]);
         assert.ok(Number.isFinite(baseline) && Number.isFinite(candidate));
-        const limit = baseline + Math.max(baseline * .1, 1);
-        report.comparisons.push({ workload, metric, baseline, candidate, limit, pass: candidate <= limit });
+        const limit = baseline + Math.max(baseline * 0.1, 1);
+        report.comparisons.push({
+          workload,
+          metric,
+          baseline,
+          candidate,
+          limit,
+          pass: candidate <= limit,
+        });
       }
     }
-    assert.ok(report.comparisons.every(row => row.pass), 'Matched-host performance regression');
+    assert.ok(
+      report.comparisons.every((row) => row.pass),
+      'Matched-host performance regression',
+    );
   } catch (error) {
     report.error = String(error);
     throw error;
   } finally {
     for (const side of sides) {
-      try { invoke(side, ['daemon', 'stop']); } catch { /* preserve the gate result */ }
+      try {
+        invoke(side, ['daemon', 'stop']);
+      } catch {
+        /* preserve the gate result */
+      }
     }
     await mkdir(path.dirname(reportPath), { recursive: true });
     await writeFile(reportPath, JSON.stringify(report, null, 2) + '\n');

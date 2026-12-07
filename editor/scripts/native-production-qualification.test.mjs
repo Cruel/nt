@@ -162,24 +162,41 @@ void test('packaged editor benchmark proof binds its separate source revision an
         : path.join(packaged, name);
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, bytes);
-      files.push({ path: name, type: 'file', size: bytes.length,
-        sha256: createHash('sha256').update(bytes).digest('hex') });
+      files.push({
+        path: name,
+        type: 'file',
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+      });
     }
     await writeFile(executable, 'test executable');
     await createPackage(source, path.join(packaged, 'resources/app.asar'));
-    const proof = { schema: 'noveltea.editor-stage-manifest', schemaVersion: 1,
-      buildRevision: revision, files };
+    const proof = {
+      schema: 'noveltea.editor-stage-manifest',
+      schemaVersion: 1,
+      buildRevision: revision,
+      files,
+    };
     await writeFile(manifest, JSON.stringify(proof));
-    assert.equal((await assertPackagedEditorRevision(executable, manifest, revision)).verifiedFiles, 6);
-    await assert.rejects(assertPackagedEditorRevision(executable, manifest, 'b'.repeat(40)),
-      /revision mismatch/);
+    assert.equal(
+      (await assertPackagedEditorRevision(executable, manifest, revision)).verifiedFiles,
+      6,
+    );
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, 'b'.repeat(40)),
+      /revision mismatch/,
+    );
     await writeFile(path.join(packaged, 'resources/bin/noveltea'), 'tampered artifact');
-    await assert.rejects(assertPackagedEditorRevision(executable, manifest, revision),
-      /file (size|hash) mismatch/);
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, revision),
+      /file (size|hash) mismatch/,
+    );
     await writeFile(path.join(packaged, 'resources/bin/noveltea'), 'resources/bin/noveltea');
     await writeFile(manifest, JSON.stringify({ ...proof, files: files.slice(1) }));
-    await assert.rejects(assertPackagedEditorRevision(executable, manifest, revision),
-      /Missing packaged editor benchmark input/);
+    await assert.rejects(
+      assertPackagedEditorRevision(executable, manifest, revision),
+      /Missing packaged editor benchmark input/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
