@@ -237,6 +237,13 @@ const page = await browser.newPage({
 
 try {
   if (options.glyphAtlasOnly) {
+    const phasesMatch = phases => {
+      if (phases.some(([actual, reference]) => Math.abs(actual - reference) > 8)) {
+        return false;
+      }
+      const values = phases.map(([actual]) => actual).sort((a, b) => a - b);
+      return values.every((value, index) => index === 0 || value - values[index - 1] > 8);
+    };
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     const url = new URL(`http://127.0.0.1:${port}/index.html`);
@@ -281,18 +288,21 @@ try {
           sdfGuard: pixel(1180, 700),
           underline: longestGreen(200),
           strike: longestGreen(1120),
+          phases: Array.from({ length: 4 }, (_, i) => [
+            pixel(250 + i * 400, 535)[0], pixel(410 + i * 400, 535)[0],
+          ]),
         };
       }, screenshot.toString('base64'));
       if (result.grayscale[0] > 230 && result.sdf[0] > 128 &&
           [...result.grayGuard, ...result.sdfGuard].every(v => v <= 8) &&
-          result.underline > 200 && result.strike > 200) {
+          result.underline > 200 && result.strike > 200 && phasesMatch(result.phases)) {
         break;
       }
       await page.waitForTimeout(250);
     }
     if (errors.length || !result || result.grayscale[0] <= 230 || result.sdf[0] <= 128 ||
         [...result.grayGuard, ...result.sdfGuard].some(v => v > 8) ||
-        result.underline <= 200 || result.strike <= 200) {
+        result.underline <= 200 || result.strike <= 200 || !phasesMatch(result.phases)) {
       throw new Error(`glyph atlas readback failed: ${JSON.stringify({result, errors})}`);
     }
     console.log(`[web-smoke] glyph atlas readback passed: ${JSON.stringify(result)}`);

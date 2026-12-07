@@ -18,6 +18,7 @@
 #include <bgfx/bgfx.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -224,10 +225,9 @@ struct SandboxDemoHarness::Impl {
         sampling_atlas->begin_frame();
         const auto glyph_id = sampling_text_engine->glyph_index(sampling_font, 'A');
         const auto sample = [&](const bgfx_backend::CachedGlyph& glyph, float x, float y,
-                                float target_x) {
+                                Rect target) {
             constexpr float texel = 1.0f / text::GlyphAtlasPool::page_extent;
-            batch.draw_textured_quad({target_x, 650.0f, 160.0f, 100.0f},
-                                     Texture{sampling_atlas->texture(glyph.page).idx},
+            batch.draw_textured_quad(target, Texture{sampling_atlas->texture(glyph.page).idx},
                                      {glyph.u0 + (x + 0.25f) * texel,
                                       glyph.v0 + (y + 0.25f) * texel, 0.5f * texel, 0.5f * texel},
                                      {1, 1, 1, 1}, 0.0f, GameLayer::Main,
@@ -252,8 +252,58 @@ struct SandboxDemoHarness::Impl {
             const auto index = static_cast<size_t>(max - bitmap->coverage.begin());
             const float target_x = mode == text::GlyphRasterMode::Grayscale ? 200.0f : 800.0f;
             sample(*glyph, static_cast<float>(index % bitmap->width),
-                   static_cast<float>(index / bitmap->width), target_x);
-            sample(*glyph, -1.0f, -1.0f, target_x + 300.0f);
+                   static_cast<float>(index / bitmap->width), {target_x, 650.0f, 160.0f, 100.0f});
+            sample(*glyph, -1.0f, -1.0f, {target_x + 300.0f, 650.0f, 160.0f, 100.0f});
+        }
+
+        // Compare four actual atlas texels with independent CPU coverage references.
+        // Pick an edge texel whose four phase values are well separated, so a
+        // cache-key collision or an incorrect texture upload cannot pass the witness.
+        std::array<text::GlyphBitmap, 4> phases;
+        uint32_t width = UINT32_MAX;
+        uint32_t height = UINT32_MAX;
+        for (uint8_t phase = 0; phase < phases.size(); ++phase) {
+            auto bitmap = sampling_text_engine->rasterize_glyph(
+                sampling_font, glyph_id,
+                {24.0f, TextFontRegular, text::GlyphRasterMode::Grayscale, phase});
+            if (!bitmap || bitmap->coverage.empty())
+                return;
+            width = std::min(width, bitmap->width);
+            height = std::min(height, bitmap->height);
+            phases[phase] = std::move(*bitmap);
+        }
+        int best_score = 0;
+        uint32_t best_x = 0;
+        uint32_t best_y = 0;
+        for (uint32_t y = 0; y < height; ++y) {
+            for (uint32_t x = 0; x < width; ++x) {
+                std::array<int, 4> values{};
+                for (size_t phase = 0; phase < phases.size(); ++phase)
+                    values[phase] = phases[phase].coverage[y * phases[phase].width + x];
+                std::sort(values.begin(), values.end());
+                const int score =
+                    std::min({values[1] - values[0], values[2] - values[1], values[3] - values[2]});
+                if (score > best_score) {
+                    best_score = score;
+                    best_x = x;
+                    best_y = y;
+                }
+            }
+        }
+        if (best_score <= 8)
+            return;
+        for (uint8_t phase = 0; phase < phases.size(); ++phase) {
+            const auto* glyph = sampling_atlas->ensure(
+                sampling_font, glyph_id,
+                {24.0f, TextFontRegular, text::GlyphRasterMode::Grayscale, phase});
+            if (!glyph)
+                return;
+            const float x = 200.0f + 400.0f * phase;
+            const auto coverage = phases[phase].coverage[best_y * phases[phase].width + best_x];
+            sample(*glyph, static_cast<float>(best_x), static_cast<float>(best_y),
+                   {x, 500.0f, 100.0f, 70.0f});
+            batch.draw_colored_quad({x + 160.0f, 500.0f, 100.0f, 70.0f},
+                                    Color::from_rgba8(coverage, 0, 0), 0.0f, GameLayer::Main);
         }
     }
 

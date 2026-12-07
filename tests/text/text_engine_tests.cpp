@@ -9,6 +9,7 @@
 #include <wordbreak.h>
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 
@@ -624,10 +625,75 @@ TEST_CASE("TextEngine synthetic raster style has a distinct cache key and bitmap
 
     const auto regular = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontRegular);
     const auto bold = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontBold);
+    const auto italic = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontItalic);
+    const auto combined =
+        engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontBold | TextFontItalic);
     REQUIRE(regular);
     REQUIRE(bold);
+    REQUIRE(italic);
+    REQUIRE(combined);
     CHECK_FALSE(regular->coverage.empty());
     CHECK_FALSE(bold->coverage.empty());
+    CHECK(regular->coverage != bold->coverage);
+    CHECK(regular->coverage != italic->coverage);
+    CHECK(bold->coverage != combined->coverage);
+    CHECK(italic->coverage != combined->coverage);
+    const auto repeated = engine.rasterize_glyph(font, glyph_id, 24.0f, TextFontRegular);
+    REQUIRE(repeated);
+    CHECK(repeated->coverage == regular->coverage);
+}
+
+TEST_CASE("Real style faces take precedence over synthetic glyph rasterization")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    noveltea::text::TextEngine engine(assets);
+    FontFamilyDesc family;
+    family.alias = "real-faces";
+    family.regular = FontDesc{"lab:/DejaVuSans.ttf"};
+    family.bold = FontDesc{"lab:/DejaVuSans-Bold.ttf"};
+    family.italic = FontDesc{"lab:/DejaVuSans-Oblique.ttf"};
+    REQUIRE(engine.register_font_family(family));
+    const auto regular = engine.resolve_font(family.alias, TextFontRegular);
+    const auto bold = engine.resolve_font(family.alias, TextFontBold);
+    const auto italic = engine.resolve_font(family.alias, TextFontItalic);
+    const auto combined = engine.resolve_font(family.alias, TextFontBold | TextFontItalic);
+    REQUIRE(regular.face);
+    REQUIRE(bold.face);
+    REQUIRE(italic.face);
+    CHECK(regular.face != bold.face);
+    CHECK(regular.face != italic.face);
+    CHECK(bold.face != italic.face);
+    CHECK(bold.synthetic_style == TextFontRegular);
+    CHECK(italic.synthetic_style == TextFontRegular);
+    CHECK(combined.face == italic.face);
+    CHECK(combined.synthetic_style == TextFontBold);
+
+    StyledText styled;
+    styled.value = "AAAA";
+    styled.bounds = {0, 0, 500, 0};
+    const std::array<uint32_t, 4> styles{TextFontRegular, TextFontBold, TextFontItalic,
+                                         TextFontBold | TextFontItalic};
+    const std::array<ResolvedFont, 4> resolved{regular, bold, italic, combined};
+    for (uint32_t i = 0; i < styles.size(); ++i) {
+        TextSpan span;
+        span.source_byte_begin = i;
+        span.source_byte_end = i + 1;
+        span.font_alias = family.alias;
+        span.font_style = styles[i];
+        styled.spans.push_back(span);
+    }
+    const auto glyphs = glyphs_for(engine.layout_text(styled));
+    REQUIRE(glyphs.size() == styles.size());
+    for (size_t i = 0; i < glyphs.size(); ++i) {
+        CHECK(glyphs[i].font == resolved[i].face);
+        CHECK(glyphs[i].synthetic_font_style == resolved[i].synthetic_style);
+        const auto bitmap =
+            engine.rasterize_glyph(glyphs[i].font, glyphs[i].glyph_id, glyphs[i].raster_pixel_size,
+                                   glyphs[i].synthetic_font_style);
+        REQUIRE(bitmap);
+        CHECK_FALSE(bitmap->coverage.empty());
+    }
 }
 
 TEST_CASE("TextEngine preserves UTF-8 byte clusters for multibyte input")
@@ -906,6 +972,7 @@ TEST_CASE("Small grayscale glyphs use physical quarter-pixel phases without cont
     CHECK(physical_subpixel_phase(10.5f) == 2);
     CHECK(physical_subpixel_phase(10.75f) == 3);
     CHECK(physical_subpixel_phase(-0.25f) == 3);
+    CHECK(physical_subpixel_phase(-0.00000001f) == 3);
     CHECK(physical_subpixel_phase(7.5f * 1.5f) == 1);
     CHECK(physical_subpixel_phase(7.25f * 2.0f) == 2);
     CHECK(select_glyph_raster_mode(24.0f, false) == GlyphRasterMode::Grayscale);

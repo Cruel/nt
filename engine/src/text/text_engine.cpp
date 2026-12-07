@@ -279,7 +279,10 @@ uint8_t physical_subpixel_phase(float physical_x)
 {
     if (!std::isfinite(physical_x))
         return 0;
-    return static_cast<uint8_t>(std::floor((physical_x - std::floor(physical_x)) * 4.0f));
+    // A tiny negative coordinate can round its fractional part up to 1.0f.
+    // Keep the cache key in the four supported phases in that case as well.
+    return static_cast<uint8_t>(
+        std::min(3.0f, std::floor((physical_x - std::floor(physical_x)) * 4.0f)));
 }
 
 GlyphRasterMode select_glyph_raster_mode(float physical_size, bool requires_sdf)

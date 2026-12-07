@@ -2,7 +2,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <filesystem>
 
 using namespace noveltea::test::rmlui;
@@ -59,4 +61,22 @@ TEST_CASE("ActiveText underline and strike draw continuous metric geometry")
         }
         CHECK(longest > 200);
     }
+}
+
+TEST_CASE("All four grayscale atlas phase samples match independent CPU coverage")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    std::array<int, 4> values{};
+    for (size_t phase = 0; phase < values.size(); ++phase) {
+        const int x = 250 + 400 * static_cast<int>(phase);
+        const auto actual = image.pixel(x, 535);
+        const auto reference = image.pixel(x + 160, 535);
+        CHECK(std::abs(actual[0] - reference[0]) <= 8);
+        values[phase] = actual[0];
+    }
+    std::sort(values.begin(), values.end());
+    for (size_t i = 1; i < values.size(); ++i)
+        CHECK(values[i] - values[i - 1] > 8);
 }
