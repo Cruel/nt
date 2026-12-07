@@ -1590,7 +1590,10 @@ Json lower_shared_authoring_project(const Json& admitted_project,
                 project_inventory = true;
                 player_operand = true;
             }
-            if (optional(value, "inventoryId") == "player" &&
+            // Authored project-owned references are normalized to the
+            // canonical player Inventory by inventory(), regardless of the
+            // authored inventoryId spelling.
+            if (!optional(value, "inventoryId").is_null() &&
                 string(object(value, "owner"), "kind") == "project")
                 project_inventory = true;
             for (const auto& [key, item] : value.items())

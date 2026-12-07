@@ -1050,8 +1050,10 @@ int ScriptRuntime::project_hook_register_callback(lua_State* state)
     auto* runtime = static_cast<ScriptRuntime*>(lua_touserdata(state, lua_upvalueindex(1)));
     if (runtime == nullptr || !runtime->m_impl)
         return luaL_error(state, "Project Hook Registry is unavailable");
-    if (!runtime->m_impl->bootstrap_running || runtime->m_impl->hooks_frozen)
+    if (!runtime->m_impl->bootstrap_running || runtime->m_impl->hooks_frozen) {
+        runtime->record_static_initialization_failure("Hook registration outside Bootstrap");
         return luaL_error(state, "Hook Registry registration is only available during Bootstrap");
+    }
 
     std::size_t semantic_size = 0;
     std::size_t hook_size = 0;
@@ -1244,8 +1246,22 @@ core::Result<void, runtime::ScriptInvocationError> ScriptRuntime::run_project_bo
     } bootstrap_scope{m_impl->bootstrap_running};
     lua_State* state = m_impl->lua.lua_state();
     const int stack_base = lua_gettop(state);
+    // Static Room initialization may collect the canonical hook registry,
+    // but never invoke OnGameReady or a lifecycle hook. Restore the narrow
+    // bootstrap-only registration seam removed by begin_static_initialization.
+    if (static_initialization_active()) {
+        lua_newtable(state);
+        lua_pushlightuserdata(state, this);
+        lua_pushcclosure(state, &ScriptRuntime::project_hook_register_callback, 1);
+        lua_setfield(state, -2, "register");
+        lua_setglobal(state, "hooks");
+    }
     auto error = push_project_import(state, *m_impl->bootstrap_module, std::nullopt);
     lua_settop(state, stack_base);
+    if (static_initialization_active()) {
+        lua_pushnil(state);
+        lua_setglobal(state, "hooks");
+    }
     if (error)
         return Result::failure(std::move(*error));
     m_impl->bootstrap_complete = true;
@@ -1261,6 +1277,11 @@ core::Result<void, runtime::ScriptInvocationError> ScriptRuntime::freeze_project
             "Project Bootstrap must complete before Hook Registry freeze", "hook-registry"));
     if (m_impl->hooks_frozen)
         return Result::success();
+
+    if (static_initialization_active())
+        std::erase_if(m_impl->project_hooks, [](const auto& registration) {
+            return registration.hook != runtime::ProjectHookKind::RoomCompose;
+        });
 
     for (std::size_t index = 0; index < m_impl->project_hooks.size(); ++index) {
         const auto& candidate = m_impl->project_hooks[index];

@@ -233,7 +233,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         const auto* document_wire = field(request, "document");
         if (!source_revision || !valid_digest(*source_revision) ||
             (subject != "stage" && subject != "animation" && subject != "composition" &&
-             subject != "layout") ||
+             subject != "layout" && subject != "room") ||
             !record || !locale || !root || fs::path(*root) != project_root ||
             !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
@@ -253,7 +253,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             document->kind != (subject == "layout"
                                    ? core::editor::FocusedEditorDocumentKind::Layout
                                    : core::editor::FocusedEditorDocumentKind::Stage) ||
-            (subject != "layout" && document->room_adapter) ||
+            (subject != "layout" && document->room_adapter != (subject == "room")) ||
             document->composition_adapter != (subject == "composition") ||
             !valid_digest(document->revision) || !valid_digest(document->resource_revision))
             return 2;
@@ -281,6 +281,19 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             localized_stage.emplace();
             localized_stage->localization = layout.localization;
             localized_stage->default_font = layout.default_font;
+        } else if (subject == "room") {
+            auto room = core::editor::decode_editor_room_preview_document_text(document->data_json);
+            if (!room)
+                return finish(4, room.error());
+            const auto& data = room.value();
+            if (!data.static_project || !data.spatial || data.room_id != *record ||
+                data.spatial->sample_time_ms != time_ms ||
+                data.spatial->environment.native_resolution.width != width ||
+                data.spatial->environment.native_resolution.height != height ||
+                !data.spatial->localization ||
+                data.spatial->localization->default_locale != *locale)
+                return 2;
+            localized_stage = *data.spatial;
         } else {
             const auto stage = core::editor::decode_editor_stage_preview_document_text(
                 document->data_json, {}, document->composition_adapter);

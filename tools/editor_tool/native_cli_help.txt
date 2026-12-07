@@ -80,6 +80,8 @@ Commands:
                [same common options as render stage]
   render layout <id> --output <path.png>
                [same common options as render stage]
+  render room <id> --output <path.png>
+               [same common options as render stage]
                Saved Project, static initialization only, Linux windowless rendering.
   daemon status
   daemon stop

@@ -540,6 +540,37 @@ while True:
         output = base / "repeated.png"
         call(frame_args("layered", output, "a", "--camera", "/camera"))
         require(verify_pixels(output, "layered") == pixels["layered"], "Camera/repeat pixel mismatch")
+        # A Room must retain the authored Stage outputs and mount order,
+        # without the default gameplay HUD or an entrypoint transition.
+        def room_args(room, family, *extra):
+            return ["--project", str(projects[family]), "render", "room", room,
+                    "--output", str(output), "--backend", "software",
+                    "--width", "1280", "--height", "720", *extra]
+
+        for room, stage in (("hall", "layered"), ("hall-pan", "layered-pan")):
+            response = call(room_args(room, "a"))["render"]
+            require(response["subject"] == "room" and response["id"] == room,
+                    "Room response identity mismatch")
+            require(verify_pixels(output, stage) == pixels[stage],
+                    "Single-mount Room differs from its authored Stage")
+        call(room_args("hall", "b"))
+        width, height, stacked = decode_png(output)
+        for x, y, expected in [(100, 100, WHITE), (490, 360, RED), (840, 360, GREEN)]:
+            require(tuple(stacked[(y * width + x) * 4:(y * width + x) * 4 + 3]) == expected,
+                    f"Ordered Room stack failed at {x}, {y}")
+        room_samples = []
+        for t in (1250, 250, 750, 250):
+            call(room_args("motion-hall", "c", "--time-ms", str(t)))
+            room_sample = decode_png(output)[2]
+            call(frame_args("motion-witness", output, "c", "--time-ms", str(t)))
+            require(decode_png(output)[2] == room_sample,
+                    "Room Motion Track differs from the same fixed-time Stage")
+            room_samples.append(room_sample)
+        require(room_samples[1] == room_samples[3] and room_samples[1] != room_samples[2],
+                "Room sample phase was not deterministic")
+        for flag, value in (("--camera", "camera"), ("--space", "canvas-2d"),
+                            ("--motion", "rest"), ("--inputs", "inputs.json")):
+            call(room_args("hall", "a", flag, value), 2)
         # Locale fallback is resolved from authored Asset identity, not by
         # changing Stage references or passing a second mutable asset root.
         project = projects["a"]

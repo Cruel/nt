@@ -2547,6 +2547,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                        : subject == "animation"   ? "animations"
                                        : subject == "composition" ? "compositions"
                                        : subject == "layout"      ? "layouts"
+                                       : subject == "room"        ? "rooms"
                                                                   : "";
         if (collection.empty() || id.empty() || (subject != "composition" && !input_owners.empty()))
             throw std::runtime_error("Unsupported focused Project subject or empty ID.");
@@ -2602,7 +2603,32 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto owner = owner_of(edge.at("source"));
             if (!owner.empty())
                 outgoing[owner].push_back(&edge);
-            else if (within(member_string(edge, "sourcePath"), "/settings/text"))
+            else if (within(member_string(edge, "sourcePath"), "/settings/text") ||
+                     (subject == "room" &&
+                      (within(member_string(edge, "sourcePath"), "/bootstrapModule") ||
+                       within(member_string(edge, "sourcePath"), "/settings/cursors"))))
+                settings_edges.push_back(&edge);
+        }
+        // Room predicates can observe the initial declared world, including
+        // characters not listed in cast and inventory instances not listed
+        // in Room presentation. These state roots are mandatory, unlike
+        // the unrelated shell Layouts or authored gameplay entrypoint.
+        Builder initial_world;
+        if (subject == "room") {
+            for (const auto& [_, node] : graph.nodes) {
+                const auto owner = owner_of(node.at("key"));
+                if (owner.starts_with("characters/") || owner.starts_with("variables/") ||
+                    owner == "traits")
+                    result.owners.insert(owner);
+            }
+            const auto manifest = source_->snapshot();
+            if (!manifest.valid || manifest.normalized_json.empty())
+                throw std::runtime_error("Focused Room manifest is invalid.");
+            const auto project = Json::parse(manifest.normalized_json);
+            if (project.contains("interactableInstances"))
+                walk(project.at("interactableInstances"), "/interactableInstances",
+                     project_key("/interactableInstances"), initial_world);
+            for (const auto& edge : initial_world.edges.array_range())
                 settings_edges.push_back(&edge);
         }
         std::vector<std::string> pending(result.owners.begin(), result.owners.end());
@@ -2616,7 +2642,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             // Static Stage previews never dispatch Input Regions. The target
             // identity must exist, but its Room's exits, mounts, and gameplay
             // references do not become part of the presentation closure.
-            if (owner.starts_with("rooms/") &&
+            if (subject != "room" && owner.starts_with("rooms/") &&
                 member_string(edge, "sourcePath").find("/inputRegion/target") !=
                     std::string::npos) {
                 identity_owners.insert(owner);

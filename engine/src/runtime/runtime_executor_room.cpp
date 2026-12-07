@@ -817,9 +817,31 @@ RuntimeExecutor::refresh_room_presentation(std::string_view runtime_locale)
         m_room_presentation_locale == runtime_locale)
         return core::Result<void, RuntimeExecutionError>::success();
 
+    auto resolution = resolve_room_snapshot(*visit, runtime_locale);
+    auto* resolved = resolution.value_if();
+    if (resolved == nullptr) {
+        m_room_presentation_diagnostics = resolution.error();
+        if (m_room_presentation && m_room_presentation->presentation.visit == *visit &&
+            m_room_presentation_locale == runtime_locale) {
+            m_room_presentation_dirty = false;
+            return core::Result<void, RuntimeExecutionError>::success();
+        }
+        return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
+    }
+    m_room_presentation = std::move(*resolved);
+    m_room_presentation_diagnostics.clear();
+    m_room_presentation_locale = runtime_locale;
+    m_room_presentation_dirty = false;
+    return core::Result<void, RuntimeExecutionError>::success();
+}
+
+core::Result<core::RoomPresentationResolution, core::Diagnostics>
+RuntimeExecutor::resolve_room_snapshot(const core::RoomVisitContext& visit,
+                                       std::string_view runtime_locale)
+{
     RuntimeRoomComposition composition(m_scripts, m_gateway);
-    auto resolution = m_presentation_model.resolve_room(
-        m_project, m_world, m_state, *visit,
+    return m_presentation_model.resolve_room(
+        m_project, m_world, m_state, visit,
         [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
             auto result = evaluate(condition);
             const auto* value = result.value_if();
@@ -838,21 +860,6 @@ RuntimeExecutor::refresh_room_presentation(std::string_view runtime_locale)
                 execution_diagnostics(result.error()));
         },
         &composition);
-    auto* resolved = resolution.value_if();
-    if (resolved == nullptr) {
-        m_room_presentation_diagnostics = resolution.error();
-        if (m_room_presentation && m_room_presentation->presentation.visit == *visit &&
-            m_room_presentation_locale == runtime_locale) {
-            m_room_presentation_dirty = false;
-            return core::Result<void, RuntimeExecutionError>::success();
-        }
-        return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
-    }
-    m_room_presentation = std::move(*resolved);
-    m_room_presentation_diagnostics.clear();
-    m_room_presentation_locale = runtime_locale;
-    m_room_presentation_dirty = false;
-    return core::Result<void, RuntimeExecutionError>::success();
 }
 
 core::Result<void, RuntimeExecutionError>

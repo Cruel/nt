@@ -116,6 +116,7 @@ noveltea --project . render stage layered --output /tmp/stage.png --width 1280 -
 noveltea --project . render composition tile --output /tmp/composition.png --json
 noveltea --project . render animation custom-board-loop --output /tmp/animation.png --motion rest --json
 noveltea --project . render layout effects-panel --output /tmp/layout.png --json
+noveltea --project . render room hall --output /tmp/room.png --time-ms 250 --json
 ```
 
 The status probe initializes OpenGL and performs an offscreen readback without a
@@ -146,6 +147,13 @@ embedded RML Lua and initial load events are admitted only under the restricted
 initialization profile. There is no gameplay, input simulation or frame-event
 execution; shader and UI clocks use the requested fixed sample time.
 
+Room rendering resolves the isolated initial declared world using the native
+Room resolver, including pure Conditions and Room compose hooks. It renders
+the authored ordered Stage mounts or the implicit Room Canvas, and admits
+authored Layouts without the unrelated built-in gameplay HUD. It never enters
+a gameplay Room or runs lifecycle programs. Room accepts the common render
+options, not state overrides or camera selection.
+
 The selected locale applies to localized Asset realizations and managed
 Messages in integral Layout documents, with the declared font stack.
 Video-backed Stage Animations use the native prepared VP9/alpha representation;
@@ -154,8 +162,7 @@ cold preparation needs pinned FFmpeg, while a verified warm media cache does not
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
 applies to preparation, rendering, and publication. No display server, audio,
-daemon, or Xvfb is required. Unsupported platforms return code 6. Room rendering
-is not yet exposed.
+daemon, or Xvfb is required. Unsupported platforms return code 6.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.

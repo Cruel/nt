@@ -71,7 +71,10 @@ Composition (`--space canvas-2d|world-3d`, optional `--inputs <file.json>`) and
 `render animation <id>` for an Animation on its authored canvas (optional
 `--motion <id>`). Both require `--output <path.png>` and share the common render
 options. Use `render layout <id>` for a standalone document or fragment host
-with authored defaults and restricted initialization. Room rendering is not yet supported.
+with authored defaults and restricted initialization. Use `render room <id>`
+for the initial declared Room presentation, including its authored Stage stack
+or implicit Canvas and pure compose hooks, without gameplay entry or lifecycle
+execution.
 
 When the editor is open, continue editing tracked Project source normally unless an unsaved working
 source is explicitly identified in the publication manifest. This also works after the editor closes:

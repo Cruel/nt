@@ -231,13 +231,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
+        const bool room = options.subject == "room";
         const auto* collection = animation           ? "animations"
                                  : composition       ? "compositions"
                                  : standalone_layout ? "layouts"
+                                 : room              ? "rooms"
                                                      : "stages";
-        if ((!animation && !composition && !standalone_layout && options.subject != "stage") ||
+        if ((!animation && !composition && !standalone_layout && !room &&
+             options.subject != "stage") ||
             !project.contains(collection) ||
-            (!composition && !standalone_layout && project.at(collection).size() != 1) ||
+            (!composition && !standalone_layout && !room && project.at(collection).size() != 1) ||
             !project.at(collection).contains(options.id) ||
             (options.subject != "stage" && options.camera) || (!animation && options.motion))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
@@ -279,10 +282,28 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             animation ? project.at("animations").at(options.id).at("data").at("canvas")
                       : display.at("referenceResolution");
         const auto [width, height] = output_extent(reference, options);
-        const auto resources = lower_static_authoring_resources(project);
-        const auto messages = lower_authoring_messages(project, true);
-        const auto layouts = lower_focused_layout_resources(project, messages);
-        auto compiled_localization = lower_compiled_localization(project, messages);
+        auto presentation_project = project;
+        if (room) {
+            // The pinned manifest already resolves localized assets to the
+            // selected locale's bytes at their original logical paths.
+            // Do not introduce dependencies on unselected locale variants.
+            presentation_project["localization"]["assets"] = Json::object();
+            presentation_project["localization"]["defaultLocale"] = locale;
+            // The synthetic entrypoint satisfies the compiled Project shape
+            // but is never executed by the detached worker.
+            presentation_project["entrypoint"] = {{"kind", "room"}, {"id", options.id}};
+            presentation_project["settings"]["titleScreen"]["titleImage"] = nullptr;
+            presentation_project["settings"]["inventory"]["defaultLayout"] = nullptr;
+            presentation_project["settings"]["interaction"]["defaultVerbMenuLayout"] = nullptr;
+            for (auto& [_, layout] :
+                 presentation_project["settings"]["ui"]["systemLayouts"].items())
+                layout = nullptr;
+            presentation_project["prefetchHints"] = Json::object();
+        }
+        const auto resources = lower_static_authoring_resources(presentation_project);
+        const auto messages = lower_authoring_messages(presentation_project, !room);
+        const auto layouts = lower_focused_layout_resources(presentation_project, messages);
+        auto compiled_localization = lower_compiled_localization(presentation_project, messages);
         // The worker is a detached one-shot locale, not a running game.
         // Keep all locale definitions for MessageRealizer fallback, but
         // retain only the admitted active font stack.
@@ -295,6 +316,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         auto spatial = lower_spatial_authoring_project(project);
+        Json initial_room_project;
+        if (room)
+            initial_room_project = compile_native_compiled_project(presentation_project);
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
             const auto motion =
@@ -535,10 +559,15 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                           {"space", options.space},
                                           {"inputs", std::move(inputs)}};
         }
-        if (standalone_layout)
+        if (standalone_layout || room)
             data["mounts"] = Json::array();
+        if (room && spatial.contains("roomStageMounts") &&
+            spatial.at("roomStageMounts").contains(options.id))
+            for (const auto& mount : spatial.at("roomStageMounts").at(options.id))
+                data["mounts"].push_back(
+                    {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
         auto typed = core::editor::decode_editor_stage_preview_document_text(
-            data.dump(), {}, composition, standalone_layout);
+            data.dump(), {}, composition, standalone_layout || room);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         if (options.camera) {
@@ -646,7 +675,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                                {}, override_roots, &kinds);
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
-        if (!standalone_layout) {
+        if (!standalone_layout && !room) {
             const std::array<core::FeatureDependency, 1> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
                             : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
@@ -734,7 +763,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
         auto projected = core::editor::decode_editor_stage_preview_document_text(
-            data.dump(), {}, composition, standalone_layout);
+            data.dump(), {}, composition, standalone_layout || room);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
@@ -754,6 +783,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, diagnostic_message(decoded.error()));
             data = std::move(layout);
         }
+        if (room)
+            data = Json{{"schema", "noveltea.room-preview"},
+                        {"room", {{"id", options.id}}},
+                        {"staticProject", std::move(initial_room_project)},
+                        {"spatial", std::move(data)}};
         const auto resource_revision = digest(staging.manifest.dump());
         const auto document_revision = digest(Json{
             {"sourceRevision", source_revision},
@@ -765,9 +799,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", standalone_layout ? "layout-preview"
-                           : composition     ? "composition-preview"
-                                             : "stage-preview"},
+                  {"kind", room                ? "room-preview"
+                           : standalone_layout ? "layout-preview"
+                           : composition       ? "composition-preview"
+                                               : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
                   {"resourceRevision", resource_revision},

@@ -1,6 +1,7 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
 #include "compiled_project_codec/internal.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -3068,6 +3069,43 @@ decode_editor_room_preview_document_text(std::string_view data_text,
     if (document.is_discarded() || !document.is_object())
         return Result<TypedEditorRoomPreviewDocument, Diagnostics>::failure(
             {error("editor_preview.malformed_json", "Malformed Room preview JSON.")});
+
+    if (const auto* initial = json_access::member(document, "staticProject")) {
+        using ResultType = Result<TypedEditorRoomPreviewDocument, Diagnostics>;
+        Diagnostics diagnostics;
+        exact_fields(document, {"schema", "room", "staticProject", "spatial"}, diagnostics, "/");
+        const auto* room = json_access::member(document, "room");
+        const auto* spatial = json_access::member(document, "spatial");
+        if (!room || !room->is_object() || !spatial ||
+            json_access::member_as<std::string>(document, "schema") != "noveltea.room-preview")
+            return ResultType::failure(
+                {error("editor_preview.static_room_shape", "Invalid static Room context.")});
+        exact_fields(*room, {"id"}, diagnostics, "/room");
+        const auto id = json_access::member_as<std::string>(*room, "id");
+        auto project = decode_compiled_project(*initial, "static-room");
+        auto stages = decode_editor_stage_preview_document_json(*spatial, limits, false, true);
+        if (!project)
+            return ResultType::failure(std::move(project).error());
+        if (!stages)
+            return ResultType::failure(std::move(stages).error());
+        const auto room_id = id ? RoomId::create(*id) : RoomId::create("");
+        if (!room_id || !project.value().find_room(room_id.value()) ||
+            !stages.value().sample_time_ms || !stages.value().localization ||
+            project.value().localization().default_locale !=
+                stages.value().localization->default_locale)
+            diagnostics.push_back(
+                error("editor_preview.static_room_context",
+                      "Static Room requires a declared Room, fixed time and locale."));
+        if (!diagnostics.empty())
+            return ResultType::failure(std::move(diagnostics));
+        TypedEditorRoomPreviewDocument result;
+        result.room_id = *id;
+        result.static_project = std::make_shared<const CompiledProject>(std::move(project).value());
+        result.spatial =
+            std::make_shared<const TypedEditorStagePreviewDocument>(std::move(stages).value());
+        result.shader_materials = result.spatial->shader_materials;
+        return ResultType::success(std::move(result));
+    }
 
     Diagnostics diagnostics;
     exact_fields(document,
