@@ -17,6 +17,9 @@ struct NativeMessageProjection {
     nlohmann::json lowered_project;
     nlohmann::json rewritten_sources;
     nlohmann::json rewritten_rml;
+    // Exact package Message IDs used by each rewritten Lua source; a focused
+    // source needs only its own realization table.
+    nlohmann::json managed_lua_source_ids = nlohmann::json::object();
     // Lua-local identities participate in compiler lowering but not in the
     // raw authoring packageMessageIds() workflow projection.
     nlohmann::json managed_lua_local_ids = nlohmann::json::array();

@@ -498,6 +498,88 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
         return;
     }
     const auto tokens = lua_tokens(source, output, base_line, base_column);
+    if (collect_lexical_literals) {
+        // Work with lexer tokens, not regex matches in comments or strings.
+        const auto matches = [&](std::size_t at, std::initializer_list<std::string_view> pattern) {
+            if (at + pattern.size() > tokens.size() ||
+                (at && (tokens[at - 1].text == "." || tokens[at - 1].text == ":")))
+                return false;
+            for (const auto part : pattern) {
+                const auto& token = tokens[at++];
+                if (token.kind == Token::Kind::String || token.text != part)
+                    return false;
+            }
+            return true;
+        };
+        const auto literal = [&](std::size_t at) {
+            return at < tokens.size() && tokens[at].kind == Token::Kind::String;
+        };
+        const auto symbol = [&](std::size_t at, std::string_view value) {
+            return at < tokens.size() && tokens[at].kind != Token::Kind::String &&
+                   tokens[at].text == value;
+        };
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const auto query = [&](std::size_t arg, std::string kind, std::string collection) {
+                if (literal(arg) && symbol(arg + 1, ")"))
+                    output.focused_queries.push_back(
+                        {std::move(kind), std::move(collection), tokens[arg].text, {}});
+            };
+            if (matches(i, {"Game", ".", "prop", "("}))
+                query(i + 4, "variable", "variables");
+            if (matches(i, {"noveltea", ".", "variables", ".", "get", "("}))
+                query(i + 6, "variable", "variables");
+            if (matches(i, {"noveltea", ".", "interactables", ".", "location", "("}))
+                query(i + 6, "location", "interactableInstances");
+            for (const auto& [kind, collection] : {std::pair{"room", "rooms"},
+                                                   {"scene", "scenes"},
+                                                   {"dialogue", "dialogues"},
+                                                   {"character", "characters"},
+                                                   {"interactable", "interactables"},
+                                                   {"verb", "verbs"},
+                                                   {"interaction", "interactions"},
+                                                   {"map", "maps"}}) {
+                if (!matches(i, {"noveltea", ".", "project", ".", kind, "("}))
+                    continue;
+                query(i + 6, "definition", collection);
+                if (literal(i + 6) && symbol(i + 7, ")") && symbol(i + 8, ":")) {
+                    if (symbol(i + 9, "prop") && symbol(i + 10, "(") && literal(i + 11) &&
+                        symbol(i + 12, ")"))
+                        output.focused_queries.push_back(
+                            {"property", collection, tokens[i + 6].text, tokens[i + 11].text});
+                    if (std::string_view(kind) == "interactable" && symbol(i + 9, "location") &&
+                        symbol(i + 10, "(") && symbol(i + 11, ")"))
+                        output.focused_queries.push_back(
+                            {"location", "interactableInstances", tokens[i + 6].text, {}});
+                }
+            }
+            if (matches(i, {"noveltea", ".", "properties", ".", "get", "("}) && literal(i + 6) &&
+                symbol(i + 7, ",") && literal(i + 8) && symbol(i + 9, ",") && literal(i + 10) &&
+                symbol(i + 11, ")"))
+                output.focused_queries.push_back({"property", tokens[i + 6].text + "s",
+                                                  tokens[i + 8].text, tokens[i + 10].text});
+            for (const auto& [method, collection] :
+                 {std::pair{"set_character_visible", "characters"},
+                  {"set_interactable_visible", "interactables"}}) {
+                // The compose handler receives its restricted presentation
+                // capability as a parameter; its receiver need not be named
+                // "presentation". Draft admission is separately limited to
+                // the selected compose module and realized Room occurrences.
+                if (i + 4 < tokens.size() && tokens[i].kind == Token::Kind::Identifier &&
+                    symbol(i + 1, ".") && symbol(i + 2, method) && symbol(i + 3, "(") &&
+                    literal(i + 4) && symbol(i + 5, ","))
+                    output.focused_queries.push_back({"draft", collection, tokens[i + 4].text, {}});
+                if (matches(i, {"noveltea", ".", "room_presentation", ".", method, "("}) &&
+                    literal(i + 6) && symbol(i + 7, ","))
+                    output.focused_queries.push_back({"draft", collection, tokens[i + 6].text, {}});
+            }
+            if (matches(i, {"hooks", ".", "register", "("}) && literal(i + 4) &&
+                tokens[i + 4].text == "room" && symbol(i + 5, ",") && literal(i + 6) &&
+                symbol(i + 7, ",") && literal(i + 8) && symbol(i + 9, ",") && literal(i + 10) &&
+                symbol(i + 11, ",") && literal(i + 12) && symbol(i + 13, ")"))
+                output.literal_room_hooks.push_back({tokens[i + 6].text, tokens[i + 8].text,
+                                                     tokens[i + 10].text, tokens[i + 12].text});
+        }
+    }
     if (collect_lexical_literals)
         for (const auto& token : tokens) {
             if (token.kind != Token::Kind::String)
@@ -920,6 +1002,7 @@ void analyze_rml(SourceAnalysis& output, std::string_view source, bool collect_l
                                    col);
             }
             if (!closing && key.size() > 2 && key.starts_with("on")) {
+                output.contains_rml_lua = true;
                 const auto [line, col] = location(source, value_start);
                 analyze_lua(output, source.substr(value_start, end - value_start), line, col,
                             utf16_offset(source.substr(0, value_start)), collect_lexical_literals);
@@ -1006,6 +1089,7 @@ void analyze_rml(SourceAnalysis& output, std::string_view source, bool collect_l
             }
             const auto body = source.substr(cursor, closing_tag);
             const auto [body_line, body_col] = location(source, cursor);
+            output.contains_rml_lua = true;
             analyze_lua(output, body, body_line, body_col, utf16_offset(source.substr(0, cursor)),
                         collect_lexical_literals);
             pos = cursor + closing_tag;

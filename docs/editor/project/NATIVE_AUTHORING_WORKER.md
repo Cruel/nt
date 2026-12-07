@@ -232,18 +232,25 @@ Unicode code-point boundary offsets; a native/TypeScript differential witness
 and an actual unsaved Layout test exercise this path.
 
 The focused coordinator uses native preparation for acknowledged native Stage,
-Composition and Layout sessions. It retains the local routing identity and
+Composition, Layout and Room sessions. It retains the local routing identity and
 input revision while preserving the host's document/resource SHA-256 identities.
 Certified transform edits still take the incremental delta path before any full
 preparation. The host now has a separate interactive Room semantic projection
 for effective Archetype records, authored occurrences, Material applications,
 Hotspots, localized text, structured-condition Variables and ordered Layout
 mounts. It deliberately does not use the static Room executor to grant Lua
-query authority. Room integration still needs restricted Lua admission and
-query-state construction, composition-hook/source handling, and prepared
-animation/resource assembly. Until those boundaries are certified, the
-renderer retains the existing Room builder. Removal of duplicate builders
-and packaged WASM/performance certification remain pending.
+query authority. Restricted Lua query state is assembled from scoped typed
+literal query evidence, explicit authored dependencies, room occurrences and
+Material property bindings. Structured condition state does not itself grant
+Lua access. Compose selection uses direct and literal bootstrap registrations;
+the selected handler's admitted source is prepared without running bootstrap.
+The shared host prepares the Room's Stage mounts, Layouts, images, shaders,
+animations and video resources. Managed inline Lua messages use the native
+message projection for the selected locale. The legacy builders remain as
+differential witnesses pending duplicate removal and packaged WASM/performance
+certification. Exact literal recognition is not a general Lua data-flow
+analysis; computed queries need explicit dependencies. Full external RML
+template/script and indirect query parity must still be verified.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

@@ -1651,6 +1651,44 @@ Json lower_focused_material_application(const Json& application)
     return result;
 }
 
+Json focused_room_property_value(const Json& project, const std::string& collection,
+                                 const std::string& id, const std::string& property_id)
+{
+    const auto scalar = [](const Json& value) -> Json {
+        return value.is_boolean() || value.is_number() || value.is_string()
+                   ? Json{{"kind", "value"}, {"value", value}}
+                   : Json{{"kind", "missing"}};
+    };
+    const auto missing = Json{{"kind", "missing"}};
+    if (collection == "interactables" && object(project, "interactableInstances").contains(id)) {
+        const auto& instance = project.at("interactableInstances").at(id);
+        const auto definition_id = instance.at("definition").at("$ref").at("id").get<std::string>();
+        auto properties = effective_instance_properties(
+            project, instance, effective_definition_properties(project, definition_id));
+        const auto* property = property_by_id(properties, property_id);
+        if (!property)
+            return missing;
+        for (const auto& local : array(instance, "localProperties"))
+            if (local.at("id") == property_id && !local.at("value").is_null())
+                return scalar(local.at("value"));
+        return property->has_default ? scalar(property->default_value) : missing;
+    }
+    if (!object(project, collection).contains(id))
+        return missing;
+    auto record = project.at(collection).at(id);
+    if (collection == "rooms" || collection == "characters" || collection == "interactables")
+        record = effective_focused_authoring_record(project, collection, id);
+    for (const auto& local : array(record, "localProperties"))
+        if (local.at("id") == property_id)
+            return scalar(local.at("value"));
+    for (const auto& trait_id : array(record, "traits"))
+        for (const auto& property :
+             array(object(object(project, "traits"), trait_id.get<std::string>()), "properties"))
+            if (property.at("id") == property_id && property.contains("defaultValue"))
+                return scalar(property.at("defaultValue"));
+    return missing;
+}
+
 Json lower_focused_layout_resources(const Json& project, const NativeMessageProjection& messages)
 {
     return layouts(project, messages);

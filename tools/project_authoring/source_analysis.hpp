@@ -83,6 +83,23 @@ struct RecognizedSourceReference {
     std::optional<std::string> expected_text; // exact, unescaped literal inner text
 };
 
+// Focused read/draft evidence is separate from ordinary Find Usages. A
+// string literal alone is never a capability. Only literal arguments to
+// the existing supported query signatures are recorded here.
+struct FocusedLuaQuery {
+    std::string kind;
+    std::string collection;
+    std::string id;
+    std::string property_id;
+};
+
+struct LiteralRoomHook {
+    std::string hook;
+    std::string selector;
+    std::string module;
+    std::string export_name;
+};
+
 struct SourceAnalysis {
     std::string source_path;
     std::string source_revision;
@@ -98,6 +115,9 @@ struct SourceAnalysis {
     std::vector<LuaLiteralOccurrence> lua_literals;
     std::vector<RecognizedSourceReference> recognized_references;
     std::vector<CursorSourceOccurrence> cursors;
+    std::vector<FocusedLuaQuery> focused_queries;
+    std::vector<LiteralRoomHook> literal_room_hooks;
+    bool contains_rml_lua = false;
 };
 
 // Certification-only native analyzer. Does not execute scripts, parse a Project

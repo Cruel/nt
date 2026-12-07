@@ -251,9 +251,7 @@ export class FocusedPreviewFreshnessCoordinator {
   } | null> {
     const adapter = focusedPreviewAdapterFor(state.root.kind);
     const native =
-      state.nativeWorkingRevision !== undefined &&
-      state.root.kind !== 'room-preview' &&
-      state.root.kind !== 'shader-preview';
+      state.nativeWorkingRevision !== undefined && state.root.kind !== 'shader-preview';
     if (native && state.nativeWorkingRevision === null) return null;
     if (
       adapter.topologyDependent &&
@@ -282,11 +280,7 @@ export class FocusedPreviewFreshnessCoordinator {
     state: FocusedPreviewDesiredState,
     prepared: NonNullable<Awaited<ReturnType<FocusedPreviewFreshnessCoordinator['prepareBuild']>>>,
   ): Promise<FocusedRecordPreviewDocument> {
-    if (
-      state.nativeWorkingRevision !== undefined &&
-      state.root.kind !== 'room-preview' &&
-      state.root.kind !== 'shader-preview'
-    ) {
+    if (state.nativeWorkingRevision !== undefined && state.root.kind !== 'shader-preview') {
       if (!state.projectSessionId || state.nativeWorkingRevision === null)
         throw new Error('Native focused preview requires an acknowledged Project revision.');
       const { displayPreference, ...previewInputs } = prepared.inputs as Record<string, unknown>;
@@ -296,7 +290,9 @@ export class FocusedPreviewFreshnessCoordinator {
             ? 'stage'
             : state.root.kind === 'composition-preview'
               ? 'composition'
-              : 'layout',
+              : state.root.kind === 'room-preview'
+                ? 'room'
+                : 'layout',
         recordId: state.root.recordId,
         locale: effectivePreviewLocale(state.project),
         displayPreference,

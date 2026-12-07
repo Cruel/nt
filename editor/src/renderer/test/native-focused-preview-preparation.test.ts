@@ -18,6 +18,7 @@ import {
   projectNativeManifest,
 } from '../../shared/focused-preview-contracts';
 import { EnginePreviewServer } from '../../main/engine-preview-server';
+import { roomPreviewDocumentSchema } from '../../shared/project-schema/room-preview';
 import { spawnSync } from 'node:child_process';
 import {
   PSEUDO_PREVIEW_LOCALE,
@@ -247,6 +248,76 @@ describe.skipIf(!preparationWitness)('native pseudo-localization differential wi
   });
 });
 describe.skipIf(!addon || !cli)('real native host and pinned editor transport', () => {
+  it('prepares an unsaved Room and explicit Stage mounts through the same native working host', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-room-'));
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    const server = new EnginePreviewServer();
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/spatial-reference-a'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      const source = path.join(root, 'records/rooms/hall.yaml');
+      const saved = await readFile(source, 'utf8');
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        {
+          addonPath: path.resolve(addon!),
+          workerScript: path.resolve(
+            process.cwd(),
+            'dist-electron/authoring-worker/native-authoring-worker.cjs',
+          ),
+          pollIntervalMs: 0,
+        },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('focused-room');
+      const edited = await working.applyAction(
+        [{ op: 'replace', path: '/rooms/hall/data/displayName', value: 'Unsaved Room display' }],
+        [],
+      );
+      expect(edited.accepted, edited.error).toBe(true);
+      const revision = edited.workingRevision;
+      server.setProjectFilePath(path.join(root, 'project.yaml'), 'focused-room');
+      const request = {
+        subject: 'room',
+        recordId: 'hall',
+        locale: PSEUDO_PREVIEW_LOCALE,
+        displayPreference: { mode: 'project' },
+        previewInputs: {},
+      } satisfies NativeFocusedWorkingRequest;
+      const result = await prepareNativeFocusedWorking({
+        projectSessionId: 'focused-room',
+        projectRoot: root,
+        expectedWorkingRevision: revision,
+        request,
+        shaderVariant: 'essl-300',
+        previewServer: server,
+        captureSnapshot: () => working.prepareFocusedWorking(revision, request),
+        isCurrent: () => working.workingRevision() === revision,
+      });
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+      if (result.status !== 'prepared') throw new Error('Expected native Room document.');
+      const document = roomPreviewDocumentSchema.parse(result.document.data);
+      expect(document.room.displayName).toBe(pseudoLocalizeText('Unsaved Room display').text);
+      expect(document.spatial?.mounts).toEqual([{ slotId: 'canvas', stageId: 'layered' }]);
+      expect(result.document.data).not.toHaveProperty('staticProject');
+      expect(
+        projectNativeManifest(
+          transportPinnedFocusedDocument(result.document, result.fetchPaths, {
+            projectInstanceId: 'renderer-room',
+            projectRevision: 7,
+            inputRevision: 'sha256:' + 'a'.repeat(64),
+          }).resources,
+        ),
+      ).toEqual(result.document.resources);
+      expect(await readFile(source, 'utf8')).toBe(saved);
+    } finally {
+      await bridge?.closeAndWait();
+      await server.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
   it('prepares the acknowledged unsaved working Stage without a renderer Project or PNG worker', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-host-'));
     const server = new EnginePreviewServer();

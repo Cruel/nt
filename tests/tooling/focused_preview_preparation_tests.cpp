@@ -1,5 +1,6 @@
 #include "native_focused_preview_preparation.hpp"
 #include "native_focused_room_projection.hpp"
+#include "native_authoring_messages.hpp"
 #include "pseudo_localization.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 
@@ -43,13 +44,40 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 5 && std::string_view(argv[1]) == "--room-document-witness") {
+            Fixture fixture(fs::canonical(argv[2]));
+            const auto root = fixture.directory / "project";
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            const auto snapshot =
+                session->prepare_focused_working(0, "room", argv[3], argv[4], {}, true);
+            require(snapshot.accepted, snapshot.error);
+            cli::FocusedStageOptions options{.id = argv[3], .request_id = "room-document-witness"};
+            options.subject = "room";
+            options.locale = snapshot.locale;
+            options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto prepared =
+                cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);
+            std::string diagnostics;
+            for (const auto& item : prepared.diagnostics)
+                diagnostics += item.message + "\n";
+            require(prepared.prepared.has_value(), diagnostics);
+            std::cout << prepared.prepared->request_wire.dump();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--room-projection-witness") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
             const auto request = nlohmann::json::parse(input);
-            const auto projected = cli::lower_focused_room_semantics(
-                request.at("project"), request.at("roomId").get<std::string>(),
-                request.at("locale").get<std::string>());
+            auto project = request.at("project");
+            if (request.value("managedLua", false))
+                project = cli::lower_focused_room_managed_lua(
+                    project, cli::lower_authoring_messages(project, true),
+                    request.at("locale").get<std::string>());
+            const auto projected =
+                cli::lower_focused_room_semantics(project, request.at("roomId").get<std::string>(),
+                                                  request.at("locale").get<std::string>());
             auto result =
                 nlohmann::json{{"room", projected.room},
                                {"world", projected.world},
@@ -61,6 +89,17 @@ int main(int argc, char** argv)
                 result["layouts"] = cli::lower_focused_room_layout_mounts(
                     projected.layout_mounts, request.at("layoutDocuments"),
                     request.value("executableRmlLayouts", std::set<std::string>{}));
+            if (request.value("execution", false)) {
+                const auto execution = cli::lower_focused_room_execution(
+                    request.at("project"), request.at("roomId").get<std::string>(), projected,
+                    [&](const std::string& path) {
+                        return request.at("sources").at(path).get<std::string>();
+                    });
+                result["luaAdmission"] = execution.admission;
+                result["queryState"] = execution.query_state;
+                result["composition"] = execution.composition;
+                result["executableRmlLayouts"] = execution.executable_rml_layouts;
+            }
             std::cout << result.dump();
             return 0;
         }

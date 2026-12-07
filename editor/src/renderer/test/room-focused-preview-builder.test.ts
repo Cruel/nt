@@ -29,12 +29,18 @@ import {
   focusedRoomWorldDefinitionSchema,
   focusedRoomUiDefinitionSchema,
   focusedRoomLayoutDefinitionSchema,
+  focusedLuaAdmissionSchema,
+  focusedRoomQueryStateSchema,
+  focusedRoomCompositionDefinitionSchema,
+  roomPreviewDocumentSchema,
 } from '../../shared/project-schema/room-preview';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
+import { defaultVariableData } from '../../shared/project-schema/authoring-variables';
+import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
 import { buildFocusedRoomPreview } from '../preview/room-focused-preview-builder';
 import { focusedPreviewAdapterFor } from '../preview/focused-preview-adapters';
 import { testTranslation } from './fixtures/localization-workflow';
@@ -135,6 +141,225 @@ function nativeRoomProjection(project: ReturnType<typeof fixture>, layoutDocumen
 }
 
 describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection', () => {
+  it.each(['fr', PSEUDO_PREVIEW_LOCALE])('lowers managed Room Lua Messages in %s', (locale) => {
+    const project = fixture();
+    const id = '11111111-1111-4111-8111-111111111111';
+    project.localization.messages[id] = {
+      kind: 'named',
+      key: 'ui.preview-message',
+      source: 'Preview message',
+    };
+    project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };
+    project.localization.translations.fr = { [id]: testTranslation('Message aperçu') };
+    project.rooms.bedroom!.data.description = {
+      markup: 'plain',
+      source: { kind: 'lua-expression', source: 'return Text.msg("ui.preview-message")' },
+    };
+    const witness = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale,
+        managedLua: true,
+      }),
+      encoding: 'utf8',
+    });
+    expect(witness.status, witness.stderr).toBe(0);
+    const source = focusedRoomUiDefinitionSchema.parse(JSON.parse(witness.stdout).ui).description
+      .source;
+    expect(source.kind).toBe('lua-expression');
+    if (source.kind !== 'lua-expression') throw new Error('Expected managed Lua.');
+    expect(source.source).toContain('local Text=setmetatable');
+    expect(source.source).toContain('Text.__message(');
+    expect(source.source).toContain(
+      locale === 'fr' ? 'Message aperçu' : pseudoLocalizeText('Preview message').text,
+    );
+    expect(source.source).not.toContain('ui.preview-message');
+    expect(source.source).not.toContain('Preview message');
+  });
+
+  it.skipIf(!process.env.NOVELTEA_FFMPEG)(
+    'prepares a complete implicit Canvas Room with composition and video resources',
+    () => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        [
+          '--room-document-witness',
+          path.resolve('../tests/projects/feature-lab'),
+          'world-composition',
+          'en',
+        ],
+        { encoding: 'utf8', timeout: 120_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const document = roomPreviewDocumentSchema.parse(reply.data);
+      expect(document.spatial).toBeUndefined();
+      expect(document.composition?.exportName).toBe('compose_world_lab');
+      expect(document.luaAdmission.variableIds).toContain('world-composition-enabled');
+      expect(document.luaAdmission.compositionDraftCharacterIds).toContain('pilot-guide');
+      expect(
+        document.world.animations.find((a) => a.id === 'opaque-color-loop')?.motions[0]?.frames
+          .length,
+      ).toBeGreaterThan(0);
+      expect(reply.resources).toContainEqual(
+        expect.objectContaining({ sourceKind: 'prepared-media', kind: 'video' }),
+      );
+      expect(document.layouts.some((layout) => layout.mount.kind === 'room-placement')).toBe(true);
+    },
+    120_000,
+  );
+  it('admits only scoped literal queries and uses the selected compose source', () => {
+    const project = fixture();
+    for (const id of [
+      'read-flag',
+      'condition-flag',
+      'unrelated-flag',
+      'comment-flag',
+      'explicit-flag',
+    ]) {
+      project.variables[id] = { id, label: id, data: defaultVariableData() };
+    }
+    const room = project.rooms.bedroom!.data;
+    room.description = {
+      markup: 'plain',
+      source: {
+        kind: 'lua-expression',
+        source: 'local key = "explicit-" .. "flag"; return tostring(Game.prop(key))',
+        additionalDependencies: {
+          targets: [{ kind: 'record', collection: 'variables', id: 'explicit-flag' }],
+        },
+      },
+    };
+    room.interactables[0]!.condition = {
+      kind: 'variable-comparison',
+      variable: { $ref: { collection: 'variables', id: 'condition-flag' } },
+      operator: 'truthy',
+    };
+    room.cast = [
+      {
+        id: 'actor',
+        character: { $ref: { collection: 'characters', id: 'alice' } },
+        condition: { kind: 'always' },
+        placementId: 'door',
+        poseId: null,
+        expressionId: null,
+        idleId: null,
+        visible: true,
+        order: 1,
+      },
+    ];
+    const script = (id: string, source: string) => ({
+      id,
+      label: id,
+      data: { ...defaultScriptModuleData(), source: { kind: 'inline-lua' as const, source } },
+    });
+    project.scripts.bootstrap = script(
+      'bootstrap',
+      "hooks.register('room', 'compose', '*', 'fallback', 'compose')",
+    );
+    project.scripts.fallback = script(
+      'fallback',
+      "return {compose=function() Game.prop('unrelated-flag') end}",
+    );
+    project.scripts.compose = script(
+      'compose',
+      "-- Game.prop('comment-flag')\n" +
+        "return {compose=function(_, presentation) local v=Game.prop('read-flag'); " +
+        "presentation.set_character_visible('alice', v); " +
+        "local s='unrelated-flag'; end}",
+    );
+    room.scriptHooks = [
+      {
+        hook: 'compose',
+        handler: { module: { $ref: { collection: 'scripts', id: 'compose' } }, export: 'compose' },
+      },
+    ];
+    project.interactables.key!.defaultProperties = [
+      {
+        id: 'heat',
+        label: 'Heat',
+        type: 'number',
+        nullable: false,
+        defaultValue: 0.25,
+      },
+    ];
+    project.interactableInstances.key!.localProperties = [
+      {
+        id: 'heat',
+        label: 'Heat',
+        type: 'number',
+        nullable: false,
+        value: 0.75,
+      },
+    ];
+    project.interactableInstances.key!.materialApplication = {
+      material: { $ref: { collection: 'materials', id: 'specialized' } },
+      parameters: { u_heat: { type: 'float', source: { kind: 'property', property: 'heat' } } },
+      textures: {},
+    };
+    const result = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale: 'en',
+        execution: true,
+        sources: {},
+      }),
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const reply = JSON.parse(result.stdout);
+    const admission = focusedLuaAdmissionSchema.parse(reply.luaAdmission);
+    const state = focusedRoomQueryStateSchema.parse(reply.queryState);
+    expect(focusedRoomCompositionDefinitionSchema.parse(reply.composition).moduleId).toBe(
+      'compose',
+    );
+    expect(admission.variableIds).toEqual(['explicit-flag', 'read-flag']);
+    expect(state.variables.map((v) => v.id)).toEqual([
+      'condition-flag',
+      'explicit-flag',
+      'read-flag',
+    ]);
+    expect(admission.compositionDraftCharacterIds).toEqual(['alice']);
+    expect(admission.definitions).toEqual([
+      { collection: 'characters', id: 'alice' },
+      { collection: 'interactables', id: 'key' },
+    ]);
+    expect(state.properties).toEqual([
+      {
+        ownerKind: 'interactable',
+        ownerId: 'key',
+        propertyId: 'heat',
+        result: { kind: 'value', value: 0.75 },
+      },
+    ]);
+  });
+
+  it.each(['spatial-reference-a', 'spatial-reference-b'])(
+    'prepares a complete native interactive Room document for %s',
+    (fixtureName) => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        [
+          '--room-document-witness',
+          path.resolve('../tests/projects', fixtureName),
+          'hall',
+          PSEUDO_PREVIEW_LOCALE,
+        ],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const room = roomPreviewDocumentSchema.parse(reply.data);
+      expect(reply.kind).toBe('room-preview');
+      expect(room.room.displayName).toBe(pseudoLocalizeText('Room hall').text);
+      expect(room.spatial?.mounts.length).toBeGreaterThan(0);
+      expect(room.layouts[0]?.source.kind).toBe('builtin-game-hud');
+      expect(reply.data).not.toHaveProperty('staticProject');
+    },
+    60_000,
+  );
   it.each(['en', 'fr-CA', PSEUDO_PREVIEW_LOCALE])(
     'matches legacy Room text and authored world in %s',
     async (locale) => {

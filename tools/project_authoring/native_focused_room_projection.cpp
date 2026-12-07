@@ -1,10 +1,13 @@
 #include "native_focused_room_projection.hpp"
 
 #include "localization_semantics.hpp"
+#include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
 #include "pseudo_localization.hpp"
+#include "source_analysis.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <stdexcept>
 #include <string_view>
@@ -99,7 +102,8 @@ public:
     {
         const auto& source = value.at("source");
         if (source.at("kind") == "lua-expression")
-            return value;
+            return {{"markup", value.at("markup")},
+                    {"source", {{"kind", "lua-expression"}, {"source", source.at("source")}}}};
         std::string resolved;
         if (source.at("kind") == "inline")
             resolved = structured(path, source.at("text"));
@@ -122,8 +126,10 @@ public:
 Json condition(const Json& value, std::set<std::string>* variables)
 {
     const auto kind = value.at("kind").get<std::string>();
-    if (kind == "always" || kind == "lua-predicate")
-        return value;
+    if (kind == "always")
+        return {{"kind", kind}};
+    if (kind == "lua-predicate")
+        return {{"kind", kind}, {"source", value.at("source")}};
     if (kind == "not")
         return {{"kind", kind}, {"condition", condition(value.at("condition"), variables)}};
     if (kind == "all" || kind == "any") {
@@ -295,7 +301,25 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
     const auto& room = record.at("data");
     const auto path = "/rooms/" + room_id + "/data";
     const RoomText texts(project, locale);
+    const auto collect_explicit = [&](const auto& self, const Json& value) -> void {
+        if (value.is_object()) {
+            if (value.contains("additionalDependencies"))
+                for (const auto& target : value.at("additionalDependencies").at("targets"))
+                    output.explicit_lua_targets.push_back(target);
+            for (const auto& [key, child] : value.items())
+                if (key != "additionalDependencies")
+                    self(self, child);
+        } else if (value.is_array()) {
+            for (const auto& child : value)
+                self(self, child);
+        }
+    };
+    const auto lower_text = [&](const std::string& path, const Json& value) {
+        collect_explicit(collect_explicit, value);
+        return texts.text(path, value);
+    };
     const auto lower_condition = [&](const Json& value) {
+        collect_explicit(collect_explicit, value);
         return condition(value, &output.condition_variable_ids);
     };
     const auto lower_visual = [&](const Json& value) {
@@ -332,7 +356,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
              {"layoutOrder", layout_id.is_null() ? Json(nullptr) : presentation.at("layoutOrder")},
              {"layoutId", layout_id},
              {"label", label.is_null() ? Json(nullptr)
-                                       : texts.text(path + "/placements/@" +
+                                       : lower_text(path + "/placements/@" +
                                                         placement.at("id").get<std::string>() +
                                                         "/presentation/label",
                                                     label)}});
@@ -362,6 +386,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                                     const Json& source, const Json& extent,
                                     const std::string& fallback_cursor, bool alpha) {
         const auto cursor = nullable(hotspot, "cursor");
+        collect_explicit(collect_explicit, hotspot.at("condition"));
         world["hotspots"].push_back(
             {{"ownerKind", family},
              {"ownerId", id},
@@ -464,7 +489,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                                      {"layoutId", ref_id(overlay.at("layout"))},
                                      {"visible", overlay.at("visible")},
                                      {"order", overlay.at("order")}});
-    output.ui = {{"description", texts.text(path + "/description", room.at("description"))},
+    output.ui = {{"description", lower_text(path + "/description", room.at("description"))},
                  {"exits", Json::array()}};
     for (const auto& exit : room.at("exits"))
         output.ui["exits"].push_back(
@@ -558,6 +583,407 @@ Json lower_focused_room_layout_mounts(const Json& mounts, const Json& layout_doc
                           {"contract", layout.at("contract")}});
         }
         result.push_back(std::move(mount));
+    }
+    return result;
+}
+
+FocusedRoomExecution lower_focused_room_execution(
+    const Json& project, const std::string& room_id, const FocusedRoomSemantics& semantics,
+    const std::function<std::string(const std::string&)>& read_pinned_source)
+{
+    FocusedRoomExecution result;
+    result.composition = nullptr;
+    const auto room = effective_focused_authoring_record(project, "rooms", room_id).at("data");
+    const auto records = [&](const std::string& collection) -> const Json& {
+        static const Json empty = Json::object();
+        const auto found = project.find(collection);
+        return found == project.end() ? empty : *found;
+    };
+    const auto source = [&](const Json& module) {
+        if (module.at("kind") == "inline-lua")
+            return module.at("source").get<std::string>();
+        if (module.at("kind") == "project-file")
+            return read_pinned_source(module.at("path").get<std::string>());
+        throw std::runtime_error("Unsupported focused Room Script source.");
+    };
+    const auto analyze = [&](std::string_view path, const std::string& text) {
+        auto analysis = authoring::analyze_project_text(path, text, true);
+        if (!analysis.complete)
+            throw std::runtime_error("Incomplete focused Room source analysis: " +
+                                     std::string(path));
+        return analysis;
+    };
+    // Resolve direct and literal bootstrap registrations without executing
+    // bootstrap. Match the existing exact > longest prefix > wildcard policy.
+    struct Hook {
+        std::string selector, module, export_name;
+    };
+    std::vector<Hook> hooks;
+    for (const auto& mapping : room.at("scriptHooks"))
+        if (mapping.at("hook") == "compose") {
+            const auto& handler = mapping.at("handler");
+            auto name = handler.at("export").get<std::string>();
+            const auto begin = name.find_first_not_of(" \t\r\n");
+            const auto end = name.find_last_not_of(" \t\r\n");
+            hooks.push_back({room_id, ref_id(handler.at("module")).get<std::string>(),
+                             begin == name.npos ? "" : name.substr(begin, end - begin + 1)});
+        }
+    const auto& scripts = records("scripts");
+    std::map<std::string, authoring::SourceAnalysis> script_analyses;
+    const auto script_analysis = [&](const std::string& id) -> const authoring::SourceAnalysis& {
+        if (const auto found = script_analyses.find(id); found != script_analyses.end())
+            return found->second;
+        if (!scripts.contains(id))
+            throw std::runtime_error("Focused Room Script is not admitted: " + id);
+        return script_analyses
+            .emplace(id, analyze(id + ".lua", source(scripts.at(id).at("data").at("source"))))
+            .first->second;
+    };
+    const auto bootstrap = ref_id(project.at("bootstrapModule")).get<std::string>();
+    std::set<std::string> bootstrap_seen;
+    std::function<void(const std::string&)> visit_bootstrap = [&](const std::string& id) {
+        if (!bootstrap_seen.insert(id).second)
+            return;
+        // The interactive registry has historically considered inline
+        // bootstrap registrations only. File-backed modules are opaque
+        // here; a direct Room mapping can still select one.
+        if (!scripts.contains(id) ||
+            scripts.at(id).at("data").at("source").at("kind") != "inline-lua")
+            return;
+        const auto& analysis = script_analysis(id);
+        for (const auto& hook : analysis.literal_room_hooks)
+            if (hook.hook == "compose")
+                hooks.push_back({hook.selector, hook.module, hook.export_name});
+        for (const auto& ref : analysis.recognized_references)
+            if (ref.recognized_by == "noveltea.script-module-import")
+                visit_bootstrap(ref.id);
+    };
+    visit_bootstrap(bootstrap);
+    std::set<std::string> selectors;
+    std::optional<Hook> winner;
+    std::size_t best = 0;
+    for (const auto& hook : hooks) {
+        const auto& selector = hook.selector;
+        std::size_t rank = 0;
+        if (selector == "*")
+            rank = 1;
+        else if (selector.size() > 2 && selector.ends_with(".*") &&
+                 selector.find('*') == selector.size() - 1 &&
+                 room_id.starts_with(selector.substr(0, selector.size() - 1)))
+            rank = selector.size();
+        else if (selector == room_id)
+            rank = room_id.size() + 2;
+        if (!rank)
+            continue;
+        if (!selectors.insert(selector).second)
+            throw std::runtime_error("Duplicate focused Room compose registration: " + selector);
+        if (!winner || rank > best) {
+            best = rank;
+            winner = hook;
+        }
+    }
+
+    // Keep source evidence, structured condition values, and authority
+    // distinct. Never grant query access merely because a record is in the
+    // detached physical closure or a matching string occurs in Lua.
+    std::set<std::pair<std::string, std::string>> definitions;
+    std::set<std::string> variables, locations, draft_characters, draft_interactables;
+    std::set<std::tuple<std::string, std::string, std::string>> properties;
+    const auto definition_collections =
+        std::set<std::string>{"rooms",     "characters", "interactables", "scenes",
+                              "dialogues", "verbs",      "interactions",  "maps"};
+    const auto& instances = records("interactableInstances");
+    const auto& variable_records = records("variables");
+    const auto admit_explicit = [&](const Json& targets) {
+        for (const auto& target : targets) {
+            const auto kind = target.at("kind");
+            if (kind == "record") {
+                const auto family = target.at("collection").get<std::string>();
+                const auto id = target.at("id").get<std::string>();
+                if (family == "variables") {
+                    if (!variable_records.contains(id) ||
+                        variable_records.at(id).at("data").at("type") == "message")
+                        throw std::runtime_error("Unavailable focused Lua Variable: " + id);
+                    variables.insert(id);
+                } else if (definition_collections.contains(family)) {
+                    if (records(family).contains(id))
+                        definitions.emplace(family, id);
+                    else if (family != "interactables" || !instances.contains(id))
+                        throw std::runtime_error("Unavailable focused Lua definition: " + family +
+                                                 "/" + id);
+                    if (family == "interactables" && instances.contains(id))
+                        locations.insert(id);
+                }
+            } else if (kind == "property-value") {
+                const auto& owner = target.at("owner");
+                const auto family = owner.at("kind").get<std::string>() + "s";
+                const auto id = owner.at("id").get<std::string>();
+                if (!records(family).contains(id) &&
+                    !(family == "interactables" && instances.contains(id)))
+                    throw std::runtime_error("Unavailable focused Lua property owner: " + family +
+                                             "/" + id);
+                properties.emplace(family, id, target.at("propertyId").get<std::string>());
+            }
+        }
+    };
+    admit_explicit(semantics.explicit_lua_targets);
+    const auto admit = [&](const authoring::SourceAnalysis& analysis, bool compose) {
+        for (const auto& query : analysis.focused_queries) {
+            const auto& family = query.collection;
+            const auto& id = query.id;
+            if (query.kind == "variable") {
+                if (variable_records.contains(id) &&
+                    variable_records.at(id).at("data").at("type") != "message")
+                    variables.insert(id);
+            } else if (query.kind == "definition") {
+                if (definition_collections.contains(family) && records(family).contains(id))
+                    definitions.emplace(family, id);
+            } else if (query.kind == "location") {
+                if (instances.contains(id))
+                    locations.insert(id);
+            } else if (query.kind == "property") {
+                if ((family == "rooms" || family == "characters" || family == "interactables") &&
+                    ((family == "interactables" && instances.contains(id)) ||
+                     records(family).contains(id)))
+                    properties.emplace(family, id, query.property_id);
+            } else if (query.kind == "draft" && compose) {
+                if (family == "characters" && records(family).contains(id) &&
+                    !find_by(semantics.world.at("cast"), "characterId", id).is_null()) {
+                    draft_characters.insert(id);
+                    definitions.emplace(family, id);
+                } else if (family == "interactables" && records(family).contains(id) &&
+                           !find_by(semantics.world.at("interactables"), "interactableId", id)
+                                .is_null()) {
+                    draft_interactables.insert(id);
+                    definitions.emplace(family, id);
+                }
+            }
+        }
+    };
+    std::set<std::pair<std::string, bool>> visited_modules;
+    std::function<void(const std::string&, bool)> admit_module = [&](const std::string& id,
+                                                                     bool compose) {
+        if (!visited_modules.emplace(id, compose).second)
+            return;
+        const auto& analysis = script_analysis(id);
+        admit(analysis, compose);
+        for (const auto& ref : analysis.recognized_references)
+            if (ref.recognized_by == "noveltea.script-module-import")
+                admit_module(ref.id, false);
+    };
+    if (winner) {
+        if (!scripts.contains(winner->module) || winner->export_name.empty())
+            throw std::runtime_error("Focused Room compose handler is missing.");
+        const auto& module = scripts.at(winner->module).at("data").at("source");
+        result.composition = {
+            {"moduleId", winner->module},
+            {"exportName", winner->export_name},
+            {"source",
+             module.at("kind") == "inline-lua"
+                 ? Json{{"kind", "inline"}, {"text", module.at("source")}}
+                 : Json{{"kind", "project-file"},
+                        {"logicalPath", "project:/" + module.at("path").get<std::string>()}}}};
+        admit_module(winner->module, true);
+    }
+    // Only sources that can actually execute in a focused Room are admitted.
+    // Lifecycle programs, target Room sources, and unrelated bootstrap modules
+    // are intentionally not traversed for query capabilities.
+    const auto analyze_semantic_source = [&](const auto& self, const Json& value) -> void {
+        if (value.is_object()) {
+            if (value.value("kind", Json(nullptr)) == "lua-predicate" ||
+                value.value("kind", Json(nullptr)) == "lua-expression")
+                admit(analyze("focused-room.lua", value.at("source").get<std::string>()), false);
+            else
+                for (const auto& [_, child] : value.items())
+                    self(self, child);
+        } else if (value.is_array())
+            for (const auto& child : value)
+                self(self, child);
+    };
+    analyze_semantic_source(analyze_semantic_source, semantics.world);
+    analyze_semantic_source(analyze_semantic_source, semantics.ui);
+    for (const auto& mount : semantics.layout_mounts) {
+        if (mount.at("layoutId").is_null())
+            continue;
+        const auto id = mount.at("layoutId").get<std::string>();
+        const auto& layout = project.at("layouts").at(id).at("data");
+        admit_explicit(layout.at("script")
+                           .value("additionalDependencies", Json::object())
+                           .value("targets", Json::array()));
+        const auto& rml = layout.at("rml");
+        const auto rml_text =
+            rml.at("sourceMode") == "inline"
+                ? rml.at("sourceText").get<std::string>()
+                : read_pinned_source(project.at("assets")
+                                         .at(ref_id(rml.at("sourceAsset")).get<std::string>())
+                                         .at("data")
+                                         .at("source")
+                                         .at("path")
+                                         .get<std::string>());
+        const auto rml_analysis = analyze(id + ".rml", rml_text);
+        if (rml_analysis.contains_rml_lua)
+            result.executable_rml_layouts.insert(id);
+        admit(rml_analysis, false);
+        admit(analyze(id + ".lua", layout.at("lua").at("sourceText").get<std::string>()), false);
+        for (const auto& path : layout.at("dependencies").at("scripts"))
+            admit(analyze(path.get<std::string>(), read_pinned_source(path.get<std::string>())),
+                  false);
+    }
+    for (const auto& occurrence : room.at("interactables")) {
+        const auto id = ref_id(occurrence.at("interactable")).get<std::string>();
+        if (!instances.contains(id))
+            continue;
+        const auto& instance = instances.at(id);
+        const auto definition = ref_id(instance.at("definition")).get<std::string>();
+        definitions.emplace("interactables", definition);
+        locations.insert(id);
+        const auto data =
+            effective_focused_authoring_record(project, "interactables", definition).at("data");
+        const auto application = effective_material(
+            data.at("presentation").at("materialApplication"), instance.at("materialApplication"));
+        if (!application.is_null())
+            for (const auto& [_, parameter] : application.at("parameters").items())
+                if (parameter.at("source").at("kind") == "property")
+                    properties.emplace("interactables", id,
+                                       parameter.at("source").at("property").get<std::string>());
+    }
+    auto& admission = result.admission;
+    auto& state = result.query_state;
+    admission = {{"definitions", Json::array()},
+                 {"variableIds", variables},
+                 {"properties", Json::array()},
+                 {"interactableLocationIds", locations},
+                 {"compositionDraftCharacterIds", draft_characters},
+                 {"compositionDraftInteractableIds", draft_interactables}};
+    state = {{"definitions", Json::array()},
+             {"variables", Json::array()},
+             {"properties", Json::array()},
+             {"interactableLocations", Json::array()}};
+    for (const auto& [family, id] : definitions) {
+        const Json identity{{"collection", family}, {"id", id}};
+        admission["definitions"].push_back(identity);
+        auto item = identity;
+        item["displayName"] = nullable(project.at(family).at(id).at("data"), "displayName");
+        state["definitions"].push_back(std::move(item));
+    }
+    auto state_variables = variables;
+    state_variables.insert(semantics.condition_variable_ids.begin(),
+                           semantics.condition_variable_ids.end());
+    for (const auto& id : state_variables) {
+        const auto& data = variable_records.at(id).at("data");
+        if (data.at("type") == "message")
+            throw std::runtime_error("Message Variable cannot be used as a focused scalar.");
+        state["variables"].push_back(
+            {{"id", id}, {"type", data.at("type")}, {"value", data.at("value")}});
+    }
+    for (const auto& [family, id, property] : properties) {
+        Json identity{{"ownerKind", family.substr(0, family.size() - 1)},
+                      {"ownerId", id},
+                      {"propertyId", property}};
+        admission["properties"].push_back(identity);
+        identity["result"] = focused_room_property_value(project, family, id, property);
+        state["properties"].push_back(std::move(identity));
+    }
+    for (const auto& id : locations)
+        state["interactableLocations"].push_back(
+            {{"interactableId", id}, {"location", instances.at(id).at("location")}});
+    return result;
+}
+
+Json lower_focused_room_managed_lua(const Json& project, const NativeMessageProjection& messages,
+                                    const std::string& locale)
+{
+    auto result = project;
+    if (messages.rewritten_sources.empty())
+        return result;
+    const bool pseudo = locale == authoring::pseudo_preview_locale;
+    const auto physical_locale =
+        pseudo ? project.at("localization").at("sourceLocale").get<std::string>() : locale;
+    auto language = physical_locale.substr(0, physical_locale.find('-'));
+    for (auto& c : language)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    const auto quote = [](std::string_view value) {
+        std::string output = "\"";
+        for (const auto c : value) {
+            const auto byte = static_cast<unsigned char>(c);
+            if (c == '\\' || c == '"') {
+                output += '\\';
+                output += c;
+            } else if (byte < 32 || byte == 127) {
+                char escaped[5]{};
+                std::snprintf(escaped, sizeof(escaped), "\\%03u", static_cast<unsigned>(byte));
+                output += escaped;
+            } else
+                output += c;
+        }
+        output += '"';
+        return output;
+    };
+    const auto text = [&](const Json& value) {
+        auto authored = value.get<std::string>();
+        return quote(pseudo ? authoring::pseudo_localize_text(authored).text : authored);
+    };
+    const auto pattern = [&](const auto& self, const Json& nodes, std::size_t index,
+                             unsigned depth) -> std::string {
+        if (depth > 64)
+            throw std::runtime_error("Focused Lua Message pattern is too deeply nested.");
+        const auto& node = nodes.at(index);
+        if (node.at("kind") == "text")
+            return "{kind=\"text\",text=" + text(node.at("text")) + "}";
+        std::string output = "{kind=" + quote(node.at("kind").get<std::string>()) +
+                             ",argument=" + quote(node.at("argument").get<std::string>()) +
+                             ",cases={";
+        for (const auto& branch : node.at("cases"))
+            output += "[" + quote(branch.at("key").get<std::string>()) +
+                      "]=" + self(self, nodes, branch.at("node").get<std::size_t>(), depth + 1) +
+                      ",";
+        return output + "}}";
+    };
+    std::map<std::uint32_t, const Json*> entries;
+    for (const auto& entry : messages.source_entries)
+        entries[entry.at("messageId").get<std::uint32_t>()] = &entry;
+    if (!pseudo && messages.translated_entries.contains(physical_locale))
+        for (const auto& entry : messages.translated_entries.at(physical_locale))
+            entries[entry.at("messageId").get<std::uint32_t>()] = &entry;
+    // Match the existing focused-only realization contract. Do not install
+    // this shim in ordinary live Layout or static CLI execution.
+    constexpr std::string_view realize = R"LUA(
+local function __noveltea_plural(v)local n=math.abs(tonumber(v) or 0);local i=math.floor(n);local int=n==i;local m10=i%10;local m100=i%100;local l=__noveltea_lang;
+if l=='zh' or l=='ja' or l=='ko' or l=='th' or l=='vi' or l=='id' or l=='ms' then return 'other' end;
+if l=='ar' then if n==0 then return 'zero' elseif n==1 then return 'one' elseif n==2 then return 'two' elseif n%100>=3 and n%100<=10 then return 'few' elseif n%100>=11 and n%100<=99 then return 'many' else return 'other' end end;
+if l=='ru' or l=='uk' or l=='be' then if not int then return 'other' elseif m10==1 and m100~=11 then return 'one' elseif m10>=2 and m10<=4 and (m100<12 or m100>14) then return 'few' else return 'many' end end;
+if l=='pl' then if not int then return 'other' elseif i==1 then return 'one' elseif m10>=2 and m10<=4 and (m100<12 or m100>14) then return 'few' else return 'many' end end;
+if l=='cs' or l=='sk' then if not int then return 'many' elseif i==1 then return 'one' elseif i>=2 and i<=4 then return 'few' else return 'other' end end;
+if l=='sl' then if not int then return 'few' elseif m100==1 then return 'one' elseif m100==2 then return 'two' elseif m100==3 or m100==4 then return 'few' else return 'other' end end;
+if l=='lt' then if int and m10==1 and (m100<11 or m100>19) then return 'one' elseif int and m10>=2 and m10<=9 and (m100<11 or m100>19) then return 'few' elseif not int then return 'many' else return 'other' end end;
+if l=='ro' then if int and i==1 then return 'one' elseif not int or n==0 or (m100>=2 and m100<=19) then return 'few' else return 'other' end end;
+if l=='he' then if int and i==1 then return 'one' elseif int and i==2 then return 'two' else return 'other' end end;
+if l=='fr' or l=='pt' then return int and (i==0 or i==1) and 'one' or 'other' end;return int and i==1 and 'one' or 'other' end;
+local function __noveltea_interp(text,args)local a=text:gsub('{{','\1'):gsub('}}','\2');a=a:gsub('{([%a_][%w_-]*)}',function(k)local v=args[k];if v==nil then error('Managed Message argument is missing: '..k) end;return tostring(v) end);return a:gsub('\1','{'):gsub('\2','}') end;
+local function __noveltea_realize(node,args)while node.kind~='text' do local v=args[node.argument];if v==nil then error('Managed Message selector argument is missing: '..node.argument) end;local key=node.kind=='plural' and __noveltea_plural(v) or tostring(v);node=node.cases[key] or node.cases.other;if node==nil then error('Managed Message selector has no fallback') end end;return __noveltea_interp(node.text,args) end;
+local __noveltea_Text=Text;local Text=setmetatable({},{__index=__noveltea_Text});Text.__message=function(id,args)local message=__noveltea_messages[id];if message==nil then error('Managed Message could not be realized') end;args=args or {};return message.pattern and __noveltea_realize(message.pattern,args) or __noveltea_interp(message.text,args) end;
+)LUA";
+    for (const auto& [path, rewritten] : messages.rewritten_sources.items()) {
+        std::string prelude = "local __noveltea_messages={";
+        for (const auto& number : messages.managed_lua_source_ids.at(path)) {
+            const auto id = number.get<std::uint32_t>();
+            const auto& entry = *entries.at(id);
+            prelude += "[" + std::to_string(id) + "]={text=" + text(entry.at("value"));
+            if (entry.contains("pattern")) {
+                const auto& graph = entry.at("pattern");
+                prelude += ",pattern=" + pattern(pattern, graph.at("nodes"),
+                                                 graph.at("root").get<std::size_t>(), 0);
+            }
+            prelude += "},";
+        }
+        prelude += "};local __noveltea_lang=" + quote(language) + ";";
+        // Keep the prelude on one line so native source location diagnostics
+        // still point to the original author's line numbers.
+        for (const auto c : realize)
+            if (c != '\n' && c != '\r')
+                prelude += c;
+        result[Json::json_pointer(path)] = prelude + rewritten.get<std::string>();
     }
     return result;
 }

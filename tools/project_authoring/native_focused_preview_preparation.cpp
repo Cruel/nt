@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include "native_focused_room_projection.hpp"
 #include "pseudo_localization.hpp"
 
 #include "material_semantics.hpp"
@@ -307,8 +308,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
         const bool room = options.subject == "room";
-        if (interactive && (animation || room || options.camera || options.motion ||
-                            options.width || options.height))
+        if (interactive &&
+            (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
         const auto* collection = animation           ? "animations"
                                  : composition       ? "compositions"
@@ -388,7 +389,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
         auto presentation_project = project;
-        if (room) {
+        if (room && !interactive) {
             // The pinned manifest already resolves localized assets to the
             // selected locale's bytes at their original logical paths.
             // Do not introduce dependencies on unselected locale variants.
@@ -409,7 +410,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             presentation_project["prefetchHints"] = Json::object();
         }
         const auto resources = lower_static_authoring_resources(presentation_project);
-        const auto messages = lower_authoring_messages(presentation_project, !room);
+        const auto messages = lower_authoring_messages(presentation_project, !room || interactive);
         const auto layouts = lower_focused_layout_resources(presentation_project, messages);
         auto compiled_localization = lower_compiled_localization(presentation_project, messages);
         // The worker is a detached one-shot locale, not a running game.
@@ -425,7 +426,31 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(4, diagnostic_message(typed_catalog.error()));
         auto spatial = lower_spatial_authoring_project(project);
         Json initial_room_project;
-        if (room)
+        std::optional<FocusedRoomSemantics> room_semantics;
+        std::optional<FocusedRoomExecution> room_execution;
+        std::optional<Json> room_lua_project;
+        if (room && interactive) {
+            room_semantics = lower_focused_room_semantics(project, options.id, locale);
+            room_execution = lower_focused_room_execution(
+                project, options.id, *room_semantics, [&](const std::string& path) {
+                    if (!staging.revisions.contains(path))
+                        throw Failure(4, "Unpinned focused Room source: " + path);
+                    return read_bounded(checked_path(staging.sources, path),
+                                        Limits{}.max_source_bytes, 4);
+                });
+            if (!messages.rewritten_sources.empty()) {
+                room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
+                room_semantics =
+                    lower_focused_room_semantics(*room_lua_project, options.id, locale);
+                auto& hook = room_execution->composition;
+                if (!hook.is_null() && hook.at("source").at("kind") == "inline")
+                    hook["source"]["text"] = room_lua_project->at("scripts")
+                                                 .at(hook.at("moduleId").get<std::string>())
+                                                 .at("data")
+                                                 .at("source")
+                                                 .at("source");
+            }
+        } else if (room)
             initial_room_project = compile_native_compiled_project(presentation_project);
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
@@ -555,7 +580,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                      {"pointerCursor", "none"},
                      {"hotspotCursor", "none"},
                      {"named", Json::array()}};
-        if (interactive && !layouts.empty()) {
+        if (interactive && (room || !layouts.empty())) {
             const auto& authored = settings.at("cursors");
             const auto& defaults = authored.at("defaults");
             const auto cursor_name = [](const Json& target) -> std::string {
@@ -847,15 +872,34 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, diagnostic_message(closure.error()));
         }
         if (room) {
-            const auto roots = room_visual_roots(initial_room_project, options.id);
+            std::vector<core::FeatureDependency> roots;
+            if (interactive) {
+                for (const auto& mount : data.at("mounts"))
+                    roots.emplace_back(
+                        checked_id<core::StageId>(mount.at("stageId").get<std::string>()));
+            } else {
+                roots = room_visual_roots(initial_room_project, options.id);
+            }
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
             std::set<std::string> animations;
+            // The spatial FeatureContractGraph declares Stage/Composition
+            // roots only. Implicit Canvas Room visuals are a separate typed
+            // Room contract, not synthetic Stage dependencies. Retain their
+            // already-admitted Animation resources alongside the Stage closure.
+            if (interactive)
+                animations = room_semantics->animation_ids;
             for (const auto& resource : closure.value().resources)
                 if (const auto* id = std::get_if<core::AnimationId>(&resource))
                     animations.insert(id->text());
             auto& catalog_animations = data["animations"];
+            if (interactive)
+                for (const auto& id : room_semantics->animation_ids)
+                    if (std::ranges::none_of(catalog_animations, [&](const auto& animation) {
+                            return animation.at("id") == id;
+                        }))
+                        throw Failure(4, "Missing focused Room Animation: " + id);
             for (auto it = catalog_animations.begin(); it != catalog_animations.end();)
                 if (!animations.contains(it->at("id").get<std::string>()))
                     it = catalog_animations.erase(it);
@@ -972,7 +1016,62 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, diagnostic_message(decoded.error()));
             data = std::move(layout);
         }
-        if (room)
+        if (room && interactive) {
+            auto& semantics = *room_semantics;
+            auto& execution = *room_execution;
+            for (const auto& animation : data.at("animations")) {
+                if (!semantics.animation_ids.contains(animation.at("id").get<std::string>()))
+                    continue;
+                Json motions = Json::array();
+                for (const auto& motion : animation.at("motions")) {
+                    Json frames = Json::array();
+                    for (const auto& frame : motion.at("frames"))
+                        frames.push_back({{"assetId", frame.at("image").at("id")},
+                                          {"durationMs", frame.at("durationMs")}});
+                    motions.push_back({{"id", motion.at("id")},
+                                       {"kind", "sprite-sequence"},
+                                       {"markers", motion.at("markers")},
+                                       {"frames", frames}});
+                }
+                semantics.world["animations"].push_back(
+                    {{"id", animation.at("id")},
+                     {"canvas", animation.at("canvas")},
+                     {"defaultMotionId", animation.at("defaultMotionId")},
+                     {"motions", motions}});
+            }
+            auto room_environment = data.at("environment");
+            room_environment["profile"].erase("scalePolicy");
+            auto room_layouts = data.at("layouts");
+            if (room_lua_project)
+                for (auto& layout : room_layouts)
+                    layout["lua"]["text"] = room_lua_project->at("layouts")
+                                                .at(layout.at("layoutId").get<std::string>())
+                                                .at("data")
+                                                .at("lua")
+                                                .at("sourceText");
+            auto mounted_layouts = lower_focused_room_layout_mounts(
+                semantics.layout_mounts, room_layouts, execution.executable_rml_layouts);
+            Json room_document{{"schema", "noveltea.room-preview"},
+                               {"environment", room_environment},
+                               {"room", semantics.room},
+                               {"world", semantics.world},
+                               {"ui", semantics.ui},
+                               {"luaAdmission", execution.admission},
+                               {"queryState", execution.query_state},
+                               {"composition", execution.composition},
+                               {"layouts", mounted_layouts},
+                               {"cursors", cursors},
+                               {"shaderMaterials", materials}};
+            if (spatial.contains("roomStageMounts") &&
+                spatial.at("roomStageMounts").contains(options.id)) {
+                Json stack = Json::object();
+                for (const auto* field :
+                     {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"})
+                    stack[field] = data.at(field);
+                room_document["spatial"] = std::move(stack);
+            }
+            data = std::move(room_document);
+        } else if (room)
             data = Json{{"schema", "noveltea.room-preview"},
                         {"room", {{"id", options.id}}},
                         {"staticProject", std::move(initial_room_project)},
@@ -1100,11 +1199,12 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         const auto family = options.subject == "stage"         ? "stages/"
                             : options.subject == "composition" ? "compositions/"
                             : options.subject == "layout"      ? "layouts/"
+                            : options.subject == "room"        ? "rooms/"
                                                                : "";
         if (std::string_view(family).empty() || !snapshot.owners.contains(family + options.id))
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
-        if (options.subject != "layout") {
+        if (options.subject != "layout" && options.subject != "room") {
             if (!inputs.contains("sampleTimeMs"))
                 throw Failure(4, "Focused sample time is missing.");
             if (!inputs.at("sampleTimeMs").is_null())

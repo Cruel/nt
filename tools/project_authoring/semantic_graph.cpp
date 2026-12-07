@@ -2893,6 +2893,67 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                     admit_edge(*edge);
         }
 
+        if (subject == "room" && interactive_editor) {
+            // Exact typed lookup evidence is a detached identity dependency,
+            // not an invitation to traverse the queried definition's gameplay
+            // implementation. Host admission still filters to executable Room
+            // sources and the selected compose hook.
+            const auto add_query_definition = [&](const std::string& family,
+                                                  const std::string& record_id) {
+                if (family != "scenes" && family != "dialogues" && family != "verbs" &&
+                    family != "interactions" && family != "maps")
+                    return;
+                const auto owner = family + "/" + record_id;
+                if (result.owners.contains(owner) ||
+                    !graph.nodes.contains(record_key(family, record_id).to_string()))
+                    return;
+                const auto state = pin_record(owner);
+                if (!state.valid || state.normalized_json.empty() ||
+                    !state.conflicting_paths.empty())
+                    return;
+                query_records.emplace(owner, Json::parse(state.normalized_json));
+                result.owners.insert(owner);
+            };
+            const auto& analyses = text_analysis_cache_;
+            for (const auto& [path, analysis] : analyses) {
+                const auto owners = text_source_owners_.find(path);
+                if (!analysis.complete || owners == text_source_owners_.end() ||
+                    std::none_of(
+                        owners->second.begin(), owners->second.end(), [&](const auto& owner) {
+                            return result.owners.contains(owner) && !query_records.contains(owner);
+                        }))
+                    continue;
+                for (const auto& query : analysis.focused_queries) {
+                    if (query.kind == "definition")
+                        add_query_definition(query.collection, query.id);
+                }
+            }
+            const auto collect_explicit = [&](const auto& self, const Json& value) -> void {
+                if (value.is_object()) {
+                    if (value.contains("additionalDependencies"))
+                        for (const auto& target :
+                             value.at("additionalDependencies").at("targets").array_range())
+                            if (member_string(target, "kind") == "record")
+                                add_query_definition(member_string(target, "collection"),
+                                                     member_string(target, "id"));
+                    for (const auto& field : value.object_range())
+                        if (field.key() != "additionalDependencies")
+                            self(self, field.value());
+                } else if (value.is_array()) {
+                    for (const auto& child : value.array_range())
+                        self(self, child);
+                }
+            };
+            const auto admitted_owners = result.owners;
+            for (const auto& owner : admitted_owners) {
+                if (query_records.contains(owner) ||
+                    !(owner.starts_with("rooms/") || owner.starts_with("interactables/") ||
+                      owner.starts_with("layouts/") || owner.starts_with("archetypes/")))
+                    continue;
+                collect_explicit(collect_explicit, normalized_record(owner));
+            }
+        }
+
         std::set<std::string> paths{"project.yaml"};
         const auto manifest = source_->snapshot();
         if (!manifest.valid || manifest.normalized_json.empty())

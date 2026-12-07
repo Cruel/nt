@@ -838,6 +838,65 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     expect(lease.reveal).toHaveBeenCalledTimes(1);
   });
 
+  it('routes an acknowledged Room through native preparation without the legacy builder', async () => {
+    const coordinator = new FocusedPreviewFreshnessCoordinator();
+    const prepare = vi.fn(async (_session: string, workingRevision: number) => ({
+      status: 'prepared',
+      workingRevision,
+      resourceRevision: revision,
+      fetchPaths: {},
+      diagnostics: [],
+      document: {
+        protocol: 'noveltea.focused-editor-document',
+        protocolVersion: 1,
+        requestId: 'host',
+        applySequence: 1,
+        projectInstanceId: 'host-source-proof',
+        resourceStageGeneration: 1,
+        kind: 'room-preview',
+        recordId: 'room-a',
+        revision,
+        resourceRevision: revision,
+        resources: [],
+        data: {},
+      },
+    }));
+    vi.stubGlobal('window', { noveltea: { nativeProjectPrepareFocusedWorking: prepare } });
+    const applyFull = vi.fn().mockResolvedValue(appliedResult);
+    try {
+      coordinator.submit({
+        project: createAuthoringProject(),
+        projectSessionId: '11111111-1111-4111-8111-111111111111',
+        projectInstanceId: 'project-one',
+        projectRevision: 1,
+        nativeWorkingRevision: 1,
+        affectedPaths: ['/'],
+        graph: nativeRoomGraph(1, 'old', 1, {}, 7),
+        sourceAnalysis: [],
+        root: { kind: 'room-preview', recordId: 'room-a' },
+        inputs: { displayPreference: { mode: 'project' } },
+        lease: createLease(applyFull),
+      });
+      await runNextFrame();
+      expect(prepare).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        1,
+        {
+          subject: 'room',
+          recordId: 'room-a',
+          locale: 'en',
+          displayPreference: { mode: 'project' },
+          previewInputs: {},
+        },
+        'glsl-330',
+      );
+      expect(applyFull).toHaveBeenCalledTimes(1);
+      expect(adapterBuild).not.toHaveBeenCalled();
+    } finally {
+      coordinator.dispose();
+    }
+  });
+
   it('returns the native Room resolution while keeping a semantic-only focused host concealed', async () => {
     const applyFocusedEditorDocument = vi.fn().mockResolvedValue(appliedResult);
     const lease = createLease(applyFocusedEditorDocument);

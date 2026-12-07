@@ -823,6 +823,12 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
     }
     output.rewritten_sources =
         rewrite_managed_sources(output.lowered_project, lua_sources, output.ids);
+    for (const auto& source : lua_sources) {
+        std::set<std::uint32_t> ids;
+        for (const auto& id : source.stable_ids)
+            ids.insert(output.ids.at(id).get<std::uint32_t>());
+        output.managed_lua_source_ids[source.path] = ids;
+    }
     output.rewritten_rml = rewrite_rml_sources(output.lowered_project, rml_sources, output.ids);
     if (focused)
         return output;
