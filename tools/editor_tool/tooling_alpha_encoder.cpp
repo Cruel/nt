@@ -10,6 +10,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -129,9 +130,9 @@ public:
             command += quote(wide(argument));
         }
         PROCESS_INFORMATION child{};
-        const bool created =
-            CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
-                           CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child) != FALSE;
+        const bool created = CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
+                                            CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr,
+                                            &startup, &child) != FALSE;
         CloseHandle(stdout_write);
         CloseHandle(stderr_write);
         if (!created) {
@@ -140,7 +141,6 @@ public:
             throw std::runtime_error("Cannot launch the configured FFmpeg executable.");
         }
         process_ = child.hProcess;
-        CloseHandle(child.hThread);
         job_ = CreateJobObjectW(nullptr, nullptr);
         if (job_) {
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -152,6 +152,18 @@ public:
                 job_ = nullptr;
             }
         }
+        if (!job_ || ResumeThread(child.hThread) == static_cast<DWORD>(-1)) {
+            TerminateProcess(process_, 1);
+            WaitForSingleObject(process_, INFINITE);
+            CloseHandle(child.hThread);
+            CloseHandle(process_);
+            if (job_)
+                CloseHandle(job_);
+            CloseHandle(out_);
+            CloseHandle(err_);
+            throw std::runtime_error("Cannot contain FFmpeg process.");
+        }
+        CloseHandle(child.hThread);
 #else
         int out_pipe[2]{-1, -1};
         int err_pipe[2]{-1, -1};
@@ -169,6 +181,10 @@ public:
         for (const auto& argument : arguments)
             argv.push_back(const_cast<char*>(argument.c_str()));
         argv.push_back(nullptr);
+        // Focused render preparation already owns the process group. Do not
+        // let the media encoder escape that supervisor on a timeout or crash.
+        const auto* contained = std::getenv("NOVELTEA_RENDER_CONTAINED");
+        owns_group_ = !contained || std::string_view(contained) != "1" || ::getpgrp() != ::getpid();
 #if defined(__linux__)
         // A ScriptC disposable worker can be killed without unwinding C++.
         // PDEATHSIG prevents FFmpeg escaping as an orphan in that case.
@@ -176,7 +192,8 @@ public:
         pid_ = ::fork();
         const int spawned = pid_ < 0 ? errno : 0;
         if (pid_ == 0) {
-            ::setpgid(0, 0);
+            if (owns_group_ && ::setpgid(0, 0) != 0)
+                ::_exit(127);
             (void)::prctl(PR_SET_PDEATHSIG, SIGKILL);
             if (::getppid() != parent)
                 ::_exit(127);
@@ -200,8 +217,10 @@ public:
             posix_spawn_file_actions_addclose(&actions, fd);
         posix_spawnattr_t attributes{};
         posix_spawnattr_init(&attributes);
-        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-        posix_spawnattr_setpgroup(&attributes, 0);
+        if (owns_group_) {
+            posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+            posix_spawnattr_setpgroup(&attributes, 0);
+        }
         const int spawned =
             posix_spawnp(&pid_, executable.c_str(), &actions, &attributes, argv.data(), environ);
         posix_spawnattr_destroy(&attributes);
@@ -333,13 +352,16 @@ private:
     void terminate()
     {
 #if defined(_WIN32)
-        if (process_)
+        if (job_)
+            TerminateJobObject(job_, 1);
+        else if (process_)
             TerminateProcess(process_, 1);
 #else
         if (pid_ > 0) {
             // The child may not have entered its process group yet. Kill both
             // the group (if formed) and the specific child, even on early errors.
-            (void)::kill(-pid_, SIGKILL);
+            if (owns_group_)
+                (void)::kill(-pid_, SIGKILL);
             (void)::kill(pid_, SIGKILL);
         }
 #endif
@@ -397,6 +419,7 @@ private:
 #else
     pid_t pid_ = -1;
     int out_ = -1, err_ = -1;
+    bool owns_group_ = true;
 #endif
     std::thread stderr_thread_, watchdog_;
     std::mutex watch_mutex_;

@@ -75,6 +75,17 @@ platform. Admit the Metal backend in the public and private response schemas
 atomically with its implementation. Until each platform is qualified, its
 existing unsupported rendering contract remains in force.
 
+The #737 transport is private to the native CLI: preparation and source
+reproof re-execute the same CLI with a disposable control document, without
+giving either subprocess the final destination. POSIX uses a dedicated process
+group (and Linux additionally reaps adopted descendants); Windows assigns a
+suspended process to a kill-on-close Job Object before resuming it. Media
+children must remain inside this containment boundary; deliberately detached
+POSIX processes are not covered. The parent alone stages, checks and publishes
+the PNG. Extended Qualification repeats the graphics-free native transport
+witness on Linux, Windows GNU and macOS arm64; backend-level artifact witnesses
+remain part of the respective platform delivery slices.
+
 Required Build coverage uses the existing artifact-consuming jobs and only
 minimal real-PNG smoke tests, once per platform candidate; reuse existing
 Windows Mesa provisioning and existing macOS CLI certification. No extra

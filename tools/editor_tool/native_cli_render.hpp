@@ -16,4 +16,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                                      const std::string& selected_project,
                                      const std::filesystem::path& project_root);
 
+// Same-build disposable preparation process; never receives a final output path.
+int run_native_render_preparation(const std::filesystem::path& input);
+
 } // namespace noveltea::cli

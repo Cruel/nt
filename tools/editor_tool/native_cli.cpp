@@ -3838,7 +3838,10 @@ int main(int argc, char** argv)
     struct ReleaseNativeResident {
         ~ReleaseNativeResident() { noveltea::tooling::release_native_disk_validation_owner(); }
     } release_resident;
-    const std::vector<std::string> args(argv + 1, argv + argc);
+    auto args = noveltea::cli::native_process_arguments(argc, argv);
+    if (args.empty())
+        return 70;
+    args.erase(args.begin());
     try {
 #if NOVELTEA_NATIVE_CLI_GCOV_PROCESS_ISOLATION && defined(__linux__)
         // Every CLI invocation is a distinct gcov writer, including the
@@ -3847,6 +3850,10 @@ int main(int argc, char** argv)
 #endif
         if (args.size() == 2 && args[0] == "__editor-native")
             return run_editor_native_operation(args[1]);
+        if (!args.empty() && args[0] == "__render-preparation")
+            return args.size() == 2 ? noveltea::cli::run_native_render_preparation(
+                                          noveltea::cli::native_path_from_utf8(args[1]))
+                                    : 2;
         // Render is always direct, even when a resident daemon is available.
         if (std::find(args.begin(), args.end(), "render") != args.end()) {
             try {

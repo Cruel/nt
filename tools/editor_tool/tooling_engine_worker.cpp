@@ -22,6 +22,7 @@
 
 #include "host/host_lifecycle_contracts.hpp"
 #include "engine_worker_render.hpp"
+#include "native_cli_paths.hpp"
 #include "host/layout_realizer.hpp"
 #include "host/presentation_layout_reconciler.hpp"
 #include "text/text_engine.hpp"
@@ -1361,15 +1362,19 @@ nlohmann::json inspect_exported_license_viewer(
 
 int main(int argc, char** argv)
 {
-    if (argc != 3) {
+    const auto arguments = noveltea::cli::native_process_arguments(argc, argv);
+    if (arguments.size() != 3) {
         return 2;
     }
-    std::ifstream input(argv[1], std::ios::binary);
+    const auto request_path = noveltea::cli::native_path_from_utf8(arguments[1]);
+    const auto response_path = noveltea::cli::native_path_from_utf8(arguments[2]);
+    std::ifstream input(request_path, std::ios::binary);
     if (!input)
         return 2;
     const auto request_text = read_all(input);
     const auto request = nlohmann::json::parse(request_text, nullptr, false);
-    const auto system_asset_root = resolve_system_asset_root(std::filesystem::absolute(argv[0]));
+    const auto system_asset_root = resolve_system_asset_root(
+        std::filesystem::absolute(noveltea::cli::native_path_from_utf8(arguments[0])));
     if (request.is_object()) {
         const auto schema = request.find("schema");
         if (schema != request.end() && schema->is_string() &&
@@ -1378,8 +1383,8 @@ int main(int argc, char** argv)
                 noveltea::core::editor::FocusedEditorDocumentLimits{}.max_request_bytes)
                 return 2;
             return noveltea::cli::run_engine_worker_render(
-                request_text, std::filesystem::absolute(argv[1]), std::filesystem::absolute(argv[2]),
-                system_asset_root);
+                request_text, std::filesystem::absolute(request_path),
+                std::filesystem::absolute(response_path), system_asset_root);
         }
     }
     const auto response = request.is_discarded() ? fail("Request JSON is malformed.")
@@ -1389,7 +1394,7 @@ int main(int argc, char** argv)
                           : !system_asset_root
                               ? fail("Runtime UI Test system assets are unavailable.")
                               : run_ui_test(request, *system_asset_root);
-    std::ofstream output(argv[2], std::ios::binary | std::ios::trunc);
+    std::ofstream output(response_path, std::ios::binary | std::ios::trunc);
     if (!output)
         return 2;
     output << response.dump();

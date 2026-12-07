@@ -1000,11 +1000,70 @@ jobs:
       - name: Benchmark native CLI Project admission and warm source revisions
         run: node editor/scripts/certify-native-cli-performance.mjs "$PWD/build/cli/linux/noveltea"
 
+  native-render-transport:
+    name: Native render transport stress (${{ matrix.os }})
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      VCPKG_BINARY_SOURCES: clear
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Install only the existing pinned JSON dependency
+        shell: pwsh
+        run: |
+          node scripts/ci/pin-vcpkg.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:RUNNER_OS -eq 'Windows') {
+            & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+            $vcpkg = "$env:VCPKG_ROOT/vcpkg.exe"
+            $triplet = 'x64-mingw-static'
+          } else {
+            & "$env:VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+            $vcpkg = "$env:VCPKG_ROOT/vcpkg"
+            $triplet = if ($env:RUNNER_OS -eq 'macOS') { 'arm64-osx' } else { 'x64-linux' }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          & $vcpkg install "nlohmann-json:$triplet" --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Add-Content -Path $env:GITHUB_ENV -Value "TRANSPORT_JSON_INCLUDE=$env:VCPKG_ROOT/installed/$triplet/include"
+      - name: Compile and repeat graphics-free transport witness (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; fi
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Itools/editor_tool -isystem "$TRANSPORT_JSON_INCLUDE" \
+            tests/tooling/native_cli_render_transport_tests.cpp -o transport-test
+          ulimit -c 0
+          for attempt in 1 2 3; do ./transport-test; done
+      - name: Compile and repeat graphics-free transport witness (Windows GNU)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          g++ --version
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Itools/editor_tool -isystem "$env:TRANSPORT_JSON_INCLUDE" tests/tooling/native_cli_render_transport_tests.cpp -static -ladvapi32 -lshell32 -o transport-test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($attempt in 1..3) {
+            ./transport-test.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
   qualification:
     name: Seal exact-SHA Extended Qualification receipt
     # Failed source authorization has no SHA or trusted Build identity to seal.
     if: ${{ always() && needs.source.result == 'success' }}
-    needs: [source, shader-assets, linux-cooperative, linux-sanitize, windows-stress, windows-worker-stress, web-benchmark, android-cooperative, android-emulator, native-cli-performance]
+    needs: [source, shader-assets, linux-cooperative, linux-sanitize, windows-stress, windows-worker-stress, web-benchmark, android-cooperative, android-emulator, native-cli-performance, native-render-transport]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
