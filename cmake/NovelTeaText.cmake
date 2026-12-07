@@ -54,7 +54,7 @@ function(noveltea_provide_freetype_dependency)
         FetchContent_Declare(
             freetype
             GIT_REPOSITORY "${_freetype_repository}"
-            # VER-2-14-3 (peeled annotated tag)
+            # Pinned FreeType 2.14.3 (peeled VER-2-14-3 annotated tag)
             GIT_TAG "${NOVELTEA_FREETYPE_GIT_COMMIT}"
             GIT_SHALLOW FALSE
             GIT_SUBMODULES "${_freetype_submodules}"

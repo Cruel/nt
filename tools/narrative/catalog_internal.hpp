@@ -47,8 +47,15 @@ inline Json chronology_json(std::size_t position)
 }
 inline std::size_t chronology_layer(const Json& row)
 {
-    const auto& layer = row.at("chronologyLayer");
-    return layer.is_null() ? kUnplacedChronology : layer.get<std::size_t>();
+    const auto layer = row.find("chronologyLayer");
+    if (layer != row.end()) {
+        if (const auto* value = layer->get_ptr<const Json::number_unsigned_t*>())
+            return static_cast<std::size_t>(*value);
+        if (const auto* value = layer->get_ptr<const Json::number_integer_t*>();
+            value && *value >= 0)
+            return static_cast<std::size_t>(*value);
+    }
+    return kUnplacedChronology;
 }
 inline bool chronology_less(const Json& a, const Json& b)
 {

@@ -65,6 +65,14 @@ jobs:
             -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/shaders" \
             '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
             -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
+          cmake \
+            -DNOVELTEA_ENABLE_EDITOR_VIEWPORT=ON \
+            -DNOVELTEA_SHADER_SET=editor \
+            -DNOVELTEA_SHADERC_EXECUTABLE="$SHADERC" \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="${{ github.workspace }}/build/generated-assets/editor-viewport" \
+            '-DNOVELTEA_SHADER_VARIANTS=glsl-330;essl-300;metal' \
+            -DNOVELTEA_BGFX_SHADER_INCLUDE_DIR="$BGFX_SHADER_INCLUDE" \
+            -P "${{ github.workspace }}/cmake/CompileNovelTeaShaders.cmake"
 
       - name: Upload shader assets
         uses: actions/upload-artifact@v7
@@ -72,6 +80,13 @@ jobs:
           name: noveltea-shader-assets
           overwrite: true
           path: build/generated-assets/shaders
+          if-no-files-found: error
+
+      - name: Upload editor viewport shaders separately
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/generated-assets/editor-viewport
           if-no-files-found: error
 
   native:
@@ -140,6 +155,12 @@ jobs:
         with:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
+
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
 
       - name: Download prebuilt embedded bgfx tool closure
         env:
@@ -329,7 +350,14 @@ jobs:
       - name: Reset native CLI CTest coverage counters
         run: node scripts/native-coverage.mjs reset build/linux-debug
 
+      - name: Stage pinned FFmpeg for CLI rendering tests
+        run: |
+          node editor/scripts/private-media-tools.mjs build/coverage-media
+          chmod +x build/coverage-media/tools/ffmpeg/bin/ffmpeg
+
       - name: Native CLI CTest
+        env:
+          NOVELTEA_FFMPEG: ${{ github.workspace }}/build/coverage-media/tools/ffmpeg/bin/ffmpeg
         run: |
           mkdir -p build/reports/coverage/cpp/$COVERAGE_REPORT
           # Each CLI CTest has an isolated GCOV_PREFIX (registered by CMake).

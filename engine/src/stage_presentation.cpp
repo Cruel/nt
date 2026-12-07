@@ -606,36 +606,53 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
+        // Both target types use the same occurrence and region contract.
+        // Keep the lookup non-generic: MSVC 14.52 crashes instantiating the
+        // nested generic range predicates in the combined target lambda.
         const auto validate_alpha =
-            [&](const auto& targets) -> core::Result<void, core::Diagnostics> {
-            for (const auto& target : targets) {
-                if (!target.region.admits_input || !target.region.sample_visual_alpha)
+            [&](const core::StageOccurrenceId& node,
+                const core::InputRegion& region) -> core::Result<void, core::Diagnostics> {
+            if (!region.admits_input || !region.sample_visual_alpha)
+                return core::Result<void, core::Diagnostics>::success();
+            for (auto sprite = candidate->sprites.rbegin(); sprite != candidate->sprites.rend();
+                 ++sprite) {
+                if (sprite->first.node != node || !sprite->second.visual.source)
                     continue;
-                const auto sprite = std::find_if(
-                    candidate->sprites.rbegin(), candidate->sprites.rend(), [&](const auto& entry) {
-                        return entry.first.node == target.node && entry.second.visual.source;
-                    });
-                if (sprite != candidate->sprites.rend()) {
-                    const auto& resource = sprite->second.resource;
-                    const bool covered =
-                        resource.video_stream ? resource.video_stream->has_alpha_mask()
-                        : resource.animation_frames.empty()
-                            ? resource.texture && resource.texture->alpha_coverage.has_value()
-                            : std::ranges::all_of(resource.animation_frames, [](const auto& frame) {
-                                  return frame.texture.alpha_coverage.has_value();
-                              });
-                    if (covered)
-                        continue;
+                const auto& resource = sprite->second.resource;
+                bool covered = false;
+                if (resource.video_stream)
+                    covered = resource.video_stream->has_alpha_mask();
+                else if (resource.animation_frames.empty())
+                    covered = resource.texture && resource.texture->alpha_coverage.has_value();
+                else {
+                    covered = true;
+                    for (const auto& frame : resource.animation_frames)
+                        if (!frame.texture.alpha_coverage.has_value()) {
+                            covered = false;
+                            break;
+                        }
                 }
-                return failure<void>(
-                    "presentation.visual_alpha_coverage_unavailable",
-                    "Input Region requires resident coverage for its owning Visual");
+                if (covered)
+                    return core::Result<void, core::Diagnostics>::success();
+                // As before, the last owning Visual is authoritative.
+                break;
             }
-            return core::Result<void, core::Diagnostics>::success();
+            return failure<void>("presentation.visual_alpha_coverage_unavailable",
+                                 "Input Region requires resident coverage for its owning Visual");
         };
-        auto alpha = world ? validate_alpha(world->regions) : validate_alpha(geometry.regions);
-        if (!alpha)
-            return Result::failure(std::move(alpha).error());
+        if (world) {
+            for (const auto& target : world->regions) {
+                auto alpha = validate_alpha(target.node, target.region);
+                if (!alpha)
+                    return Result::failure(std::move(alpha).error());
+            }
+        } else {
+            for (const auto& target : geometry.regions) {
+                auto alpha = validate_alpha(target.node, target.region);
+                if (!alpha)
+                    return Result::failure(std::move(alpha).error());
+            }
+        }
         for (const auto* input : regions) {
             const auto& region = *input;
             // When a region follows a visual's alpha, its current animation/video

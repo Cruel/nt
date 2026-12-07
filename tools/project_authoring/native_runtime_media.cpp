@@ -553,7 +553,7 @@ struct ColorConversion {
         auto metadata = Json::parse(read(metadata_path, 4ull * 1024 * 1024));
         if (!metadata.is_object() || metadata.size() != 8 ||
             metadata.at("schema") != "noveltea.private.prepared-media-cache" ||
-            metadata.at("version") != 1 || metadata.at("contentHash") != key ||
+            metadata.at("version") != 1 || metadata.at("contentHash") != Json(key) ||
             !metadata.at("reducedPrecision").is_boolean() ||
             !metadata.at("audioIgnored").is_boolean())
             return std::nullopt;
@@ -574,7 +574,8 @@ struct ColorConversion {
             const auto path = destination / name;
             return hash.is_string() && !fs::is_symlink(fs::symlink_status(path)) &&
                    fs::is_regular_file(path) &&
-                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) == hash;
+                   "sha256:" + digest(read(path, 128ull * 1024 * 1024)) ==
+                       hash.get_ref<const std::string&>();
         };
         if (!matches("opaque.webm", metadata.at("videoSha256")) ||
             (!metadata.at("alphaSha256").is_null() &&

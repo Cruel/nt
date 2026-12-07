@@ -57,6 +57,10 @@ target_compile_definitions(noveltea_content PRIVATE
 noveltea_module_sources(NOVELTEA_RUNTIME_FILES noveltea_runtime)
 add_library(noveltea_runtime STATIC ${NOVELTEA_RUNTIME_FILES})
 noveltea_configure_internal_module(noveltea_runtime)
+if(MSVC)
+    # RuntimeSession exceeds the standard COFF section limit.
+    target_compile_options(noveltea_runtime PRIVATE /bigobj)
+endif()
 target_link_libraries(noveltea_runtime
     PUBLIC
         noveltea_domain

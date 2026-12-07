@@ -392,9 +392,11 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             args = frame_args("video-stage", output)
             call(args, 6, missing)
             require(output.read_bytes() == sentinel, "Cold media failure replaced output")
-            if not ffmpeg:
-                ffmpeg = cli.parent / "tools/ffmpeg/bin/ffmpeg"
+            if not ffmpeg or not Path(ffmpeg).is_file():
+                ffmpeg = Path(env.get("NOVELTEA_FFMPEG",
+                                      str(cli.parent / "tools/ffmpeg/bin/ffmpeg")))
             if not Path(ffmpeg).is_file():
+                require(not env.get("CI"), "CI must stage pinned FFmpeg for Stage video certification")
                 print("SKIP: pinned FFmpeg needed for the Stage video witness")
                 raise SystemExit(77)
             shutil.copy2(ffmpeg, base / "pinned-ffmpeg")

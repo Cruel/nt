@@ -254,7 +254,9 @@ ProcessResult supervise(const Deadline& deadline, const std::function<int()>& ch
             _exit(child());
         } catch (const std::exception& error) {
             const auto message = std::string(error.what()) + "\n";
-            (void)write(STDERR_FILENO, message.data(), message.size());
+            // Best-effort diagnostics; the exit status is authoritative.
+            const auto written = write(STDERR_FILENO, message.data(), message.size());
+            (void)written;
             _exit(127);
         }
     }
@@ -622,8 +624,8 @@ void verify_png(std::string_view bytes, std::uint32_t width, std::uint32_t heigh
     if (mz_inflateInit(&stream) != MZ_OK)
         invalid();
     const auto inflate = mz_inflate(&stream, MZ_FINISH);
-    const bool complete = inflate == MZ_STREAM_END && stream.avail_in == 0 &&
-                          stream.total_out == expected;
+    const bool complete =
+        inflate == MZ_STREAM_END && stream.avail_in == 0 && stream.total_out == expected;
     (void)mz_inflateEnd(&stream);
     if (!complete)
         invalid();
@@ -867,7 +869,7 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                           renderer.at("acceleration").get<std::string>() + ").";
             } else {
                 auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
-                if (digest(png) != response.at("pngSha256"))
+                if (Json(digest(png)) != response.at("pngSha256"))
                     fail(70, "render.invalid_png", "Worker PNG digest mismatch.");
                 const auto width = request.at("width").get<std::uint32_t>();
                 const auto height = request.at("height").get<std::uint32_t>();

@@ -40,9 +40,29 @@ const authoringCollectionKeys = [
   'assets',
   ...Object.keys(generatedContracts.entityRecordSources),
 ].sort();
-assert.equal(
-  new Set(authoringCollectionKeys).size,
-  18,
+assert.deepEqual(
+  authoringCollectionKeys,
+  [
+    'animations',
+    'archetypes',
+    'assets',
+    'characters',
+    'compositions',
+    'dialogues',
+    'interactables',
+    'interactions',
+    'layouts',
+    'maps',
+    'materials',
+    'motion-tracks',
+    'rooms',
+    'scenes',
+    'scripts',
+    'stages',
+    'tests',
+    'variables',
+    'verbs',
+  ],
   'Generated record family inventory changed.',
 );
 const candidateMode = process.argv[3] === '--candidate';

@@ -323,7 +323,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 const auto relative = logical.substr(9);
                 const auto bytes = read_bounded(checked_path(root, ".noveltea/build/" + relative),
                                                 Limits{}.max_resource_bytes, 6);
-                if (digest(bytes) != binary.at("byteHash") || bytes.size() != binary.at("byteSize"))
+                if (Json(digest(bytes)) != binary.at("byteHash") ||
+                    Json(bytes.size()) != binary.at("byteSize"))
                     throw Failure(6, "Focused Shader binary digest mismatch.");
                 // Different authored Material interfaces may share identical
                 // compiler binaries. The preview manifest requires distinct
@@ -617,7 +618,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         throw Failure(6, "Prepared media cache escaped the Project root.");
                     const auto bytes = read_bounded(checked_path(root, relative.generic_string()),
                                                     Limits{}.max_resource_bytes, 6);
-                    if (digest(bytes) != found->at("expectedSha256"))
+                    if (Json(digest(bytes)) != found->at("expectedSha256"))
                         throw Failure(6, "Prepared media cache digest mismatch.");
                     staging.stage_resource(relative.generic_string(), bytes,
                                            {{"resourceId", "asset:" + id},
@@ -632,13 +633,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 if (motion.contains("alphaWebp"))
                     stage_media(motion.at("alphaWebp"), prefix + "-alpha", "video-alpha");
                 auto animation = std::ranges::find_if(data.at("animations"), [&](const auto& item) {
-                    return item.at("id") == animation_id;
+                    return item.at("id") == Json(animation_id);
                 });
                 if (animation == data.at("animations").end())
                     throw Failure(70, "Prepared Animation is absent from the typed document.");
                 auto& motions = animation->at("motions");
                 auto target = std::ranges::find_if(
-                    motions, [&](const auto& item) { return item.at("id") == motion_id; });
+                    motions, [&](const auto& item) { return item.at("id") == Json(motion_id); });
                 if (target == motions.end() || target->at("kind") != "video")
                     throw Failure(70, "Prepared video motion does not match authored motion.");
                 Json frames = Json::array();

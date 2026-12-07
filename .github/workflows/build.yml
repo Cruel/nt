@@ -346,6 +346,12 @@ jobs:
           name: noveltea-shader-assets
           path: build/prebuilt-shader-assets
 
+      - name: Download editor viewport shader assets
+        uses: actions/download-artifact@v7
+        with:
+          name: noveltea-editor-shader-assets
+          path: build/prebuilt-shader-assets/editor-viewport
+
       - name: Download prebuilt embedded bgfx tool closure
         env:
           GH_TOKEN: ${{ github.token }}
@@ -457,6 +463,13 @@ jobs:
         uses: ./.github/actions/restore-linux-native-build
         with:
           artifact-id: ${{ needs.linux-native-build.outputs.test-build-id }}
+      - name: Stage pinned FFmpeg for CLI rendering tests
+        if: ${{ startsWith(matrix.shard, 'cli-') }}
+        run: |
+          node editor/scripts/private-media-tools.mjs build/coverage-media
+          chmod +x build/coverage-media/tools/ffmpeg/bin/ffmpeg
+          echo "NOVELTEA_FFMPEG=$GITHUB_WORKSPACE/build/coverage-media/tools/ffmpeg/bin/ffmpeg" >> "$GITHUB_ENV"
+
       - name: Run exact native CTest shard
         env:
           SHARD: ${{ matrix.shard }}

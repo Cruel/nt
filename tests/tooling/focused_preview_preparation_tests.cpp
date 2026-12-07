@@ -148,19 +148,24 @@ int main(int argc, char** argv)
             std::ofstream(stage_file, std::ios::app)
                 << "\n  outputs:\n"
                    "    - camera: {compositionInstances: [], terminal: [camera]}\n"
-                   "      target: {kind: viewport, bounds: {x: 0.25, \"y\": 0.25, width: 0.5, height: 0.5}}\n";
+                   "      target: {kind: viewport, bounds: {x: 0.25, \"y\": 0.25, width: 0.5, "
+                   "height: 0.5}}\n";
             auto explicit_session = authoring::ProjectSession::open_editor(explicit_root, error);
             require(explicit_session != nullptr, error);
-            auto explicit_snapshot = explicit_session->prepare_focused_working(0, "stage", "layered");
+            auto explicit_snapshot =
+                explicit_session->prepare_focused_working(0, "stage", "layered");
             require(explicit_snapshot.accepted, explicit_snapshot.error);
             options.camera = "/camera";
             const auto explicit_result = cli::prepare_focused_stage(
                 explicit_snapshot, explicit_root, explicit_camera.directory / "private", options);
             require(explicit_result.prepared.has_value(), "Explicit viewport preparation failed.");
-            const auto& output = explicit_result.prepared->request_wire.at("data").at("stages")
-                                     .at(0).at("outputs").at(0).at("target");
-            require(output.at("bounds").at("x") == 0.25 &&
-                        output.at("bounds").at("width") == 0.5,
+            const auto& output = explicit_result.prepared->request_wire.at("data")
+                                     .at("stages")
+                                     .at(0)
+                                     .at("outputs")
+                                     .at(0)
+                                     .at("target");
+            require(output.at("bounds").at("x") == 0.25 && output.at("bounds").at("width") == 0.5,
                     "Camera selection changed the authored viewport.");
             std::ofstream(stage_file, std::ios::app)
                 << "    - camera: {compositionInstances: [], terminal: [camera]}\n"
@@ -171,8 +176,8 @@ int main(int argc, char** argv)
             require(explicit_snapshot.accepted, explicit_snapshot.error);
             const auto ambiguous_dir = explicit_camera.directory / "ambiguous";
             fs::create_directory(ambiguous_dir);
-            const auto ambiguous = cli::prepare_focused_stage(
-                explicit_snapshot, explicit_root, ambiguous_dir, options);
+            const auto ambiguous = cli::prepare_focused_stage(explicit_snapshot, explicit_root,
+                                                              ambiguous_dir, options);
             require(ambiguous.exit_code == 4 && !ambiguous.prepared && fs::is_empty(ambiguous_dir),
                     "Ambiguous Camera output was accepted.");
             options.camera.reset();

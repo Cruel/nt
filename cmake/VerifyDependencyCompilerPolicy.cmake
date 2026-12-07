@@ -87,7 +87,11 @@ foreach(index RANGE 0 ${last_command})
     noveltea_is_host_narrative_source("${source}" host_narrative_source)
     if(source MATCHES "/tools/(editor_tool|project_authoring)/" OR
        (host_narrative_source AND output MATCHES "CMakeFiles[/\\]noveltea_narrative\\.dir[/\\]") OR
-       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]")
+       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]" OR
+       (source MATCHES "/tests/tooling/focused_preview_preparation_tests\\.cpp$" AND
+        output MATCHES "CMakeFiles[/\\]noveltea-focused-preparation-certify\\.dir[/\\]") OR
+       (source MATCHES "/tests/tooling/windowless_capture_tests\\.cpp$" AND
+        output MATCHES "CMakeFiles[/\\]noveltea-windowless-capture-certify\\.dir[/\\]"))
         set(is_first_party FALSE)
     endif()
     if(is_first_party)

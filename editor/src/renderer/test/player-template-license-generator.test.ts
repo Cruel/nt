@@ -249,6 +249,51 @@ function getIndex(stage: string) {
 
 describe('resolved player-template license generation', () => {
   it.skipIf(process.platform === 'win32')(
+    'attests a FreeType release pinned to a peeled Git commit',
+    () => {
+      const fixture = androidFixture();
+      const source = path.join(fixture.build, '_deps/freetype-src');
+      execFileSync('git', ['init', '-q', source]);
+      execFileSync('git', ['-C', source, 'add', '.']);
+      execFileSync('git', [
+        '-C',
+        source,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.test',
+        'commit',
+        '-qm',
+        'FreeType release fixture',
+      ]);
+      const revision = execFileSync('git', ['-C', source, 'rev-parse', 'HEAD'], {
+        encoding: 'utf8',
+      }).trim();
+      const recipe = `FetchContent_Declare(\n  freetype\n  # Pinned FreeType ${rules.fetched.freetype.version} (peeled annotated tag)\n  GIT_TAG ${revision}\n)\n`;
+      write(fixture.root, 'repository/cmake/freetype.cmake', recipe);
+      write(
+        fixture.build,
+        '_deps/freetype-subbuild/freetype-populate-prefix/src/freetype-populate-stamp/freetype-populate-gitinfo.txt',
+        `method=git\nsource_dir=${source}\n`,
+      );
+      const accepted = generate(fixture.root, true);
+      expect(accepted.result.status, accepted.result.stderr).toBe(0);
+      write(
+        fixture.root,
+        'repository/cmake/freetype.cmake',
+        recipe.replace(/# Pinned[^\n]+/, '# Unversioned commit'),
+      );
+      expect(generate(fixture.root, true).result.stderr).toContain('Stale license version pin');
+      write(
+        fixture.root,
+        'repository/cmake/freetype.cmake',
+        recipe.replace(revision, '0'.repeat(40)),
+      );
+      expect(generate(fixture.root, true).result.stderr).toContain('not its FetchContent pin');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
     'resolves deterministic Android ABI/flavor notices for the fetched and packaged dependency closure',
     () => {
       const fixture = androidFixture();
