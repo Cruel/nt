@@ -111,6 +111,7 @@ function rendererFixtureTextures(resource: MaterialPreviewResource) {
           key: `__renderer_fixture_${sampler.semantic}__`,
           image: null,
           sampling: 'linear' as const,
+          ...(sampler.semantic === 'engine.glyph_atlas' ? { glyphAtlasFixture: true } : {}),
         },
       ]),
   );
@@ -153,7 +154,7 @@ export const renderMaterialPreviewSurface: MaterialPreviewSurfaceRenderer = (
   );
   let shaderProgramError: MaterialPreviewShaderProgramError | null = null;
   try {
-    frame.drawMaterial({
+    const draw: Parameters<AuthoringWebGlFrame['drawMaterial']>[0] = {
       resource,
       geometry: previewGeometry(resource),
       semanticInputs: {
@@ -174,7 +175,55 @@ export const renderMaterialPreviewSurface: MaterialPreviewSurfaceRenderer = (
       parameterOverrides,
       textureOverrides: surface.textureOverrides,
       rendererTextures: rendererFixtureTextures(resource),
-    });
+    };
+    if (resource.resolved.role === 'active-text') {
+      const count = 5;
+      const tileSize = Math.min(width / (count + 1), height * 0.7);
+      const projection = new Float32Array([
+        2 / width,
+        0,
+        0,
+        0,
+        0,
+        -2 / height,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        -1,
+        1,
+        0,
+        1,
+      ]);
+      const time = frame.timeSeconds % 4;
+      for (let k = 0; k < count; ++k) {
+        const reveal = Math.min(1, Math.max(0, time * 3 - k));
+        if (reveal <= 0) continue;
+        const x = (width - tileSize * count) / 2 + k * tileSize;
+        const y = (height - tileSize) / 2;
+        frame.drawMaterial({
+          ...draw,
+          modelViewProjection: projection,
+          semanticInputs: { ...draw.semanticInputs, 'engine.time': time },
+          geometry: {
+            kind: 'quad',
+            positions: [x, y + tileSize, x + tileSize, y + tileSize, x, y, x + tileSize, y],
+            glyph: {
+              clusterIndex: k,
+              normalizedClusterIndex: k / (count - 1),
+              lineIndex: 0,
+              reveal,
+              baseline: y + tileSize * 0.8,
+              sdfRange: 8,
+            },
+          },
+        });
+      }
+    } else {
+      frame.drawMaterial(draw);
+    }
   } catch (error) {
     if (!(error instanceof AuthoringWebGlShaderProgramError)) throw error;
     shaderProgramError = new MaterialPreviewShaderProgramError(error.stale, error.message);

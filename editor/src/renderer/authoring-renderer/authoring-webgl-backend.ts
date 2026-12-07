@@ -159,6 +159,10 @@ function setContractRendererUniforms(
         gl.uniformMatrix4fv(location, false, identityMatrix);
         break;
       case 'rmlui.translation':
+      case 'engine.text_style_outline':
+      case 'engine.text_style_shadow':
+      case 'engine.text_style_glow':
+      case 'engine.text_style_params':
         gl.uniform4fv(location, [0, 0, 0, 0]);
         break;
     }
@@ -226,6 +230,7 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
       positionBuffer: WebGLBuffer;
       texcoordBuffer: WebGLBuffer;
       colorBuffer: WebGLBuffer;
+      glyphBuffer: WebGLBuffer | null;
       count: number;
     }
   >();
@@ -277,6 +282,7 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
       this.gl.deleteBuffer(geometry.positionBuffer);
       this.gl.deleteBuffer(geometry.texcoordBuffer);
       this.gl.deleteBuffer(geometry.colorBuffer);
+      if (geometry.glyphBuffer) this.gl.deleteBuffer(geometry.glyphBuffer);
     }
     this.programCache.clear();
     this.programFailureCache.clear();
@@ -490,7 +496,7 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
       gl.bufferData(gl.ARRAY_BUFFER, 8 * Float32Array.BYTES_PER_ELEMENT, gl.DYNAMIC_DRAW);
       gl.bindBuffer(gl.ARRAY_BUFFER, colorBuffer);
       gl.bufferData(gl.ARRAY_BUFFER, colors, gl.STATIC_DRAW);
-      cached = { positionBuffer, texcoordBuffer, colorBuffer, count: 4 };
+      cached = { positionBuffer, texcoordBuffer, colorBuffer, glyphBuffer: null, count: 4 };
       this.geometryCache.set(geometryKey, cached);
     }
     const positionLocation = gl.getAttribLocation(program, 'a_position');
@@ -525,6 +531,50 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
       gl.enableVertexAttribArray(colorLocation);
       gl.vertexAttribPointer(colorLocation, 4, gl.FLOAT, false, 0, 0);
     }
+    const clusterLocation = gl.getAttribLocation(program, 'a_texcoord1');
+    if (clusterLocation >= 0) {
+      const glyph = geometry.glyph;
+      gl.disableVertexAttribArray(clusterLocation);
+      gl.vertexAttrib4f(
+        clusterLocation,
+        glyph?.clusterIndex ?? 0,
+        glyph?.normalizedClusterIndex ?? 0,
+        glyph?.lineIndex ?? 0,
+        glyph?.reveal ?? 1,
+      );
+    }
+    const localLocation = gl.getAttribLocation(program, 'a_texcoord2');
+    if (localLocation >= 0) {
+      cached.glyphBuffer ??= gl.createBuffer();
+      if (!cached.glyphBuffer) throw new Error('Unable to allocate glyph geometry.');
+      const baseline = geometry.glyph?.baseline ?? 0;
+      const range = geometry.glyph?.sdfRange ?? 0;
+      gl.bindBuffer(gl.ARRAY_BUFFER, cached.glyphBuffer);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([
+          0,
+          1,
+          baseline,
+          range,
+          1,
+          1,
+          baseline,
+          range,
+          0,
+          0,
+          baseline,
+          range,
+          1,
+          0,
+          baseline,
+          range,
+        ]),
+        gl.DYNAMIC_DRAW,
+      );
+      gl.enableVertexAttribArray(localLocation);
+      gl.vertexAttribPointer(localLocation, 4, gl.FLOAT, false, 0, 0);
+    }
     return cached;
   }
 
@@ -548,7 +598,34 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiplyAlpha);
-    if (resource.image) {
+    if (resource.glyphAtlasFixture) {
+      // A deterministic signed-distance glyph-shaped tile, including an 8px
+      // spread. This is representative geometry, not a second font renderer.
+      const size = 64;
+      const pixels = new Uint8Array(size * size);
+      const rectangleDistance = (
+        x: number,
+        y: number,
+        cx: number,
+        cy: number,
+        hx: number,
+        hy: number,
+      ) => {
+        const dx = Math.abs(x - cx) - hx;
+        const dy = Math.abs(y - cy) - hy;
+        return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0);
+      };
+      for (let y = 0; y < size; ++y)
+        for (let x = 0; x < size; ++x) {
+          const distance = Math.min(
+            rectangleDistance(x, y, 19, 32, 4, 20),
+            rectangleDistance(x, y, 45, 32, 4, 20),
+            rectangleDistance(x, y, 32, 32, 13, 4),
+          );
+          pixels[y * size + x] = Math.round(255 * Math.max(0, Math.min(1, 0.5 - distance / 16)));
+        }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, pixels);
+    } else if (resource.image) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, resource.image);
     } else {
       const fallback = resource.fallbackColor

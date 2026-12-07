@@ -79,6 +79,91 @@ TEST_CASE("ActiveTextLayout can map rich text metadata onto shaped glyph positio
     CHECK(layout.object_at({rect.x + 1.0f, rect.y + 1.0f}) == "key-object");
 }
 
+TEST_CASE("ActiveTextLayout reveals logical clusters atomically in visual bidi order")
+{
+    const auto doc = parse_rich_text("abc");
+    TextLayout shaped;
+    shaped.bounds = {0, 0, 200, 100};
+    TextLine line;
+    line.baseline = 20;
+    ShapedRun run;
+    run.direction = TextDirection::RightToLeft;
+    // Two glyphs share the first source cluster, which spans two characters.
+    run.glyphs = {
+        PositionedGlyph{.glyph_id = 3, .source_byte_begin = 2, .source_byte_end = 3},
+        PositionedGlyph{.glyph_id = 2, .source_byte_begin = 0, .source_byte_end = 2},
+        PositionedGlyph{.glyph_id = 1, .source_byte_begin = 0, .source_byte_end = 2},
+    };
+    line.visual_runs.push_back(run);
+    shaped.lines.push_back(line);
+    ActiveTextLayoutOptions options;
+    options.reveal_progress = 0.25f;
+    auto layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 2);
+    for (const auto& glyph : layout.glyphs) {
+        CHECK(glyph.cluster_index == 0);
+        CHECK(glyph.normalized_cluster_index == 0.0f);
+        CHECK(glyph.glyph_reveal_progress == Catch::Approx(0.5f));
+    }
+    options.reveal_progress = 1.0f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    CHECK(layout.glyphs.front().cluster_index == 1);
+    CHECK(layout.glyphs.front().normalized_cluster_index == 1.0f);
+    CHECK(layout.glyphs.front().glyph_reveal_progress == 1.0f);
+}
+
+TEST_CASE("ActiveTextLayout preserves HarfBuzz ligatures and combining clusters in mixed direction text")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    text::TextEngine engine(assets);
+    const auto font = engine.load_font(FontDesc{"lab:/fonts/DejaVuSans.ttf"});
+    REQUIRE(font);
+    const std::string body = "ffi e\xCC\x81 \xD8\xA8\xD9\x8E\xD8\xA8";
+    const auto document = parse_rich_text(body);
+    ActiveTextLayoutOptions options{.bounds = {0, 0, 400, 100}};
+    const auto shaped = engine.layout_text(make_shaping_text(font, body, options.bounds));
+    const auto full = build_active_text_layout(document, options, shaped);
+    REQUIRE_FALSE(full.glyphs.empty());
+    bool ligature = false;
+    bool combining = false;
+    bool visual_reordering = false;
+    std::size_t cluster_count = 0;
+    for (std::size_t i = 0; i < full.glyphs.size(); ++i) {
+        const auto& glyph = full.glyphs[i];
+        ligature |= glyph.source_byte_begin == 0 && glyph.source_byte_end == 3;
+        combining |= glyph.source_byte_begin == 4 && glyph.source_byte_end == 7;
+        if (i > 0)
+            visual_reordering |= full.glyphs[i - 1].cluster_index > glyph.cluster_index;
+        cluster_count = std::max(cluster_count, glyph.cluster_index + 1);
+    }
+    CHECK(ligature);
+    CHECK(combining);
+    CHECK(visual_reordering);
+    REQUIRE(cluster_count > 1);
+    for (std::size_t k = 0; k < cluster_count; ++k) {
+        options.reveal_progress = (static_cast<float>(k) + 0.5f) / cluster_count;
+        const auto partial = build_active_text_layout(document, options, shaped);
+        for (const auto& glyph : full.glyphs) {
+            const auto found = std::find_if(partial.glyphs.begin(), partial.glyphs.end(),
+                                            [&](const auto& candidate) {
+                return candidate.cluster_index == glyph.cluster_index;
+            });
+            if (glyph.cluster_index > k) {
+                CHECK(found == partial.glyphs.end());
+            } else {
+                REQUIRE(found != partial.glyphs.end());
+                CHECK(found->glyph_reveal_progress ==
+                      Catch::Approx(glyph.cluster_index == k ? 0.5f : 1.0f));
+            }
+        }
+        for (const auto& glyph : partial.glyphs)
+            CHECK(glyph.glyph_reveal_progress ==
+                  Catch::Approx(glyph.cluster_index == k ? 0.5f : 1.0f));
+    }
+}
+
 TEST_CASE("ActiveTextLayout uses default color for uncolored rich text")
 {
     const auto doc = parse_rich_text("default [c=#336699]colored[/c]");

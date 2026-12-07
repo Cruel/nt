@@ -71,6 +71,25 @@ TEST_CASE("ActiveTextPresenter completion phase is independent of arbitrary RmlU
     CHECK(presenter.presentation_phase() == noveltea::core::ActiveTextPresentationPhase::Fade);
 }
 
+TEST_CASE("ActiveTextPresenter occurrence shader time freezes with the gameplay clock")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("Clock sample");
+    (void)presenter.advance(&view, 0.0f);
+    (void)presenter.advance(&view, 0.5f);
+    presenter.refresh_layout(&view, surface());
+    const auto sample = presenter.render_snapshot().time_seconds;
+    CHECK(sample == Catch::Approx(0.5));
+    // RuntimeUI passes gameplay_delta == 0 while Gameplay is paused.
+    (void)presenter.advance(&view, 0.0f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().time_seconds == sample);
+    (void)presenter.advance(&view, 0.25f);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().time_seconds == Catch::Approx(0.75));
+}
+
 TEST_CASE("ActiveTextPresenter returns typed activation without dispatching it")
 {
     noveltea::core::Diagnostics diagnostics;

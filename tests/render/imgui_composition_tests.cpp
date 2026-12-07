@@ -2,9 +2,13 @@
 #include "host/stage_draw_plan.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/renderer.hpp"
+#include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
@@ -14,9 +18,11 @@
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -738,6 +744,162 @@ TEST_CASE("Direct Canvas replays exact committed pixels after post-admission bin
     fixture.assets.clear_supplemental_leases_on_owner();
     CHECK(program_pin->pins == 0);
     CHECK(sampler_pin->pins == 0);
+}
+
+TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admission fails",
+          "[gpu][active-text]")
+{
+    using namespace noveltea;
+    constexpr std::uint16_t size = 128;
+    jobs::InlineJobExecutor executor;
+    DebugCompositionFixture fixture;
+    const auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(fixture.assets.configure_async_requests(executor, residency));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    REQUIRE(fixture.platform.initialize(
+        {.title = "ActiveText admission", .width = size, .height = size, .vsync = false}));
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    struct AsyncShutdown {
+        jobs::InlineJobExecutor& executor;
+        ~AsyncShutdown()
+        {
+            executor.begin_shutdown();
+            (void)executor.dispatch_owner_completions(1024);
+        }
+    } shutdown{executor};
+
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(input.good());
+    auto project = core::decode_compiled_project(nlohmann::json::parse(input));
+    REQUIRE(project);
+    const std::string variant = fixture.renderer.active_shader_variant();
+    auto materials = make_builtin_active_text_material_project();
+    auto& shader = materials.shaders.front();
+    auto& material = materials.materials.front();
+    shader.id = ShaderId("late-text");
+    material.id = MaterialId("late-text");
+    material.shader = shader.id;
+    material.fallback = false;
+    // Resolve a valid role and interface, but fail the actual asynchronous binary load.
+    shader.stages.back().compiled = {ShaderCompiledBinaryRef::trusted_system(
+        variant, "system:/shaders/bgfx/" + variant + "/missing-active-text.fs.bin")};
+    const auto& settings = project.value().settings();
+    core::RuntimePackageManifest manifest;
+    manifest.project = {project.value().identity().name, project.value().identity().version};
+    manifest.display = core::RuntimePackageDisplay{settings.display.reference_resolution,
+                                                   settings.display.world_raster_policy,
+                                                   settings.display.bar_color};
+    manifest.accessibility = core::RuntimePackageAccessibility{settings.accessibility.ui_scale,
+                                                                settings.accessibility.text_scale};
+    manifest.shader_variants = {variant};
+    manifest.shader_materials =
+        core::RuntimePackageShaderMaterials{"shader-materials.json", "noveltea.shader-materials"};
+    manifest.entries = {{"game", 1}, {"shader-materials.json", 1}};
+    auto package = core::assemble_compiled_package(std::move(project).value(), std::move(manifest),
+                                                   std::move(materials),
+                                                   {{"game", 1}, {"shader-materials.json", 1}});
+    REQUIRE(package);
+    fixture.renderer.set_shader_material_project(&*package.value().shader_materials());
+    fixture.assets.configure_fonts(assets::project_font_config(package.value().project(), "en"));
+    assets::MandatoryAssetGate gate(fixture.assets);
+    REQUIRE(gate.bind_package_on_owner(package.value(), variant,
+                                       fixture.assets.source_generation_on_owner(), "en"));
+    struct NoAudio final : RuntimeAudioAssetResolver {
+        std::optional<std::string> resolve(const core::AssetId&) const override { return {}; }
+    } audio_assets;
+    AudioSystem audio;
+    RuntimeAudioAdapter adapter(audio, audio_assets, fixture.assets);
+    RuntimePresentationBridge bridge(adapter);
+    bridge.bind_mandatory_asset_gate(&gate);
+    ActiveTextLayout live_layout;
+    std::optional<core::PresentationSnapshotRevision> live_revision;
+    REQUIRE(bridge.bind_snapshot_backend(
+        [&](const core::RuntimePresentationSnapshot& snapshot,
+            const RuntimePresentationBridge::SnapshotAdmission& admit,
+            const core::CoordinatedOperationDelivery*) {
+            auto result = admit();
+            if (!result)
+                return result;
+            auto document = core::parse_rich_text(*snapshot.text_and_choice.active_text_body);
+            (void)resolve_active_text_material_occurrences(*package.value().shader_materials(),
+                                                           document);
+            ActiveTextLayoutOptions options;
+            options.bounds = {8, 8, 112, 112};
+            options.default_font_alias = "sys";
+            options.default_text_size = 32;
+            options.text_style.outline = {1, 0, 0, 1};
+            options.text_style.outline_size = 3;
+            live_layout = build_active_text_layout(document, options, [&](const StyledText& text) {
+                return fixture.renderer.layout_text(text);
+            });
+            live_revision = snapshot.revision;
+            return result;
+        }));
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.text_and_choice.active_text_body = "AAAA";
+    REQUIRE(bridge.reconcile_publication(source).empty());
+    REQUIRE(executor.run_until_idle(1024));
+    REQUIRE(bridge.flush().diagnostics.empty());
+    REQUIRE_FALSE(bridge.mandatory_assets_pending());
+    REQUIRE(live_revision == source.revision);
+    REQUIRE(live_layout.used_shaped_layout);
+    REQUIRE_FALSE(live_layout.glyphs.empty());
+    const assets::FontAssetRequest font{.alias = "sys", .source_path = std::nullopt};
+    REQUIRE(fixture.assets.leased_font_on_owner(font));
+    const auto read_pixels = [&](std::uint64_t request) {
+        REQUIRE(fixture.renderer.request_screenshot_capture({request, size, size}));
+        std::optional<RendererScreenshotCapture> capture;
+        for (unsigned frame = 0; frame < 32 && !capture; ++frame) {
+            fixture.renderer.begin_frame();
+            fixture.renderer.composite_ordinary_world_surface();
+            fixture.renderer.draw_active_text(live_layout);
+            fixture.renderer.finalize_screenshot_capture();
+            fixture.renderer.end_frame();
+            capture = fixture.renderer.take_screenshot_capture();
+        }
+        REQUIRE(capture);
+        return capture->pixels;
+    };
+    const auto before = read_pixels(1);
+    REQUIRE_FALSE(before.empty());
+    unsigned white_pixels = 0;
+    for (std::size_t pixel = 0; pixel + 3 < before.size(); pixel += 4)
+        if (before[pixel] > 200 && before[pixel + 1] > 200 && before[pixel + 2] > 200)
+            ++white_pixels;
+    REQUIRE(white_pixels > 20);
+
+    auto target = source;
+    target.revision = core::PresentationSnapshotRevision::from_number(2);
+    target.text_and_choice.active_text_body = "[mat id=late-text]BBBB[/mat]";
+    REQUIRE(bridge.reconcile_publication(target).empty());
+    REQUIRE(bridge.mandatory_assets_pending());
+    REQUIRE(executor.run_until_idle(1024));
+    (void)bridge.flush();
+    REQUIRE(bridge.mandatory_assets_failed());
+    CHECK(live_revision == source.revision);
+    CHECK(fixture.assets.leased_font_on_owner(font));
+    CHECK_FALSE(fixture.assets.leased_material_on_owner({.id = "late-text"}));
+    CHECK(read_pixels(2) == before);
+    bridge.bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
+    fixture.renderer.set_shader_material_project(nullptr);
 }
 
 TEST_CASE("World Stage surfaces depth test indexed primitives and composite with Canvas",

@@ -157,6 +157,7 @@ export interface ShaderMaterialProjectBuildResult {
 }
 export interface ShaderMaterialProjectBuildOptions {
   certifyPresetPrograms?: boolean;
+  certifyActiveTextPresets?: boolean;
   materialIds?: ReadonlySet<string>;
 }
 type RuntimeShaderDefinition = z.infer<typeof runtimeShaderDefinitionSchema>;
@@ -313,7 +314,11 @@ export async function buildShaderMaterialProject(
       textures: {},
     };
     const program = custom ? await programKey(resolved) : `preset-${resolved.preset.id}`;
-    if (custom || options.certifyPresetPrograms)
+    if (
+      custom ||
+      options.certifyPresetPrograms ||
+      (options.certifyActiveTextPresets && resolved.role === 'active-text')
+    )
       programs[program] ??= customProgramRequest(resolved);
     const shaderId = custom ? `${program}-material-${materialId}` : program;
     if (!shaders[shaderId]) {

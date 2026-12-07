@@ -354,6 +354,13 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             bgfx::setTexture(stage, handle, texture, flags);
         return true;
     };
+    if (inputs.role == ShaderRole::ActiveText) {
+        constexpr std::array<std::string_view, 4> names = {
+            "u_textStyleOutline", "u_textStyleShadow", "u_textStyleGlow", "u_textStyleParams"};
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!bind_uniform(names[i], inputs.text_style_uniforms[i]))
+                return {};
+    }
     for (const auto& uniform : resolution.uniforms) {
         const MaterialUniformAssignment* assignment =
             find_uniform_assignment(material, uniform.name);

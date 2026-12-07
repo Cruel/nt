@@ -12,6 +12,16 @@ set(NOVELTEA_SHADER_PROGRAMS
     postprocess_tint vs_postprocess_tint.sc fs_postprocess_tint.sc
     text     vs_text.sc     fs_text.sc
     active_text_glow vs_text.sc fs_active_text_glow.sc
+    active_text_typewriter_fade vs_text.sc fs_text_typewriter_fade.sc
+    active_text_fade_across vs_text.sc fs_text_fade_across.sc
+    active_text_wave vs_text_wave.sc fs_text.sc
+    active_text_shake vs_text_shake.sc fs_text.sc
+    active_text_tremble vs_text_tremble.sc fs_text.sc
+    active_text_nod vs_text_nod.sc fs_text.sc
+    active_text_pop vs_text_pop.sc fs_text.sc
+    active_text_glow_pulse vs_text.sc fs_text_glow_pulse.sc
+    active_text_glitch vs_text_glitch.sc fs_text.sc
+    active_text_dissolve vs_text.sc fs_text_dissolve.sc
     imgui    vs_imgui.sc    fs_imgui.sc
     rmlui    vs_rmlui.sc    fs_rmlui.sc
     rmlui_composite vs_rmlui_composite.sc fs_rmlui_composite.sc

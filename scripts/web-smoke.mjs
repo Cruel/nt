@@ -454,24 +454,37 @@ try {
   if (worldPageErrors.length > 0) {
     fail(`compiled world page errors captured: ${worldPageErrors.join(' | ')}`);
   }
-  await worldPage.waitForTimeout(250);
-  const worldScreenshot = await worldPage.screenshot({ type: 'png' });
-  const worldPixel = await worldPage.evaluate(async (base64) => {
-    const image = new Image();
-    image.src = `data:image/png;base64,${base64}`;
-    await image.decode();
-    const canvas = document.createElement('canvas');
-    canvas.width = image.width;
-    canvas.height = image.height;
-    const context = canvas.getContext('2d');
-    if (!context) return null;
-    context.drawImage(image, 0, 0);
-    return Array.from(context.getImageData(8, 8, 1, 1).data);
-  }, worldScreenshot.toString('base64'));
+  // Engine readiness can precede asynchronous mandatory font preparation and
+  // the first admitted presentation. Observe the actual rendered publication.
+  const readWorldPixel = async () => {
+    const worldScreenshot = await worldPage.screenshot({ type: 'png' });
+    return worldPage.evaluate(async (base64) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${base64}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      if (!context) return null;
+      context.drawImage(image, 0, 0);
+      return Array.from(context.getImageData(8, 8, 1, 1).data);
+    }, worldScreenshot.toString('base64'));
+  };
+  const expectedWorldPixel = (pixel) =>
+    pixel && Math.abs(pixel[0] - 32) <= 8 && Math.abs(pixel[1] - 64) <= 8 &&
+    Math.abs(pixel[2] - 96) <= 8;
+  let worldPixel = await readWorldPixel();
+  const publicationDeadline = Date.now() + 30000;
+  while (!expectedWorldPixel(worldPixel) && Date.now() < publicationDeadline) {
+    if (worldPageErrors.length > 0) break;
+    await worldPage.waitForTimeout(100);
+    worldPixel = await readWorldPixel();
+  }
   await worldPage.close();
-  if (!worldPixel || Math.abs(worldPixel[0] - 32) > 8 || Math.abs(worldPixel[1] - 64) > 8 ||
-      Math.abs(worldPixel[2] - 96) > 8) {
-    fail(`compiled world background readback mismatch: ${JSON.stringify(worldPixel)}`);
+  if (!expectedWorldPixel(worldPixel) || worldPageErrors.length > 0) {
+    fail(`compiled world background readback mismatch: ${JSON.stringify(worldPixel)}; ` +
+         `console: ${worldConsoleLines.slice(-20).join(' | ')}; errors: ${worldPageErrors.join(' | ')}`);
   }
   console.log(`[web-smoke] compiled world readback: ${worldPixel.join(',')}`);
   console.log(`[web-smoke] ok (${options.label}): ${perf}`);

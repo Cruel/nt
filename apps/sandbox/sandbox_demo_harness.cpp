@@ -209,6 +209,7 @@ struct SandboxDemoHarness::Impl {
         submit_glyph_atlas_samples(batch);
         renderer.draw_2d(batch);
         submit_decoration_samples();
+        submit_sdf_style_samples();
     }
 
     void submit_glyph_atlas_samples(QuadBatch& batch)
@@ -339,6 +340,56 @@ struct SandboxDemoHarness::Impl {
             }
             renderer.draw_active_text(active);
         }
+    }
+
+    void submit_sdf_style_samples()
+    {
+        if (!sampling_render_font)
+            return;
+        ActiveTextLayout active;
+        active.bounds = {0, 0, 1920, 240};
+        // Two styles use the same default Material and canonical SDF atlas.
+        // An intentionally large shadow offset must translate geometry, never atlas UVs.
+        const auto append = [&](float x, std::string value, ActiveTextStyleVisual style,
+                                float reveal) {
+            Text text;
+            text.font = sampling_render_font;
+            text.value = std::move(value);
+            text.style.size = 96.0f;
+            text.bounds = {x, 35, 160, 180};
+            const auto shaped = renderer.layout_text(text);
+            for (const auto& line : shaped.lines)
+                for (const auto& run : line.visual_runs)
+                    for (const auto& glyph : run.glyphs) {
+                        ActiveTextGlyphVisual visual;
+                        visual.color = {1, 1, 1, 1};
+                        visual.text_style = style;
+                        visual.glyph_reveal_progress = reveal;
+                        visual.shaped_glyph = glyph;
+                        visual.has_shaped_glyph = true;
+                        active.glyphs.push_back(std::move(visual));
+                    }
+        };
+        ActiveTextStyleVisual first;
+        first.outline = {1, 0, 0, 1};
+        first.outline_size = 3;
+        first.glow = {0, 0, 1, 1};
+        first.glow_radius = 6;
+        first.glow_intensity = 1;
+        first.shadow = {0, 1, 0, 1};
+        first.shadow_offset = {240, 0};
+        first.shadow_softness = 1;
+        ActiveTextStyleVisual second;
+        second.outline = {1, 1, 0, 1};
+        second.outline_size = 3;
+        second.glow = {1, 0, 1, 1};
+        second.glow_radius = 6;
+        second.glow_intensity = 1;
+        append(200, "A", first, 1);
+        append(800, "B", second, 1);
+        // The default text shader ignores reveal; zero-progress geometry must be omitted.
+        append(1400, "A", first, 0);
+        renderer.draw_active_text(active);
     }
 
     void submit_text(float time_seconds)

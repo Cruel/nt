@@ -125,6 +125,7 @@ bool WorldComposition::configure_frame(std::uint32_t bar_color)
 
     bgfx::setViewRect(ViewTextLab, fb_x, fb_y, fb_w, fb_h);
     bgfx::setViewRect(ViewActiveText, fb_x, fb_y, fb_w, fb_h);
+    bgfx::setViewMode(ViewActiveText, bgfx::ViewMode::Sequential);
     bgfx::setViewRect(ViewDebugUI, 0, 0, static_cast<uint16_t>(host.framebuffer_size.width),
                       static_cast<uint16_t>(host.framebuffer_size.height));
 

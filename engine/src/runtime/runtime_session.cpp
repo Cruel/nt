@@ -1194,6 +1194,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
     auto gameplay_ui = std::move(*view.value_if());
+    std::optional<std::string> required_room_description;
     auto room_diagnostics = m_kernel->take_room_presentation_diagnostics();
     const bool retain_previous_presentation = !room_diagnostics.empty();
     if (!room_diagnostics.empty()) {
@@ -1262,6 +1263,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             // Keep the newly committed Room description pending while its lifecycle/visual
             // transition is still active. Suppressing the published copy must not consume the
             // per-visit description before the settled Room publication can display it.
+            if (m_room_description_visible)
+                required_room_description = gameplay_ui.room->description;
             if (!m_room_description_visible || room_transition_active)
                 gameplay_ui.room->description.clear();
         }
@@ -1358,6 +1361,11 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             source_snapshot = std::move(*projected_source.value_if());
+            if (source_snapshot->text_and_choice.text)
+                source_snapshot->text_and_choice.active_text_body =
+                    source_snapshot->text_and_choice.text->text;
+            else if (source_room)
+                source_snapshot->text_and_choice.active_text_body = source_room->view.description;
             if (source_stages.candidate) {
                 source_snapshot->stages = std::make_shared<const core::StageSnapshot>(
                     source_stages.candidate->snapshot());
@@ -1402,6 +1410,20 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         published_stages =
             std::make_shared<const core::StageSnapshot>(stages.candidate->snapshot());
     presentation_value.stages = published_stages;
+
+    // Match the ActiveText presenter selection before admission. The UI body
+    // may be a localized Room description rather than a PresentedTextState.
+    if (!retain_previous_presentation) {
+        auto& body = presentation_value.text_and_choice.active_text_body;
+        if (gameplay_ui.scene && gameplay_ui.scene->text)
+            body = gameplay_ui.scene->text->text;
+        else if (gameplay_ui.dialogue && gameplay_ui.dialogue->line)
+            body = gameplay_ui.dialogue->line->text;
+        else if (gameplay_ui.room)
+            body = required_room_description.value_or(std::string{});
+        else
+            body.reset();
+    }
 
     bool presentation_changed = true;
     if (m_current_publication) {

@@ -13,6 +13,19 @@
 
 namespace noveltea {
 
+struct ActiveTextStyleVisual {
+    Color outline{0, 0, 0, 0};
+    Color shadow{0, 0, 0, 0};
+    Color glow{0, 0, 0, 0};
+    float outline_size = 0;
+    Vec2 shadow_offset{};
+    float shadow_softness = 0;
+    float glow_radius = 0;
+    float glow_intensity = 0;
+
+    bool operator==(const ActiveTextStyleVisual&) const = default;
+};
+
 struct ActiveTextLayoutOptions {
     Rect bounds{};
     std::string default_font_alias;
@@ -30,12 +43,19 @@ struct ActiveTextLayoutOptions {
     float highlight_font_size_multiplier = 1.0f;
     float letter_spacing = 0.0f;
     std::vector<OpenTypeFeature> open_type_features{};
+    ActiveTextStyleVisual text_style{};
+    std::string material_id;
+    std::vector<core::RichTextMaterialOverride> material_overrides;
 };
 
 struct ActiveTextGlyphVisual {
     std::string text;
     std::size_t run_index = 0;
     std::size_t glyph_index = 0;
+    std::size_t cluster_index = 0;
+    float normalized_cluster_index = 0.0f;
+    std::size_t line_index = 0;
+    float glyph_reveal_progress = 1.0f;
     uint32_t source_byte_begin = 0;
     uint32_t source_byte_end = 0;
     Rect bounds{};
@@ -54,6 +74,7 @@ struct ActiveTextGlyphVisual {
     core::RichTextAnimation animation{};
     PositionedGlyph shaped_glyph{};
     bool has_shaped_glyph = false;
+    ActiveTextStyleVisual text_style{};
 };
 
 struct ActiveTextObjectSpan {
@@ -82,6 +103,7 @@ struct ActiveTextLayout {
     bool page_break = false;
     bool awaiting_continue = false;
     bool used_shaped_layout = false;
+    double time_seconds = 0.0;
 
     [[nodiscard]] std::optional<std::string> object_at(Vec2 logical_point) const;
 };

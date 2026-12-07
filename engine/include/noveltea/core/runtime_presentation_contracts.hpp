@@ -73,6 +73,9 @@ struct PresentationMountedLayout {
 struct PresentationTextAndChoice {
     std::optional<PresentedTextState> text;
     std::optional<ActiveChoiceState> choice;
+    // Realized ActiveText body requiring admission, including a pending localized
+    // Room description hidden until its transition settles. Not saved text state.
+    std::optional<std::string> active_text_body = std::nullopt;
     bool operator==(const PresentationTextAndChoice&) const = default;
 };
 

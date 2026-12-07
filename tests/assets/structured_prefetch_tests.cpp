@@ -19,6 +19,7 @@
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/runtime/flow_prediction.hpp"
+#include "noveltea/render/material_contract.hpp"
 #include "../support/json_test_utils.hpp"
 
 #include <nlohmann/json.hpp>
@@ -418,7 +419,8 @@ std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageMa
     return files;
 }
 
-core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path)
+core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path,
+                                                  bool include_active_text = false)
 {
     auto project = core::decode_compiled_project(document, std::move(source_path));
     if (!project) {
@@ -428,7 +430,24 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     REQUIRE(project);
     auto manifest = core::decode_runtime_package_manifest(package_manifest_for(project.value()));
     REQUIRE(manifest);
-    auto shader_materials = core::decode_shader_material_manifest(shader_material_manifest());
+    auto material_manifest = shader_material_manifest();
+    if (include_active_text) {
+        const auto* preset = material_preset_contract("active-text");
+        REQUIRE(preset);
+        auto shader = material_manifest["shaders"]["sprite-shader"];
+        shader["interface_contract"] = preset->contract_identity;
+        shader["interface_fingerprint"] = preset->contract_fingerprint;
+        shader["roles"] = nlohmann::json::array({"active-text"});
+        shader["samplers"] = {
+            {"s_textAtlas", {{"type", "texture2d"}, {"stage", 0u}, {"binding", nullptr}}}};
+        material_manifest["shaders"]["text-shader"] = std::move(shader);
+        material_manifest["materials"]["text-material"] = {{"display_name", "Text"},
+                                                           {"role", "active-text"},
+                                                           {"shader", "text-shader"},
+                                                           {"uniforms", nlohmann::json::object()},
+                                                           {"textures", nlohmann::json::object()}};
+    }
+    auto shader_materials = core::decode_shader_material_manifest(material_manifest);
     if (!shader_materials) {
         for (const auto& diagnostic : shader_materials.error())
             WARN(diagnostic.code << ": " << diagnostic.message);
@@ -438,6 +457,10 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     auto package =
         core::assemble_compiled_package(std::move(project).value(), std::move(manifest).value(),
                                         std::move(shader_materials).value(), std::move(inventory));
+    if (!package) {
+        for (const auto& diagnostic : package.error())
+            WARN(diagnostic.code << ": " << diagnostic.message);
+    }
     REQUIRE(package);
     return std::move(package).value();
 }
@@ -789,9 +812,13 @@ public:
     create_font_preparation_task(const assets::FontAssetRequest& request) override
     {
         m_recorder.calls.push_back("font:" + request.alias);
+        if (request.alias == rejected_alias)
+            return {};
         return std::make_unique<ImmediatePreparationTask<assets::FontAsset>>(
             assets::FontAsset{.resolved_alias = request.alias}, &m_recorder.preparation_steps);
     }
+
+    std::string rejected_alias;
 
 private:
     DispatchRecorder& m_recorder;
@@ -1103,6 +1130,87 @@ TEST_CASE("mandatory collector builds typed publication closure without speculat
         CHECK(std::find(keys.begin(), keys.end(), item.cache_key) == keys.end());
         keys.push_back(item.cache_key);
     }
+}
+
+TEST_CASE("ActiveText mandatory admission collects explicit Materials and preserves predecessor "
+          "leases on failure",
+          "[assets][structured-prefetch][mandatory-assets][active-text]")
+{
+    auto document = read_comprehensive_project();
+    auto* font = test_support::json_object_by_id(document["resources"]["assets"], "font-main");
+    REQUIRE(font);
+    auto late_font = *font;
+    late_font["id"] = "late-font";
+    late_font["path"] = "assets/fonts/late-font.ttf";
+    late_font["aliases"] = nlohmann::json::array();
+    document["resources"]["assets"].push_back(std::move(late_font));
+    auto package =
+        package_from_document(std::move(document), "active-text-admission.json", true);
+    PlannerFixture fixture;
+    const auto generation = fixture.manager.source_generation_on_owner();
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation);
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot source;
+    source.revision = core::PresentationSnapshotRevision::from_number(1);
+    source.text_and_choice.active_text_body = "Previously committed text";
+    core::RuntimePresentationSnapshot target = source;
+    target.revision = core::PresentationSnapshotRevision::from_number(2);
+    target.text_and_choice.active_text_body = "[f=late-font][mat id=text-material]Next[/mat][/f]";
+    const auto collected = collector.collect({.current_presentation = &target});
+    REQUIRE(collected.diagnostics.empty());
+    REQUIRE(find_request<assets::MaterialAssetRequest>(
+        collected.requests, [](const auto& request) { return request.id == "text-material"; }));
+    REQUIRE(find_request<assets::ShaderProgramAssetRequest>(
+        collected.requests,
+        [](const auto& request) { return request.resolution.key.material_id == "text-material"; }));
+    REQUIRE(find_request<assets::FontAssetRequest>(collected.requests, [](const auto& request) {
+        return request.alias == "late-font" && !request.source_path;
+    }));
+
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330", generation));
+    REQUIRE(gate.begin_on_owner(source).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto committed = gate.take_ready_transaction_on_owner();
+    REQUIRE(committed);
+    REQUIRE(committed->commit_on_owner(false));
+    const assets::FontAssetRequest system{.alias = "sys", .source_path = std::nullopt};
+    const assets::MaterialAssetRequest material{.id = "text-material"};
+    REQUIRE(fixture.manager.leased_font_on_owner(system));
+    CHECK_FALSE(fixture.manager.leased_material_on_owner(material));
+
+    SECTION("late Material failure") { fixture.recorder.reject_material = true; }
+    SECTION("late regular face failure") { fixture.fonts.rejected_alias = "late-font"; }
+    auto begun = gate.begin_on_owner(target);
+    fixture.run_until_idle();
+    if (begun.disposition != assets::MandatoryAssetGateDisposition::Failed)
+        begun = gate.poll_on_owner();
+    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Failed);
+    gate.rollback_candidate_on_owner();
+    CHECK(fixture.manager.leased_font_on_owner(system));
+    CHECK_FALSE(fixture.manager.leased_material_on_owner(material));
+    CHECK_FALSE(gate.take_ready_transaction_on_owner());
+}
+
+TEST_CASE("ActiveText mandatory admission rejects unknown or wrong-role inline resources",
+          "[assets][structured-prefetch][mandatory-assets][active-text]")
+{
+    auto package = collector_package();
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {41});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.text_and_choice.active_text_body = "[mat id=sprite-material]Wrong role[/mat]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.active_text_material_invalid"));
+    snapshot.text_and_choice.active_text_body = "[mat id=missing-material]Missing[/mat]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.prefetch_missing_material"));
+    snapshot.text_and_choice.active_text_body = "[f=missing-font]Missing[/f]";
+    CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
+                   "assets.active_text_font_unknown"));
 }
 
 TEST_CASE("mandatory Stage Sprite tracks prepare Animation overrides before activation",
@@ -2241,8 +2349,10 @@ TEST_CASE("mandatory package binding submits compiled Scene-entry prediction thr
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(149);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2272,8 +2382,10 @@ TEST_CASE(
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("hall");
 
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2383,8 +2495,10 @@ TEST_CASE("resident Room actions are excluded prospectively and admitted only af
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("hall");
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2438,7 +2552,7 @@ TEST_CASE("mandatory publication remains correct when Flow Prediction metadata i
     REQUIRE(gate.begin_on_owner(snapshot).disposition ==
             assets::MandatoryAssetGateDisposition::Pending);
     CHECK(fixture.recorder.calls ==
-          std::vector<std::string>{"texture:project:/assets/images/main.png"});
+          std::vector<std::string>{"font:font-main", "texture:project:/assets/images/main.png"});
     fixture.run_until_idle();
     REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
@@ -2732,8 +2846,10 @@ TEST_CASE("mandatory gate advances speculative Scene prediction from the live ex
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(152);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2799,8 +2915,10 @@ TEST_CASE("mandatory gate includes live detached Flow positions in the speculati
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -2919,8 +3037,10 @@ TEST_CASE(
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3000,8 +3120,10 @@ TEST_CASE(
     snapshot.revision = core::PresentationSnapshotRevision::from_number(156);
     snapshot.mode = core::PresentationRuntimeMode::Room;
     snapshot.current_room = id<core::RoomId>("tower");
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3074,8 +3196,10 @@ TEST_CASE(
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3177,8 +3301,10 @@ TEST_CASE("mandatory gate refreshes the same live prediction root when typed sta
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(153);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3239,8 +3365,10 @@ TEST_CASE("mandatory gate ignores Dialogue reveal microstate when reconciling pr
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(153);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3364,8 +3492,10 @@ TEST_CASE("mandatory gate profiler advances logical Flow generations while retai
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -3440,8 +3570,10 @@ TEST_CASE("mandatory gate profiler reports planner Warm admission rejection",
     core::RuntimePresentationSnapshot snapshot;
     snapshot.revision = core::PresentationSnapshotRevision::from_number(155);
     snapshot.mode = core::PresentationRuntimeMode::Flow;
-    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-            assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
     auto transaction = gate.take_ready_transaction_on_owner();
     REQUIRE(transaction);
     REQUIRE(transaction->commit_on_owner(false));
@@ -5830,8 +5962,10 @@ TEST_CASE("mandatory gate expands Flow prediction in Warm-budget-aware waves",
         core::RuntimePresentationSnapshot snapshot;
         snapshot.revision = core::PresentationSnapshotRevision::from_number(154);
         snapshot.mode = core::PresentationRuntimeMode::Ended;
-        REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-                assets::MandatoryAssetGateDisposition::Ready);
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
         auto transaction = gate.take_ready_transaction_on_owner();
         REQUIRE(transaction);
         REQUIRE(transaction->commit_on_owner(false));
@@ -5961,8 +6095,10 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
         snapshot.revision = core::PresentationSnapshotRevision::from_number(157);
         snapshot.mode = core::PresentationRuntimeMode::Room;
         snapshot.current_room = id<core::RoomId>("topology-room-0");
-        REQUIRE(gate.begin_on_owner(snapshot).disposition ==
-                assets::MandatoryAssetGateDisposition::Ready);
+        REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+                assets::MandatoryAssetGateDisposition::Failed);
+        fixture.run_until_idle();
+        REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
         auto transaction = gate.take_ready_transaction_on_owner();
         REQUIRE(transaction);
         REQUIRE(transaction->commit_on_owner(false));
@@ -6537,7 +6673,9 @@ TEST_CASE("mandatory gate includes transient audio in publication leases",
     snapshot.revision = core::PresentationSnapshotRevision::from_number(7);
     snapshot.mode = core::PresentationRuntimeMode::Ended;
     auto begun = gate.begin_on_owner(snapshot);
-    REQUIRE(begun.disposition == assets::MandatoryAssetGateDisposition::Ready);
+    REQUIRE(begun.disposition != assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
 
     const core::AudioOperation operation{
         .id = core::AudioOperationId::from_number(17),

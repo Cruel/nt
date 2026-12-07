@@ -72,6 +72,10 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${_cmake_dir}/NovelTeaShaders.cmake"
         "${_cmake_dir}/CompileNovelTeaShaders.cmake"
         "${source_dir}/varying.def.sc"
+        "${source_dir}/text.varying.def.sc"
+        "${source_dir}/noveltea_shader.sc"
+        "${source_dir}/active_text_style.sc"
+        "${source_dir}/active_text_effect_vertex.sc"
         "${source_dir}/world/varying.def.sc")
     if(NOVELTEA_SHADER_SET STREQUAL "editor")
         list(APPEND _inputs "${_cmake_dir}/NovelTeaEditorShaderManifest.cmake"

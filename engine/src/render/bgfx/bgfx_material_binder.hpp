@@ -90,6 +90,7 @@ struct BgfxMaterialBindInputs {
     std::span<const SurfaceSampler> surface_samplers{};
     uint8_t first_texture_stage = 0;
     PreparedMaterialBindings* prepared = nullptr;
+    std::array<std::array<float, 4>, 4> text_style_uniforms{};
 };
 
 struct BgfxMaterialBindResult {

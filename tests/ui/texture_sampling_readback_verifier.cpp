@@ -80,3 +80,35 @@ TEST_CASE("All four grayscale atlas phase samples match independent CPU coverage
     for (size_t i = 1; i < values.size(); ++i)
         CHECK(values[i] - values[i - 1] > 8);
 }
+
+TEST_CASE("ActiveText SDF style batches and offset shadow remain isolated")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    const auto count = [&](int left, int right, const auto& predicate) {
+        int pixels = 0;
+        for (int y = 20; y < 220; ++y)
+            for (int x = left; x < right; ++x)
+                if (predicate(image.pixel(x, y)))
+                    ++pixels;
+        return pixels;
+    };
+    const auto red = [](const auto& p) { return p[0] > 130 && p[1] < 50 && p[2] < 80; };
+    const auto blue = [](const auto& p) { return p[2] > 50 && p[0] < 50 && p[1] < 50; };
+    const auto green = [](const auto& p) { return p[1] > 130 && p[0] < 50 && p[2] < 50; };
+    const auto yellow = [](const auto& p) { return p[0] > 130 && p[1] > 130 && p[2] < 50; };
+    const auto magenta = [](const auto& p) { return p[0] > 50 && p[2] > 50 && p[1] < 50; };
+    const auto white = [](const auto& p) { return p[0] > 230 && p[1] > 230 && p[2] > 230; };
+    CHECK(count(175, 340, white) > 30);
+    CHECK(count(175, 340, red) > 20);
+    CHECK(count(175, 340, blue) > 10);
+    CHECK(count(415, 580, green) > 30);
+    CHECK(count(775, 940, white) > 30);
+    CHECK(count(775, 940, yellow) > 20);
+    CHECK(count(775, 940, magenta) > 10);
+    CHECK(count(775, 940, green) == 0);
+    CHECK(count(340, 415, green) == 0);
+    CHECK(count(1375, 1780, white) == 0);
+    CHECK(count(1375, 1780, green) == 0);
+}

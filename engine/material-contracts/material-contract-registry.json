@@ -64,18 +64,27 @@
       "id": "active-text",
       "reservedInterface": {
         "attributes": [
-          { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
+          { "name": "a_position", "physicalType": "vec3", "semantic": "POSITION" },
           { "name": "a_texcoord0", "physicalType": "vec2", "semantic": "TEXCOORD0" },
-          { "name": "a_color0", "physicalType": "vec4", "semantic": "COLOR0" }
+          { "name": "a_color0", "physicalType": "vec4", "semantic": "COLOR0" },
+          { "name": "a_texcoord1", "physicalType": "vec4", "semantic": "TEXCOORD1" },
+          { "name": "a_texcoord2", "physicalType": "vec4", "semantic": "TEXCOORD2" }
         ],
         "varyings": [
           { "name": "v_texcoord0", "physicalType": "vec2", "semantic": "TEXCOORD0" },
-          { "name": "v_color0", "physicalType": "vec4", "semantic": "COLOR0" }
+          { "name": "v_color0", "physicalType": "vec4", "semantic": "COLOR0" },
+          { "name": "v_texcoord1", "physicalType": "vec4", "semantic": "TEXCOORD1" },
+          { "name": "v_texcoord2", "physicalType": "vec4", "semantic": "TEXCOORD2" }
         ],
         "predefinedUniforms": [
           { "name": "u_modelViewProj", "physicalType": "mat4", "semantic": "bgfx.model_view_projection" }
         ],
-        "rendererUniforms": [],
+        "rendererUniforms": [
+          { "name": "u_textStyleOutline", "physicalType": "vec4", "semantic": "engine.text_style_outline" },
+          { "name": "u_textStyleShadow", "physicalType": "vec4", "semantic": "engine.text_style_shadow" },
+          { "name": "u_textStyleGlow", "physicalType": "vec4", "semantic": "engine.text_style_glow" },
+          { "name": "u_textStyleParams", "physicalType": "vec4", "semantic": "engine.text_style_params" }
+        ],
         "samplers": [
           {
             "name": "s_textAtlas",
@@ -85,7 +94,7 @@
             "sourceOwnership": "renderer",
             "addressPolicy": ["clamp"],
             "filterPolicy": ["linear"],
-            "observation": "alpha-coverage"
+            "observation": "r8-hybrid-coverage-sdf"
           }
         ]
       },
@@ -277,12 +286,266 @@
       "shader": {
         "vertexSource": "engine:/vs_text.sc",
         "fragmentSource": "engine:/fs_text.sc",
-        "varyingDefinition": "engine:/varying.def.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
         "programName": "text",
         "standardUniforms": {}
       },
       "capabilities": {
         "samplers": { "s_textAtlas": "required" }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "typewriter-fade",
+      "label": "Typewriter Fade",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:typewriter-fade:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text.sc",
+        "fragmentSource": "engine:/fs_text_typewriter_fade.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_typewriter_fade",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "fade-across",
+      "label": "Fade Across",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:fade-across:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text.sc",
+        "fragmentSource": "engine:/fs_text_fade_across.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_fade_across",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "wave",
+      "label": "Wave",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:wave:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_wave.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_wave",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "shake",
+      "label": "Shake",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:shake:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_shake.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_shake",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "tremble",
+      "label": "Tremble",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:tremble:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_tremble.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_tremble",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "nod",
+      "label": "Nod",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:nod:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_nod.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_nod",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "pop",
+      "label": "Pop",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:pop:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_pop.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_pop",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "glow-pulse",
+      "label": "Glow Pulse",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:glow-pulse:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text.sc",
+        "fragmentSource": "engine:/fs_text_glow_pulse.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_glow_pulse",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "glitch",
+      "label": "Glitch",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:glitch:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text_glitch.sc",
+        "fragmentSource": "engine:/fs_text.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_glitch",
+        "standardUniforms": {
+          "u_time": "engine.time"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "active-text-glyph-atlas",
+        "geometry": "glyphs",
+        "background": "dark"
+      }
+    },
+    {
+      "id": "dissolve",
+      "label": "Dissolve",
+      "role": "active-text",
+      "contractIdentity": "noveltea.material-preset:dissolve:1",
+      "shader": {
+        "vertexSource": "engine:/vs_text.sc",
+        "fragmentSource": "engine:/fs_text_dissolve.sc",
+        "varyingDefinition": "engine:/text.varying.def.sc",
+        "programName": "active_text_dissolve",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_textAtlas": "required"
+        }
       },
       "defaultParameters": {},
       "preview": {

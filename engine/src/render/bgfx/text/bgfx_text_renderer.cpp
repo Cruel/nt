@@ -30,12 +30,36 @@ namespace noveltea {
 namespace {
 
 struct TextVertex {
-    float x, y;
+    float x, y, z = 0.0f;
     float u, v;
     float r, g, b, a;
+    float cluster = 0.0f, normalized_cluster = 0.0f, line = 0.0f, reveal = 1.0f;
+    float local_u = 0.0f, local_v = 0.0f, baseline = 0.0f, sdf_range = 0.0f;
+
+    TextVertex(float x, float y, float u, float v, float r, float g, float b, float a)
+        : x(x), y(y), u(u), v(v), r(r), g(g), b(b), a(a)
+    {
+    }
 };
 
 using bgfx_backend::CachedGlyph;
+
+void set_quad_metadata(std::vector<TextVertex>& vertices, float baseline, float sdf_range,
+                       float cluster = 0.0f, float normalized_cluster = 0.0f, float line = 0.0f,
+                       float reveal = 1.0f)
+{
+    for (size_t i = 0; i < 4; ++i) {
+        auto& vertex = vertices[vertices.size() - 4 + i];
+        vertex.cluster = cluster;
+        vertex.normalized_cluster = normalized_cluster;
+        vertex.line = line;
+        vertex.reveal = reveal;
+        vertex.local_u = i == 1 || i == 2 ? 1.0f : 0.0f;
+        vertex.local_v = i >= 2 ? 1.0f : 0.0f;
+        vertex.baseline = baseline;
+        vertex.sdf_range = sdf_range;
+    }
+}
 
 constexpr uint16_t kDecorationPage = UINT16_MAX;
 
@@ -62,10 +86,33 @@ struct ActiveTextBatchKey {
     uint16_t page = 0;
     std::string material_id;
     std::vector<MaterialUniformOverride> material_overrides;
+    ActiveTextStyleVisual style{};
+    bool shadow = false;
 
     [[nodiscard]] friend bool operator==(const ActiveTextBatchKey&,
                                          const ActiveTextBatchKey&) = default;
 };
+
+constexpr std::array<const char*, 4> kTextStyleUniformNames = {
+    "u_textStyleOutline", "u_textStyleShadow", "u_textStyleGlow", "u_textStyleParams"};
+
+std::array<std::array<float, 4>, 4> pack_text_style(const ActiveTextBatchKey& key)
+{
+    const auto pack_color = [](Color color) -> std::array<float, 4> {
+        return {color.r, color.g, color.b, color.a};
+    };
+    const auto& style = key.style;
+    return {pack_color(style.outline), pack_color(style.shadow), pack_color(style.glow),
+            std::array<float, 4>{
+                std::clamp(style.outline_size, 0.0f, 6.0f),
+                std::clamp(style.glow_radius, 0.0f, 6.0f), std::max(style.glow_intensity, 0.0f),
+                key.shadow ? 1.0f + std::clamp(style.shadow_softness, 0.0f, 6.0f) : 0.0f}};
+}
+
+bool has_sdf_style(const ActiveTextStyleVisual& style)
+{
+    return style.outline_size > 0.0f || style.shadow.a > 0.0f || style.glow_radius > 0.0f;
+}
 
 struct ActiveTextDrawBatch {
     ActiveTextBatchKey key;
@@ -112,7 +159,7 @@ Vec2 transform_point(Vec2 point, Vec2 origin, const Transform2D& transform)
 class BgfxTextRenderer {
 public:
     explicit BgfxTextRenderer(const assets::AssetManager& assets)
-        : m_assets(assets), m_text(assets), m_atlas(m_text, bgfx_backend::GlyphAtlasFormat::Rgba8)
+        : m_assets(assets), m_text(assets), m_atlas(m_text, bgfx_backend::GlyphAtlasFormat::R8)
     {
     }
     bool initialize();
@@ -157,12 +204,11 @@ public:
                           bool viewport_local_target);
 
 private:
-    const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase)
+    const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase, bool requires_sdf)
     {
-        // #721 activates R8/SDF sampling together with the shader ABI change.
+        const auto mode = text::select_glyph_raster_mode(glyph.raster_pixel_size, requires_sdf);
         return m_atlas.ensure(glyph.font, glyph.glyph_id,
-                              {glyph.raster_pixel_size, glyph.synthetic_font_style,
-                               text::GlyphRasterMode::Grayscale, phase});
+                              {glyph.raster_pixel_size, glyph.synthetic_font_style, mode, phase});
     }
     struct GlyphOrigin {
         float x = 0.0f;
@@ -217,6 +263,8 @@ private:
     bgfx_backend::BgfxGlyphAtlas m_atlas;
     bgfx::ProgramHandle m_program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_sampler = BGFX_INVALID_HANDLE;
+    std::array<bgfx::UniformHandle, 4> m_style_uniforms = {
+        {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
     bgfx::TextureHandle m_decoration_texture = BGFX_INVALID_HANDLE;
     ShaderMaterialProject m_builtin_active_text_materials =
         make_builtin_active_text_material_project();
@@ -236,8 +284,14 @@ bool BgfxTextRenderer::initialize()
     m_sampler = bgfx::createUniform("s_textAtlas", bgfx::UniformType::Sampler);
     if (!bgfx::isValid(m_sampler))
         return false;
-    constexpr uint32_t white = 0xffffffffu;
-    m_decoration_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8,
+    for (size_t i = 0; i < m_style_uniforms.size(); ++i) {
+        m_style_uniforms[i] =
+            bgfx::createUniform(kTextStyleUniformNames[i], bgfx::UniformType::Vec4);
+        if (!bgfx::isValid(m_style_uniforms[i]))
+            return false;
+    }
+    constexpr uint8_t white = 0xffu;
+    m_decoration_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::R8,
                                                  BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
                                                  bgfx::copy(&white, sizeof(white)));
     if (!bgfx::isValid(m_decoration_texture))
@@ -256,6 +310,11 @@ void BgfxTextRenderer::shutdown()
     m_decoration_texture = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_sampler)) {
         bgfx::destroy(m_sampler);
+    }
+    for (auto& uniform : m_style_uniforms) {
+        if (bgfx::isValid(uniform))
+            bgfx::destroy(uniform);
+        uniform = BGFX_INVALID_HANDLE;
     }
     if (bgfx::isValid(m_program)) {
         bgfx::destroy(m_program);
@@ -299,10 +358,10 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
                 const auto placement = glyph_origin(
                     positioned.position.x + positioned.offset.x + layout.transform.position.x,
                     positioned.logical_pixel_size, transformed, viewport_local_target);
-                const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase);
+                const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase, transformed);
                 const float glyph_scale =
-                    positioned.logical_pixel_size > 0.0f
-                        ? positioned.raster_pixel_size / positioned.logical_pixel_size
+                    glyph && positioned.logical_pixel_size > 0.0f
+                        ? glyph->raster_pixel_size / positioned.logical_pixel_size
                         : effective_scale();
                 const float inv_glyph_scale = 1.0f / std::max(glyph_scale, 0.0001f);
                 const float glyph_width = glyph ? glyph->width * inv_glyph_scale : 0.0f;
@@ -339,6 +398,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
                     {p2.x, p2.y, glyph->u1, glyph->v1, color.r, color.g, color.b, alpha});
                 vertices.push_back(
                     {p3.x, p3.y, glyph->u0, glyph->v1, color.r, color.g, color.b, alpha});
+                set_quad_metadata(vertices, positioned.position.y, glyph->sdf_px_range);
                 indices.insert(indices.end(),
                                {base, static_cast<uint16_t>(base + 1),
                                 static_cast<uint16_t>(base + 2), base,
@@ -348,9 +408,11 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     }
     bgfx::VertexLayout vertex_layout;
     vertex_layout.begin()
-        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .end();
 
     const Rect physical_bounds =
@@ -390,6 +452,9 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
         };
         bgfx::setTransform(identity);
         bgfx::setTexture(0, m_sampler, m_atlas.texture(page_index));
+        constexpr std::array<float, 4> neutral_style{};
+        for (const auto uniform : m_style_uniforms)
+            bgfx::setUniform(uniform, neutral_style.data());
         bgfx::setVertexBuffer(0, &tvb);
         bgfx::setIndexBuffer(&tib);
         bgfx::setState(*pipeline_state);
@@ -410,10 +475,17 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         return;
 
     std::vector<ActiveTextDrawBatch> batches;
+    std::vector<ActiveTextDrawBatch> shadow_batches;
 
-    const auto binding_key_for = [&](const ActiveTextGlyphVisual& glyph, uint16_t page) {
+    const auto binding_key_for = [&](const ActiveTextGlyphVisual& glyph, uint16_t page,
+                                     bool shadow) {
         ActiveTextBatchKey key;
         key.page = page;
+        key.shadow = shadow;
+        if (page != kDecorationPage)
+            key.style = glyph.text_style;
+        // Both passes share the same vertex deformation and reveal effect.
+        // Only the renderer-owned style pass selector differs.
         if (!glyph.material_id.empty()) {
             key.kind = ActiveTextBindingKind::Material;
             key.material_id = glyph.material_id;
@@ -426,30 +498,32 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         return key;
     };
 
-    const auto batch_for = [&](const ActiveTextGlyphVisual& visual,
-                               uint16_t page) -> ActiveTextDrawBatch& {
-        const ActiveTextBatchKey key = binding_key_for(visual, page);
-        if (!batches.empty() && batches.back().key == key) {
-            return batches.back();
+    const auto batch_for = [&](const ActiveTextGlyphVisual& visual, uint16_t page,
+                               bool shadow = false) -> ActiveTextDrawBatch& {
+        auto& target_batches = shadow ? shadow_batches : batches;
+        const ActiveTextBatchKey key = binding_key_for(visual, page, shadow);
+        if (!target_batches.empty() && target_batches.back().key == key &&
+            target_batches.back().vertices.size() <= std::numeric_limits<uint16_t>::max() - 4u) {
+            return target_batches.back();
         }
         ActiveTextDrawBatch batch;
         batch.key = key;
-        batches.push_back(std::move(batch));
-        return batches.back();
+        target_batches.push_back(std::move(batch));
+        return target_batches.back();
     };
 
     const auto append_positioned_glyph = [&](const ActiveTextGlyphVisual& visual,
                                              const PositionedGlyph& positioned) {
         // ActiveText shaping and rasterization use this same TextEngine, so the font handle and
         // glyph index are guaranteed to refer to the same authoritative face registry.
+        const bool requires_sdf = visual.scale != 1.0f || !visual.material_id.empty() ||
+                                  visual.glow > 0.0f || has_sdf_style(visual.text_style);
         const auto placement =
             glyph_origin(positioned.position.x + positioned.offset.x + visual.offset.x,
-                         positioned.logical_pixel_size,
-                         visual.scale != 1.0f || !visual.material_id.empty() || visual.glow > 0.0f,
-                         viewport_local_target);
-        const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase);
-        const float glyph_scale = positioned.logical_pixel_size > 0.0f
-                                      ? positioned.raster_pixel_size / positioned.logical_pixel_size
+                         positioned.logical_pixel_size, requires_sdf, viewport_local_target);
+        const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase, requires_sdf);
+        const float glyph_scale = glyph && positioned.logical_pixel_size > 0.0f
+                                      ? glyph->raster_pixel_size / positioned.logical_pixel_size
                                       : effective_scale();
         const float inv_glyph_scale = 1.0f / std::max(glyph_scale, 0.0001f);
         const float visual_scale = std::max(visual.scale, 0.0001f);
@@ -486,9 +560,27 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         vertices.push_back({x1, y0, glyph->u1, glyph->v0, color.r, color.g, color.b, alpha});
         vertices.push_back({x1, y1, glyph->u1, glyph->v1, color.r, color.g, color.b, alpha});
         vertices.push_back({x0, y1, glyph->u0, glyph->v1, color.r, color.g, color.b, alpha});
+        set_quad_metadata(vertices, positioned.position.y, glyph->sdf_px_range,
+                          static_cast<float>(visual.cluster_index), visual.normalized_cluster_index,
+                          static_cast<float>(visual.line_index), visual.glyph_reveal_progress);
         indices.insert(indices.end(),
                        {base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2),
                         base, static_cast<uint16_t>(base + 2), static_cast<uint16_t>(base + 3)});
+        if (visual.text_style.shadow.a > 0.0f) {
+            auto& shadow = batch_for(visual, glyph->page, true);
+            const auto shadow_base = static_cast<uint16_t>(shadow.vertices.size());
+            for (size_t i = base; i < vertices.size(); ++i) {
+                auto vertex = vertices[i];
+                vertex.x += visual.text_style.shadow_offset.x;
+                vertex.y += visual.text_style.shadow_offset.y;
+                shadow.vertices.push_back(vertex);
+            }
+            shadow.indices.insert(shadow.indices.end(),
+                                  {shadow_base, static_cast<uint16_t>(shadow_base + 1),
+                                   static_cast<uint16_t>(shadow_base + 2), shadow_base,
+                                   static_cast<uint16_t>(shadow_base + 2),
+                                   static_cast<uint16_t>(shadow_base + 3)});
+        }
     };
 
     const auto append_decorations = [&](const ActiveTextGlyphVisual& visual,
@@ -525,6 +617,9 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             vertices.push_back({x1, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
             vertices.push_back({x1, y1, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
             vertices.push_back({x0, y1, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
+            set_quad_metadata(vertices, baseline, 0.0f, static_cast<float>(visual.cluster_index),
+                              visual.normalized_cluster_index,
+                              static_cast<float>(visual.line_index), visual.glyph_reveal_progress);
             batch.indices.insert(batch.indices.end(), {base, static_cast<uint16_t>(base + 1),
                                                        static_cast<uint16_t>(base + 2), base,
                                                        static_cast<uint16_t>(base + 2),
@@ -539,6 +634,8 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
     };
 
     for (const auto& glyph : layout.glyphs) {
+        if (glyph.glyph_reveal_progress <= 0.0f)
+            continue;
         if (glyph.has_shaped_glyph) {
             append_positioned_glyph(glyph, glyph.shaped_glyph);
             append_decorations(glyph, glyph.shaped_glyph);
@@ -595,9 +692,11 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
 
     bgfx::VertexLayout vertex_layout;
     vertex_layout.begin()
-        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
         .end();
 
     const Rect physical_bounds =
@@ -636,6 +735,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             .glyph_atlas = atlas,
             .standard_inputs = m_standard_inputs,
             .first_texture_stage = 0,
+            .text_style_uniforms = pack_text_style(batch.key),
         };
         if (batch.key.kind == ActiveTextBindingKind::Material && materials) {
             const auto parsed = parse_material_id(batch.key.material_id);
@@ -663,40 +763,44 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         return fallback.ok ? fallback.program : bgfx::ProgramHandle{bgfx::kInvalidHandle};
     };
 
-    for (const auto& batch : batches) {
-        const auto& vertices = batch.vertices;
-        const auto& indices = batch.indices;
-        const size_t page_index = batch.key.page;
-        const bgfx::TextureHandle atlas =
-            page_index == kDecorationPage ? m_decoration_texture : m_atlas.texture(page_index);
-        if (vertices.empty() || indices.empty() || !bgfx::isValid(atlas)) {
-            continue;
+    const auto submit_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
+        for (const auto& batch : ordered_batches) {
+            const auto& vertices = batch.vertices;
+            const auto& indices = batch.indices;
+            const size_t page_index = batch.key.page;
+            const bgfx::TextureHandle atlas =
+                page_index == kDecorationPage ? m_decoration_texture : m_atlas.texture(page_index);
+            if (vertices.empty() || indices.empty() || !bgfx::isValid(atlas)) {
+                continue;
+            }
+            bgfx::TransientVertexBuffer tvb;
+            bgfx::TransientIndexBuffer tib;
+            if (!bgfx::allocTransientBuffers(&tvb, vertex_layout,
+                                             static_cast<uint32_t>(vertices.size()), &tib,
+                                             static_cast<uint32_t>(indices.size()))) {
+                continue;
+            }
+            std::memcpy(tvb.data, vertices.data(), vertices.size() * sizeof(TextVertex));
+            std::memcpy(tib.data, indices.data(), indices.size() * sizeof(uint16_t));
+            if (scissor != UINT16_MAX) {
+                bgfx::setScissor(scissor);
+            }
+            const float identity[16] = {
+                1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
+            };
+            bgfx::setTransform(identity);
+            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas);
+            if (!bgfx::isValid(program))
+                continue;
+            bgfx::setVertexBuffer(0, &tvb);
+            bgfx::setIndexBuffer(&tib);
+            bgfx::setState(*pipeline_state);
+            bgfx::submit(bgfx_backend::ViewActiveText, program);
         }
-        bgfx::TransientVertexBuffer tvb;
-        bgfx::TransientIndexBuffer tib;
-        if (!bgfx::allocTransientBuffers(&tvb, vertex_layout,
-                                         static_cast<uint32_t>(vertices.size()), &tib,
-                                         static_cast<uint32_t>(indices.size()))) {
-            continue;
-        }
-        std::memcpy(tvb.data, vertices.data(), vertices.size() * sizeof(TextVertex));
-        std::memcpy(tib.data, indices.data(), indices.size() * sizeof(uint16_t));
-        if (scissor != UINT16_MAX) {
-            bgfx::setScissor(scissor);
-        }
-        const float identity[16] = {
-            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-        };
-        bgfx::setTransform(identity);
-        const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas);
-        if (!bgfx::isValid(program))
-            continue;
-        bgfx::setVertexBuffer(0, &tvb);
-        bgfx::setIndexBuffer(&tib);
-        bgfx::setState(*pipeline_state);
-        bgfx::submit(bgfx_backend::ViewActiveText, program);
-    }
+    };
+    submit_batches(shadow_batches);
+    submit_batches(batches);
 }
 
 } // namespace
@@ -730,7 +834,7 @@ void Renderer::create_text()
         text->register_font_family(family);
     }
     m_default_text_font = text->resolve_font(kSystemFontAlias, TextFontRegular).face.id;
-    SDL_Log("[text] bgfx grayscale text renderer initialized");
+    SDL_Log("[text] bgfx hybrid glyph atlas renderer initialized");
 }
 
 void Renderer::destroy_text()
@@ -818,6 +922,7 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
     if (text) {
         auto inputs = m_shader_standard_inputs;
         inputs.paint_dimensions = {layout.bounds.width, layout.bounds.height};
+        inputs.time_seconds = static_cast<float>(layout.time_seconds);
         text->set_standard_inputs(inputs);
         text->draw_active_text(layout, FontHandle{m_default_text_font}, m_shader_materials,
                                m_render_host->material_binder.get(),

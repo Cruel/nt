@@ -137,6 +137,7 @@ ActiveTextGlyphVisual make_visual(const ActiveTextGlyph& glyph,
     visual.text = glyph.text;
     visual.run_index = glyph.run_index;
     visual.glyph_index = glyph.glyph_index;
+    visual.cluster_index = glyph.glyph_index;
     visual.color = to_color(glyph.style.color);
     if (glyph.style.color.r == 0 && glyph.style.color.g == 0 && glyph.style.color.b == 0 &&
         glyph.style.color.a == 255) {
@@ -153,6 +154,15 @@ ActiveTextGlyphVisual make_visual(const ActiveTextGlyph& glyph,
     visual.object_id = glyph.style.object_id;
     visual.material_id = glyph.style.material_id;
     visual.material_overrides = glyph.style.material_overrides;
+    if (visual.material_id.empty()) {
+        visual.material_id = options.material_id;
+        visual.material_overrides = options.material_overrides;
+    }
+    visual.text_style = options.text_style;
+    if (glyph.style.outline_thickness > 0.0f) {
+        visual.text_style.outline = to_color(glyph.style.outline_color);
+        visual.text_style.outline_size = glyph.style.outline_thickness;
+    }
     visual.diff = glyph.style.diff;
     visual.animation = glyph.animation;
     return visual;
@@ -241,6 +251,7 @@ ActiveTextLayout make_base_layout(const core::RichTextDocument& document,
     layout.awaiting_continue = layout.page_break;
     layout.visible_glyph_count = plan.frame.visible_glyphs;
     layout.visible_text = plan.text;
+    layout.time_seconds = options.time_seconds;
     return layout;
 }
 
@@ -444,11 +455,23 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
         std::max(shaped_layout.metrics.line_height,
                  std::max(options.default_text_size * options.line_spacing, 1.0f));
 
+    // HarfBuzz emits visual order, which differs from logical order for bidi runs.
+    std::set<uint32_t> cluster_starts;
+    for (const auto& line : shaped_layout.lines)
+        for (const auto& run : line.visual_runs)
+            for (const auto& glyph : run.glyphs)
+                cluster_starts.insert(glyph.source_byte_begin);
+    const std::vector<uint32_t> clusters(cluster_starts.begin(), cluster_starts.end());
+    const auto full_plan = build_visible_text_plan(page, options, 1.0f);
+    const float revealed_clusters =
+        std::clamp(options.reveal_progress, 0.0f, 1.0f) * static_cast<float>(clusters.size());
+
+    std::size_t line_index = 0;
     for (const auto& line : shaped_layout.lines) {
         for (const auto& run : line.visual_runs) {
             for (const auto& positioned : run.glyphs) {
-                const auto* metadata = metadata_for_range(plan.glyphs, positioned.source_byte_begin,
-                                                          positioned.source_byte_end);
+                const auto* metadata = metadata_for_range(
+                    full_plan.glyphs, positioned.source_byte_begin, positioned.source_byte_end);
                 if (!metadata) {
                     continue;
                 }
@@ -456,7 +479,21 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                     continue;
                 }
 
+                const auto cluster =
+                    static_cast<std::size_t>(std::lower_bound(clusters.begin(), clusters.end(),
+                                                              positioned.source_byte_begin) -
+                                             clusters.begin());
+                const float reveal =
+                    std::clamp(revealed_clusters - static_cast<float>(cluster), 0.0f, 1.0f);
+                if (reveal <= 0.0f)
+                    continue;
                 auto visual = make_visual(metadata->glyph, options);
+                visual.cluster_index = cluster;
+                visual.normalized_cluster_index =
+                    static_cast<float>(cluster) /
+                    static_cast<float>(std::max<std::size_t>(clusters.size() - 1, 1));
+                visual.line_index = line_index;
+                visual.glyph_reveal_progress = reveal;
                 visual.source_byte_begin = positioned.source_byte_begin;
                 visual.source_byte_end = positioned.source_byte_end;
                 visual.shaped_glyph = positioned;
@@ -471,6 +508,7 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                 layout.glyphs.push_back(std::move(visual));
             }
         }
+        ++line_index;
     }
 
     apply_layout_alpha(layout, options.alpha);

@@ -12,7 +12,9 @@
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/text/text_asset_loader.hpp"
 #include "noveltea/world_transition.hpp"
+#include "text/text_engine.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 #include "ui/rmlui/runtime_ui_playback_driver.hpp"
 #include "ui/runtime_ui_lifecycle_fixture.hpp"
@@ -2489,8 +2491,11 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     CHECK(host.project_script_runtime() == nullptr);
 }
 
-TEST_CASE("GameHost backend reset cancels a pending deferred publication instead of committing it")
+TEST_CASE("GameHost preserves committed UI when deferred publication is canceled or fails")
 {
+    bool reject_font = false;
+    SECTION("backend reset cancels a pending publication") {}
+    SECTION("late ActiveText regular face failure rejects the candidate") { reject_font = true; }
     jobs::InlineJobExecutor executor;
     struct ExecutorShutdown {
         jobs::InlineJobExecutor& exec;
@@ -2505,15 +2510,30 @@ TEST_CASE("GameHost backend reset cancels a pending deferred publication instead
         .temporary_bytes = 64 * 1024 * 1024,
     });
     REQUIRE(assets.configure_async_requests(executor, residency));
+    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    text::TextEngine text_engine(assets);
+    text::TextFontAssetLoader fonts(assets, text_engine);
+    assets.bind_font_loader(&fonts);
 
     auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
     REQUIRE_FALSE(project.is_discarded());
     project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
         {"color", "#000000"}, {"durationMs", 250}, {"kind", "fade"}, {"skippable", true}};
+    if (reject_font) {
+        project["resources"]["assets"].push_back(
+            {{"id", "late-font"}, {"kind", "font"}, {"path", "assets/fonts/late.ttf"},
+             {"aliases", nlohmann::json::array()}});
+        project["definitions"]["rooms"][1]["description"] = {
+            {"markup", "active-text"},
+            {"source", {{"kind", "inline"}, {"text", "[font id=late-font]Hall room.[/font]"}}}};
+    }
     const auto fixture = project.dump();
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-reset-pending-test");
+    if (reject_font)
+        project_assets->add("assets/fonts/late.ttf", assets::AssetBytes{1, 2, 3, 4},
+                            "game-host-invalid-font");
     assets.mount("project", project_assets);
 
     FakeScriptInvocationPort scripts;
@@ -2583,6 +2603,7 @@ TEST_CASE("GameHost backend reset cancels a pending deferred publication instead
     GameHostLoadHooks hooks;
     hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
                                            const runtime::RuntimePublication&) {
+        assets.configure_fonts(assets::project_font_config(candidate.package().project(), "en"));
         auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
                                                 assets.source_generation_on_owner(), "en");
         if (!bound)
@@ -2595,11 +2616,21 @@ TEST_CASE("GameHost backend reset cancels a pending deferred publication instead
                                         .load_title_screen = false,
                                         .stop_runtime_after_load = false},
                                        hooks));
+    for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
+        (void)executor.dispatch_owner_completions(1024);
+        if (!executor.advance_one_step())
+            break;
+    }
+    (void)executor.dispatch_owner_completions(1024);
     REQUIRE(host.flush_runtime_presentation());
     REQUIRE(host.runtime_publication());
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
     CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
     const auto initial_revision = host.runtime_publication()->revision;
+    REQUIRE(runtime_ui.gameplay_values);
+    const auto committed_ui = *runtime_ui.gameplay_values;
+    const assets::FontAssetRequest system_font{.alias = "sys", .source_path = std::nullopt};
+    REQUIRE(assets.leased_font_on_owner(system_font));
 
     // Advance defers presentation flush, leaving the navigation candidate pending admission.
     // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
@@ -2613,6 +2644,32 @@ TEST_CASE("GameHost backend reset cancels a pending deferred publication instead
                         .runtime_input_admitted = true});
     REQUIRE(host.runtime_presentation().mandatory_assets_pending());
     CHECK(host.runtime_publication()->revision == initial_revision);
+
+    if (reject_font) {
+        for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
+            (void)executor.dispatch_owner_completions(1024);
+            if (!executor.advance_one_step())
+                break;
+        }
+        (void)executor.dispatch_owner_completions(1024);
+        core::Diagnostics diagnostics;
+        CHECK_FALSE(host.flush_runtime_presentation(&diagnostics));
+        CHECK_FALSE(diagnostics.empty());
+        CHECK_FALSE(host.runtime_presentation().mandatory_assets_pending());
+        REQUIRE(host.runtime_publication());
+        CHECK(host.runtime_publication()->revision == initial_revision);
+        REQUIRE(runtime_ui.gameplay_values);
+        CHECK(runtime_ui.gameplay_values->revision == committed_ui.revision);
+        REQUIRE(runtime_ui.gameplay_values->view.room);
+        REQUIRE(committed_ui.view.room);
+        CHECK(runtime_ui.gameplay_values->view.room->description ==
+              committed_ui.view.room->description);
+        CHECK(assets.leased_font_on_owner(system_font));
+        CHECK_FALSE(assets.leased_font_on_owner({.alias = "late-font", .source_path = std::nullopt}));
+        host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+        gate.clear_package_on_owner();
+        return;
+    }
 
     REQUIRE(host.begin_backend_reset());
     REQUIRE(host.finish_backend_reset());

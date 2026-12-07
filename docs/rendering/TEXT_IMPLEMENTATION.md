@@ -15,7 +15,7 @@ Implemented:
 - SheenBidi paragraph and line run resolution using UTF-8 byte offsets.
 - libunibreak line, word, and grapheme boundary data for wrapping decisions, with a small ZWJ post-process so emoji ZWJ sequences are not split by NovelTea wrapping.
 - On-demand FreeType grayscale and canonical SDF glyph rasterization by shaped glyph ID, including physical quarter-pixel X phases for small untransformed grayscale text.
-- Bounded, frame-pinned grayscale/SDF atlas preparation with R8 and compatibility RGBA8 uploads; live text still uses RGBA8 coverage in alpha until the shader ABI migration in #721.
+- Bounded, frame-pinned grayscale/SDF atlas preparation with R8 and compatibility RGBA8 uploads; live text uses R8 with the text-specific five-attribute shader ABI.
 - bgfx coverage shader that samples alpha coverage and multiplies by vertex/style alpha.
 - CPU text tests for UTF-8 clusters, combining marks, emoji ZWJ boundary behavior, kerning, Arabic shaping, mixed bidi runs, explicit newlines, NBSP, CJK break opportunities, wrapping, alignment, overflow, stable metrics, and atlas packing.
 - Localization font-coverage validation uses `TextEngine::coverage_diagnostics` through the native tooling embedded in the `noveltea` CLI. The public `noveltea validate` command runs the check automatically, while the editor uses the private `noveltea __editor-native font-coverage` operation and caches results per locale by effective text and font content identity. Both paths shape effective locale Message text and locale display names through the Project/locale font stack plus the safe system fallback and report unresolved clusters with locale/Message/source-path/font-stack attribution.
@@ -64,7 +64,7 @@ The atlas preparation layer uses separate grayscale and SDF tiers of 1024x1024 p
 
 Pages referenced during a frame are pinned. Least-recently-used unpinned pages may be recycled; each active tier keeps at least one page. The soft budget is 8 MiB, with up to 16 MiB temporary frame overflow and reclamation at the next frame boundary. Oversized or unadmittable glyphs are skipped without modifying pinned pages. Both budgets account for actual texture bytes per texel. R8 pages use one byte; the temporary RGBA8 compatibility path uses four. Existing pages receive region updates.
 
-The GPU preparation class supports both formats. Live drawing continues to use the existing three-attribute vertex layout and alpha-sampled RGBA8 shaders. #721 is responsible for switching live draws to R8/SDF and the new vertex ABI together.
+The GPU preparation class supports both formats. Live drawing uses R8 red-channel sampling and the five-attribute text vertex layout. Small untransformed unstyled text selects grayscale; larger, transformed, styled, or Material-driven glyphs select canonical SDF. The shader uses the per-glyph SDF range to distinguish the tiers. See [Shader](../engine/SHADER.md) for the text Material interface.
 
 The Linux texture-sampling capture and verifier and the Web glyph-atlas smoke
 exercise actual R8 grayscale/SDF texels, guard bands, four distinct grayscale

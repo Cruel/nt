@@ -6,4 +6,62 @@ vec4 noveltea_premultiply_alpha(vec4 straight_rgba)
     return vec4(straight_rgba.rgb * straight_rgba.a, straight_rgba.a);
 }
 
+// A zero range denotes grayscale coverage; positive range denotes signed distance.
+float noveltea_text_coverage(float atlas_value, float sdf_range, float sample_width)
+{
+    if (sdf_range <= 0.0)
+        return atlas_value;
+    float aa = max(sample_width * 0.5, 0.0001);
+    return smoothstep(0.5 - aa, 0.5 + aa, atlas_value);
+}
+
+float noveltea_text_outline(float atlas_value, float sdf_range, float sample_width, float size)
+{
+    if (sdf_range <= 0.0 || size <= 0.0)
+        return 0.0;
+    float threshold = 0.5 - clamp(size, 0.0, 6.0) / (2.0 * sdf_range);
+    float aa = clamp(sample_width * 0.5, 0.0001, 0.5 / sdf_range);
+    return smoothstep(threshold - aa, threshold + aa, atlas_value);
+}
+
+float noveltea_text_glow(float atlas_value, float sdf_range, float radius)
+{
+    if (sdf_range <= 0.0 || radius <= 0.0)
+        return 0.0;
+    float threshold = 0.5 - clamp(radius, 0.0, 6.0) / (2.0 * sdf_range);
+    return smoothstep(threshold, 0.5, atlas_value);
+}
+
+float noveltea_text_shadow(float atlas_value, float sdf_range, float sample_width, float softness)
+{
+    if (sdf_range <= 0.0)
+        return atlas_value;
+    float aa = max(sample_width * 0.5, clamp(softness, 0.0, 6.0) / (2.0 * sdf_range));
+    aa = clamp(aa, 0.0001, 3.0 / sdf_range);
+    return smoothstep(0.5 - aa, 0.5 + aa, atlas_value);
+}
+
+vec4 noveltea_text_over(vec4 foreground, vec4 background)
+{
+    return foreground + background * (1.0 - foreground.a);
+}
+
+// The atlas UV is the glyph tile itself. Never offset an atlas sample for shadow;
+// offset the geometry instead. Positive params.w selects the shadow pass.
+vec4 noveltea_text_style(float atlas_value, float sdf_range, float sample_width,
+                         vec4 fill, vec4 outline, vec4 shadow, vec4 glow, vec4 params)
+{
+    if (params.w > 0.0)
+    {
+        shadow.a *= fill.a * noveltea_text_shadow(atlas_value, sdf_range, sample_width, params.w - 1.0);
+        return noveltea_premultiply_alpha(shadow);
+    }
+    float opacity = fill.a;
+    glow.a = clamp(glow.a * params.z, 0.0, 1.0) * opacity * noveltea_text_glow(atlas_value, sdf_range, params.y);
+    outline.a *= opacity * noveltea_text_outline(atlas_value, sdf_range, sample_width, params.x);
+    fill.a *= noveltea_text_coverage(atlas_value, sdf_range, sample_width);
+    return noveltea_text_over(noveltea_premultiply_alpha(fill),
+        noveltea_text_over(noveltea_premultiply_alpha(outline), noveltea_premultiply_alpha(glow)));
+}
+
 #endif // NOVELTEA_SHADER_SC

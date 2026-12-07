@@ -5,6 +5,7 @@
 #include "ui/rmlui/rmlui_custom_components.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -12,6 +13,38 @@ namespace noveltea::ui::rmlui {
 namespace {
 
 constexpr float kActiveTextBaseSize = 17.0f;
+
+Color typography_color(const core::compiled::MaterialColorValue& color)
+{
+    return {static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b),
+            static_cast<float>(color.a)};
+}
+
+core::RichTextMaterialValue
+typography_parameter(const core::compiled::MaterialParameterValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> core::RichTextMaterialValue {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return core::RichTextMaterialColor{
+                    static_cast<float>(item.r), static_cast<float>(item.g),
+                    static_cast<float>(item.b), static_cast<float>(item.a)};
+            else if constexpr (std::is_same_v<T, double>)
+                return static_cast<float>(item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                return static_cast<int>(item);
+            else if constexpr (std::is_same_v<T, bool>)
+                return item;
+            else {
+                std::array<float, std::tuple_size_v<T>> result{};
+                std::transform(item.begin(), item.end(), result.begin(),
+                               [](double component) { return static_cast<float>(component); });
+                return result;
+            }
+        },
+        value);
+}
 
 core::RichTextDocument active_text_document(const core::TypedRuntimeUIViewState& state,
                                             const ShaderMaterialProject* shader_materials)
@@ -324,6 +357,30 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
             options.default_color = {
                 static_cast<float>(style.color.r), static_cast<float>(style.color.g),
                 static_cast<float>(style.color.b), static_cast<float>(style.color.a)};
+            if (style.outline) {
+                options.text_style.outline = typography_color(style.outline->color);
+                options.text_style.outline_size = static_cast<float>(style.outline->size);
+            }
+            if (style.shadow) {
+                options.text_style.shadow = typography_color(style.shadow->color);
+                options.text_style.shadow_offset = {static_cast<float>(style.shadow->offset.x),
+                                                    static_cast<float>(style.shadow->offset.y)};
+                options.text_style.shadow_softness = static_cast<float>(style.shadow->softness);
+            }
+            if (style.glow) {
+                options.text_style.glow = typography_color(style.glow->color);
+                options.text_style.glow_radius = static_cast<float>(style.glow->radius);
+                options.text_style.glow_intensity = static_cast<float>(style.glow->intensity);
+            }
+            if (style.material) {
+                options.material_id = style.material->material.text();
+                for (const auto& parameter : style.material->parameters)
+                    if (const auto* literal =
+                            std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                                &parameter.source))
+                        options.material_overrides.push_back(
+                            {parameter.name, typography_parameter(literal->value)});
+            }
         }
     }
     options.reveal_progress = m_playback.reveal_progress;

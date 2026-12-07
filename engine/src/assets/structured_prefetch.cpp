@@ -5,6 +5,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -1069,6 +1070,63 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
         }
     }
     if (const auto* snapshot = context.current_presentation) {
+        const auto& text = snapshot->text_and_choice;
+        const auto* body = text.active_text_body ? &*text.active_text_body
+                                                 : (text.text ? &text.text->text : nullptr);
+        if (body && !body->empty()) {
+            const auto& impl = *m_index.m_impl;
+            const auto locale = impl.active_locale.empty()
+                                    ? typography_project.localization().default_locale
+                                    : impl.active_locale;
+            const auto config = project_font_config(typography_project, locale);
+            auto document = core::parse_rich_text(*body);
+            const auto& materials = impl.package->shader_materials();
+            std::set<std::string> fonts{config.default_alias, std::string(kSystemFontAlias)};
+            std::set<std::string> material_ids;
+            if (materials) {
+                for (const auto& diagnostic :
+                     resolve_active_text_material_occurrences(*materials, document))
+                    if (diagnostic.severity == MaterialDiagnosticSeverity::Error)
+                        add_diagnostic(current_diagnostics, "assets.active_text_material_invalid",
+                                       diagnostic.message);
+            }
+            for (const auto& run : document.runs) {
+                if (!run.style.font_alias.empty())
+                    fonts.insert(run.style.font_alias);
+                if (!run.style.material_id.empty())
+                    material_ids.insert(run.style.material_id);
+            }
+            for (const auto& alias : fonts) {
+                if (alias != kSystemFontAlias && alias != kSystemFontDisplayName &&
+                    alias != "runtime-ui" &&
+                    std::ranges::none_of(config.families, [&](const auto& family) {
+                        return family.alias == alias;
+                    })) {
+                    add_diagnostic(current_diagnostics, "assets.active_text_font_unknown",
+                                   "ActiveText references unknown font family '" + alias + "'");
+                    continue;
+                }
+                const auto canonical_alias =
+                    alias == kSystemFontDisplayName || alias == "runtime-ui"
+                        ? std::string(kSystemFontAlias)
+                        : alias;
+                FontAssetRequest request{.alias = canonical_alias,
+                                         .source_path = std::nullopt,
+                                         .style = TextFontRegular};
+                current.add({.request = request,
+                             .cache_key = make_font_cache_key(request, impl.source_generation)});
+            }
+            for (const auto& id : material_ids) {
+                auto parsed = core::MaterialId::create(id);
+                if (!parsed) {
+                    add_diagnostic(current_diagnostics, "assets.active_text_material_invalid",
+                                   "ActiveText references invalid Material ID '" + id + "'");
+                    continue;
+                }
+                impl.append_material(current, *parsed.value_if(), current_diagnostics,
+                                     "ActiveText");
+            }
+        }
         if (snapshot->stages) {
             const auto& project = m_index.m_impl->package->project();
             const auto* graph = project.feature_contract();

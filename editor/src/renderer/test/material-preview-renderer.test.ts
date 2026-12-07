@@ -154,6 +154,8 @@ function fakeWebGlContext(
     CLAMP_TO_EDGE: 0x812f,
     UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
     RGBA: 0x1908,
+    R8: 0x8229,
+    RED: 0x1903,
     UNSIGNED_BYTE: 0x1401,
     COLOR_BUFFER_BIT: 0x4000,
     BLEND: 0x0be2,
@@ -194,6 +196,8 @@ function fakeWebGlContext(
       name === 'a_position' ? 0 : name === 'a_texcoord0' ? 1 : name === 'a_color0' ? 2 : -1,
     ),
     enableVertexAttribArray: vi.fn(),
+    disableVertexAttribArray: vi.fn(),
+    vertexAttrib4f: vi.fn(),
     vertexAttribPointer: vi.fn(),
     createTexture: vi.fn(() => ({})),
     activeTexture: vi.fn(),
@@ -758,6 +762,54 @@ describe('Material preview workbench-group renderer', () => {
         .mock.calls.filter(([location]) => location.name === 'u_amount')
         .map(([, value]) => value),
     ).toEqual([0.25, 0.75, 0.25]);
+  });
+
+  it('renders ActiveText preview glyphs with R8 distance data and logical cluster metadata', async () => {
+    const gl = fakeWebGlContext([
+      { name: 'u_time', type: 0x8b52 },
+      { name: 'u_modelViewProj', type: 0x8b5c },
+      { name: 'u_textStyleParams', type: 0x8b52 },
+      { name: 's_textAtlas', type: 0x8b5e },
+    ]);
+    gl.getAttribLocation.mockImplementation((_program, name) =>
+      ['a_position', 'a_texcoord0', 'a_color0', 'a_texcoord1', 'a_texcoord2'].indexOf(name),
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
+      return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
+    } as typeof HTMLCanvasElement.prototype.getContext);
+    const backend = createWebGlMaterialPreviewBackend({
+      onContextLost: vi.fn(),
+      onContextRestored: vi.fn(),
+    });
+    const resources = createResources();
+    resources.updateProject(materialProject('wave'));
+    const base = await resources.getMaterial('panel');
+    expect(base).not.toBeNull();
+    const resource = {
+      ...base!,
+      vertexShaderSource: '#version 300 es\nvoid main() {}',
+      fragmentShaderSource: '#version 300 es\nvoid main() {}',
+    };
+    backend!.render(surface('panel'), resource, 0.5);
+    expect(gl.texImage2D).toHaveBeenCalledWith(
+      gl.TEXTURE_2D,
+      0,
+      gl.R8,
+      64,
+      64,
+      0,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      expect.any(Uint8Array),
+    );
+    expect(gl.uniform1i).toHaveBeenCalledWith(expect.objectContaining({ name: 's_textAtlas' }), 0);
+    expect(gl.vertexAttrib4f.mock.calls).toEqual([
+      [3, 0, 0, 0, 1],
+      [3, 1, 0.25, 0, 0.5],
+    ]);
+    expect(gl.vertexAttribPointer).toHaveBeenCalledWith(4, 4, gl.FLOAT, false, 0, 0);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(2);
+    expect(gl.blendFunc).toHaveBeenCalledWith(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   });
 
   it('binds RmlUi decorator renderer inputs from the generated contract', async () => {

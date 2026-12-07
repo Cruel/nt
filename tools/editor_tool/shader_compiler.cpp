@@ -562,6 +562,9 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
 
     if (stage == ShaderStage::Vertex) {
         for (const auto& uniform : role.renderer_uniforms) {
+            // ActiveText style uniforms are fragment inputs, optionally consumed by a Material.
+            if (role.id == "active-text")
+                continue;
             const auto* input = find_input(uniform.name);
             if (input == nullptr || input->kind != ShaderReflectedInputKind::Uniform) {
                 add_contract_diagnostic(diagnostics, stage, source_path,

@@ -13,6 +13,16 @@ export const materialContractRoleIds = [
 export const materialContractPresetIds = [
   'engine-2d',
   'active-text',
+  'typewriter-fade',
+  'fade-across',
+  'wave',
+  'shake',
+  'tremble',
+  'nod',
+  'pop',
+  'glow-pulse',
+  'glitch',
+  'dissolve',
   'rmlui-decorator',
   'postprocess-tint',
   'hotspot-overlay-alpha',
@@ -21,7 +31,17 @@ export const materialContractPresetIds = [
 
 export const materialContractFingerprints = {
   'engine-2d': 'sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9',
-  'active-text': 'sha256:dca98d91d8339c97658f5aa9852bb5213f4601bb5fd4be532c93d7caba606554',
+  'active-text': 'sha256:c61e5abd9d23fd5989c5dc08a3255c1b9323e3f74c534f1c89dc6b304b3b63a1',
+  'typewriter-fade': 'sha256:7a0a8f78b1fba8f5649b0da878dddcfd1e3d810c3d133a93470775de79fc9786',
+  'fade-across': 'sha256:2fc1c7e09e7b9f5933fd29a7c6468d4d55e70c542316b2aee59d2d18c2de85b2',
+  wave: 'sha256:b985a1f5bb035e902e80d4dbfa516ebc53d79b164aa4d48da721a58293598a6a',
+  shake: 'sha256:29d0ec772d6b7622744843661a3fd575c25ebd1518fdbee7e94ec294b97c54d3',
+  tremble: 'sha256:4d715a5ebe1e2051ed2c212966eb6bf8cde705f4b2fe38c3e4ed447bd6e9b6f3',
+  nod: 'sha256:ca65caedee6257852d491a4913332324fc19d08734a6a72833f1ec70c0eb0240',
+  pop: 'sha256:9d4717586b7a7b5cbbe2ea92524f276c3630e317b479be869afa8bd3c294cef3',
+  'glow-pulse': 'sha256:85d654bbcc35d76356eb70059623e2e7ebeeb059f3d685467284e1800f86715c',
+  glitch: 'sha256:8be5db7bd475fff40a67c91d8aea82e021af08cd8cf6df0d3b3bb96757ead6cc',
+  dissolve: 'sha256:0d3f8d43b9faa1032dda0d38e6c25bcd2824e95d312834ddf2fbd51a88852818',
   'rmlui-decorator': 'sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8',
   'postprocess-tint': 'sha256:be4687257959764c5f1eaac0b101615349c727a9671bd515c75dd8d923accdf3',
   'hotspot-overlay-alpha':
@@ -43,18 +63,58 @@ export const materialContractRegistry = {
     },
     {
       ...registry.presets[2],
-      contractFingerprint: materialContractFingerprints['rmlui-decorator'],
+      contractFingerprint: materialContractFingerprints['typewriter-fade'],
     },
     {
       ...registry.presets[3],
-      contractFingerprint: materialContractFingerprints['postprocess-tint'],
+      contractFingerprint: materialContractFingerprints['fade-across'],
     },
     {
       ...registry.presets[4],
-      contractFingerprint: materialContractFingerprints['hotspot-overlay-alpha'],
+      contractFingerprint: materialContractFingerprints['wave'],
     },
     {
       ...registry.presets[5],
+      contractFingerprint: materialContractFingerprints['shake'],
+    },
+    {
+      ...registry.presets[6],
+      contractFingerprint: materialContractFingerprints['tremble'],
+    },
+    {
+      ...registry.presets[7],
+      contractFingerprint: materialContractFingerprints['nod'],
+    },
+    {
+      ...registry.presets[8],
+      contractFingerprint: materialContractFingerprints['pop'],
+    },
+    {
+      ...registry.presets[9],
+      contractFingerprint: materialContractFingerprints['glow-pulse'],
+    },
+    {
+      ...registry.presets[10],
+      contractFingerprint: materialContractFingerprints['glitch'],
+    },
+    {
+      ...registry.presets[11],
+      contractFingerprint: materialContractFingerprints['dissolve'],
+    },
+    {
+      ...registry.presets[12],
+      contractFingerprint: materialContractFingerprints['rmlui-decorator'],
+    },
+    {
+      ...registry.presets[13],
+      contractFingerprint: materialContractFingerprints['postprocess-tint'],
+    },
+    {
+      ...registry.presets[14],
+      contractFingerprint: materialContractFingerprints['hotspot-overlay-alpha'],
+    },
+    {
+      ...registry.presets[15],
       contractFingerprint: materialContractFingerprints['hotspot-overlay-custom'],
     },
   ],
