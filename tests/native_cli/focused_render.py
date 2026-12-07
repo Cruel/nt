@@ -636,6 +636,34 @@ while True:
         call(frame_args("world", output, "b", "--locale", "fr"))
         require(decode_png(output)[2] == world_text["fr"],
                 "Named RML and Lua Message realization differs from literal reference")
+        # Standalone uses the same localized source, but not the world camera
+        # or integral surface. The class from the restricted onload event
+        # fills the reference viewport with its declared green background.
+        layout_args = ["--project", str(world_project), "render", "layout", "monitor",
+                       "--output", str(output), "--backend", "software", "--width", "320"]
+        response = call([*layout_args, "--locale", "fr", "--time-ms", "250"])["render"]
+        require(response["subject"] == "layout" and response["id"] == "monitor" and
+                response["locale"] == "fr", "Standalone Layout response mismatch")
+        width, height, rgba = decode_png(output)
+        require((width, height) == (320, 180), "Standalone Layout reference extent mismatch")
+        rgb = rgba[(150 * width + 280) * 4:(150 * width + 280) * 4 + 3]
+        require(tuple(rgb) == GREEN, f"Standalone localized Layout init failed: {tuple(rgb)}")
+        repeated = rgba
+        for t in (1250, 250, 750, 250):
+            call([*layout_args, "--locale", "fr", "--time-ms", str(t)])
+            require(decode_png(output)[2] == repeated,
+                    "Static Layout with no time-dependent material changed pixels")
+        previous = output.read_bytes()
+        for denied in ('Game.set_prop("count", 7)',
+                       'pcall(function() Game.set_prop("count", 7) end)',
+                       'pcall(function() while true do end end)'):
+            (monitor / "layout.lua").write_text(denied)
+            call(layout_args, 4)
+            require(output.read_bytes() == previous,
+                    "Denied standalone Layout initialization replaced output")
+        call([*layout_args, "--motion", "rest"], 2)
+        call([*layout_args, "--camera", "camera"], 2)
+        call([*layout_args, "--inputs", "inputs.json"], 2)
         for name, contents in saved_monitor.items():
             (monitor / name).write_bytes(contents)
         localization_policy.write_bytes(saved_policy)
@@ -704,8 +732,10 @@ while True:
             "  motions:\n    - id: sweep\n      kind: sprite-sequence\n"
             "      frames:\n        - {image: red, durationMs: 500}\n"
             "        - {image: green, durationMs: 500}\n"
+            "      markers: []\n"
             "    - id: rest\n      kind: sprite-sequence\n"
-            "      frames:\n        - {image: green, durationMs: 1000}\n")
+            "      frames:\n        - {image: green, durationMs: 1000}\n"
+            "      markers: []\n")
         animation = ["--project", str(projects["a"]), "render", "animation", "cli-raster",
                      "--output", str(output), "--backend", "software"]
         frames = []

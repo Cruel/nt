@@ -1826,9 +1826,11 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
 {
     if (tooling_config.static_focused_preview &&
         (!config.windowless || !engine_config.compiled_project.empty() ||
-         !tooling_config.runtime_ui_document.empty()))
+         !tooling_config.runtime_ui_document.empty() ||
+         tooling_config.static_sample_time_ms > 86'400'000))
         return false;
     m_static_focused_preview = tooling_config.static_focused_preview;
+    m_static_sample_time_ms = tooling_config.static_sample_time_ms;
     SDL_Log("[engine] initializing...");
     m_layout_realizer.set_layout_surface_slot_reservation(
         [this](std::uint16_t slot) { return m_renderer.layout_surface_slot_queued(slot); });
@@ -3321,6 +3323,12 @@ Engine::Impl::update_host_clocks(double host_delta_seconds)
 {
     auto& frame_clock = m_game_host_values.frame_clock;
     auto effective_pause = current_effective_gameplay_pause();
+    if (m_static_focused_preview) {
+        frame_clock = {};
+        frame_clock.gameplay_time = frame_clock.unscaled_presentation_time =
+            std::chrono::milliseconds(m_static_sample_time_ms);
+        return effective_pause;
+    }
     const auto advanced = m_runtime_clock.advance(host_delta_seconds, effective_pause.paused,
                                                   m_game_host_values.host_suspended);
     if (!advanced) {

@@ -1982,12 +1982,32 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
     Diagnostics diagnostics;
     if (kind == "layout-preview") {
         TypedEditorLayoutPreviewDocument result;
-        exact_fields(document,
-                     {"schema", "contentMode", "layoutId", "layoutKind", "templateId", "sourceUrl",
-                      "defaultParent", "scopedStyles", "script", "rml", "rcss", "lua",
-                      "scalePolicy", "contract", "sampleState", "environment", "cursors",
-                      "shaderMaterials"},
-                     diagnostics, "/");
+        exact_fields(
+            document,
+            {"schema",      "contentMode",   "layoutId",        "layoutKind",   "templateId",
+             "sourceUrl",   "defaultParent", "scopedStyles",    "script",       "rml",
+             "rcss",        "lua",           "scalePolicy",     "contract",     "sampleState",
+             "environment", "cursors",       "shaderMaterials", "localization", "defaultFont",
+             "sampleTimeMs"},
+            diagnostics, "/");
+        namespace wire = compiled::wire::detail;
+        wire::Decoder static_decoder("focused-layout");
+        if (const auto* localization = json_access::member(document, "localization"))
+            result.localization =
+                wire::decode_localization(static_decoder, *localization, "/localization");
+        if (const auto* font = json_access::member(document, "defaultFont");
+            font && !font->is_null())
+            result.default_font = static_decoder.id<AssetId>(*font, "/defaultFont");
+        if (const auto* sample = json_access::member(document, "sampleTimeMs")) {
+            if (!sample->is_number_unsigned() || sample->get<std::uint64_t>() > 86'400'000)
+                diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                            "sampleTimeMs must be between 0 and 86400000."));
+            else
+                result.sample_time_ms = sample->get<std::uint64_t>();
+        }
+        auto static_diagnostics = static_decoder.take_diagnostics();
+        diagnostics.insert(diagnostics.end(), std::make_move_iterator(static_diagnostics.begin()),
+                           std::make_move_iterator(static_diagnostics.end()));
         const auto schema = string_field(document, "schema", diagnostics, "/", limits);
         if (schema && *schema != "noveltea.layout-preview")
             diagnostics.push_back(error("editor_preview.invalid_schema",
@@ -2604,11 +2624,12 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                                           ? entry.logical_path.substr(project_prefix.size())
                                           : std::string{};
                 if (entry.asset_id || entry.shader_id || entry.shader_stage ||
-                    entry.shader_variant || entry.kind != "lua" || entry.sampling ||
-                    relative.empty() || entry.resource_id != "source:" + relative)
+                    entry.shader_variant || (entry.kind != "lua" && entry.kind != "rcss") ||
+                    entry.sampling || relative.empty() || entry.resource_id != "source:" + relative)
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
-                        "Project source resources require a canonical Lua path identity.", path));
+                        "Project source resources require a canonical Lua or RCSS path identity.",
+                        path));
             } else if (entry.source_kind == "shader-compiled-output") {
                 if (!entry.shader_id || !entry.shader_stage || !entry.shader_variant ||
                     entry.asset_id || entry.kind != "shader-binary" || entry.sampling ||

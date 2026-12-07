@@ -2546,6 +2546,7 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         const std::string collection = subject == "stage"         ? "stages"
                                        : subject == "animation"   ? "animations"
                                        : subject == "composition" ? "compositions"
+                                       : subject == "layout"      ? "layouts"
                                                                   : "";
         if (collection.empty() || id.empty() || (subject != "composition" && !input_owners.empty()))
             throw std::runtime_error("Unsupported focused Project subject or empty ID.");

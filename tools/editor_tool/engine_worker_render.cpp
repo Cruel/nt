@@ -232,9 +232,10 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         time_ms = uint_field(request, "timeMs");
         const auto* document_wire = field(request, "document");
         if (!source_revision || !valid_digest(*source_revision) ||
-            (subject != "stage" && subject != "animation" && subject != "composition") || !record ||
-            !locale || !root || fs::path(*root) != project_root || !safe_directory(project_root) ||
-            !w || !h || *w > kScreenshotCaptureMaxDimension ||
+            (subject != "stage" && subject != "animation" && subject != "composition" &&
+             subject != "layout") ||
+            !record || !locale || !root || fs::path(*root) != project_root ||
+            !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
             !screenshot_rgba8_byte_size(static_cast<std::uint32_t>(*w),
                                         static_cast<std::uint32_t>(*h)) ||
@@ -249,8 +250,11 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         document = std::move(decoded).value();
         if (document->request_id != *id || document->record_id != *record ||
             document->project_instance_id != *source_revision ||
-            document->kind != core::editor::FocusedEditorDocumentKind::Stage ||
-            document->room_adapter || document->composition_adapter != (subject == "composition") ||
+            document->kind != (subject == "layout"
+                                   ? core::editor::FocusedEditorDocumentKind::Layout
+                                   : core::editor::FocusedEditorDocumentKind::Stage) ||
+            (subject != "layout" && document->room_adapter) ||
+            document->composition_adapter != (subject == "composition") ||
             !valid_digest(document->revision) || !valid_digest(document->resource_revision))
             return 2;
         const auto* manifest_wire = field(*document_wire, "resources");
@@ -262,28 +266,46 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
                         {"data", *data_wire}}
                        .dump()) != document->revision)
             return 2;
-        const auto stage = core::editor::decode_editor_stage_preview_document_text(
-            document->data_json, {}, document->composition_adapter);
-        if (!stage)
-            return finish(4, stage.error());
-        const auto& data = stage.value();
-        if (data.sample_time_ms != time_ms || data.environment.native_resolution.width != width ||
-            data.environment.native_resolution.height != height)
-            return 2;
-        if (subject == "composition") {
-            if (!data.composition_context ||
-                data.composition_context->composition.text() != *record || !data.mounts.empty() ||
-                !data.definitions->stages.empty())
+        if (subject == "layout") {
+            auto decoded_layout = core::editor::decode_editor_preview_document_text(
+                "layout-preview", document->data_json);
+            if (!decoded_layout)
+                return finish(4, decoded_layout.error());
+            const auto& layout =
+                std::get<core::editor::TypedEditorLayoutPreviewDocument>(decoded_layout.value());
+            if (layout.layout_id != *record || layout.sample_time_ms != time_ms ||
+                layout.environment.native_resolution.width != width ||
+                layout.environment.native_resolution.height != height || !layout.localization ||
+                layout.localization->default_locale != *locale)
                 return 2;
-        } else if (data.mounts.size() != 1 || data.mounts.front().stage.text() != *record ||
-                   data.definitions->stages.size() != 1)
-            return 2;
-        if (!data.localization || data.localization->default_locale != *locale)
-            return 2;
-        if (subject == "animation" &&
-            (data.animations.size() != 1 || data.animations.front().id.text() != *record))
-            return 2;
-        localized_stage = data;
+            localized_stage.emplace();
+            localized_stage->localization = layout.localization;
+            localized_stage->default_font = layout.default_font;
+        } else {
+            const auto stage = core::editor::decode_editor_stage_preview_document_text(
+                document->data_json, {}, document->composition_adapter);
+            if (!stage)
+                return finish(4, stage.error());
+            const auto& data = stage.value();
+            if (data.sample_time_ms != time_ms ||
+                data.environment.native_resolution.width != width ||
+                data.environment.native_resolution.height != height)
+                return 2;
+            if (subject == "composition") {
+                if (!data.composition_context ||
+                    data.composition_context->composition.text() != *record ||
+                    !data.mounts.empty() || !data.definitions->stages.empty())
+                    return 2;
+            } else if (data.mounts.size() != 1 || data.mounts.front().stage.text() != *record ||
+                       data.definitions->stages.size() != 1)
+                return 2;
+            if (!data.localization || data.localization->default_locale != *locale)
+                return 2;
+            if (subject == "animation" &&
+                (data.animations.size() != 1 || data.animations.front().id.text() != *record))
+                return 2;
+            localized_stage = data;
+        }
         std::set<std::string> expected_paths;
         std::uint64_t total = 0;
         for (const auto& resource : document->resources) {
@@ -332,17 +354,18 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     if (expired())
         return fail(6, "render.timeout", "Worker deadline expired before graphics initialization.");
     Engine engine;
-    if (!EngineTooling::initialize(engine,
-                                   {.width = static_cast<int>(width),
-                                    .height = static_cast<int>(height),
-                                    .vsync = false,
-                                    .windowless = true},
-                                   {.system_asset_root = *system_root,
-                                    .project_asset_root = project_root,
-                                    .cache_asset_root = private_root / "cache",
-                                    .load_title_screen = false,
-                                    .enable_audio = false},
-                                   {.static_focused_preview = true}))
+    if (!EngineTooling::initialize(
+            engine,
+            {.width = static_cast<int>(width),
+             .height = static_cast<int>(height),
+             .vsync = false,
+             .windowless = true},
+            {.system_asset_root = *system_root,
+             .project_asset_root = project_root,
+             .cache_asset_root = private_root / "cache",
+             .load_title_screen = false,
+             .enable_audio = false},
+            {.static_focused_preview = true, .static_sample_time_ms = time_ms.value_or(0)}))
         return fail(6, "render.graphics_init_failed", "Windowless Engine initialization failed.");
     const auto renderer = EngineTooling::renderer_identity(engine);
     response["renderer"] = renderer_json(renderer);
@@ -378,6 +401,13 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
                     return fail(70, "render.apply_invariant",
                                 "Committed focused revision mismatch.");
                 diagnostics = std::move(completion->diagnostics);
+                if (string_field(request, "subject") == "layout") {
+                    core::Diagnostic note{"render.layout_initialization_only",
+                                          "Layout rendered with restricted initialization only; "
+                                          "input and frame events are disabled."};
+                    note.severity = core::ErrorSeverity::Warning;
+                    diagnostics.push_back(std::move(note));
+                }
                 break;
             }
             if (completion->state != core::editor::FocusedApplyState::Pending)

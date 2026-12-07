@@ -115,6 +115,7 @@ noveltea render status --backend software --json
 noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json
 noveltea --project . render composition tile --output /tmp/composition.png --json
 noveltea --project . render animation custom-board-loop --output /tmp/animation.png --motion rest --json
+noveltea --project . render layout effects-panel --output /tmp/layout.png --json
 ```
 
 The status probe initializes OpenGL and performs an offscreen readback without a
@@ -139,6 +140,12 @@ the reference canvas. Animation rendering instead fits the authored Animation
 canvas and selects the authored default motion unless `--motion <id>` is
 specified. These subjects accept the common options but not `--camera`.
 
+Layout rendering uses the Project reference viewport and the existing document
+or fragment host, with declared Layout Contract defaults. Dedicated Lua,
+embedded RML Lua and initial load events are admitted only under the restricted
+initialization profile. There is no gameplay, input simulation or frame-event
+execution; shader and UI clocks use the requested fixed sample time.
+
 The selected locale applies to localized Asset realizations and managed
 Messages in integral Layout documents, with the declared font stack.
 Video-backed Stage Animations use the native prepared VP9/alpha representation;
@@ -147,8 +154,8 @@ cold preparation needs pinned FFmpeg, while a verified warm media cache does not
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
 applies to preparation, rendering, and publication. No display server, audio,
-daemon, or Xvfb is required. Unsupported platforms return code 6. Room and
-standalone Layout rendering are not yet exposed.
+daemon, or Xvfb is required. Unsupported platforms return code 6. Room rendering
+is not yet exposed.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.

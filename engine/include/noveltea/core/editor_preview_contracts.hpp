@@ -538,6 +538,10 @@ struct TypedEditorLayoutPreviewDocument {
     std::optional<ShaderMaterialProject> shader_materials;
     TypedEditorPreviewCursorSettings cursors;
     TypedEditorAuthoredPreviewEnvironment environment;
+    // Native one-shot preview metadata; interactive documents omit it.
+    std::optional<compiled::Localization> localization;
+    std::optional<AssetId> default_font;
+    std::optional<std::uint64_t> sample_time_ms;
 };
 
 struct TypedEditorShaderPreviewDocument {

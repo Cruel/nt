@@ -230,9 +230,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         auto project = Json::parse(snapshot.project_json);
         const bool animation = options.subject == "animation";
         const bool composition = options.subject == "composition";
-        const auto* collection = animation ? "animations" : composition ? "compositions" : "stages";
-        if ((!animation && !composition && options.subject != "stage") ||
-            !project.contains(collection) || (!composition && project.at(collection).size() != 1) ||
+        const bool standalone_layout = options.subject == "layout";
+        const auto* collection = animation           ? "animations"
+                                 : composition       ? "compositions"
+                                 : standalone_layout ? "layouts"
+                                                     : "stages";
+        if ((!animation && !composition && !standalone_layout && options.subject != "stage") ||
+            !project.contains(collection) ||
+            (!composition && !standalone_layout && project.at(collection).size() != 1) ||
             !project.at(collection).contains(options.id) ||
             (options.subject != "stage" && options.camera) || (!animation && options.motion))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
@@ -431,8 +436,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                       (character >= '0' && character <= '9') || character == '_' ||
                       character == '-'))
                     character = '_';
-            const auto source_url =
+            auto source_url =
                 rml.value("logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
+            const auto companion_base = "records/layouts/" + id + "/layout.";
+            if (!rml.contains("logicalPath") && staging.revisions.contains(companion_base + "rml"))
+                source_url = "project:/" + companion_base + "rml";
+            // The compiled Layout carries inline companion text, but authored RML
+            // can also link to its admitted sibling stylesheet. Preserve the
+            // canonical relative URL and pin that file in the private mount.
+            const auto companion_rcss = companion_base + "rcss";
+            if (staging.revisions.contains(companion_rcss) &&
+                !staging.resource_paths.contains(companion_rcss)) {
+                const auto bytes = read_bounded(checked_path(staging.sources, companion_rcss),
+                                                Limits{}.max_source_bytes, 4);
+                staging.stage_resource(companion_rcss, bytes,
+                                       {{"resourceId", "source:" + companion_rcss},
+                                        {"sourceKind", "project-source"},
+                                        {"kind", "rcss"}});
+            }
             auto layout_environment = environment;
             layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
             const auto& mount = layout.at("mount");
@@ -514,8 +535,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                           {"space", options.space},
                                           {"inputs", std::move(inputs)}};
         }
-        auto typed =
-            core::editor::decode_editor_stage_preview_document_text(data.dump(), {}, composition);
+        if (standalone_layout)
+            data["mounts"] = Json::array();
+        auto typed = core::editor::decode_editor_stage_preview_document_text(
+            data.dump(), {}, composition, standalone_layout);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         if (options.camera) {
@@ -623,12 +646,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                                {}, override_roots, &kinds);
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
-        const std::array<core::FeatureDependency, 1> roots{
-            composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
-                        : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
-        const auto closure = graph.value().runtime_demand(roots);
-        if (!closure)
-            throw Failure(4, diagnostic_message(closure.error()));
+        if (!standalone_layout) {
+            const std::array<core::FeatureDependency, 1> roots{
+                composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
+                            : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
+            const auto closure = graph.value().runtime_demand(roots);
+            if (!closure)
+                throw Failure(4, diagnostic_message(closure.error()));
+        }
 
         // The authored graph is validated before its video motions are
         // projected onto the existing focused preview's private stream
@@ -708,11 +733,27 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 (*target)["frames"] = std::move(frames);
             }
         }
-        auto projected =
-            core::editor::decode_editor_stage_preview_document_text(data.dump(), {}, composition);
+        auto projected = core::editor::decode_editor_stage_preview_document_text(
+            data.dump(), {}, composition, standalone_layout);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
+        if (standalone_layout) {
+            const auto& documents = data.at("layouts");
+            const auto selected = std::ranges::find_if(
+                documents, [&](const auto& item) { return item.at("layoutId") == options.id; });
+            if (selected == documents.end())
+                throw Failure(4, "Focused Layout is absent from the typed document.");
+            auto layout = *selected;
+            layout["localization"] = data.at("localization");
+            layout["defaultFont"] = data.at("defaultFont");
+            layout["sampleTimeMs"] = options.time_ms;
+            auto decoded =
+                core::editor::decode_editor_preview_document_text("layout-preview", layout.dump());
+            if (!decoded)
+                throw Failure(4, diagnostic_message(decoded.error()));
+            data = std::move(layout);
+        }
         const auto resource_revision = digest(staging.manifest.dump());
         const auto document_revision = digest(Json{
             {"sourceRevision", source_revision},
@@ -724,7 +765,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", composition ? "composition-preview" : "stage-preview"},
+                  {"kind", standalone_layout ? "layout-preview"
+                           : composition     ? "composition-preview"
+                                             : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
                   {"resourceRevision", resource_revision},

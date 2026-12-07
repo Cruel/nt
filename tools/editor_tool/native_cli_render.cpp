@@ -76,8 +76,9 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     const auto usage = [](std::string message) { fail(2, "CLI_USAGE", std::move(message)); };
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
-                            args[1] != "composition"))
-        usage("Expected render status or render stage|composition|animation <id> --output <path>.");
+                            args[1] != "composition" && args[1] != "layout"))
+        usage("Expected render status or render stage|composition|animation|layout <id> --output "
+              "<path>.");
     result.status = args[1] == "status";
     result.stage.subject = args[1];
     std::size_t index = 2;

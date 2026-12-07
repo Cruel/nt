@@ -1492,6 +1492,13 @@ FocusedPreviewPresenter::build_asset_requests(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
     }
+    // Static subjects using only built-in shader programs do not carry a
+    // project-compiled shader resource from which to infer the variant.
+    if (request.static_only && !active_shader_variant && m_dependencies.active_shader_variant) {
+        const auto variant = m_dependencies.active_shader_variant();
+        if (!variant.empty())
+            active_shader_variant = std::string(variant);
+    }
     if (room && room->snapshot) {
         const auto add_visual = [&](const std::optional<core::compiled::Visual>& visual) {
             if (!visual)
@@ -2508,9 +2515,14 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         return false;
     };
     if (request.static_only &&
-        (request.kind != core::editor::FocusedEditorDocumentKind::Stage || request.room_adapter))
-        return reject({error("editor_preview.static_subject_unsupported",
-                             "Static native rendering currently supports spatial documents.")});
+        (request.kind == core::editor::FocusedEditorDocumentKind::Shader ||
+         (request.kind == core::editor::FocusedEditorDocumentKind::Stage && request.room_adapter)))
+        return reject(
+            {error("editor_preview.static_subject_unsupported",
+                   "Static native rendering requires a supported spatial or Layout document.")});
+    if (request.static_only && !m_dependencies.scripts.static_initialization_active())
+        return reject({error("editor_preview.static_initialization_context",
+                             "Static native rendering requires restricted Lua initialization.")});
     if (request.project_instance_id != m_project_instance_id) {
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();
@@ -2554,6 +2566,13 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         auto decoded = core::editor::decode_editor_preview_document_text(kind, request.data_json);
         if (!decoded) {
             return reject(std::move(decoded).error());
+        }
+        if (request.static_only) {
+            const auto* layout =
+                std::get_if<core::editor::TypedEditorLayoutPreviewDocument>(decoded.value_if());
+            if (!layout || !layout->sample_time_ms || !layout->localization)
+                return reject({error("editor_preview.static_layout_context",
+                                     "Static Layout requires a fixed time and locale.")});
         }
         ShaderMaterialProject materials;
         std::visit(
@@ -2701,6 +2720,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                             .revision = candidate.request.revision,
                             .apply_sequence = candidate.request.apply_sequence};
     prepared_state.materials = candidate.materials;
+    prepared_state.static_only = candidate.request.static_only;
 
     const auto fail = [&](core::Diagnostics diagnostics) {
         m_dependencies.layouts.rollback_focused_preview();
@@ -2764,7 +2784,9 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                 runtime::RuntimeCapabilityIssuer issuer(
                     *prepared_state.query_provider, *prepared_state.cursor_commands, *generation);
                 const auto capabilities =
-                    issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
+                    issuer.issue(candidate.request.static_only
+                                     ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
+                                     : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
                 if (!capabilities) {
                     preparation_diagnostics = {
                         error("editor_preview.focused_layout_capabilities_failed",
@@ -2833,6 +2855,12 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
         fail(std::move(preparation_diagnostics));
         return;
     }
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        fail({error("editor_preview.static_layout_initialization",
+                    std::string(m_dependencies.scripts.static_initialization_failure()))});
+        return;
+    }
 
     auto committed = transaction.commit_on_owner(false);
     if (!committed) {
@@ -2850,12 +2878,40 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     release_state(m_rollback);
     m_rollback = std::move(m_committed);
     m_committed = std::move(prepared_state);
-    m_dependencies.layouts.commit_focused_preview();
+    if (candidate.request.static_only) {
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(candidate.request.apply_sequence);
+        runtime::RuntimeCapabilityIssuer issuer(*m_committed.query_provider,
+                                                *m_committed.cursor_commands, *generation);
+        const auto capabilities =
+            issuer.issue(runtime::RuntimeCapabilityProfile::StaticLayoutInitialization);
+        if (!capabilities) {
+            m_dependencies.complete(candidate.request, "failed",
+                                    {error("editor_preview.focused_layout_capabilities_failed",
+                                           "Static Layout capabilities could not be issued")});
+            return;
+        }
+        auto activation =
+            m_dependencies.scripts.activate_environment(m_committed.script_environment);
+        m_dependencies.scripts.replace_runtime_capabilities(*capabilities);
+        m_dependencies.layouts.commit_focused_preview();
+        m_dependencies.scripts.clear_runtime_capabilities();
+        m_dependencies.scripts.seal_static_initialization();
+    } else {
+        m_dependencies.layouts.commit_focused_preview();
+    }
     m_dependencies.stage.reset();
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     m_dependencies.world_resources.clear();
-    m_dependencies.complete(candidate.request, "applied", {});
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty())
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
+    else
+        m_dependencies.complete(candidate.request, "applied", {});
 }
 
 void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet leases)

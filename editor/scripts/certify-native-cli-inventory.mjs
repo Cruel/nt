@@ -58,6 +58,7 @@ const witnesses = {
   'render stage': '../../tests/native_cli/focused_render.py',
   'render composition': '../../tests/native_cli/focused_render.py',
   'render animation': '../../tests/native_cli/focused_render.py',
+  'render layout': '../../tests/native_cli/focused_render.py',
   'daemon status': 'certify-native-cli-owner-lifecycle.mjs',
   'daemon stop': 'certify-native-cli-owner-lifecycle.mjs',
   'test run': 'certify-native-cli-tests.mjs',

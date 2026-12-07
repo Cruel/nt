@@ -70,7 +70,8 @@ displayless CPU-only environment. Use `render composition <id>` for a detached
 Composition (`--space canvas-2d|world-3d`, optional `--inputs <file.json>`) and
 `render animation <id>` for an Animation on its authored canvas (optional
 `--motion <id>`). Both require `--output <path.png>` and share the common render
-options. Room and standalone Layout rendering are not yet supported.
+options. Use `render layout <id>` for a standalone document or fragment host
+with authored defaults and restricted initialization. Room rendering is not yet supported.
 
 When the editor is open, continue editing tracked Project source normally unless an unsaved working
 source is explicitly identified in the publication manifest. This also works after the editor closes:

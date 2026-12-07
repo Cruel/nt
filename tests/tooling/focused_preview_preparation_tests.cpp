@@ -212,6 +212,29 @@ int main(int argc, char** argv)
                         data.at("layouts").at(0).at("layoutId") == "monitor" &&
                         !data.at("layouts").at(0).at("rml").at("text").get<std::string>().empty(),
                     "World Stage omitted its integral LayoutSurface document.");
+            const auto layout_snapshot =
+                world_session->prepare_focused_working(0, "layout", "monitor");
+            require(layout_snapshot.accepted, layout_snapshot.error);
+            require(!layout_snapshot.owners.contains("stages/world"),
+                    "Standalone Layout admitted its unrelated containing Stage.");
+            const auto layout_dir = world.directory / "standalone-layout";
+            fs::create_directory(layout_dir);
+            options.id = "monitor";
+            options.subject = "layout";
+            options.time_ms = 750;
+            const auto layout_result =
+                cli::prepare_focused_stage(layout_snapshot, world_root, layout_dir, options);
+            diagnostics.clear();
+            for (const auto& item : layout_result.diagnostics)
+                diagnostics += item.message + "\n";
+            require(layout_result.prepared.has_value(), diagnostics);
+            const auto& wire = layout_result.prepared->request_wire;
+            require(wire.at("kind") == "layout-preview" &&
+                        wire.at("data").at("layoutId") == "monitor" &&
+                        wire.at("data").at("sampleTimeMs") == 750 &&
+                        wire.at("data").contains("localization") &&
+                        !wire.at("data").contains("stages"),
+                    "Standalone Layout did not retain its native subject and fixed context.");
         }
         std::cout << "Focused Stage preparation certification passed.\n";
         return 0;
