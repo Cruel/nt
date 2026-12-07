@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include "pseudo_localization.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <chrono>
@@ -41,6 +42,25 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--pseudo-witness") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto witness = nlohmann::json::parse(input);
+            auto results = nlohmann::json::array();
+            for (const auto& source : witness.at("texts")) {
+                const auto result = authoring::pseudo_localize_text(source.get<std::string>());
+                results.push_back(
+                    {{"text", result.text}, {"boundaryOffsets", result.boundary_offsets}});
+            }
+            std::cout << nlohmann::json{{"texts", results},
+                                        {"rml",
+                                         authoring::pseudo_localize_rml_messages(
+                                             witness.at("rml").get<std::string>(),
+                                             witness.at("namedSources")
+                                                 .get<std::map<std::string, std::string>>())}}
+                             .dump();
+            return 0;
+        }
         if (argc == 6 && std::string_view(argv[1]) == "--emit-worker-request") {
             const auto root = fs::canonical(argv[2]);
             const auto private_root = fs::canonical(argv[3]);

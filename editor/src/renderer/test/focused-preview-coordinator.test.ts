@@ -311,6 +311,97 @@ describe('FocusedPreviewFreshnessCoordinator', () => {
     },
   );
 
+  it('uses native full preparation once and retains the certified Stage transform delta path', async () => {
+    const coordinator = new FocusedPreviewFreshnessCoordinator();
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'sprite', transform: { position: [0, 0, 0] } }],
+      },
+    };
+    const result: AppliedPreviewDocumentResult = {
+      disposition: 'applied',
+      projectInstanceId: 'project-one',
+      kind: 'stage-preview',
+      recordId: 'hall',
+      revision,
+      resourceStageGeneration: 1,
+    };
+    const prepare = vi.fn(async (_session: string, workingRevision: number) => ({
+      status: 'prepared',
+      workingRevision,
+      resourceRevision: revision,
+      fetchPaths: {},
+      diagnostics: [],
+      document: {
+        protocol: 'noveltea.focused-editor-document',
+        protocolVersion: 1,
+        requestId: 'host',
+        applySequence: 1,
+        projectInstanceId: 'host-source-proof',
+        resourceStageGeneration: 1,
+        kind: 'stage-preview',
+        recordId: 'hall',
+        revision,
+        resourceRevision: revision,
+        resources: [],
+        data: {},
+      },
+    }));
+    vi.stubGlobal('window', { noveltea: { nativeProjectPrepareFocusedWorking: prepare } });
+    const applyFull = vi.fn(async () => result);
+    const applyDelta = vi.fn(async (update: StageTransformDelta) => ({
+      ...result,
+      revision: update.nextRevision,
+    }));
+    const lease = createLease(applyFull, null, null, applyDelta);
+    const submit = (n: number, affectedPaths: string[]) =>
+      coordinator.submit({
+        project,
+        projectSessionId: '11111111-1111-4111-8111-111111111111',
+        projectInstanceId: 'project-one',
+        projectRevision: n,
+        nativeWorkingRevision: n,
+        affectedPaths,
+        graph: nativeRoomGraph(n, 'old', n, {}, 7),
+        sourceAnalysis: [],
+        root: { kind: 'stage-preview', recordId: 'hall' },
+        inputs: { displayPreference: { mode: 'project' }, sampleTimeMs: null },
+        lease,
+      });
+    try {
+      submit(1, ['/']);
+      await runNextFrame();
+      expect(prepare).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111',
+        1,
+        {
+          subject: 'stage',
+          recordId: 'hall',
+          locale: 'en',
+          displayPreference: { mode: 'project' },
+          previewInputs: { sampleTimeMs: null },
+        },
+        'glsl-330',
+      );
+      expect(applyFull).toHaveBeenCalledTimes(1);
+      expect(adapterBuild).not.toHaveBeenCalled();
+      project.stages.hall!.data.nodes[0]!.transform = { position: [15, 20, 0] };
+      submit(2, ['/stages/hall/data/nodes/0/transform/position/0']);
+      await runNextFrame();
+      await vi.waitFor(() => expect(applyDelta).toHaveBeenCalledTimes(1));
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(applyFull).toHaveBeenCalledTimes(1);
+      expect(applyDelta.mock.calls[0]?.[0].baseRevision).toBe(revision);
+    } finally {
+      coordinator.dispose();
+    }
+  });
+
   it.each(['delta', 'full'] as const)(
     'retires only the dispatched overlay prefix when a newer revision supersedes an in-flight %s',
     async (firstPath) => {

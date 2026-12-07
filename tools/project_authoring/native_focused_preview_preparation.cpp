@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include "pseudo_localization.hpp"
 
 #include "material_semantics.hpp"
 #include "native_authoring_resources.hpp"
@@ -325,7 +326,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const auto locale = options.locale.empty()
                                 ? localization.at("defaultLocale").get<std::string>()
                                 : options.locale;
-        if (!localization.at("locales").contains(locale))
+        const bool pseudo = interactive && locale == authoring::pseudo_preview_locale;
+        const auto physical_locale =
+            pseudo ? localization.at("sourceLocale").get<std::string>() : locale;
+        if (!localization.at("locales").contains(physical_locale))
             throw Failure(4, "Unknown focused locale: " + locale);
         if (snapshot.locale != locale)
             throw Failure(4, "Focused source snapshot was admitted for another locale.");
@@ -411,9 +415,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // The worker is a detached one-shot locale, not a running game.
         // Keep all locale definitions for MessageRealizer fallback, but
         // retain only the admitted active font stack.
-        compiled_localization["defaultLocale"] = locale;
+        compiled_localization["defaultLocale"] = physical_locale;
         for (auto& definition : compiled_localization["locales"])
-            if (definition.at("locale") != locale)
+            if (definition.at("locale") != physical_locale)
                 definition["fontStack"] = Json::array();
         const auto typed_catalog = core::editor::decode_focused_resource_catalog_text(
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
@@ -589,14 +593,23 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             return {{"kind", "asset"}, {"logicalPath", "project:/" + asset_paths.at(id)}};
         };
         std::set<std::string> script_paths;
+        std::map<std::string, std::string> named_sources;
+        if (pseudo)
+            for (const auto& message : localization.at("messages"))
+                if (message.at("kind") == "named")
+                    named_sources.emplace(message.at("key").get<std::string>(),
+                                          message.at("source").get<std::string>());
         for (const auto& layout : layouts) {
             const auto id = layout.at("id").get<std::string>();
             auto rml = source_component(layout.at("rml"));
             const auto& authored = project.at("layouts").at(id).at("data");
             // Live Layouts execute authored source, not the compiled message-ID
             // rewrite used by the isolated static runtime.
-            if (interactive && rml.at("kind") == "inline")
-                rml["text"] = authored.at("rml").at("sourceText");
+            if (interactive && rml.at("kind") == "inline") {
+                const auto text = authored.at("rml").at("sourceText").get<std::string>();
+                rml["text"] =
+                    pseudo ? authoring::pseudo_localize_rml_messages(text, named_sources) : text;
+            }
             std::string inline_id = id;
             for (auto& character : inline_id)
                 if (!((character >= 'a' && character <= 'z') ||

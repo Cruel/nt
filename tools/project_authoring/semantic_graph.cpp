@@ -2916,7 +2916,10 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
         const auto& locales = model.at("locales");
         result.locale =
             locale.empty() ? member_string(model, "defaultLocale") : std::string(locale);
-        if (!locales.contains(result.locale))
+        const auto physical_locale = interactive_editor && result.locale == "__noveltea_pseudo__"
+                                         ? member_string(model, "sourceLocale")
+                                         : result.locale;
+        if (!locales.contains(physical_locale))
             throw std::runtime_error("Unknown focused locale: " + result.locale);
         // Localization mappings are Project fields, not edges outgoing from
         // a base Asset record. Select the realization along the declared
@@ -2930,7 +2933,7 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             const auto base_id = owner.substr(7);
             const auto& mappings = model.at("assets");
             std::set<std::string> visited;
-            auto current = result.locale;
+            auto current = physical_locale;
             while (!current.empty() && visited.insert(current).second) {
                 if (mappings.contains(current) && mappings.at(current).contains(base_id)) {
                     const auto& target = mappings.at(current).at(base_id);
@@ -2954,7 +2957,7 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
         // or the Project text stack already admitted above. Unlike messages
         // and Asset realizations, font stacks do not inherit parent locales.
         {
-            const auto& definition = locales.at(result.locale);
+            const auto& definition = locales.at(physical_locale);
             if (definition.contains("fontStack") && definition.at("fontStack").is_array())
                 for (const auto& font : definition.at("fontStack").array_range()) {
                     const auto font_id = member_string(font.at("$ref"), "id");

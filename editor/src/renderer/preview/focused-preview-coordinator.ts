@@ -21,7 +21,12 @@ import type {
   PreviewRootKey,
   StageTransformDelta,
 } from '../../shared/focused-preview-contracts';
-import { stageTransformDeltaSchema } from '../../shared/focused-preview-contracts';
+import {
+  stageTransformDeltaSchema,
+  transportPinnedFocusedDocument,
+} from '../../shared/focused-preview-contracts';
+import { nativeFocusedWorkingRequestSchema } from '../../main/services/native-authoring-worker-contract';
+import { effectivePreviewLocale } from '../../shared/preview-locale';
 import { sha256PrefixedUtf8 } from '../../shared/web-crypto';
 import { certifiedGraphGeneration, directStageTransforms } from './stage-transform-delta';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -46,6 +51,9 @@ export interface FocusedPreviewDesiredState {
   projectSessionId: string | null;
   projectInstanceId: string;
   projectRevision: number;
+  /** Undefined only for non-native fixtures; null waits for acknowledged native
+   * authority. No renderer Project is ever used to fill native preparation. */
+  nativeWorkingRevision?: number | null;
   affectedPaths: readonly string[];
   prepareOverlayRetirement?: (workingRevision: number) => StageOverlayRetirement | undefined;
   graph: AuthoringDependencyGraphSnapshot | null;
@@ -242,18 +250,31 @@ export class FocusedPreviewFreshnessCoordinator {
     activeShaderVariant: FocusedPreviewHostCapabilities['activeShaderVariant'];
   } | null> {
     const adapter = focusedPreviewAdapterFor(state.root.kind);
+    const native =
+      state.nativeWorkingRevision !== undefined &&
+      state.root.kind !== 'room-preview' &&
+      state.root.kind !== 'shader-preview';
+    if (native && state.nativeWorkingRevision === null) return null;
     if (
       adapter.topologyDependent &&
       (!state.graph ||
         state.graph.projectInstanceId !== state.projectInstanceId ||
-        state.graph.projectRevision !== state.projectRevision)
+        state.graph.projectRevision !== state.projectRevision ||
+        (native &&
+          (!('nativeGraph' in state.graph) ||
+            (state.graph as NativeRendererGraphSnapshot).nativeGraph.workingRevision !==
+              state.nativeWorkingRevision)))
     )
       return null;
     const inputs = validateFocusedPreviewInputs(state.root.kind, state.inputs);
     const activeShaderVariant = state.lease.activeShaderVariant();
     if (!activeShaderVariant) return null;
     const hostCapabilities: FocusedPreviewHostCapabilities = { activeShaderVariant };
-    const inputRevision = await canonicalFocusedPreviewInputRevision({ inputs, hostCapabilities });
+    const inputRevision = await canonicalFocusedPreviewInputRevision({
+      inputs,
+      hostCapabilities,
+      ...(native ? { locale: effectivePreviewLocale(state.project) } : {}),
+    });
     return { adapter, inputs, inputRevision, activeShaderVariant };
   }
 
@@ -261,6 +282,51 @@ export class FocusedPreviewFreshnessCoordinator {
     state: FocusedPreviewDesiredState,
     prepared: NonNullable<Awaited<ReturnType<FocusedPreviewFreshnessCoordinator['prepareBuild']>>>,
   ): Promise<FocusedRecordPreviewDocument> {
+    if (
+      state.nativeWorkingRevision !== undefined &&
+      state.root.kind !== 'room-preview' &&
+      state.root.kind !== 'shader-preview'
+    ) {
+      if (!state.projectSessionId || state.nativeWorkingRevision === null)
+        throw new Error('Native focused preview requires an acknowledged Project revision.');
+      const { displayPreference, ...previewInputs } = prepared.inputs as Record<string, unknown>;
+      const request = nativeFocusedWorkingRequestSchema.parse({
+        subject:
+          state.root.kind === 'stage-preview'
+            ? 'stage'
+            : state.root.kind === 'composition-preview'
+              ? 'composition'
+              : 'layout',
+        recordId: state.root.recordId,
+        locale: effectivePreviewLocale(state.project),
+        displayPreference,
+        previewInputs,
+      });
+      const result = await window.noveltea.nativeProjectPrepareFocusedWorking(
+        state.projectSessionId,
+        state.nativeWorkingRevision,
+        request,
+        prepared.activeShaderVariant,
+      );
+      if (result.workingRevision !== state.nativeWorkingRevision)
+        throw new Error('Native focused preview returned a stale working revision.');
+      if (result.status === 'blocked')
+        throw new Error(
+          result.diagnostics.map((item) => item.message).join('\n') ||
+            'Native focused preparation was blocked.',
+        );
+      if (
+        result.document.kind !== state.root.kind ||
+        result.document.recordId !== state.root.recordId ||
+        result.document.resourceRevision !== result.resourceRevision
+      )
+        throw new Error('Native focused preview returned a mismatched document.');
+      return transportPinnedFocusedDocument(result.document, result.fetchPaths, {
+        projectInstanceId: state.projectInstanceId,
+        projectRevision: state.projectRevision,
+        inputRevision: prepared.inputRevision,
+      });
+    }
     const hostCapabilities: FocusedPreviewHostCapabilities = {
       activeShaderVariant: prepared.activeShaderVariant,
     };

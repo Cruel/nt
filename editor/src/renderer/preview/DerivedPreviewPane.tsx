@@ -6,6 +6,7 @@ import {
 import { useFocusedPreviewDependencyGraphSnapshot } from '@/project/authoring-dependency-graph-runtime';
 import { nativeRendererGraphService } from '@/project/native-authoring-graph-runtime';
 import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -101,6 +102,15 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const projectRevision = useProjectStore((state) => state.projectRevision);
+  const nativeWorkingRevision = useCommandStore((state) =>
+    state.nativeProjectSessionId !== projectSessionId || projectSessionId === null
+      ? undefined
+      : state.nativeProjectionRevision !== projectRevision ||
+          (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
+          state.nativeMutationFailure
+        ? null
+        : state.nativeWorkingRevision,
+  );
   const publication = useProjectStore((state) => state.lastMutationPublication);
   const graph = useFocusedPreviewDependencyGraphSnapshot();
   const sourceAnalysis = useMemo(() => [], []);
@@ -180,6 +190,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       projectSessionId,
       projectInstanceId,
       projectRevision,
+      nativeWorkingRevision,
       affectedPaths:
         publication?.changeSet.projectInstanceId === projectInstanceId &&
         publication.changeSet.projectRevision === projectRevision
@@ -221,6 +232,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     projectSessionId,
     projectInstanceId,
     projectRevision,
+    nativeWorkingRevision,
     publication,
     readyRevision,
     root,

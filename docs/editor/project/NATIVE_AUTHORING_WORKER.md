@@ -225,9 +225,19 @@ rotation, bounded generation eviction or explicit release. The widget's opaque
 `__focused-prepared` fetch paths do not participate in native resource identity
 or the Stage transform delta revision chain. The typed preload operation exposes
 the prepared document and fetch map, not the detached Project or private host
-paths. Interactive Room projection, pseudo-locale parity and the production
-renderer cutover are still pending; the existing renderer path remains active
-until replacement witnesses pass.
+paths. A virtual pseudo-locale is admitted only in the interactive context,
+using the source locale's physical Asset and font selection. The host's
+target-independent text/RML transformation preserves protected tokens and
+Unicode code-point boundary offsets; a native/TypeScript differential witness
+and an actual unsaved Layout test exercise this path.
+
+The focused coordinator uses native preparation for acknowledged native Stage,
+Composition and Layout sessions. It retains the local routing identity and
+input revision while preserving the host's document/resource SHA-256 identities.
+Certified transform edits still take the incremental delta path before any full
+preparation. Interactive Room projection (including its pseudo-localized
+semantic text), removal of the duplicate Room and spatial/Layout builders,
+and packaged WASM/performance certification remain pending.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

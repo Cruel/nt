@@ -161,7 +161,7 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
                 noveltea_content noveltea_runtime noveltea_script_lua noveltea_presentation)
     noveltea_apply_policy_warnings(noveltea_native_project_compiler)
     add_library(noveltea_focused_preview_preparation STATIC
-        native_focused_preview_preparation.cpp)
+        native_focused_preview_preparation.cpp pseudo_localization.cpp)
     target_compile_features(noveltea_focused_preview_preparation PUBLIC cxx_std_20)
     target_compile_definitions(noveltea_focused_preview_preparation PRIVATE
         ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})

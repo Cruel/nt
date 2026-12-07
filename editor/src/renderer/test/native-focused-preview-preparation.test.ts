@@ -18,6 +18,13 @@ import {
   projectNativeManifest,
 } from '../../shared/focused-preview-contracts';
 import { EnginePreviewServer } from '../../main/engine-preview-server';
+import { spawnSync } from 'node:child_process';
+import {
+  PSEUDO_PREVIEW_LOCALE,
+  pseudoLocalizeText,
+  pseudoLocalizeRmlMessages,
+} from '../../shared/pseudo-localization';
+import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 
 vi.mock('electron', () => ({
   app: { isPackaged: false, getAppPath: () => process.cwd() },
@@ -207,6 +214,38 @@ describe('native focused working transport admission', () => {
 
 const addon = process.env.NOVELTEA_AUTHORING_NODE_ADDON;
 const cli = process.env.NOVELTEA_CLI;
+const preparationWitness = process.env.NOVELTEA_FOCUSED_PREPARATION_CERTIFY;
+describe.skipIf(!preparationWitness)('native pseudo-localization differential witness', () => {
+  it('preserves markup, named message keys and Unicode code-point cue boundaries', () => {
+    const texts = [
+      '',
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz',
+      'Hello {name}! <em>traveler</em> &amp; [shake]Hi[/shake] [[nt-cue:id]]',
+      'Ångström 日本語 🌸 Open {door-id} &x; &#123; &#xFACE; {{literal}}',
+      '< 2 [123] [tag=color] [tag with args] {bad name} [a\nword]',
+      '[\u3000shake\u00a0] <\u2000em> {x_y} &#XAB;',
+    ];
+    const namedSources = { greeting: 'Welcome, {name}!' };
+    const rml =
+      '<rml><head></head><body><nt-tr>Hello <em>traveler</em> &amp; friend.</nt-tr>' +
+      '<NT-TR key="greeting" arg-name="{{ score > 0 and \'Ada\' or \'Lin\' }}" / >' +
+      '<nt-tr key="unknown"/><nt-tr key="greeting">ignored</nt-tr></body></rml>';
+    const project = {
+      localization: {
+        messages: { greeting: { kind: 'named', key: 'greeting', source: namedSources.greeting } },
+      },
+    } as unknown as AuthoringProject;
+    const result = spawnSync(path.resolve(preparationWitness!), ['--pseudo-witness'], {
+      input: JSON.stringify({ texts, rml, namedSources }),
+      encoding: 'utf8',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      texts: texts.map(pseudoLocalizeText),
+      rml: pseudoLocalizeRmlMessages(project, rml),
+    });
+  });
+});
 describe.skipIf(!addon || !cli)('real native host and pinned editor transport', () => {
   it('prepares the acknowledged unsaved working Stage without a renderer Project or PNG worker', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-host-'));
@@ -282,6 +321,74 @@ describe.skipIf(!addon || !cli)('real native host and pinned editor transport', 
       await server.stop();
       if (priorPreviewRoot === undefined) delete process.env.NOVELTEA_ENGINE_PREVIEW_ROOT;
       else process.env.NOVELTEA_ENGINE_PREVIEW_ROOT = priorPreviewRoot;
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('materializes pseudo-localized RML from the unsaved working Layout', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-pseudo-'));
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    const server = new EnginePreviewServer();
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/spatial-reference-b'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      const source = path.join(root, 'records/layouts/monitor/layout.rml');
+      const saved = await readFile(source, 'utf8');
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        {
+          addonPath: path.resolve(addon!),
+          workerScript: path.resolve(
+            process.cwd(),
+            'dist-electron/authoring-worker/native-authoring-worker.cjs',
+          ),
+          pollIntervalMs: 0,
+        },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('focused-pseudo');
+      const rml =
+        '<rml><head></head><body><nt-tr>Hello <em>traveler</em> &amp; friend.</nt-tr></body></rml>';
+      const edited = await working.stageTextSource('records/layouts/monitor/layout.rml', rml);
+      expect(edited.accepted, edited.error).toBe(true);
+      const revision = edited.snapshot.workingRevision;
+      server.setProjectFilePath(path.join(root, 'project.yaml'), 'focused-pseudo');
+      const request = {
+        subject: 'layout',
+        recordId: 'monitor',
+        locale: PSEUDO_PREVIEW_LOCALE,
+        displayPreference: { mode: 'project' },
+        previewInputs: {},
+      } satisfies NativeFocusedWorkingRequest;
+      const result = await prepareNativeFocusedWorking({
+        projectSessionId: 'focused-pseudo',
+        projectRoot: root,
+        expectedWorkingRevision: revision,
+        request,
+        shaderVariant: 'essl-300',
+        previewServer: server,
+        captureSnapshot: () => working.prepareFocusedWorking(revision, request),
+        isCurrent: () => working.workingRevision() === revision,
+      });
+      expect(result.status, JSON.stringify(result.diagnostics)).toBe('prepared');
+      if (result.status !== 'prepared') throw new Error('Expected native pseudo preview.');
+      expect(result.document.data).toMatchObject({
+        rml: {
+          kind: 'inline',
+          text: pseudoLocalizeRmlMessages(
+            {
+              localization: { messages: {} },
+            } as unknown as AuthoringProject,
+            rml,
+          ),
+        },
+      });
+      expect(await readFile(source, 'utf8')).toBe(saved);
+    } finally {
+      await bridge?.closeAndWait();
+      await server.stop();
       await rm(root, { recursive: true, force: true });
     }
   }, 120_000);
