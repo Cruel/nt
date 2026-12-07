@@ -937,26 +937,13 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes",
-                         "bootstrapModule",
-                         "definitions",
-                         "entrypoint",
-                         "flowPrediction",
-                         "interactableInstances",
-                         "inventories",
-                         "localization",
-                         "project",
-                         "properties",
-                         "resources",
-                         "saveContract",
-                         "schema",
-                         "schemaVersion",
-                         "settings",
-                         "traits",
-                         "undefinedInteractionProgram",
-                         "stages",
-                         "compositions",
-                         "motionTracks",
+                        {"archetypes",     "bootstrapModule", "definitions",
+                         "entrypoint",     "flowPrediction",  "interactableInstances",
+                         "inventories",    "localization",    "project",
+                         "properties",     "resources",       "saveContract",
+                         "schema",         "schemaVersion",   "settings",
+                         "traits",         "typography",      "undefinedInteractionProgram",
+                         "stages",         "compositions",    "motionTracks",
                          "roomStageMounts"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
@@ -983,6 +970,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
     const auto* undefined_interaction_value =
         undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
     auto spatial = decode_spatial_definitions(decoder, document);
+    auto typography = decode_typography(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1664,7 +1652,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(*scenes),
                       std::move(*dialogues),
                       std::move(*maps),
-                      std::move(spatial)});
+                      std::move(spatial),
+                      std::move(typography)});
 }
 
 } // namespace noveltea::core::compiled::wire

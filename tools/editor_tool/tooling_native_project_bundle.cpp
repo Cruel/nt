@@ -158,6 +158,7 @@ std::filesystem::path checked_source(const std::filesystem::path& root, std::str
 bool pinned_canonical_path(std::string_view path)
 {
     return path == "project.yaml" || path == "editor.yaml" || path == "traits.yaml" ||
+           path == "typography.yaml" ||
            (path.starts_with("records/") && (path.ends_with(".yaml") || path.ends_with(".lua") ||
                                              path.ends_with(".rml") || path.ends_with(".rcss"))) ||
            (path.starts_with("i18n/") && path.ends_with(".yaml")) || path.starts_with("scripts/");
@@ -177,14 +178,16 @@ void project_paths(const Json& effective, const ProjectSession* session,
         }
     } else if (pinned_revisions) {
         std::set<std::string> expected_canonical;
-        for (const auto& [path, _] : pinned_revisions->items()) {
+        for (const auto& [path, revision] : pinned_revisions->items()) {
+            if (path == "typography.yaml" && revision == "absent")
+                continue;
             if (pinned_canonical_path(path))
                 expected_canonical.insert(path);
             else if (path.starts_with("workflows/"))
                 files.insert(path);
         }
         std::set<std::string> observed;
-        for (const auto* name : {"project.yaml", "editor.yaml", "traits.yaml"})
+        for (const auto* name : {"project.yaml", "editor.yaml", "traits.yaml", "typography.yaml"})
             if (std::filesystem::is_regular_file(root / name))
                 observed.insert(name);
         for (const auto* directory : {"records", "i18n", "scripts"}) {
@@ -293,7 +296,7 @@ Json complete_project(ProjectSession& session)
     for (const auto& [owner, snapshot] : session.validated_disk_record_snapshots()) {
         if (!snapshot.valid || snapshot.normalized_json.empty())
             throw std::runtime_error("A validated Project contains an invalid native owner.");
-        if (owner == "traits" || owner == "editor") {
+        if (owner == "traits" || owner == "editor" || owner == "typography") {
             effective[owner] = Json::parse(snapshot.normalized_json);
             continue;
         }

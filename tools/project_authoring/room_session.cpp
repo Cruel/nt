@@ -986,8 +986,9 @@ const std::map<std::string, std::string>& record_contracts()
 bool tracked_fragment(std::string_view name)
 {
     static const std::set<std::string> fixed{
-        "project.yaml",       "traits.yaml",           "editor.yaml",        "i18n/project.yaml",
-        "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
+        "typography.yaml",       "project.yaml",       "traits.yaml",
+        "editor.yaml",           "i18n/project.yaml",  "i18n/messages.yaml",
+        "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml"};
     if (fixed.contains(std::string(name)))
         return true;
     for (const auto prefix :
@@ -1564,6 +1565,38 @@ RoomSession::open_traits_source(const std::filesystem::path& project_root, std::
 }
 
 std::unique_ptr<RoomSession>
+RoomSession::open_typography_source(const std::filesystem::path& project_root, std::string& error)
+{
+    try {
+        const auto path = project_root / "typography.yaml";
+        auto bytes = admitted_bytes(path);
+        const auto opened = admitted_yaml(path, bytes);
+        if (!opened.accepted)
+            throw std::runtime_error("Invalid Typography YAML: " + opened.error);
+        auto result = std::unique_ptr<RoomSession>(
+            new RoomSession(path, "", std::move(bytes), opened.source_json));
+        result->is_typography_ = true;
+        result->validation_contract_ = "WorkspaceTypography";
+        error.clear();
+        return result;
+    } catch (const std::exception& exception) {
+        error = exception.what();
+        return nullptr;
+    }
+}
+
+std::unique_ptr<RoomSession>
+RoomSession::stage_new_typography_source(const std::filesystem::path& project_root)
+{
+    auto result = std::unique_ptr<RoomSession>(
+        new RoomSession(project_root / "typography.yaml", "", "", "{}"));
+    result->disk_revision_ = "absent";
+    result->is_typography_ = true;
+    result->validation_contract_ = "WorkspaceTypography";
+    return result;
+}
+
+std::unique_ptr<RoomSession>
 RoomSession::open_localization_source(const std::filesystem::path& project_root,
                                       std::string_view relative_path, std::string& error)
 {
@@ -1908,14 +1941,16 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
     for (const auto& [path, revision] : validation_pending_source_revisions_) {
         if (revision != "absent" || !path.ends_with(".yaml"))
             continue;
-        if (path.starts_with("i18n/locales/") || path.starts_with("i18n/assets/")) {
+        if (path == "typography.yaml" || path.starts_with("i18n/locales/") ||
+            path.starts_with("i18n/assets/")) {
+            const auto owner = path == "typography.yaml" ? "typography" : path;
             validation_source_paths_.erase(path);
-            validation_records_.erase(path);
+            validation_records_.erase(owner);
             validation_source_revisions_.erase(path);
             validation_source_errors_.erase(path);
-            validation_contributions_.erase(path);
-            validation_source_locations_.erase(path);
-            validation_invalidated_owners_.insert(path);
+            validation_contributions_.erase(owner);
+            validation_source_locations_.erase(owner);
+            validation_invalidated_owners_.insert(owner);
         } else if (path.starts_with("records/")) {
             const auto name = path.substr(sizeof("records/") - 1);
             const auto slash = name.find('/');
@@ -1960,6 +1995,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             owner = "editor";
         else if (path == "traits.yaml")
             owner = "traits";
+        else if (path == "typography.yaml")
+            owner = "typography";
         else if (path.starts_with("i18n/"))
             owner = path;
         else if (path.starts_with("records/")) {
@@ -2089,6 +2126,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             record = RoomSession::open_editor_source(root_, error);
         else if (owner == "traits")
             record = RoomSession::open_traits_source(root_, error);
+        else if (owner == "typography")
+            record = RoomSession::open_typography_source(root_, error);
         else if (owner.starts_with("i18n/"))
             record = RoomSession::open_localization_source(root_, owner, error);
         else {
@@ -2660,7 +2699,7 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
                 const auto end = issue.path.find('/', slash + 1);
                 owner =
                     issue.path.substr(1, end == std::string::npos ? std::string::npos : end - 1);
-            } else if (family == "traits" || family == "editor")
+            } else if (family == "traits" || family == "editor" || family == "typography")
                 owner = family;
         }
         const auto record = validation_records_.find(owner);
@@ -4920,6 +4959,8 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             if (family == "traits")
                 add("traits", "/");
             add("editor", "/recordMetadata/" + family);
+        } else if (unit == "project:typography") {
+            add("typography", "/");
         } else if (unit == "project:localization") {
             for (const auto& [owner, record] : records_)
                 if (owner.starts_with("i18n/") && record->snapshot().dirty)
@@ -5014,8 +5055,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
         const auto slash = name.find('/');
         const auto family = name.substr(0, slash);
         const auto id = slash == std::string::npos ? std::string() : name.substr(slash + 1);
-        if (name != "editor" && name != "traits" && !name.starts_with("i18n/") &&
-            (!record_contracts().contains(family) || !is_id(id))) {
+        if (name != "editor" && name != "traits" && name != "typography" &&
+            !name.starts_with("i18n/") && (!record_contracts().contains(family) || !is_id(id))) {
             result.error = "Unsupported native record owner.";
         } else if (deleted_records_.contains(name)) {
             result.error = "Record has a pending native structural deletion: " + name;
@@ -5025,7 +5066,8 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
                 result.error = "External source conflict for " + name;
             else
                 result.accepted = true;
-        } else if (name != "editor" && name != "traits" && !name.starts_with("i18n/") &&
+        } else if (name != "editor" && name != "traits" && name != "typography" &&
+                   !name.starts_with("i18n/") &&
                    !std::filesystem::exists(
                        root_ / "records" / family /
                        (family == "layouts" ? id + "/layout.yaml" : id + ".yaml"))) {
@@ -5036,8 +5078,9 @@ RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
             result.error = "Record does not exist.";
         } else {
             std::string error;
-            auto record = name == "editor"   ? RoomSession::open_editor_source(root_, error)
-                          : name == "traits" ? RoomSession::open_traits_source(root_, error)
+            auto record = name == "editor"       ? RoomSession::open_editor_source(root_, error)
+                          : name == "traits"     ? RoomSession::open_traits_source(root_, error)
+                          : name == "typography" ? RoomSession::open_typography_source(root_, error)
                           : name.starts_with("i18n/")
                               ? RoomSession::open_localization_source(root_, name, error)
                               : RoomSession::open_record(root_, family, id, error);
@@ -5100,12 +5143,12 @@ RoomSessionResult ProjectSession::reconcile_owner(std::string_view owner)
             (name.starts_with("i18n/locales/") || name.starts_with("i18n/assets/")) &&
             name.ends_with(".yaml") &&
             name.find("/", sizeof("i18n/locales/") - 1) == std::string::npos;
-        if (optional_record || optional_locale) {
+        if (optional_record || optional_locale || name == "typography") {
             const auto path =
                 optional_record
                     ? (family == "layouts" ? root_ / "records" / family / id / "layout.yaml"
                                            : root_ / "records" / family / (id + ".yaml"))
-                    : root_ / name;
+                    : root_ / (name == "typography" ? "typography.yaml" : name);
             try {
                 if (source_revision_or_absent(path) == "absent") {
                     if (auto found = records_.find(name); found != records_.end()) {
@@ -5222,6 +5265,10 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                 staged = RoomSession::open_editor_source(root_, error);
             else if (name == "traits")
                 staged = RoomSession::open_traits_source(root_, error);
+            else if (name == "typography")
+                staged = source_revision_or_absent(root_ / "typography.yaml") == "absent"
+                             ? RoomSession::stage_new_typography_source(root_)
+                             : RoomSession::open_typography_source(root_, error);
             else if (name.starts_with("i18n/") && tracked_fragment(name))
                 staged = source_revision_or_absent(root_ / name) == "absent"
                              ? RoomSession::stage_new_localization_source(root_, name)
@@ -5242,7 +5289,7 @@ RoomSessionResult ProjectSession::recover_owner(std::uint64_t revision, std::str
                                          error);
         }
         if (!staged->is_project_ && !staged->is_editor_ && !staged->is_traits_ &&
-            !staged->is_localization_ &&
+            !staged->is_typography_ && !staged->is_localization_ &&
             ((old_disk_revision != "absent" &&
               (!base.contains("id") || base.at("id") != staged->room_id_)) ||
              !local.contains("id") || local.at("id") != staged->room_id_))
@@ -6324,7 +6371,8 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
                 (target.path.starts_with("assets/") || target.path.starts_with("support/") ||
                  target.path.starts_with("scripts/") || target.path.starts_with("shaders/") ||
                  target.path.starts_with("records/") || target.path.starts_with("i18n/") ||
-                 target.path == "traits.yaml" || target.path == "editor.yaml"))
+                 target.path == "traits.yaml" || target.path == "editor.yaml" ||
+                 target.path == "typography.yaml"))
                 validation_pending_source_revisions_.insert_or_assign(target.path,
                                                                       target.after_revision);
         for (const auto& target : prepared.targets)
@@ -6543,6 +6591,8 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                 path = root_ / "editor.yaml";
             else if (owner == "traits")
                 path = root_ / "traits.yaml";
+            else if (owner == "typography")
+                path = root_ / "typography.yaml";
             else if (owner.starts_with("i18n/") && tracked_fragment(owner))
                 path = root_ / owner;
             else {
@@ -6624,17 +6674,31 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
     std::set<std::string> affected;
     try {
         for (const auto& operation : patches) {
-            if (operation.path.starts_with("/localization/")) {
-                const auto destination = localization_patch_target(operation.path);
+            const bool typography_edit =
+                operation.path == "/typography" || operation.path.starts_with("/typography/");
+            if (typography_edit || operation.path.starts_with("/localization/")) {
+                const auto destination =
+                    typography_edit
+                        ? std::optional<LocalizationPatchTarget>(LocalizationPatchTarget{
+                              "typography", operation.path == "/typography"
+                                                ? "/"
+                                                : operation.path.substr(sizeof("/typography") - 1)})
+                        : localization_patch_target(operation.path);
                 if (!destination)
                     throw std::runtime_error("Unsupported localization edit path.");
+                const auto path =
+                    root_ / (typography_edit ? "typography.yaml" : destination->owner);
+                const auto open_fragment = [&](std::string& error) {
+                    return typography_edit ? RoomSession::open_typography_source(root_, error)
+                                           : RoomSession::open_localization_source(
+                                                 root_, destination->owner, error);
+                };
                 const bool whole_fragment = destination->relative_path == "/";
                 if (whole_fragment && operation.operation == RoomPatch::Operation::Remove) {
                     auto it = staged.find(destination->owner);
                     if (it == staged.end()) {
                         std::string error;
-                        auto fragment =
-                            RoomSession::open_localization_source(root_, destination->owner, error);
+                        auto fragment = open_fragment(error);
                         if (!fragment)
                             throw std::runtime_error("Cannot remove localization fragment: " +
                                                      error);
@@ -6656,13 +6720,12 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     std::string error;
                     std::unique_ptr<RoomSession> fragment;
                     if (whole_fragment && operation.operation == RoomPatch::Operation::Add &&
-                        !std::filesystem::exists(root_ / destination->owner) &&
-                        !std::filesystem::is_symlink(root_ / destination->owner)) {
-                        fragment =
-                            RoomSession::stage_new_localization_source(root_, destination->owner);
+                        !std::filesystem::exists(path) && !std::filesystem::is_symlink(path)) {
+                        fragment = typography_edit ? RoomSession::stage_new_typography_source(root_)
+                                                   : RoomSession::stage_new_localization_source(
+                                                         root_, destination->owner);
                     } else {
-                        fragment =
-                            RoomSession::open_localization_source(root_, destination->owner, error);
+                        fragment = open_fragment(error);
                     }
                     if (!fragment)
                         throw std::runtime_error("Cannot admit localization source: " + error);
@@ -7321,7 +7384,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
         // Preserve structurally normalized Test data for additional reference
         // diagnostics; a local semantic error still blocks native Save.
     }
-    if (result.accepted && !is_project_ && !is_editor_ && !is_traits_ &&
+    if (result.accepted && !is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
         validation_contract_.empty()) {
         const auto local =
             validate_room_map_local(is_map_ ? "maps" : "rooms", result.effective_json);
@@ -7332,7 +7395,7 @@ RoomSessionSnapshot RoomSession::snapshot() const
             state.normalized_json.clear();
     }
     const auto value = Json::parse(working_json_);
-    if (!is_project_ && !is_editor_ && !is_traits_ && !is_localization_ &&
+    if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ && !is_localization_ &&
         (!value.is_object() || !value.contains("id") || !value.at("id").is_string() ||
          value.at("id").as<std::string>() != room_id_)) {
         state.valid = false;
@@ -7437,10 +7500,11 @@ RoomSessionResult RoomSession::result(bool accepted, std::string error, bool cha
     response.error = std::move(error);
     response.snapshot = snapshot();
     if (changed)
-        response.affected_records.push_back(is_project_  ? "project"
-                                            : is_editor_ ? "editor"
-                                            : is_traits_ ? "traits"
-                                                         : record_family_ + "/" + room_id_);
+        response.affected_records.push_back(is_project_      ? "project"
+                                            : is_editor_     ? "editor"
+                                            : is_traits_     ? "traits"
+                                            : is_typography_ ? "typography"
+                                                             : record_family_ + "/" + room_id_);
     return response;
 }
 
@@ -7520,7 +7584,7 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
         if (!projected_effective_data && operations.size() == 1 &&
             operations.front().operation == RoomPatch::Operation::Replace &&
             operations.front().path != "/data" && !is_project_ && !is_editor_ && !is_traits_ &&
-            !is_localization_ && !previous.normalized_json.empty()) {
+            !is_typography_ && !is_localization_ && !previous.normalized_json.empty()) {
             const auto replacement = Json::parse(operations.front().value_json);
             // Do not parse the full normalized Record for an ordinary scalar
             // keystroke. Only broad composite replacements need projection.
@@ -7735,8 +7799,9 @@ RoomSessionResult RoomSession::reconcile_disk()
         const auto base = Json::parse(disk_json_);
         const auto local = Json::parse(working_json_);
         const auto external = Json::parse(opened.source_json);
-        if (!external.is_object() || (!is_project_ && !is_editor_ && !is_traits_ &&
-                                      (!external.contains("id") || external.at("id") != room_id_)))
+        if (!external.is_object() ||
+            (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
+             (!external.contains("id") || external.at("id") != room_id_)))
             return result(false, "External source ID or structure is invalid.");
         std::vector<RoomPatch> local_diff;
         std::vector<RoomPatch> external_diff;
@@ -7870,7 +7935,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
         return result(true);
     try {
         const auto working = Json::parse(working_json_);
-        if (!is_project_ && !is_editor_ && !is_traits_ &&
+        if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
             (!working.is_object() || !working.contains("id") || !working.at("id").is_string() ||
              working.at("id").as<std::string>() != room_id_))
             return result(false, "Cannot save a Room whose ID does not match its filename.");
@@ -7891,7 +7956,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
 
         // The same journaling writer handles both a standalone Room and Project manifest;
         // it never reopens or hashes unrelated workspace source/Asset files.
-        const auto project_root = is_project_ || is_editor_ || is_traits_
+        const auto project_root = is_project_ || is_editor_ || is_traits_ || is_typography_
                                       ? path_.parent_path()
                                       : path_.parent_path().parent_path().parent_path();
         YamlTransactionService writer(project_root);
@@ -7916,7 +7981,7 @@ RoomSessionResult RoomSession::save(std::string_view expected_disk_revision,
                 return result(false, "Rebased YAML source does not preserve the local mutation.");
         if (is_project_ && !validate_record("WorkspaceManifest", merged.source_json).accepted)
             return result(false, "Rebased Project manifest failed validation.");
-        if (!is_project_ && !is_editor_ && !is_traits_ &&
+        if (!is_project_ && !is_editor_ && !is_traits_ && !is_typography_ &&
             (!merged_json.is_object() || !merged_json.contains("id") ||
              !merged_json.at("id").is_string() || merged_json.at("id") != room_id_))
             return result(false, "Rebased Room source ID does not match filename.");

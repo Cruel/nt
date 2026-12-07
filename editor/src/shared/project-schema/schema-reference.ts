@@ -139,6 +139,7 @@ const persistedLayoutRecordSchema = authoringRecordSchemas.layouts.extend({
 export const schemaSources = {
   'project.schema.json': workspaceManifestSchema,
   'traits.schema.json': authoringProjectSchema.shape.traits,
+  'typography.schema.json': authoringProjectSchema.shape.typography.unwrap(),
   'localization.schema.json': authoringLocalizationSchema,
   'editor.schema.json': trackedEditorSchema,
   'records/assets.schema.json': authoringRecordSchemas.assets,
@@ -250,6 +251,7 @@ function schemaTitle(relativePath: string): string {
   const base = relativePath.replace(/^records\//, '').replace(/\.schema\.json$/, '');
   if (base === 'project') return 'Project workspace manifest';
   if (base === 'traits') return 'Traits';
+  if (base === 'typography') return 'Typography';
   if (base === 'localization') return 'Localization';
   if (base === 'editor') return 'Tracked editor metadata';
   const words = base.replaceAll('-', ' ');

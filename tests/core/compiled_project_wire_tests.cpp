@@ -4,6 +4,7 @@
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
+#include <noveltea/core/typography.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -90,6 +91,52 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
         REQUIRE(result);
         CHECK(document == original);
         CHECK(result.value().identity.id.text().starts_with("golden-"));
+    }
+}
+
+TEST_CASE("compiled typography wire decodes strictly and resolves effective styles", "[typography]")
+{
+    auto document = fixture("minimal");
+    document["typography"] = nlohmann::json::parse(R"({
+      "defaultStyle":"child","fallbackFontStack":["sys"],"fontFamilies":{},
+      "styles":{
+        "base":{"fontFamily":"sys","size":40,"color":"#1234ab","openTypeFeatures":{"kern":1},
+                "outline":{"color":"#fff","size":2},"shadow":{"color":"#0008ff80","offset":{"x":2,"y":3},"softness":4}},
+        "child":{"extends":"base","size":32,"openTypeFeatures":{"liga":0},
+                 "localeOverrides":{"en":{"sizeScale":0.75}}}
+      }
+    })");
+    const auto result = decode_compiled_project(document);
+    REQUIRE(result);
+    const auto effective =
+        resolve_typography(result.value().typography(), result.value().localization(), "en", {});
+    REQUIRE(effective);
+    CHECK(effective.value().size == 24);
+    CHECK(effective.value().color.r == 18.0 / 255.0);
+    REQUIRE(effective.value().outline);
+    CHECK(effective.value().outline->size == 2);
+    REQUIRE(effective.value().shadow);
+    CHECK(effective.value().shadow->offset.x == 2);
+    CHECK(effective.value().open_type_features.at("kern") == 1);
+    CHECK(effective.value().open_type_features.at("liga") == 0);
+    SECTION("Unknown field")
+    {
+        document["typography"]["styles"]["child"]["unrecognized"] = true;
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unknown_field"));
+    }
+    SECTION("Cycle")
+    {
+        document["typography"]["styles"]["base"]["extends"] = "child";
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "typography.extends_cycle"));
+    }
+    SECTION("Malformed color")
+    {
+        document["typography"]["styles"]["child"]["color"] = "#oops";
+        CHECK_FALSE(decode_compiled_project(document));
     }
 }
 

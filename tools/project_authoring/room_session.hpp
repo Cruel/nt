@@ -125,6 +125,10 @@ public:
     static std::unique_ptr<RoomSession>
     open_traits_source(const std::filesystem::path& project_root, std::string& error);
     static std::unique_ptr<RoomSession>
+    open_typography_source(const std::filesystem::path& project_root, std::string& error);
+    static std::unique_ptr<RoomSession>
+    stage_new_typography_source(const std::filesystem::path& project_root);
+    static std::unique_ptr<RoomSession>
     open_localization_source(const std::filesystem::path& project_root,
                              std::string_view relative_path, std::string& error);
     // Reuse the same absent-fragment representation for new edits and recovery.
@@ -172,6 +176,7 @@ private:
     bool is_project_ = false;
     bool is_editor_ = false;
     bool is_traits_ = false;
+    bool is_typography_ = false;
     bool is_localization_ = false;
     bool is_map_ = false;
     std::string record_family_ = "rooms";

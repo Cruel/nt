@@ -911,6 +911,7 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         .dialogues = std::move(dialogues),
         .maps = std::move(maps),
         .spatial = std::move(wire.spatial),
+        .typography = std::move(wire.typography),
     });
     if (result)
         return result;

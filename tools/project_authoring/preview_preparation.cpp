@@ -141,6 +141,12 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
         project.insert_or_assign("localization", Json::parse(localization_cache_->effective_json));
         Json changed = Json::object();
         for (const auto& [owner, session] : deleted_records_) {
+            if (owner == "typography") {
+                prepared.source_revisions.emplace("typography.yaml",
+                                                  session->snapshot().disk_source_revision);
+                changed.insert_or_assign("typography", Json::null());
+                continue;
+            }
             const auto separator = owner.find('/');
             const auto family = owner.substr(0, separator);
             const auto id = owner.substr(separator + 1);
@@ -185,7 +191,8 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 prepared.error = "Cannot prepare invalid working record " + owner;
                 return prepared;
             }
-            if (owner == "editor" || owner == "traits" || owner.starts_with("i18n/"))
+            if (owner == "editor" || owner == "traits" || owner == "typography" ||
+                owner.starts_with("i18n/"))
                 continue;
             if (separator == std::string::npos)
                 continue;
@@ -250,6 +257,12 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                 "traits", Json::parse(records_.at("traits")->snapshot().normalized_json));
             prepared.source_revisions.emplace(
                 "traits.yaml", records_.at("traits")->snapshot().disk_source_revision);
+        }
+        if (records_.contains("typography") && records_.at("typography")->snapshot().dirty) {
+            project.insert_or_assign(
+                "typography", Json::parse(records_.at("typography")->snapshot().normalized_json));
+            prepared.source_revisions.emplace(
+                "typography.yaml", records_.at("typography")->snapshot().disk_source_revision);
         }
         if (records_.contains("editor") && records_.at("editor")->snapshot().dirty) {
             project.insert_or_assign(
@@ -440,6 +453,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
                 continue;
             }
             const auto separator = it->first.find('/');
+            if (it->first == "typography")
+                complete.erase("typography");
             if (separator != std::string::npos && !it->first.starts_with("i18n/")) {
                 const auto family = it->first.substr(0, separator);
                 if (complete.contains(family))
@@ -482,7 +497,13 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             }
             ++cache->projected;
             count_validation_work<WorkCounter::CompleteProjectPhysicalProjections>();
-            if (owner == "traits" || owner == "editor") {
+            if (owner == "typography" &&
+                (deleted_records_.contains(owner) ||
+                 (records_.contains(owner) && records_.at(owner)->snapshot().dirty))) {
+                // The working optional owner (or its tombstone) outranks the saved contributor.
+                if (deleted_records_.contains(owner))
+                    complete.erase(owner);
+            } else if (owner == "traits" || owner == "editor" || owner == "typography") {
                 complete.insert_or_assign(owner, Json::parse(record.normalized_json));
             } else if (!owner.starts_with("i18n/")) {
                 const auto separator = owner.find('/');
@@ -516,6 +537,10 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         if (!reuse_assembly) {
             const auto overrides = Json::parse(prepared.record_overrides_json);
             for (const auto& family : overrides.object_range()) {
+                if (family.key() == "typography" && family.value().is_null()) {
+                    complete.erase("typography");
+                    continue;
+                }
                 if (!complete.contains(family.key()))
                     complete.insert_or_assign(family.key(), Json::object());
                 for (const auto& record : family.value().object_range())
@@ -531,6 +556,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
                 relative = "editor.yaml";
             else if (owner == "traits")
                 relative = "traits.yaml";
+            else if (owner == "typography")
+                relative = "typography.yaml";
             else if (owner.starts_with("i18n/"))
                 relative = owner;
             else {

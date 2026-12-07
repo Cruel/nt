@@ -2705,6 +2705,8 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                 return member_string(key, "ownerCollection") + "/" + member_string(key, "ownerId");
             if (kind == "trait-definition")
                 return "traits";
+            if (kind == "project-field" && member_string(key, "path").starts_with("/typography"))
+                return "typography";
             return {};
         };
         const auto record_pointer = [](const std::string& owner) {
@@ -2766,6 +2768,9 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
         result.owners.insert(collection + "/" + std::string(id));
+        if (!deleted_records_.contains("typography") &&
+            (records_.contains("typography") || validation_records_.contains("typography")))
+            result.owners.insert("typography");
         for (const auto& owner : input_owners) {
             const auto split = owner.find('/');
             const auto family = owner.substr(0, split);
@@ -3038,7 +3043,7 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             }
         }
 
-        std::set<std::string> paths{"project.yaml"};
+        std::set<std::string> paths{"project.yaml", "typography.yaml"};
         const auto manifest = source_->snapshot();
         if (!manifest.valid || manifest.normalized_json.empty())
             throw std::runtime_error("Focused Project manifest is invalid.");
@@ -3127,9 +3132,9 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             const auto state = pin_record(owner);
             if (!state.valid || state.normalized_json.empty() || !state.conflicting_paths.empty())
                 throw std::runtime_error("Invalid focused dependency: " + owner);
-            if (owner == "traits") {
-                project.insert_or_assign("traits", Json::parse(state.normalized_json));
-                paths.insert("traits.yaml");
+            if (owner == "traits" || owner == "typography") {
+                project.insert_or_assign(owner, Json::parse(state.normalized_json));
+                paths.insert(owner + ".yaml");
                 continue;
             }
             const auto split = owner.find('/');
@@ -3425,7 +3430,8 @@ bool ProjectSession::advance_semantic_graph_external(const std::set<std::string>
     std::set<std::string> affected = reconciled;
     affected.insert(graph_pending_asset_owners_.begin(), graph_pending_asset_owners_.end());
     for (const auto& [path, _] : graph_pending_source_revisions_) {
-        if (path == "project.yaml" || path == "traits.yaml" || path == "editor.yaml") {
+        if (path == "project.yaml" || path == "traits.yaml" || path == "editor.yaml" ||
+            path == "typography.yaml") {
             affected.insert(path.substr(0, path.size() - sizeof(".yaml") + 1));
             continue;
         }
@@ -3464,6 +3470,10 @@ bool ProjectSession::advance_semantic_graph_owners(const std::set<std::string>& 
                                                    bool external)
 {
     auto& resident = *semantic_graph_;
+    // Optional root membership and its complete dependency contribution are
+    // rebuilt together. Typography edits are infrequent configuration edits.
+    if (affected.contains("typography"))
+        return false;
     std::set<std::string> structural, fixed;
     for (const auto& owner : affected) {
         if (owner == "project" || owner == "traits" || owner == "editor" ||
@@ -3866,6 +3876,79 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
     for (const auto& edge : manifest_graph.graph.edges.array_range())
         if (graph.edge_ids.insert(edge.at("id").as<std::string>()).second)
             graph.edges.push_back(edge);
+    const auto typography_state = [&]() -> std::optional<RoomSessionSnapshot> {
+        if (deleted_records_.contains("typography"))
+            return std::nullopt;
+        if (const auto working = records_.find("typography"); working != records_.end())
+            return working->second->snapshot();
+        if (const auto disk = disk_records.find("typography"); disk != disk_records.end())
+            return disk->second;
+        return std::nullopt;
+    }();
+    if (typography_state) {
+        if (!typography_state->valid || typography_state->normalized_json.empty()) {
+            incomplete.push_back("typography");
+        } else {
+            const auto typography = Json::parse(typography_state->normalized_json);
+            const auto root = project_key("/typography");
+            graph.node(root, "/typography", "Typography");
+            const auto family_path = [](const std::string& id) {
+                return "/typography/fontFamilies/" + escape_pointer(id);
+            };
+            const auto style_path = [](const std::string& id) {
+                return "/typography/styles/" + escape_pointer(id);
+            };
+            graph.node(project_key(family_path("sys")), family_path("sys"), "System font");
+            for (const auto& family : typography.at("fontFamilies").object_range()) {
+                const auto path = family_path(std::string(family.key()));
+                graph.node(project_key(path), path, std::string(family.key()));
+                walk(family.value(), path, project_key(path), graph);
+            }
+            for (const auto& style : typography.at("styles").object_range()) {
+                const auto path = style_path(std::string(style.key()));
+                graph.node(project_key(path), path, std::string(style.key()));
+                walk(style.value(), path, project_key(path), graph);
+                const auto family_edge = [&](const Json& fields, const std::string& source) {
+                    const auto family = member_string(fields, "fontFamily");
+                    if (!family.empty()) {
+                        const auto target = family_path(family);
+                        graph.edge(project_key(path), project_key(target), source + "/fontFamily",
+                                   target, "explicit-ref");
+                    }
+                };
+                family_edge(style.value(), path);
+                const auto parent = member_string(style.value(), "extends");
+                if (!parent.empty()) {
+                    const auto target = style_path(parent);
+                    graph.edge(project_key(path), project_key(target), path + "/extends", target,
+                               "explicit-ref");
+                }
+                if (style.value().contains("localeOverrides"))
+                    for (const auto& locale : style.value().at("localeOverrides").object_range())
+                        family_edge(locale.value(),
+                                    path + "/localeOverrides/" + escape_pointer(locale.key()));
+            }
+            const auto default_family = member_string(typography, "defaultFontFamily");
+            if (!default_family.empty()) {
+                const auto target = family_path(default_family);
+                graph.edge(root, project_key(target), "/typography/defaultFontFamily", target,
+                           "explicit-ref");
+            }
+            const auto default_style = member_string(typography, "defaultStyle");
+            if (!default_style.empty()) {
+                const auto target = style_path(default_style);
+                graph.edge(root, project_key(target), "/typography/defaultStyle", target,
+                           "explicit-ref");
+            }
+            std::size_t index = 0;
+            for (const auto& fallback : typography.at("fallbackFontStack").array_range()) {
+                const auto target = family_path(fallback.as<std::string>());
+                graph.edge(root, project_key(target),
+                           "/typography/fallbackFontStack/" + std::to_string(index++), target,
+                           "explicit-ref");
+            }
+        }
+    }
     Json occurrences = Json::array();
     std::map<std::string, std::string> supplemental_sources;
     const auto& named_cursors = manifest_graph.named_cursors;

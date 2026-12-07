@@ -116,6 +116,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/compiled_project_codec/internal.hpp
     engine/src/core/compiled_project_codec/linker.cpp
     engine/src/core/compiled_project_codec/project_decoder.cpp
+    engine/src/core/compiled_project_codec/typography_decoder.cpp
     engine/src/core/compiled_project_codec/project_fields.cpp
     engine/src/core/compiled_project_codec/scene_decoder.cpp
     engine/src/core/compiled_project_codec/shared_values.cpp

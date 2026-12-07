@@ -215,7 +215,7 @@ const trackedDirectories = new Set([
   'support',
   'supporting',
 ]);
-const trackedRootFiles = new Set(['project.yaml', 'editor.yaml', 'traits.yaml']);
+const trackedRootFiles = new Set(['project.yaml', 'editor.yaml', 'traits.yaml', 'typography.yaml']);
 
 function trackedCandidatePath(relative: string): boolean {
   const parts = relative.replaceAll('\\', '/').split('/');

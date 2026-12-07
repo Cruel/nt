@@ -67,6 +67,7 @@ function pendingOwner(field: string): string | null {
     return 'project.yaml';
   if (parts[1] === 'editor') return 'editor.yaml';
   if (parts[1] === 'traits') return 'traits.yaml';
+  if (parts[1] === 'typography') return 'typography.yaml';
   if (parts[1] === 'localization') {
     if (parts[2] === 'translations' && parts[3])
       return workingSourceForNativeOwner(`i18n/locales/${parts[3]}.yaml`);

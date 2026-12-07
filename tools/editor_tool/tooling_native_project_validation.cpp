@@ -844,6 +844,7 @@ std::optional<std::set<std::string>> observed_external_paths(const Json& paths,
         // Tracked YAML has its own exact native semantic/source authority.
         // A Room YAML label edit must not revoke the external-input stage.
         if (path == "project.yaml" || path == "editor.yaml" || path == "traits.yaml" ||
+            path == "typography.yaml" ||
             (path.starts_with("records/") && path.ends_with(".yaml")) ||
             (path.starts_with("i18n/") && path.ends_with(".yaml")))
             continue;

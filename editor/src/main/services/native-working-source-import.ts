@@ -47,6 +47,7 @@ function sourceOwner(sourcePath: string): string {
   if (sourcePath === 'project.yaml') return 'project';
   if (sourcePath === 'editor.yaml') return 'editor';
   if (sourcePath === 'traits.yaml') return 'traits';
+  if (sourcePath === 'typography.yaml') return 'typography';
   const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(sourcePath);
   if (record && record[1] !== 'layouts') return `${record[1]}/${record[2]}`;
   const layout = /^records\/layouts\/([^/]+)\/layout\.yaml$/.exec(sourcePath);

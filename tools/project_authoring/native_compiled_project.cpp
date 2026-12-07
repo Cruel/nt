@@ -361,6 +361,8 @@ Json compile_native_compiled_project(const Json& project)
     for (const auto* field : {"assets", "animations", "scripts"})
         wire["resources"][field] = static_resources.at(field);
     wire["localization"] = localization(project, messages);
+    if (project.contains("typography"))
+        wire["typography"] = lower_typography(project.at("typography"));
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
     wire.update(lower_spatial_authoring_project(project));

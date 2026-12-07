@@ -96,10 +96,11 @@ namespace {
 using Json = jsoncons::ojson;
 
 constexpr std::array fixed_sources{
-    "project.yaml",       "traits.yaml",           "editor.yaml",        "i18n/project.yaml",
-    "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml", "i18n/orphans.yaml",
-    "project.json",       "traits.json",           "editor.json",        "i18n/project.json",
-    "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json", "i18n/orphans.json"};
+    "typography.yaml",   "project.yaml",       "traits.yaml",           "editor.yaml",
+    "i18n/project.yaml", "i18n/messages.yaml", "i18n/usage-notes.yaml", "i18n/tracking.yaml",
+    "i18n/orphans.yaml", "project.json",       "traits.json",           "editor.json",
+    "i18n/project.json", "i18n/messages.json", "i18n/usage-notes.json", "i18n/tracking.json",
+    "i18n/orphans.json"};
 
 bool is_source_extension(const std::filesystem::path& path)
 {
@@ -734,6 +735,8 @@ SourceAuthority::Capture SourceAuthority::capture(const std::set<std::string>* h
         if (!relative.ends_with(".yaml") || relative == "project.yaml")
             continue; // the manifest controls global source ownership
         const auto revision = result.revisions.at(relative);
+        if (relative == "typography.yaml" && revision == "absent")
+            continue;
         if (const auto prior = baseline_.find(relative);
             prior != baseline_.end() && prior->second == revision) {
             if (const auto invalid = std::find_if(

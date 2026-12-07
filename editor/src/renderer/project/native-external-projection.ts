@@ -28,7 +28,7 @@ type Source = {
 
 export function nativeExternalOwnerPath(owner: string): string {
   if (owner === 'project') return '';
-  if (owner === 'editor' || owner === 'traits') return `/${owner}`;
+  if (owner === 'editor' || owner === 'traits' || owner === 'typography') return `/${owner}`;
   const localized = /^i18n\/(locales|assets)\/([^/]+)\.yaml$/.exec(owner);
   if (localized)
     return `/localization/${localized[1] === 'locales' ? 'translations' : 'assets'}/${localized[2]}`;
@@ -55,6 +55,7 @@ export function nativeOwnersForChangedSources(paths: readonly string[]): string[
     if (path === 'project.yaml') owners.add('project');
     else if (path === 'editor.yaml') owners.add('editor');
     else if (path === 'traits.yaml') owners.add('traits');
+    else if (path === 'typography.yaml') owners.add('typography');
     else if (/^i18n\/(?:project|messages|usage-notes|tracking|orphans)\.yaml$/.test(path))
       owners.add(path);
     else if (/^i18n\/(?:locales|assets)\/[^/]+\.yaml$/.test(path)) owners.add(path);
@@ -69,7 +70,8 @@ export function nativeOwnersForChangedSources(paths: readonly string[]): string[
 }
 
 function diskPath(owner: string): string {
-  if (owner === 'project' || owner === 'editor' || owner === 'traits') return `${owner}.yaml`;
+  if (owner === 'project' || owner === 'editor' || owner === 'traits' || owner === 'typography')
+    return `${owner}.yaml`;
   if (owner.startsWith('i18n/')) return owner;
   if (owner.startsWith('layouts/')) return `records/${owner}/layout.yaml`;
   return `records/${owner}.yaml`;
@@ -166,6 +168,7 @@ export function nativeSaveUnitForPath(path: string): string {
   }
   if (segments[1] === 'localization') return 'project:localization';
   if (segments[1] === 'traits') return 'collection:traits';
+  if (segments[1] === 'typography') return 'project:typography';
   if (segments[1] === 'export') return 'project:platform-export-profiles';
   if (segments.length > 2 && segments[1] && segments[2] && isAuthoringCollectionKey(segments[1]))
     return `record:${segments[1]}:${segments[2]}`;

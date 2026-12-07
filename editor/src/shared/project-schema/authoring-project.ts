@@ -28,6 +28,7 @@ import { interactableInstanceDataSchema } from './authoring-interactables';
 import { scriptRefSchema } from './authoring-flow';
 import { undefinedInteractionProgramSchema } from './authoring-interaction-programs';
 import { prefetchHintSchema } from './authoring-prefetch-hints';
+import { authoringTypographySchema } from './authoring-typography';
 
 export { entityIdPattern, entityIdSchema, isValidEntityId } from './authoring-common';
 export type { EntityId } from './authoring-common';
@@ -58,6 +59,7 @@ export const authoringProjectSchema = z
     entrypoint: projectEntrypointSchema.nullable().default(null),
     prefetchHints: z.record(entityIdSchema, prefetchHintSchema).default({}),
     traits: z.record(entityIdSchema, traitDefinitionSchema).default({}),
+    typography: authoringTypographySchema.optional(),
     inventories: nativeOperation(
       'project.canonical-inventory',
       z

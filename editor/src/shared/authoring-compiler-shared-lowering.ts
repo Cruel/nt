@@ -102,6 +102,7 @@ export interface CompiledProjectSharedDraft {
   schemaVersion: typeof COMPILED_PROJECT_FORMAT_VERSION;
   project: CompiledProjectWire['project'];
   settings: CompiledProjectWire['settings'];
+  typography?: CompiledProjectWire['typography'];
   bootstrapModule: CompiledProjectWire['bootstrapModule'];
   entrypoint: CompiledProjectWire['entrypoint'];
   properties: CompiledProjectWire['properties'];
@@ -342,6 +343,43 @@ function compileMaterialApplicationFields(application: MaterialApplication) {
   return {
     material: materialRef(application.material)!,
     ...compileMaterialApplicationOverrides(application.parameters, application.textures),
+  };
+}
+
+function compileTypography(project: AuthoringProject): CompiledProjectWire['typography'] {
+  const typography = project.typography;
+  if (!typography) return undefined;
+  return {
+    ...typography,
+    fontFamilies: Object.fromEntries(
+      Object.entries(typography.fontFamilies).map(([id, family]) => [
+        id,
+        {
+          regular: assetRef(family.regular)!,
+          ...(family.bold ? { bold: assetRef(family.bold)! } : {}),
+          ...(family.italic ? { italic: assetRef(family.italic)! } : {}),
+          ...(family.boldItalic ? { boldItalic: assetRef(family.boldItalic)! } : {}),
+          syntheticStyles: family.syntheticStyles,
+        },
+      ]),
+    ),
+    styles: Object.fromEntries(
+      Object.entries(typography.styles).map(([id, { material, ...style }]) => {
+        if (!material) return [id, style];
+        const application = compileMaterialApplicationFields(material);
+        return [
+          id,
+          {
+            ...style,
+            material: {
+              material: application.material,
+              parameters: application.materialParameters ?? [],
+              textures: application.materialTextures ?? [],
+            },
+          },
+        ];
+      }),
+    ),
   };
 }
 
@@ -2082,6 +2120,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
     schemaVersion: COMPILED_PROJECT_FORMAT_VERSION,
     saveContract: 'sc2:00000000000000000000000000000000',
     project: { ...project.project },
+    ...(project.typography ? { typography: compileTypography(project) } : {}),
     settings: {
       display: {
         referenceResolution: { ...settings.display.referenceResolution },

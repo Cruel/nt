@@ -25,7 +25,7 @@ export interface ScopedReadAuthorityToken {
 /** Native resident observations must admit the same YAML owners as the workspace loader. */
 export function scopedResidentObservationConfiguration(assetsRequired: boolean) {
   return {
-    authoritativePaths: ['project.yaml', 'editor.yaml', 'traits.yaml'],
+    authoritativePaths: ['project.yaml', 'editor.yaml', 'traits.yaml', 'typography.yaml'],
     discoveryScopes: [
       { root: 'i18n', extensions: ['.yaml', '.json'], excludedPrefixes: [] },
       {

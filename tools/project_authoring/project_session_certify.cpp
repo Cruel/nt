@@ -2335,6 +2335,56 @@ void source_analysis_roundtrip(const std::filesystem::path& fixture)
     }
 }
 
+void typography_roundtrip(const std::filesystem::path& fixture)
+{
+    TemporaryProject temp(fixture);
+    const auto file = temp.root / "typography.yaml";
+    std::filesystem::remove(file);
+    std::string error;
+    auto project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Cannot admit Project without Typography: " + error);
+    auto prepare = [&]() {
+        const auto prepared = project->prepare_complete_working(project->working_revision());
+        require(prepared.accepted, "Cannot prepare Typography: " + prepared.error);
+        return Json::parse(prepared.complete_project_json);
+    };
+    require(!prepare().contains("typography"), "Absent Typography retains engine defaults");
+    auto added = project->patch(
+        project->working_revision(),
+        {{RoomPatch::Operation::Add, "/typography",
+          R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":24}}})"}});
+    require(added.accepted && added.snapshot.valid, "Typography add failed: " + added.error);
+    require(!std::filesystem::exists(file), "Working Typography edit must not write disk");
+    require(prepare().at("typography").at("defaultStyle") == "body",
+            "Working Typography contributes to full preparation");
+    auto save = [&]() {
+        const auto result = project->save_owners(project->working_revision(), {"typography"}, false,
+                                                 TransactionDecision::KeepComments);
+        require(result.accepted, "Cannot save Typography: " + result.error);
+    };
+    save();
+    require(std::filesystem::is_regular_file(file), "Typography source created atomically");
+    project = ProjectSession::open(temp.root, error);
+    require(project != nullptr, "Cannot reopen Typography: " + error);
+    require(prepare().at("typography").at("styles").at("body").at("size") == 24,
+            "Saved Typography admitted on reopen");
+    auto edited =
+        project->patch(project->working_revision(),
+                       {{RoomPatch::Operation::Replace, "/typography/styles/body/size", "30"}});
+    require(edited.accepted && edited.snapshot.valid, "Typography edit failed: " + edited.error);
+    require(prepare().at("typography").at("styles").at("body").at("size") == 30,
+            "Working Typography overrides the saved contribution");
+    save();
+    auto removed = project->patch(project->working_revision(),
+                                  {{RoomPatch::Operation::Remove, "/typography", ""}});
+    require(removed.accepted && removed.snapshot.valid,
+            "Typography remove failed: " + removed.error);
+    require(!prepare().contains("typography"), "Pending Typography deletion restores defaults");
+    save();
+    require(!std::filesystem::exists(file), "Typography source deleted atomically");
+    require(!prepare().contains("typography"), "Deleted Typography removed from clean preparation");
+}
+
 void working_preparation_roundtrip(const std::filesystem::path& fixture)
 {
     TemporaryProject temp(fixture);
@@ -4910,6 +4960,10 @@ int main(int argc, char** argv)
         }
         if (argc == 3 && std::string_view(argv[1]) == "--working-preparation") {
             working_preparation_roundtrip(argv[2]);
+            return 0;
+        }
+        if (argc == 3 && std::string_view(argv[1]) == "--typography") {
+            typography_roundtrip(argv[2]);
             return 0;
         }
         if (argc == 3 && std::string_view(argv[1]) == "--structural-records") {

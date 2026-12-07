@@ -63,6 +63,7 @@ public:
 
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder&,
                                                                      const nlohmann::json&);
+Typography decode_typography(Decoder&, const nlohmann::json&);
 Transform decode_spatial_transform(Decoder&, const nlohmann::json&, const std::string&);
 std::optional<CompositionValue> decode_composition_value(Decoder&, const nlohmann::json&,
                                                          const std::string&);

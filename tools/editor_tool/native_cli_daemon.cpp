@@ -295,7 +295,8 @@ Json owner_authority_configuration(const std::filesystem::path& root)
     // script files outside these canonical directories. Include all present
     // Project files (except private generated state) in the authoritative
     // manifest; accepting a false hit is never a performance optimization.
-    Json authoritative = Json::array({"project.yaml", "editor.yaml", "traits.yaml"});
+    Json authoritative =
+        Json::array({"project.yaml", "editor.yaml", "traits.yaml", "typography.yaml"});
     std::error_code error;
     std::filesystem::recursive_directory_iterator files(
         root, std::filesystem::directory_options::none, error);

@@ -7,6 +7,11 @@ import {
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
+import {
+  authoringTypographySchema,
+  fontFamilySchema,
+  textStyleSchema,
+} from './authoring-typography';
 import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-animations';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 import {
@@ -2735,6 +2740,23 @@ const spatialMaterialApplicationSchema = strict({
   parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
   textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
 });
+const compiledTypographySchema = authoringTypographySchema.extend({
+  fontFamilies: z.record(
+    id,
+    fontFamilySchema.extend({
+      regular: assetReferenceSchema,
+      bold: assetReferenceSchema.optional(),
+      italic: assetReferenceSchema.optional(),
+      boldItalic: assetReferenceSchema.optional(),
+      syntheticStyles: z.boolean(),
+    }),
+  ),
+  styles: z.record(
+    id,
+    textStyleSchema.extend({ material: spatialMaterialApplicationSchema.optional() }),
+  ),
+  fallbackFontStack: z.array(id),
+});
 const spatialRectSchema = strict({
   x: finiteNumber,
   y: finiteNumber,
@@ -2798,6 +2820,7 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
   stageNodeWireFields.extend({ children: z.array(stageNodeWireSchema).optional() }),
 );
 export const compiledProjectWireSchema = strict({
+  typography: compiledTypographySchema.optional(),
   stages: z
     .array(
       strict({

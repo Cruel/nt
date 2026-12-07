@@ -424,6 +424,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME native_authoring_working_preparation COMMAND noveltea-project-session-certify
         --working-preparation "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
+    add_test(NAME native_authoring_typography COMMAND noveltea-project-session-certify
+        --typography "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_executable(noveltea-character-archetype-certify character_archetype_certify.cpp)
     target_include_directories(noveltea-character-archetype-certify SYSTEM PRIVATE "${noveltea_jsoncons_SOURCE_DIR}/include")
     target_link_libraries(noveltea-character-archetype-certify PRIVATE noveltea_project_authoring_session)

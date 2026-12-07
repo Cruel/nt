@@ -1708,6 +1708,25 @@ Json lower_spatial_composition_value(Json value)
     return value;
 }
 
+Json lower_typography(const Json& typography)
+{
+    Json result = typography;
+    for (auto& family : result["fontFamilies"]) {
+        for (const auto* field : {"regular", "bold", "italic", "boldItalic"})
+            if (family.contains(field))
+                family[field] = reference(family.at(field), "asset");
+    }
+    for (auto& style : result["styles"]) {
+        if (!style.contains("material"))
+            continue;
+        const auto lowered = material_application(style.at("material"));
+        style["material"] = {{"material", lowered.at("material")},
+                             {"parameters", lowered.value("materialParameters", Json::array())},
+                             {"textures", lowered.value("materialTextures", Json::array())}};
+    }
+    return result;
+}
+
 Json lower_spatial_authoring_project(const Json& project)
 {
     const auto lower_composition_value = [](Json& value) {

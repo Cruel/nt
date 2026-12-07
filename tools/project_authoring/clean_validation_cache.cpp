@@ -224,7 +224,7 @@ Json diagnostics_json(const std::vector<Diagnostic>& diagnostics)
 
 std::string source_path_for_owner(std::string_view owner)
 {
-    if (owner == "traits" || owner == "editor")
+    if (owner == "traits" || owner == "editor" || owner == "typography")
         return std::string(owner) + ".yaml";
     if (owner.starts_with("i18n/"))
         return std::string(owner);
@@ -918,6 +918,8 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                     owner = "editor";
                 else if (path == "traits.yaml")
                     owner = "traits";
+                else if (path == "typography.yaml")
+                    owner = "typography";
                 else if (path.starts_with("i18n/"))
                     owner = path;
                 else if (path.starts_with("records/")) {
@@ -956,6 +958,7 @@ ProjectSession::CleanValidation ProjectSession::validate_clean_project(bool init
                     return false;
                 record->is_editor_ = owner == "editor";
                 record->is_traits_ = owner == "traits";
+                record->is_typography_ = owner == "typography";
                 record->is_localization_ = owner.starts_with("i18n/");
                 record->is_map_ = owner.starts_with("maps/");
                 record->record_family_ = owner.substr(0, slash);
