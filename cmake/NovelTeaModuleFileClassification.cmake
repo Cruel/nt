@@ -272,6 +272,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/render/stage_surface_pass.hpp
     engine/include/noveltea/render/material_parameter_value.hpp
     engine/include/noveltea/render/sprite_resources.hpp
+    engine/include/noveltea/render/stage_text_resources.hpp
     engine/include/noveltea/render/rasterization_policy.hpp
     engine/include/noveltea/render/render_surface.hpp
     engine/include/noveltea/render/render_host_types.hpp
@@ -401,6 +402,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/bgfx_typed_asset_loader.cpp
     engine/src/render/bgfx/bgfx_typed_asset_loader.hpp
     engine/src/render/bgfx/text/bgfx_text_renderer.cpp
+    engine/src/render/bgfx/text/bgfx_text_vertex_layout.hpp
     engine/src/render/bgfx/text/bgfx_glyph_atlas.cpp
     engine/src/render/bgfx/text/bgfx_glyph_atlas.hpp
     engine/src/runtime_audio_adapter.cpp
