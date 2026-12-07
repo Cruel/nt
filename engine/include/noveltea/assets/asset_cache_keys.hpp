@@ -14,10 +14,28 @@ namespace noveltea::assets {
 [[nodiscard]] inline AssetCacheKey make_font_cache_key(const FontAssetRequest& request,
                                                        AssetSourceGeneration generation)
 {
-    return {.stable_identity = "font-source|" + request.alias + "|" +
-                               request.source_path.value_or(std::string{}) + "|" +
-                               std::to_string(request.style),
-            .source_generation = generation};
+    std::string identity = "font-source|" + request.alias + "|" +
+                           request.source_path.value_or(std::string{}) + "|" +
+                           std::to_string(request.style);
+    if (request.private_family) {
+        const auto& family = *request.private_family;
+        const auto append_face = [&](const std::optional<FontDesc>& face) {
+            if (!face) {
+                identity += "|0";
+                return;
+            }
+            const auto path = face->asset_path.generic_string();
+            identity += "|" + std::to_string(path.size()) + ":" + path + ":" +
+                        std::to_string(face->face_index) + ":" +
+                        std::to_string(static_cast<unsigned>(face->hinting));
+        };
+        identity += family.synthetic_styles ? "|private|1" : "|private|0";
+        append_face(family.regular);
+        append_face(family.bold);
+        append_face(family.italic);
+        append_face(family.bold_italic);
+    }
+    return {.stable_identity = std::move(identity), .source_generation = generation};
 }
 
 [[nodiscard]] inline AssetCacheKey make_texture_cache_key(const TextureAssetRequest& request,

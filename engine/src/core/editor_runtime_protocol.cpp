@@ -3128,10 +3128,10 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                                         "Explicit Room stack requires stages and mounts arrays.",
                                         "/spatial"));
         } else {
-            exact_fields(
-                *spatial,
-                {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"},
-                diagnostics, "/spatial");
+            exact_fields(*spatial,
+                         {"stages", "mounts", "compositions", "motionTracks", "animations",
+                          "layouts", "localization", "typography"},
+                         diagnostics, "/spatial");
             if (document.contains("environment") && document["environment"].is_object() &&
                 document["environment"].contains("profile") &&
                 document["environment"]["profile"].is_object() &&

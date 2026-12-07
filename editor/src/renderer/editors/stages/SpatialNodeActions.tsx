@@ -20,7 +20,7 @@ import {
   uniqueSpatialId,
 } from './spatial-record-editing';
 
-type NodeKind = 'group' | 'image' | 'box' | 'plane' | 'composition';
+type NodeKind = 'group' | 'image' | 'text' | 'box' | 'plane' | 'composition';
 
 export function SpatialNodeActions({
   collection,
@@ -70,6 +70,7 @@ export function SpatialNodeActions({
   const kindItems: { value: NodeKind; label: string }[] = [
     { value: 'group', label: 'Group' },
     { value: 'image', label: 'Image' },
+    { value: 'text', label: 'Text' },
     ...(stage?.space !== 'canvas-2d'
       ? [
           { value: 'box' as const, label: 'Box' },
@@ -114,6 +115,11 @@ export function SpatialNodeActions({
       node.bounds = { x: -width / 2, y: -height / 2, width, height };
     }
     if (kind === 'box' || kind === 'plane') node.mesh = { primitive: kind, size: [1, 1, 1] };
+    if (kind === 'text')
+      node.text = {
+        content: { markup: 'plain', source: { kind: 'inline', text: 'Text' } },
+        bounds: { x: -128, y: -48, width: 256, height: 96 },
+      };
     if (kind === 'composition')
       node.composition = { $ref: { collection: 'compositions', id: reference } };
     setBusy(true);

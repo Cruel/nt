@@ -28,10 +28,12 @@ function TypeFields({
   value,
   onValue,
   label,
+  project,
 }: {
   value: InputType;
   onValue: (value: InputType) => void;
   label: string;
+  project: AuthoringProject;
 }) {
   return (
     <div className="space-y-1">
@@ -39,7 +41,9 @@ function TypeFields({
         aria-label={label}
         className={fieldClass}
         value={value.type}
-        onChange={(event) => onValue(defaultType(event.currentTarget.value as InputType['type']))}
+        onChange={(event) =>
+          onValue(defaultType(event.currentTarget.value as InputType['type'], project))
+        }
       >
         {inputKinds.map((kind) => (
           <option key={kind}>{kind}</option>
@@ -81,6 +85,35 @@ function TypeFields({
           ))}
         </fieldset>
       )}
+      {value.type === 'text-style' && (
+        <fieldset className="space-y-1">
+          <legend className="text-xs">Allowed Text Styles</legend>
+          {Object.keys(project.typography?.styles ?? {})
+            .sort()
+            .map((id) => (
+              <label key={id} className="block text-xs">
+                <input
+                  type="checkbox"
+                  checked={value.allowedStyles?.includes(id) ?? false}
+                  onChange={(event) =>
+                    onValue({
+                      type: 'text-style',
+                      allowedStyles: event.currentTarget.checked
+                        ? [...(value.allowedStyles ?? []), id]
+                        : (value.allowedStyles ?? []).filter((style) => style !== id),
+                    })
+                  }
+                />{' '}
+                {id}
+              </label>
+            ))}
+          {!Object.keys(project.typography?.styles ?? {}).length && (
+            <p className="text-xs text-muted-foreground">
+              Define a Text Style in Typography first.
+            </p>
+          )}
+        </fieldset>
+      )}
     </div>
   );
 }
@@ -102,7 +135,7 @@ function InputDeclarationFields({
   const eligible = handleEligible(data, name, input);
   const updateType = (type: InputType) => {
     if (type.type === input.type) {
-      const { values: _values, allowedKinds: _kinds, ...rest } = input;
+      const { values: _values, allowedKinds: _kinds, allowedStyles: _styles, ...rest } = input;
       onValue({
         ...rest,
         ...type,
@@ -121,7 +154,7 @@ function InputDeclarationFields({
   };
   return (
     <div className="space-y-2">
-      <TypeFields label={name + ' type'} value={input} onValue={updateType} />
+      <TypeFields label={name + ' type'} value={input} onValue={updateType} project={project} />
       <CompositionInputControl
         key={input.type}
         name={name + ' default'}
@@ -463,6 +496,7 @@ export function CompositionContractPanel({
                 <span className="text-xs">{name}</span>
                 <TypeFields
                   label={name + ' signal type'}
+                  project={project}
                   value={type}
                   onValue={(value) =>
                     update({

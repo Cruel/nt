@@ -806,8 +806,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (interactive) {
-            data.erase("localization");
-            data.erase("typography");
+            // Non-text spatial previews keep their existing compact payload.
+            const auto contains_text = [](const auto& self, const Json& value) -> bool {
+                if (value.is_object() && value.contains("text") && value.at("text").is_object() &&
+                    value.at("text").contains("content"))
+                    return true;
+                if (value.is_structured())
+                    for (const auto& child : value)
+                        if (self(self, child))
+                            return true;
+                return false;
+            };
+            if (!contains_text(contains_text, spatial)) {
+                data.erase("localization");
+                data.erase("typography");
+            }
             data["sampleTimeMs"] = options.editor_sample_time_ms
                                        ? Json(*options.editor_sample_time_ms)
                                        : Json(nullptr);
@@ -1150,6 +1163,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 for (const auto* field :
                      {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"})
                     stack[field] = data.at(field);
+                for (const auto* field : {"localization", "typography"})
+                    if (data.contains(field))
+                        stack[field] = data.at(field);
                 room_document["spatial"] = std::move(stack);
             }
             data = std::move(room_document);

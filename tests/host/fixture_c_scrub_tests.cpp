@@ -1,4 +1,6 @@
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/active_text_layout.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/renderer.hpp"
 #include "noveltea/runtime_preview_controller.hpp"
@@ -232,6 +234,94 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
         CHECK(image.pixels == driver_samples[i].pixels);
         CHECK(preview.events().empty());
     }
+}
+
+TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
+          "[stage-text][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_STAGE_TEXT_FOCUSED");
+    REQUIRE(directory != nullptr);
+    const std::filesystem::path root(directory);
+    const auto envelope = load_json(root / "focused-document.json");
+    auto decoded = core::editor::decode_focused_editor_document_request_text(envelope.dump());
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE_FALSE(request.static_only);
+    auto rejected = request;
+    const auto generation = request.apply_sequence;
+    Engine engine;
+    EngineShutdown shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Stage Text focused scrub",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    const auto view = EngineTooling::focused_stage_view(engine);
+    REQUIRE(view);
+    const auto revision = std::string(view->revision);
+    REQUIRE(view->frame->texts.size() == 1);
+    const auto& text = view->frame->texts.begin()->second;
+    REQUIRE(text.fonts.size() == 1);
+    REQUIRE(text.layout);
+    REQUIRE_FALSE(text.layout->glyphs.empty());
+    CHECK(text.layout->visible_text == "Localized Stage Text");
+    CHECK(text.fonts.front()->resolved_alias.starts_with("__focused-text/"));
+    for (const auto& glyph : text.layout->glyphs) {
+        CHECK(glyph.has_shaped_glyph);
+        CHECK(glyph.shaped_glyph.font != text.fonts.front()->face);
+        CHECK((glyph.shaped_glyph.synthetic_font_style & TextFontBold) == 0u);
+    }
+    const auto count_white = [](const RendererScreenshotCapture& image) {
+        std::size_t count = 0;
+        for (std::uint32_t row = 0; row < image.height; ++row)
+            for (std::uint32_t col = 0; col < image.width; ++col) {
+                const auto p = row * image.pitch + col * 4;
+                if (image.pixels[p] > 180 && image.pixels[p + 1] > 180 && image.pixels[p + 2] > 180)
+                    ++count;
+            }
+        return count;
+    };
+    const std::array<std::uint64_t, 4> times{0, 1000, 500, 1000};
+    std::array<RendererScreenshotCapture, 4> images;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        REQUIRE(
+            EngineTooling::set_focused_preview_sample_time(engine, {generation, i + 1, times[i]}));
+        REQUIRE(engine.tick());
+        images[i] = capture(engine, i + 1);
+    }
+    CHECK(count_white(images[0]) == 0);
+    CHECK(count_white(images[1]) > 100);
+    CHECK(count_white(images[2]) > 0);
+    CHECK(count_white(images[2]) < count_white(images[1]));
+    CHECK(images[1].pixels == images[3].pixels);
+
+    // A candidate referencing a missing Font Family must not replace the
+    // previously admitted text or its resource lease set.
+    auto data = Json::parse(rejected.data_json);
+    data["typography"]["styles"]["caption-style"]["fontFamily"] = "not-admitted";
+    rejected.apply_sequence = generation + 1;
+    rejected.request_id = "invalid-text-candidate";
+    rejected.revision = "sha256:" + std::string(64, 'c');
+    rejected.data_json = data.dump();
+    (void)preview.apply_focused_editor_document(std::move(rejected));
+    for (int frame = 0; frame < 20; ++frame)
+        REQUIRE(engine.tick());
+    REQUIRE(EngineTooling::focused_stage_view(engine));
+    CHECK(EngineTooling::focused_stage_view(engine)->revision == revision);
+    CHECK(capture(engine, 5).pixels == images[1].pixels);
 }
 } // namespace
 } // namespace noveltea::host

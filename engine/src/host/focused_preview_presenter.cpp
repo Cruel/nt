@@ -39,6 +39,85 @@ core::Diagnostic error(std::string code, std::string message, std::string pointe
         .code = std::move(code), .message = std::move(message), .json_pointer = std::move(pointer)};
 }
 
+core::Result<std::shared_ptr<const FocusedStageTextFonts>, core::Diagnostics>
+prepare_focused_text_fonts(const core::editor::FocusedEditorDocumentRequest& request,
+                           const core::editor::TypedEditorStagePreviewDocument& document)
+{
+    using Result = core::Result<std::shared_ptr<const FocusedStageTextFonts>, core::Diagnostics>;
+    if (!document.localization)
+        return Result::failure({error("editor_preview.text_localization_missing",
+                                      "Focused Stage Text requires its admitted locale catalog.")});
+    const auto& localization = *document.localization;
+    const auto typography = document.typography.value_or(core::compiled::Typography{});
+    auto fonts = std::make_shared<FocusedStageTextFonts>();
+    auto& config = fonts->config;
+    const auto& locale = localization.default_locale;
+    const auto active =
+        std::ranges::find(localization.locales, locale, &core::compiled::LocaleDefinition::locale);
+    if (active == localization.locales.end())
+        return Result::failure(
+            {error("editor_preview.text_locale_invalid", "Unknown focused locale.")});
+    auto base = core::compiled::resolve_typography(typography, localization, locale, std::nullopt);
+    if (!base)
+        return Result::failure(std::move(base).error());
+    config.locale_styles.emplace(locale, std::move(base).value());
+    for (const auto& [id, _] : typography.styles) {
+        auto style = core::compiled::resolve_typography(typography, localization, locale, id);
+        if (!style)
+            return Result::failure(std::move(style).error());
+        config.named_styles[locale].emplace(id.text(), std::move(style).value());
+    }
+    config.select_locale(locale);
+    for (const auto& family : active->font_stack)
+        config.fallback_aliases.push_back(family.text());
+    std::map<std::string, FontDesc> faces;
+    for (const auto& resource : request.resources)
+        if (resource.kind == "font" && resource.source_kind == "authoring-asset" &&
+            resource.asset_id)
+            faces.emplace(*resource.asset_id, FontDesc{.asset_path = resource.logical_path});
+    const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
+        if (!id)
+            return std::nullopt;
+        const auto found = faces.find(id->text());
+        return found == faces.end() ? std::nullopt : std::optional<FontDesc>(found->second);
+    };
+    for (const auto& [id, family] : typography.font_families) {
+        const auto regular = face(family.regular);
+        const auto bold = face(family.bold);
+        const auto italic = face(family.italic);
+        const auto bold_italic = face(family.bold_italic);
+        if (!regular || (family.bold && !bold) || (family.italic && !italic) ||
+            (family.bold_italic && !bold_italic))
+            return Result::failure({error(
+                "editor_preview.text_font_missing",
+                "Focused Font Family faces are outside the admitted manifest: " + id.text())});
+        config.families.push_back({.alias = id.text(),
+                                   .regular = *regular,
+                                   .bold = bold,
+                                   .italic = italic,
+                                   .bold_italic = bold_italic,
+                                   .synthetic_styles = family.synthetic_styles});
+    }
+    for (const auto& family : config.families) {
+        // Do not replace an alias owned by the published candidate. The
+        // request and its glyph layout retain this unique private family.
+        const auto alias = "__focused-text/" + request.project_instance_id + "/" +
+                           std::to_string(request.apply_sequence) + "/" + family.alias;
+        fonts->requests.emplace(
+            family.alias,
+            assets::FontAssetRequest{
+                .alias = alias,
+                .source_path = std::nullopt,
+                .private_family = FontFamilyDesc{.alias = alias,
+                                                 .regular = family.regular,
+                                                 .bold = family.bold,
+                                                 .italic = family.italic,
+                                                 .bold_italic = family.bold_italic,
+                                                 .synthetic_styles = family.synthetic_styles}});
+    }
+    return Result::success(std::move(fonts));
+}
+
 std::vector<script::DataAssetBinding>
 data_asset_bindings(const core::editor::FocusedEditorDocumentRequest& request)
 {
@@ -1533,6 +1612,10 @@ FocusedPreviewPresenter::build_asset_requests(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
     }
+    if (room && room->world_catalog.text_fonts)
+        for (const auto& [_, typed] : room->world_catalog.text_fonts->requests)
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
     // Static subjects using only built-in shader programs do not carry a
     // project-compiled shader resource from which to infer the variant.
     if (request.static_only && !active_shader_variant && m_dependencies.active_shader_variant) {
@@ -2437,6 +2520,12 @@ FocusedPreviewPresenter::prepare_stage_state(
     if (document.localization)
         state.world_catalog.localization =
             std::make_shared<const core::compiled::Localization>(*document.localization);
+    if (!request.static_only && document.localization) {
+        auto fonts = prepare_focused_text_fonts(request, document);
+        if (!fonts)
+            return Result::failure(std::move(fonts).error());
+        state.world_catalog.text_fonts = std::move(fonts).value();
+    }
     state.world_catalog.text_materials =
         std::make_shared<const ShaderMaterialProject>(document.shader_materials);
     std::set<core::AssetId> images;
@@ -2824,11 +2913,10 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_sample_required",
                            "Static Stage rendering requires an explicit sample time.")});
-            if (!request.static_only &&
-                (decoded.value().localization || decoded.value().typography))
+            if (!request.static_only && decoded.value().typography && !decoded.value().localization)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_localization_context",
-                           "Detached localization is only admitted by the static Stage worker.")});
+                           "Focused Typography requires a pinned locale catalog.")});
             if (request.static_only && !m_dependencies.scripts.static_initialization_active())
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_layout_not_admitted",

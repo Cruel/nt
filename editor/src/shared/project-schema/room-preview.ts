@@ -584,6 +584,8 @@ export const roomPreviewDocumentSchema = strict({
     motionTracks: z.array(z.record(z.string(), z.unknown())).optional(),
     animations: z.array(z.record(z.string(), z.unknown())).optional(),
     layouts: z.array(z.record(z.string(), z.unknown())).optional(),
+    localization: z.record(z.string(), z.unknown()).optional(),
+    typography: z.record(z.string(), z.unknown()).optional(),
   }).optional(),
 }).superRefine((document, context) => {
   const issue = (path: (string | number)[], message: string) =>

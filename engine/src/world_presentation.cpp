@@ -376,6 +376,7 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
 {
     m_localization = std::move(catalog.localization);
     m_text_materials = std::move(catalog.text_materials);
+    m_text_fonts = std::move(catalog.text_fonts);
     m_text_locale = m_localization ? m_localization->default_locale : std::string{};
     m_images.clear();
     for (auto& image : catalog.images)
@@ -393,6 +394,7 @@ void AssetWorldPresentationResourceResolver::clear()
 {
     m_localization.reset();
     m_text_materials.reset();
+    m_text_fonts.reset();
     m_text_locale.clear();
     m_preview_sample_time_ms.reset();
     m_images.clear();
@@ -439,12 +441,13 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
                    document.runs, [](const auto& run) { return !run.style.material_id.empty(); })) {
         return fail("stage.text_material_invalid", "Stage Text has no Material catalog");
     }
-    const auto& config = m_assets.font_config();
+    const auto& config = m_text_fonts ? m_text_fonts->config : m_assets.font_config();
     ActiveTextLayoutOptions options;
     options.bounds = text.bounds;
     options.language = m_text_locale.empty() ? config.active_locale : m_text_locale;
     options.default_font_alias = config.default_alias;
-    options.fallback_font_aliases = m_assets.font_fallback_aliases();
+    options.fallback_font_aliases =
+        m_text_fonts ? config.fallback_aliases : m_assets.font_fallback_aliases();
     options.alignment = static_cast<TextAlign>(text.alignment);
     options.wrap = text.wrap == core::StageTextWrap::None        ? TextWrap::NoWrap
                    : text.wrap == core::StageTextWrap::Character ? TextWrap::Character
@@ -492,12 +495,35 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         if (std::ranges::none_of(config.families,
                                  [&](const auto& family) { return family.alias == alias; }))
             return fail("stage.text_font_unknown", "Unknown Stage Text Font Family: " + alias);
-        const auto* lease = m_assets.leased_font_on_owner(
-            {.alias = alias, .source_path = std::nullopt}, m_lookup_scope);
+        assets::FontAssetRequest request{.alias = alias, .source_path = std::nullopt};
+        if (m_text_fonts) {
+            const auto found = m_text_fonts->requests.find(alias);
+            if (found == m_text_fonts->requests.end())
+                return fail("stage.text_font_unavailable",
+                            "Missing focused font request: " + alias);
+            request = found->second;
+        }
+        const auto* lease = m_assets.leased_font_on_owner(request, m_lookup_scope);
         if (!lease)
             return fail("stage.text_font_unavailable",
                         "Stage Text Font Family is not resident: " + alias);
         prepared.fonts.push_back(*lease);
+    }
+    if (m_text_fonts) {
+        // Shaping resolves the private candidate aliases; already published
+        // layouts retain their original handles and never see this registry.
+        const auto remap = [&](std::string& alias) {
+            if (const auto found = m_text_fonts->requests.find(alias);
+                found != m_text_fonts->requests.end())
+                alias = found->second.alias;
+        };
+        remap(options.default_font_alias);
+        for (auto& alias : options.fallback_font_aliases)
+            remap(alias);
+        for (auto& [_, style] : options.named_styles)
+            remap(style.font_alias);
+        for (auto& run : document.runs)
+            remap(run.style.font_alias);
     }
     auto layout = build_active_text_layout(document, options, m_text_shaper);
     if (!layout.used_shaped_layout && !document.plain_text.empty())

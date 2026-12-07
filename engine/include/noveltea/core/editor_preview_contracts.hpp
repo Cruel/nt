@@ -568,8 +568,8 @@ struct TypedEditorStagePreviewDocument {
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;
-    // Optional one-shot localization projection. Existing interactive
-    // editor Stage documents omit this field.
+    // Optional pinned locale and typography projection for Stage Text.
+    // Non-text interactive documents may omit both fields.
     std::optional<compiled::Localization> localization;
     std::optional<compiled::Typography> typography;
     struct CompositionContext {

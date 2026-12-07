@@ -31,6 +31,7 @@ export const inputKinds = [
   'animation',
   'material',
   'motion-track',
+  'text-style',
 ] as const satisfies readonly InputType['type'][];
 export const assetKinds = ['image', 'font', 'audio', 'video', 'text', 'data', 'binary'] as const;
 export function validName(name: string) {
@@ -87,7 +88,11 @@ export function initialValue(
     }
   }
 }
-export function defaultType(type: InputType['type']): InputType {
+export function defaultType(type: InputType['type'], project?: AuthoringProject): InputType {
+  if (type === 'text-style') {
+    const first = Object.keys(project?.typography?.styles ?? {}).sort()[0];
+    return { type, allowedStyles: first ? [first] : [] };
+  }
   return type === 'enum'
     ? { type, values: ['option'] }
     : type === 'asset'
@@ -125,6 +130,14 @@ export function validateType(type: InputType) {
     throw new Error('Select at least one distinct Text Style.');
   if (type.type !== 'text-style' && type.allowedStyles !== undefined)
     throw new Error('Only Text Style inputs support allowed styles.');
+}
+function validateStyleDomain(type: InputType, project: AuthoringProject) {
+  validateType(type);
+  if (
+    type.type === 'text-style' &&
+    type.allowedStyles?.some((id) => !project.typography?.styles[id])
+  )
+    throw new Error('Allowed Text Styles must exist in Typography.');
 }
 export function valueMatches(
   type: InputType,
@@ -202,7 +215,7 @@ export function validateDeclaration(
   input: CompositionInput,
   project: AuthoringProject,
 ) {
-  validateType(input);
+  validateStyleDomain(input, project);
   if (
     !validName(name) ||
     !compositionSchemas.inputs.safeParse({ [name]: input }).success ||
@@ -246,7 +259,7 @@ export async function commitCompositionData(
     for (const [name, input] of Object.entries(parsed.inputs ?? {}))
       validateDeclaration(parsed, name, input, latest.admittedProject!);
     for (const fields of Object.values(parsed.signals ?? {}))
-      Object.values(fields).forEach(validateType);
+      Object.values(fields).forEach((type) => validateStyleDomain(type, latest.admittedProject!));
     const visit = (nodes: StageNodeData[]) => {
       for (const node of nodes) {
         for (const [target, name] of Object.entries(node.bindings ?? {})) {

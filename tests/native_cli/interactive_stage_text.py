@@ -1,0 +1,96 @@
+"""Real interactive focused Stage Text: pinned locale, family and reveal track."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+preparation, harness, source = (Path(value).resolve() for value in sys.argv[1:4])
+
+
+def main():
+    with TemporaryDirectory(prefix="nt-interactive-stage-text-") as folder:
+        base = Path(folder)
+        root, transport, mount = (base / name for name in ("project", "transport", "mount"))
+        shutil.copytree(source / "tests/projects/spatial-reference-a", root,
+                        ignore=shutil.ignore_patterns(".noveltea"))
+        lab = source / "tests/projects/feature-lab"
+        (root / "assets/fonts").mkdir(exist_ok=True)
+        for font in ("dejavusans", "dejavusans-bold"):
+            shutil.copy2(lab / "records/assets" / (font + ".yaml"), root / "records/assets" / (font + ".yaml"))
+        for filename in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+            shutil.copy2(lab / "assets/fonts" / filename, root / "assets/fonts" / filename)
+        (root / "typography.yaml").write_text('''fontFamilies:
+  caption-family:
+    regular: {$ref: {collection: assets, id: dejavusans}}
+    bold: {$ref: {collection: assets, id: dejavusans-bold}}
+styles:
+  caption-style:
+    fontFamily: caption-family
+    size: 96
+    color: "#ffffff"
+''')
+        (root / "i18n/messages.yaml").write_text('''messages:
+  17111111-1111-4111-8111-111111111111:
+    kind: named
+    key: caption.sample
+    source: "[b]Localized Stage Text[/b]"
+structuredMessageIds: {}
+''')
+        (root / "records/stages/text-stage.yaml").write_text('''id: text-stage
+label: Stage Text
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000}
+    - id: title
+      transform: {position: [300, 400, 0]}
+      text:
+        style: caption-style
+        content: {markup: active-text, source: {kind: localized, key: caption.sample}}
+        bounds: {x: 0, "y": 0, width: 1500, height: 200}
+      motion: {track: {$ref: {collection: motion-tracks, id: reveal}}}
+''')
+        tracks = root / "records/motion-tracks"
+        tracks.mkdir(exist_ok=True)
+        (tracks / "reveal.yaml").write_text('''id: reveal
+label: Reveal
+data:
+  durationMs: 1000
+  loop: once
+  blend: replace
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: textReveal
+    frames:
+      - {timeMs: 0, value: 0}
+      - {timeMs: 1000, value: 1}
+''')
+        transport.mkdir()
+        mount.mkdir()
+        subprocess.run([str(preparation), "--emit-interactive-witness", str(root),
+                        "stage", "text-stage", "en", str(transport)], check=True, timeout=120)
+        document = json.loads((transport / "focused-document.json").read_text())
+        assert document["data"]["sampleTimeMs"] is None
+        assert document["data"]["localization"]["defaultLocale"] == "en"
+        assert "caption-style" in document["data"]["typography"]["styles"]
+        for index, resource in enumerate(document["resources"]):
+            destination = mount / resource["logicalPath"].removeprefix("project:/")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(transport / "__focused-prepared" / ("a" * 32) / str(index), destination)
+        shutil.copy2(transport / "focused-document.json", mount / "focused-document.json")
+        # The engine harness consumes the same pinned interactive document as
+        # the editor, but uses native logical paths instead of the HTTP server.
+        subprocess.run([str(harness), "[stage-text][gpu]", "--reporter", "compact"],
+                       env={**os.environ, "NOVELTEA_STAGE_TEXT_FOCUSED": str(mount)},
+                       check=True, timeout=120)
+
+
+if __name__ == "__main__":
+    main()

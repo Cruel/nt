@@ -493,9 +493,82 @@ describe('basic Composition editor', () => {
       const type = defaultType(kind);
       const value = initialValue(type, project);
       expect(valueMatches(type, value, project)).toBe(
-        !['asset', 'animation', 'material', 'motion-track'].includes(kind),
+        !['asset', 'animation', 'material', 'motion-track', 'text-style'].includes(kind),
       );
     }
+  });
+
+  it('authors a closed Text Style input and selects only permitted preview values', async () => {
+    const project = createAuthoringProject();
+    project.typography = {
+      fontFamilies: {},
+      fallbackFontStack: [],
+      styles: {
+        normal: { fontFamily: 'sys' },
+        accent: { size: 32 },
+        outside: { size: 40 },
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          {
+            id: 'caption',
+            text: {
+              content: { markup: 'plain', source: { kind: 'inline', text: 'Sample' } },
+              bounds: { x: 0, y: 0, width: 300, height: 100 },
+            },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByRole('button', { name: 'caption' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New input name' }), {
+      target: { value: 'appearance' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add input' }));
+    fireEvent.click(screen.getByText('appearance · boolean'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'appearance type' }), {
+      target: { value: 'text-style' },
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'normal' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'appearance default' }), {
+      target: { value: 'normal' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'appearance' },
+    });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding target' }), {
+      target: { value: 'text.style' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject?.compositions.panel?.data.inputs?.appearance,
+      ).toMatchObject({
+        type: 'text-style',
+        allowedStyles: ['accent', 'normal'],
+        default: { kind: 'text-style', id: 'normal' },
+      }),
+    );
+    expect(
+      useProjectStore.getState().admittedProject?.compositions.panel?.data.nodes[0]?.bindings,
+    ).toEqual({ 'text.style': 'appearance' });
+    const input = screen.getByRole('combobox', { name: 'appearance' });
+    expect(
+      Array.from((input as HTMLSelectElement).options, (option) => option.value),
+    ).not.toContain('outside');
+    fireEvent.change(input, { target: { value: 'accent' } });
+    expect(preview.inputs).toMatchObject({
+      testInputs: { appearance: { kind: 'text-style', id: 'accent' } },
+    });
   });
 
   it('changes preview space and typed test inputs without editing authoring state', async () => {

@@ -34,6 +34,9 @@ struct FontAssetRequest {
     uint32_t style = TextFontRegular;
     std::string language = "und";
     float size = 0.0f;
+    // Focused candidates can admit a complete family under a private alias
+    // without modifying the currently published global font configuration.
+    std::optional<FontFamilyDesc> private_family = std::nullopt;
 };
 
 struct FontAsset {

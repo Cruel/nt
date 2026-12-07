@@ -45,12 +45,18 @@ struct WorldPresentationImageResource {
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
 };
 
+struct FocusedStageTextFonts {
+    assets::FontAssetConfig config;
+    std::map<std::string, assets::FontAssetRequest> requests;
+};
+
 struct WorldPresentationResourceCatalog {
     std::vector<WorldPresentationImageResource> images;
     std::vector<core::compiled::AnimationResource> animations;
     std::vector<core::PreparedVideoMotion> prepared_video_motions;
     std::shared_ptr<const core::compiled::Localization> localization;
     std::shared_ptr<const ShaderMaterialProject> text_materials;
+    std::shared_ptr<const FocusedStageTextFonts> text_fonts;
 };
 
 class AssetWorldPresentationResourceResolver final : public WorldPresentationResourceResolver {
@@ -101,6 +107,7 @@ private:
     ActiveTextStyledShaper m_text_shaper;
     std::shared_ptr<const core::compiled::Localization> m_localization;
     std::shared_ptr<const ShaderMaterialProject> m_text_materials;
+    std::shared_ptr<const FocusedStageTextFonts> m_text_fonts;
     std::string m_text_locale;
 };
 
