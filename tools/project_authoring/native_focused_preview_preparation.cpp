@@ -228,9 +228,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!owns_sources || !owns_resources)
             throw Failure(6, "Cannot establish private focused resource directories.");
         auto project = Json::parse(snapshot.project_json);
-        if (!project.contains("stages") || project.at("stages").size() != 1 ||
-            !project.at("stages").contains(options.id))
-            throw Failure(4, "Focused source snapshot does not match the requested Stage.");
+        const bool animation = options.subject == "animation";
+        const bool composition = options.subject == "composition";
+        const auto* collection = animation ? "animations" : composition ? "compositions" : "stages";
+        if ((!animation && !composition && options.subject != "stage") ||
+            !project.contains(collection) || (!composition && project.at(collection).size() != 1) ||
+            !project.at(collection).contains(options.id) ||
+            (options.subject != "stage" && options.camera) || (!animation && options.motion))
+            throw Failure(4, "Focused source snapshot does not match the requested subject.");
         const auto& localization = project.at("localization");
         const auto locale = options.locale.empty()
                                 ? localization.at("defaultLocale").get<std::string>()
@@ -265,7 +270,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             digest(Json{{"project", project}, {"sources", staging.source_digests}}.dump());
         const auto& settings = project.at("settings");
         const auto& display = settings.at("display");
-        const auto& reference = display.at("referenceResolution");
+        const auto& reference =
+            animation ? project.at("animations").at(options.id).at("data").at("canvas")
+                      : display.at("referenceResolution");
         const auto [width, height] = output_extent(reference, options);
         const auto resources = lower_static_authoring_resources(project);
         const auto messages = lower_authoring_messages(project, true);
@@ -282,7 +289,37 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
-        const auto spatial = lower_spatial_authoring_project(project);
+        auto spatial = lower_spatial_authoring_project(project);
+        if (animation) {
+            const auto& authored = project.at("animations").at(options.id).at("data");
+            const auto motion =
+                options.motion.value_or(authored.at("defaultMotionId").get<std::string>());
+            if (std::ranges::none_of(authored.at("motions"),
+                                     [&](const auto& item) { return item.at("id") == motion; }))
+                throw Failure(4, "Unknown Animation motion: " + motion);
+            // A detached Animation is a single ordinary Sprite on its authored canvas.
+            spatial["stages"] = Json::array(
+                {{{"id", options.id},
+                  {"space", "canvas-2d"},
+                  {"nodes",
+                   Json::array({{{"id", "preview-camera"},
+                                 {"camera",
+                                  {{"projection", "canvas-2d"},
+                                   {"referenceSize",
+                                    Json::array({reference.at("width"), reference.at("height")})},
+                                   {"parallaxReferenceDistance", 1000}}}},
+                                {{"id", "preview-sprite"},
+                                 {"bounds",
+                                  {{"x", 0},
+                                   {"y", 0},
+                                   {"width", reference.at("width")},
+                                   {"height", reference.at("height")}}},
+                                 {"visual",
+                                  {{"kind", "animation"},
+                                   {"animation", {{"kind", "animation"}, {"id", options.id}}},
+                                   {"motionId", motion},
+                                   {"playback", nullptr}}}}})}}});
+        }
         Json effective_materials = Json::object();
         const authoring::AuthoringRecordResolver resolve =
             [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
@@ -454,7 +491,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         Json data{
             {"schema", "noveltea.stage-preview"},
             {"environment", environment},
-            {"stages", spatial.at("stages")},
+            {"stages", spatial.value("stages", Json::array())},
             {"compositions", spatial.value("compositions", Json::array())},
             {"motionTracks", spatial.value("motionTracks", Json::array())},
             {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
@@ -466,7 +503,19 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             {"defaultFont", settings.at("text").at("defaultFont").is_null()
                                 ? Json(nullptr)
                                 : Json(settings.at("text").at("defaultFont").at("$ref").at("id"))}};
-        auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        if (composition) {
+            data["schema"] = "noveltea.composition-preview";
+            data.erase("stages");
+            data.erase("mounts");
+            auto inputs = Json::object();
+            for (const auto& [name, value] : options.inputs.items())
+                inputs[name] = lower_spatial_composition_value(value);
+            data["compositionContext"] = {{"compositionId", options.id},
+                                          {"space", options.space},
+                                          {"inputs", std::move(inputs)}};
+        }
+        auto typed =
+            core::editor::decode_editor_stage_preview_document_text(data.dump(), {}, composition);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         if (options.camera) {
@@ -564,11 +613,19 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 dependencies.emplace_back(image->second);
             }
         }
+        std::vector<core::CompositionOverrideRoot> override_roots;
+        if (composition) {
+            const auto& context = *typed.value().composition_context;
+            for (const auto& [name, value] : context.inputs)
+                override_roots.push_back({context.composition, name, value});
+        }
         const auto graph = core::FeatureContractGraph::compile(*typed.value().definitions, catalog,
-                                                               {}, {}, &kinds);
+                                                               {}, override_roots, &kinds);
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
-        const std::array<core::FeatureDependency, 1> roots{checked_id<core::StageId>(options.id)};
+        const std::array<core::FeatureDependency, 1> roots{
+            composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
+                        : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
         const auto closure = graph.value().runtime_demand(roots);
         if (!closure)
             throw Failure(4, diagnostic_message(closure.error()));
@@ -651,7 +708,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 (*target)["frames"] = std::move(frames);
             }
         }
-        auto projected = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        auto projected =
+            core::editor::decode_editor_stage_preview_document_text(data.dump(), {}, composition);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
@@ -666,7 +724,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", "stage-preview"},
+                  {"kind", composition ? "composition-preview" : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
                   {"resourceRevision", resource_revision},

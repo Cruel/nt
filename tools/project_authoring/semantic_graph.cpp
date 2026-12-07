@@ -2537,14 +2537,17 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
 
 ProjectSession::FocusedWorkingPreparation
 ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
-                                        std::string_view id, std::string_view locale)
+                                        std::string_view id, std::string_view locale,
+                                        const std::set<std::string>& input_owners)
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
     try {
-        // Slice 1 admits Stage roots only. Other subjects must choose their own
-        // root policy, rather than silently borrowing Stage semantics.
-        if (subject != "stage" || id.empty())
+        const std::string collection = subject == "stage"         ? "stages"
+                                       : subject == "animation"   ? "animations"
+                                       : subject == "composition" ? "compositions"
+                                                                  : "";
+        if (collection.empty() || id.empty() || (subject != "composition" && !input_owners.empty()))
             throw std::runtime_error("Unsupported focused Project subject or empty ID.");
         const auto proof = semantic_graph_proof(expected_revision);
         if (!proof.generation)
@@ -2574,13 +2577,24 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             return path == prefix || (path.starts_with(prefix) && path.size() > prefix.size() &&
                                       path[prefix.size()] == '/');
         };
-        const auto root_key = record_key("stages", id).to_string();
+        const auto root_key = record_key(collection, id).to_string();
         if (!graph.nodes.contains(root_key))
-            throw std::runtime_error("Focused Stage does not exist: " + std::string(id));
+            throw std::runtime_error("Focused " + std::string(subject) +
+                                     " does not exist: " + std::string(id));
         // Traverse existing semantic edges by owner, including nested nodes.
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
-        result.owners.insert("stages/" + std::string(id));
+        result.owners.insert(collection + "/" + std::string(id));
+        for (const auto& owner : input_owners) {
+            const auto split = owner.find('/');
+            const auto family = owner.substr(0, split);
+            if (split == owner.npos ||
+                (family != "assets" && family != "animations" && family != "materials" &&
+                 family != "motion-tracks") ||
+                !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
+                throw std::runtime_error("Missing focused Composition input dependency: " + owner);
+            result.owners.insert(owner);
+        }
         std::map<std::string, std::vector<const Json*>> outgoing;
         std::vector<const Json*> settings_edges;
         for (const auto& [_, edge] : graph.edges) {

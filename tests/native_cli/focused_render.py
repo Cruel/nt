@@ -429,6 +429,23 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             _, repaired = sample(250, tool)
             require(red == repaired, "Rebuilt prepared stream changed decoded pixels")
 
+            # The detached Animation must use the same prepared media barrier,
+            # but its extent is the authored Animation canvas, not the Project.
+            detached = ["--project", str(project), "render", "animation", "opaque-color-loop",
+                        "--output", str(output), "--backend", "software"]
+            detached_samples = []
+            for t, channel in ((250, 0), (1000, 1), (1750, 2), (250, 0)):
+                response = call([*detached, "--time-ms", str(t)], overrides=missing)["render"]
+                require(response["subject"] == "animation", "Video Animation identity mismatch")
+                width, height, rgba = decode_png(output)
+                require((width, height) == (96, 64), "Detached video canvas extent mismatch")
+                rgb = rgba[(32 * width + 48) * 4:(32 * width + 48) * 4 + 3]
+                require(rgb[channel] > 220 and all(v < 35 for i, v in enumerate(rgb) if i != channel),
+                        f"Incorrect detached video sample: {tuple(rgb)}")
+                detached_samples.append(rgba)
+            require(detached_samples[0] == detached_samples[3],
+                    "Repeated detached video sample differed")
+
             # Transparent VP9 color + lossless WebP alpha sidecar through
             # the same authored Stage and the same static sample clock.
             # Keep one opaque background so the three alpha bands have
@@ -642,6 +659,71 @@ while True:
             samples.append(decode_png(output)[2])
         require(samples[0] == samples[2] and samples[0] != samples[1],
                 "Fixture C static motion sampling is not deterministic or not time-dependent")
+
+        # A detached tile occupies a centered 600x600 region of the 1280x720
+        # output: 180 units fitted with the specified 1.2 margin.
+        composition = ["--project", str(projects["a"]), "render", "composition", "tile",
+                       "--output", str(output), "--backend", "software",
+                       "--width", "1280", "--height", "720"]
+        response = call(composition)["render"]
+        require(response["subject"] == "composition" and response["id"] == "tile",
+                "Composition response identity mismatch")
+        width, height, rgba = decode_png(output)
+        require((width, height) == (1280, 720), "Composition reference aspect mismatch")
+        center = rgba[(360 * width + 640) * 4: (360 * width + 640) * 4 + 4]
+        outside = rgba[(20 * width + 640) * 4: (20 * width + 640) * 4 + 4]
+        require(center[1] > 220 and center[0] < 35 and center[2] < 35 and center != outside,
+                "Composition tile did not fit its detached reference canvas")
+        previous = output.read_bytes()
+        inputs = base / "composition-inputs.json"
+        for invalid in ('{"unknown":true}', '{"unknown":true,"unknown":false}', '[]'):
+            inputs.write_text(invalid)
+            call([*composition, "--inputs", str(inputs)], 4)
+            require(output.read_bytes() == previous, "Invalid Composition input replaced output")
+        call([*composition, "--motion", "rest"], 2)
+        call([*composition, "--camera", "preview-camera"], 2)
+        typed_composition = ["--project", str(projects["c"]), *composition[2:]]
+        inputs.write_text('{"offset":[300,200],"image":{"$ref":{"collection":"assets","id":"red"}}}')
+        typed_frames = []
+        for t in (1250, 250, 750, 250):
+            call([*typed_composition, "--inputs", str(inputs), "--time-ms", str(t)])
+            typed_frames.append(decode_png(output)[2])
+        require(typed_frames[1] == typed_frames[3],
+                "Typed Composition repeated sample differed")
+        previous = output.read_bytes()
+        inputs.write_text('{"offset":"not-a-vector"}')
+        call([*typed_composition, "--inputs", str(inputs)], 4)
+        require(output.read_bytes() == previous, "Incorrect Composition input type replaced output")
+
+        # Use a detached raster Animation with independently authored colors.
+        animations = projects["a"] / "records/animations"
+        animations.mkdir(exist_ok=True)
+        (animations / "cli-raster.yaml").write_text(
+            "id: cli-raster\nlabel: CLI raster witness\ndata:\n"
+            "  canvas: {width: 96, height: 64}\n  defaultMotionId: sweep\n"
+            "  motions:\n    - id: sweep\n      kind: sprite-sequence\n"
+            "      frames:\n        - {image: red, durationMs: 500}\n"
+            "        - {image: green, durationMs: 500}\n"
+            "    - id: rest\n      kind: sprite-sequence\n"
+            "      frames:\n        - {image: green, durationMs: 1000}\n")
+        animation = ["--project", str(projects["a"]), "render", "animation", "cli-raster",
+                     "--output", str(output), "--backend", "software"]
+        frames = []
+        for t, channel in ((250, 0), (750, 1), (1250, 0), (250, 0)):
+            response = call([*animation, "--time-ms", str(t)])["render"]
+            require(response["subject"] == "animation", "Animation response identity mismatch")
+            width, height, rgba = decode_png(output)
+            require((width, height) == (96, 64), "Animation canvas extent mismatch")
+            rgb = rgba[(32 * width + 48) * 4: (32 * width + 48) * 4 + 3]
+            require(rgb[channel] > 220 and all(v < 35 for i, v in enumerate(rgb) if i != channel),
+                    f"Unexpected raster Animation color at {t} ms: {tuple(rgb)}")
+            frames.append(rgba)
+        require(frames[0] == frames[2] == frames[3], "Raster Animation loop is not deterministic")
+        call([*animation, "--motion", "rest"])
+        require(decode_png(output)[2] == frames[1], "Explicit Animation motion was not selected")
+        previous = output.read_bytes()
+        call([*animation, "--motion", "absent"], 4)
+        require(output.read_bytes() == previous, "Invalid Animation motion replaced output")
 
         sentinel = b"existing output must survive"
         output.write_bytes(sentinel)

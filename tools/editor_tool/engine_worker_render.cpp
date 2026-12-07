@@ -231,7 +231,8 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         const auto w = uint_field(request, "width"), h = uint_field(request, "height");
         time_ms = uint_field(request, "timeMs");
         const auto* document_wire = field(request, "document");
-        if (!source_revision || !valid_digest(*source_revision) || subject != "stage" || !record ||
+        if (!source_revision || !valid_digest(*source_revision) ||
+            (subject != "stage" && subject != "animation" && subject != "composition") || !record ||
             !locale || !root || fs::path(*root) != project_root || !safe_directory(project_root) ||
             !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
@@ -249,7 +250,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         if (document->request_id != *id || document->record_id != *record ||
             document->project_instance_id != *source_revision ||
             document->kind != core::editor::FocusedEditorDocumentKind::Stage ||
-            document->room_adapter || document->composition_adapter ||
+            document->room_adapter || document->composition_adapter != (subject == "composition") ||
             !valid_digest(document->revision) || !valid_digest(document->resource_revision))
             return 2;
         const auto* manifest_wire = field(*document_wire, "resources");
@@ -261,17 +262,26 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
                         {"data", *data_wire}}
                        .dump()) != document->revision)
             return 2;
-        const auto stage =
-            core::editor::decode_editor_stage_preview_document_text(document->data_json);
+        const auto stage = core::editor::decode_editor_stage_preview_document_text(
+            document->data_json, {}, document->composition_adapter);
         if (!stage)
             return finish(4, stage.error());
         const auto& data = stage.value();
-        if (data.sample_time_ms != time_ms || data.mounts.size() != 1 ||
-            data.mounts.front().stage.text() != *record || data.definitions->stages.size() != 1 ||
-            data.environment.native_resolution.width != width ||
+        if (data.sample_time_ms != time_ms || data.environment.native_resolution.width != width ||
             data.environment.native_resolution.height != height)
             return 2;
+        if (subject == "composition") {
+            if (!data.composition_context ||
+                data.composition_context->composition.text() != *record || !data.mounts.empty() ||
+                !data.definitions->stages.empty())
+                return 2;
+        } else if (data.mounts.size() != 1 || data.mounts.front().stage.text() != *record ||
+                   data.definitions->stages.size() != 1)
+            return 2;
         if (!data.localization || data.localization->default_locale != *locale)
+            return 2;
+        if (subject == "animation" &&
+            (data.animations.size() != 1 || data.animations.front().id.text() != *record))
             return 2;
         localized_stage = data;
         std::set<std::string> expected_paths;

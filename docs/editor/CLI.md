@@ -108,11 +108,13 @@ and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
 
-## Static Stage rendering (Linux)
+## Static rendering (Linux)
 
 ```sh
 noveltea render status --backend software --json
 noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json
+noveltea --project . render composition tile --output /tmp/composition.png --json
+noveltea --project . render animation custom-board-loop --output /tmp/animation.png --motion rest --json
 ```
 
 The status probe initializes OpenGL and performs an offscreen readback without a
@@ -126,6 +128,17 @@ pixels. Integral Layout initialization is allowed with a shared restricted Lua
 budget; gameplay progression, simulated input, and frame callbacks are not.
 This is not a gameplay screenshot or a whole-Project validation.
 
+Composition rendering uses the existing Composition Contract and a detached
+synthetic Stage. The default space is Canvas2D; select World3D with
+`--space world-3d`. Supply optional typed overrides in a UTF-8 JSON object
+with `--inputs <file.json>`; omitted inputs retain their authored defaults.
+Resource-valued overrides use the authored reference form, for example
+`{"image":{"$ref":{"collection":"assets","id":"green"}}}`. Canvas2D
+framing fits sampled visual bounds with a 1.2 margin. Empty geometry uses
+the reference canvas. Animation rendering instead fits the authored Animation
+canvas and selects the authored default motion unless `--motion <id>` is
+specified. These subjects accept the common options but not `--camera`.
+
 The selected locale applies to localized Asset realizations and managed
 Messages in integral Layout documents, with the declared font stack.
 Video-backed Stage Animations use the native prepared VP9/alpha representation;
@@ -134,8 +147,8 @@ cold preparation needs pinned FFmpeg, while a verified warm media cache does not
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
 applies to preparation, rendering, and publication. No display server, audio,
-daemon, or Xvfb is required. Unsupported platforms return code 6. Only Stage
-and status are exposed at this implementation boundary.
+daemon, or Xvfb is required. Unsupported platforms return code 6. Room and
+standalone Layout rendering are not yet exposed.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.

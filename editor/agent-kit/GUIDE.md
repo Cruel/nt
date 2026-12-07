@@ -66,7 +66,11 @@ Select an authored camera with `--camera <node-path>`, sample motion with `--tim
 and fit the output with `--width` / `--height`. The image uses saved source and
 restricted initialization only; it does not simulate gameplay or validate unrelated
 records. Read the published PNG only on success. Use `--backend software` for a
-displayless CPU-only environment. Other render subjects are not yet supported.
+displayless CPU-only environment. Use `render composition <id>` for a detached
+Composition (`--space canvas-2d|world-3d`, optional `--inputs <file.json>`) and
+`render animation <id>` for an Animation on its authored canvas (optional
+`--motion <id>`). Both require `--output <path.png>` and share the common render
+options. Room and standalone Layout rendering are not yet supported.
 
 When the editor is open, continue editing tracked Project source normally unless an unsaved working
 source is explicitly identified in the publication manifest. This also works after the editor closes:

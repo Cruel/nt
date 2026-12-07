@@ -74,6 +74,10 @@ Commands:
   render stage <id> --output <path.png> [--camera <node-path>]
                [--backend <auto|hardware|software>] [--time-ms <N>]
                [--width <N>] [--height <N>] [--locale <id>] [--timeout-ms <N>]
+  render composition <id> --output <path.png> [--space <canvas-2d|world-3d>]
+               [--inputs <file.json>] [same common options as render stage]
+  render animation <id> --output <path.png> [--motion <id>]
+               [same common options as render stage]
                Saved Project, static initialization only, Linux windowless rendering.
   daemon status
   daemon stop

@@ -20,6 +20,10 @@ struct FocusedStageOptions {
     std::optional<std::uint32_t> height;
     std::string shader_variant = "glsl-330";
     std::optional<std::string> camera;
+    std::string subject = "stage";
+    std::optional<std::string> motion;
+    std::string space = "canvas-2d";
+    nlohmann::json inputs = nlohmann::json::object();
 };
 
 struct PreparedFocusedStage {

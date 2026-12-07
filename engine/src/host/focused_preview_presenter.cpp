@@ -10,6 +10,7 @@
 #include "noveltea/runtime/runtime_query_provider.hpp"
 #include "noveltea/render/shader_manifest.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
+#include "stage_realizers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2134,7 +2135,7 @@ FocusedPreviewPresenter::prepare_stage_state(
             return Result::failure(
                 {error("editor_preview.composition_context",
                        "Composition preview cannot contain a conflicting transient Stage.")});
-        if (context.space == core::StageSpace::World3D) {
+        if (context.space == core::StageSpace::World3D || request.static_only) {
             // Frame the effective, bound geometry, not the authored defaults.
             // This temporary expansion has no resource or presentation leases.
             core::StageOccurrences framing;
@@ -2146,51 +2147,97 @@ FocusedPreviewPresenter::prepare_stage_state(
             if (!mounted)
                 return Result::failure(std::move(mounted).error());
             const auto& snapshot = framing.snapshot();
-            auto geometry = core::evaluate_world_output(
-                snapshot.stages.front(), snapshot.outputs.front(),
-                {0, 0, static_cast<float>(reference.width), static_cast<float>(reference.height)},
-                snapshot.desired);
-            if (!geometry)
-                return Result::failure(std::move(geometry).error());
-            if (!geometry.value().draws.empty()) {
-                const float inf = std::numeric_limits<float>::infinity();
-                Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
-                for (const auto& draw : geometry.value().draws) {
-                    core::InputBox bounds;
-                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
-                        bounds = {{rect->x, rect->y, 0},
-                                  {rect->x + rect->width, rect->y + rect->height, 0}};
-                    else
-                        bounds = std::get<core::InputBox>(draw.shape);
-                    for (const float x : {bounds.minimum.x, bounds.maximum.x})
-                        for (const float y : {bounds.minimum.y, bounds.maximum.y})
-                            for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
-                                const auto p = core::transform_point(draw.world, {x, y, z});
-                                minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
-                                           std::min(minimum.z, p.z)};
-                                maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
-                                           std::max(maximum.z, p.z)};
-                            }
+            if (context.space == core::StageSpace::Canvas2D) {
+                auto samples = stage_detail::sample_static_stage_motion(
+                    snapshot, snapshot.stages.front(), document.sample_time_ms.value_or(0));
+                if (!samples)
+                    return Result::failure(std::move(samples).error());
+                auto geometry =
+                    core::evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                 {0, 0, static_cast<float>(reference.width),
+                                                  static_cast<float>(reference.height)},
+                                                 snapshot.desired, samples.value().eval);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().sprites.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec2 minimum{inf, inf}, maximum{-inf, -inf};
+                    for (const auto& sprite : geometry.value().sprites)
+                        for (const auto& point : sprite.corners) {
+                            if (!std::isfinite(point.x) || !std::isfinite(point.y))
+                                return Result::failure(
+                                    {error("editor_preview.composition_framing",
+                                           "Composition bounds are not finite.")});
+                            minimum = {std::min(minimum.x, point.x), std::min(minimum.y, point.y)};
+                            maximum = {std::max(maximum.x, point.x), std::max(maximum.y, point.y)};
+                        }
+                    const float width = static_cast<float>(reference.width);
+                    const float height = static_cast<float>(reference.height);
+                    const float fit = 1.2f * std::max((maximum.x - minimum.x) / width,
+                                                      (maximum.y - minimum.y) / height);
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Canvas2D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    lens.zoom = fit > 0 ? 1 / fit : 1;
+                    framed.transform.position = {minimum.x + (maximum.x - minimum.x - width) / 2,
+                                                 minimum.y + (maximum.y - minimum.y - height) / 2,
+                                                 0};
+                    if (!std::isfinite(lens.zoom) || lens.zoom <= 0 ||
+                        !std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
                 }
-                auto& framed = preview_stage->second.nodes.front();
-                auto& lens = std::get<core::Perspective3D>(
-                    std::get<core::Camera>(framed.attachments.front()).projection);
-                const float aspect = static_cast<float>(reference.width) / reference.height;
-                const float half_x = (maximum.x - minimum.x) / 2;
-                const float half_y = (maximum.y - minimum.y) / 2;
-                const float tangent =
-                    std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
-                const float distance =
-                    std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
-                framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
-                                             maximum.z + distance};
-                lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
-                if (!std::isfinite(framed.transform.position.x) ||
-                    !std::isfinite(framed.transform.position.y) ||
-                    !std::isfinite(framed.transform.position.z) || !std::isfinite(lens.far_clip))
-                    return Result::failure(
-                        {error("editor_preview.composition_framing",
-                               "Composition bounds exceed the preview camera range.")});
+            } else {
+                auto geometry =
+                    core::evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                {0, 0, static_cast<float>(reference.width),
+                                                 static_cast<float>(reference.height)},
+                                                snapshot.desired);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().draws.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
+                    for (const auto& draw : geometry.value().draws) {
+                        core::InputBox bounds;
+                        if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                            bounds = {{rect->x, rect->y, 0},
+                                      {rect->x + rect->width, rect->y + rect->height, 0}};
+                        else
+                            bounds = std::get<core::InputBox>(draw.shape);
+                        for (const float x : {bounds.minimum.x, bounds.maximum.x})
+                            for (const float y : {bounds.minimum.y, bounds.maximum.y})
+                                for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
+                                    const auto p = core::transform_point(draw.world, {x, y, z});
+                                    minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
+                                               std::min(minimum.z, p.z)};
+                                    maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
+                                               std::max(maximum.z, p.z)};
+                                }
+                    }
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Perspective3D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    const float aspect = static_cast<float>(reference.width) / reference.height;
+                    const float half_x = (maximum.x - minimum.x) / 2;
+                    const float half_y = (maximum.y - minimum.y) / 2;
+                    const float tangent =
+                        std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
+                    const float distance =
+                        std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
+                    framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
+                                                 maximum.z + distance};
+                    lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
+                    if (!std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y) ||
+                        !std::isfinite(framed.transform.position.z) ||
+                        !std::isfinite(lens.far_clip))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
+                }
             }
         }
         auto wrapped = document;
@@ -2460,10 +2507,10 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_dependencies.complete(request, "failed", diagnostics);
         return false;
     };
-    if (request.static_only && (request.kind != core::editor::FocusedEditorDocumentKind::Stage ||
-                                request.room_adapter || request.composition_adapter))
+    if (request.static_only &&
+        (request.kind != core::editor::FocusedEditorDocumentKind::Stage || request.room_adapter))
         return reject({error("editor_preview.static_subject_unsupported",
-                             "Static native rendering currently supports only Stage documents.")});
+                             "Static native rendering currently supports spatial documents.")});
     if (request.project_instance_id != m_project_instance_id) {
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();

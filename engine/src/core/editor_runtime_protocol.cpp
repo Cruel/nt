@@ -2813,7 +2813,8 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (composition_preview)
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
-                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
+                      "defaultFont"},
                      diagnostics, "/");
     else
         exact_fields(document,

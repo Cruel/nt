@@ -66,22 +66,27 @@ struct Options {
     std::uint64_t timeout_ms = 120000;
     fs::path output;
     FocusedStageOptions stage;
+    std::optional<fs::path> inputs_path;
+    std::set<std::string> input_owners;
+    std::string inputs_digest;
 };
 
 Options parse_options(const std::vector<std::string>& args, const std::string& project)
 {
     const auto usage = [](std::string message) { fail(2, "CLI_USAGE", std::move(message)); };
     Options result;
-    if (args.size() < 2 || (args[1] != "status" && args[1] != "stage"))
-        usage("Expected render status or render stage <id> --output <path>.");
+    if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
+                            args[1] != "composition"))
+        usage("Expected render status or render stage|composition|animation <id> --output <path>.");
     result.status = args[1] == "status";
+    result.stage.subject = args[1];
     std::size_t index = 2;
     if (result.status) {
         if (!project.empty())
             usage("render status does not accept --project.");
     } else {
         if (index == args.size() || args[index].empty() || args[index].starts_with("--"))
-            usage("render stage requires an exact Stage ID.");
+            usage("render requires an exact record ID.");
         result.stage.id = args[index++];
     }
     std::set<std::string> seen;
@@ -117,13 +122,21 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.height = static_cast<std::uint32_t>(number(value, 1, 8192));
         else if (flag == "--locale")
             result.stage.locale = value;
-        else if (flag == "--camera")
+        else if (flag == "--camera" && result.stage.subject == "stage")
             result.stage.camera = value;
+        else if (flag == "--motion" && result.stage.subject == "animation")
+            result.stage.motion = value;
+        else if (flag == "--space" && result.stage.subject == "composition") {
+            if (value != "canvas-2d" && value != "world-3d")
+                usage("Expected --space canvas-2d|world-3d.");
+            result.stage.space = value;
+        } else if (flag == "--inputs" && result.stage.subject == "composition")
+            result.inputs_path = fs::absolute(native_path_from_utf8(value));
         else
             usage("Unknown render option: " + flag);
     }
     if (!result.status && (result.output.empty() || result.output.extension() != ".png"))
-        usage("render stage requires --output with a .png extension.");
+        usage("render requires --output with a .png extension.");
     return result;
 }
 
@@ -352,12 +365,12 @@ void write_json(const fs::path& path, const Json& value)
     write_all(file.value, bytes, 6);
 }
 
-Json read_json(const fs::path& path)
+Json parse_unique_object(std::string_view bytes, int code)
 {
     bool duplicate = false;
     std::vector<std::set<std::string>> objects;
     auto result = Json::parse(
-        read_bounded(path, wire_limit, 70),
+        bytes,
         [&](int, Json::parse_event_t event, Json& parsed) {
             if (event == Json::parse_event_t::object_start)
                 objects.emplace_back();
@@ -370,13 +383,52 @@ Json read_json(const fs::path& path)
         },
         false);
     if (!result.is_object() || duplicate)
-        fail(70, "render.invalid_response", "Invalid render response JSON.");
+        fail(code, code == 70 ? "render.invalid_response" : "render.invalid_inputs",
+             "Expected a JSON object without duplicate keys.");
     return result;
+}
+
+Json read_json(const fs::path& path)
+{
+    return parse_unique_object(read_bounded(path, wire_limit, 70), 70);
 }
 
 std::string digest(std::string_view bytes)
 {
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size())));
+}
+
+void load_composition_inputs(Options& options)
+{
+    if (!options.inputs_path)
+        return;
+    const auto bytes = read_bounded(*options.inputs_path, wire_limit, 4);
+    options.inputs_digest = digest(bytes);
+    options.stage.inputs = parse_unique_object(bytes, 4);
+    for (const auto& [name, value] : options.stage.inputs.items()) {
+        if (!value.is_object())
+            continue;
+        if (value.size() != 1 || !value.contains("$ref"))
+            fail(4, "render.invalid_inputs", "Invalid typed Composition input: " + name);
+        const auto& ref = value.at("$ref");
+        if (!ref.is_object() || ref.size() != 2 || !ref.contains("collection") ||
+            !ref.at("collection").is_string() || !ref.contains("id") || !ref.at("id").is_string())
+            fail(4, "render.invalid_inputs", "Invalid Composition resource reference: " + name);
+        const auto family = ref.at("collection").get<std::string>();
+        const auto id = ref.at("id").get<std::string>();
+        if ((family != "assets" && family != "animations" && family != "materials" &&
+             family != "motion-tracks") ||
+            id.empty())
+            fail(4, "render.invalid_inputs", "Invalid Composition resource reference: " + name);
+        options.input_owners.insert(family + "/" + id);
+    }
+}
+
+void verify_composition_inputs(const Options& options)
+{
+    if (options.inputs_path &&
+        digest(read_bounded(*options.inputs_path, wire_limit, 5)) != options.inputs_digest)
+        fail(5, "render.source_drift", "Composition inputs changed during rendering.");
 }
 
 bool same_inode(const struct stat& a, const struct stat& b)
@@ -456,6 +508,15 @@ struct Destination {
                 if (::stat((root / source).c_str(), &stat) == 0 && same_inode(*existing, stat))
                     fail(5, "render.destination", "Output aliases an admitted source.");
             }
+    }
+    void reject_inputs(const Options& options) const
+    {
+        if (!options.inputs_path)
+            return;
+        struct stat stat {};
+        if (existing && ::stat(options.inputs_path->c_str(), &stat) == 0 &&
+            same_inode(*existing, stat))
+            fail(5, "render.destination", "Output aliases Composition inputs.");
     }
     void stage(std::string_view png, const Deadline& deadline)
     {
@@ -622,8 +683,8 @@ void verify_png(std::string_view bytes, std::uint32_t width, std::uint32_t heigh
     if (mz_inflateInit(&stream) != MZ_OK)
         invalid();
     const auto inflate = mz_inflate(&stream, MZ_FINISH);
-    const bool complete = inflate == MZ_STREAM_END && stream.avail_in == 0 &&
-                          stream.total_out == expected;
+    const bool complete =
+        inflate == MZ_STREAM_END && stream.avail_in == 0 && stream.total_out == expected;
     (void)mz_inflateEnd(&stream);
     if (!complete)
         invalid();
@@ -651,7 +712,8 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
             result["diagnostics"].push_back(diagnostic("render.workspace", error));
         } else {
             auto snapshot = session->prepare_focused_working(
-                session->working_revision(), "stage", options.stage.id, options.stage.locale);
+                session->working_revision(), options.stage.subject, options.stage.id,
+                options.stage.locale, options.input_owners);
             if (!snapshot.accepted) {
                 result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
             } else {
@@ -671,7 +733,7 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
                                          {"backend", options.backend},
                                          {"timeoutMs", options.timeout_ms},
                                          {"sourceRevision", value.source_revision},
-                                         {"subject", "stage"},
+                                         {"subject", options.stage.subject},
                                          {"id", options.stage.id},
                                          {"locale", value.locale},
                                          {"timeMs", options.stage.time_ms},
@@ -698,8 +760,9 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
         auto session = authoring::ProjectSession::open_editor(root, error);
         if (!session)
             return 1;
-        auto snapshot = session->prepare_focused_working(session->working_revision(), "stage",
-                                                         options.stage.id, options.stage.locale);
+        auto snapshot = session->prepare_focused_working(
+            session->working_revision(), options.stage.subject, options.stage.id,
+            options.stage.locale, options.input_owners);
         if (!snapshot.accepted || source_proof(snapshot) != proof ||
             !verify_focused_source_revisions(snapshot, root))
             return 1;
@@ -843,11 +906,13 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
             staging.media_work = media_work;
             destination.emplace(options->output);
             destination->reject_sources(root, Json::object());
+            load_composition_inputs(*options);
+            destination->reject_inputs(*options);
             auto preparation = prepare_request(*options, root, staging.path, deadline);
             if (preparation.at("exitCode") != 0) {
                 envelope["exitCode"] = preparation.at("exitCode");
                 envelope["diagnostics"] = preparation.at("diagnostics");
-                return {envelope.dump(), "Focused Stage preparation failed."};
+                return {envelope.dump(), "Focused preparation failed."};
             }
             request = std::move(preparation.at("request"));
             proof = std::move(preparation.at("proof"));
@@ -888,8 +953,10 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                     fail(5, "render.source_drift", "Focused source changed before publication.");
                 }
                 destination->reject_sources(root, proof.at("sourceRevisions"));
+                verify_composition_inputs(*options);
+                destination->reject_inputs(*options);
                 Json published = renderer;
-                published.update({{"subject", "stage"},
+                published.update({{"subject", options->stage.subject},
                                   {"id", options->stage.id},
                                   {"sourceRevision", request.at("sourceRevision")},
                                   {"output", destination->path.string()},
