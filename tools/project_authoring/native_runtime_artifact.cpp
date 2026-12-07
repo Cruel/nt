@@ -8,6 +8,7 @@
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/message_realization.hpp>
+#include <noveltea/core/rich_text.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -54,6 +55,170 @@ std::string string(const Json& value, std::string_view key, std::string fallback
 }
 
 std::string ref_id(const Json& reference) { return string(object(reference, "$ref"), "id"); }
+
+// Only remove dependencies owned exclusively by discarded Typography or
+// Text Style Materials. Keep the established native admission set for all
+// other assets (including the conservative dynamic audio closure).
+void collect_asset_refs(const Json& value, std::set<std::string>& assets)
+{
+    if (value.is_object()) {
+        const auto& ref = object(value, "$ref");
+        if (string(ref, "collection") == "assets")
+            assets.insert(string(ref, "id"));
+        if ((string(value, "kind") == "record" && string(value, "collection") == "assets") ||
+            string(value, "kind") == "asset")
+            assets.insert(string(value, "id"));
+    }
+    if (value.is_structured())
+        for (const auto& child : value)
+            collect_asset_refs(child, assets);
+}
+
+namespace core = noveltea::core;
+
+// Retain explicit references outside catalog declarations, including rich
+// text tags in authored/compiled messages (even shadowed spans). The graph
+// supplies the typed Stage/Composition roots and transitive dependencies.
+void collect_typography_roots(const Json& value, const core::compiled::Typography& typography,
+                              const std::set<core::MaterialId>& materials,
+                              std::set<core::FeatureDependency>& roots)
+{
+    const auto add = [&](std::string_view tag, std::string_view id) {
+        if (tag == "style") {
+            if (auto typed = core::TextStyleId::create(std::string(id));
+                typed && typography.styles.contains(typed.value()))
+                roots.emplace(typed.value());
+        } else if (tag == "font") {
+            if (auto typed = core::FontFamilyId::create(std::string(id));
+                typed && typography.font_families.contains(typed.value()))
+                roots.emplace(typed.value());
+        } else if (tag == "fx") {
+            if (auto typed = core::MaterialId::create(std::string(id));
+                typed && materials.contains(typed.value()))
+                roots.emplace(typed.value());
+        }
+    };
+    if (value.is_string()) {
+        const auto& s = value.get_ref<const std::string&>();
+        // Explicit IDs may occur in non-spatial runtime contracts. Retain
+        // exact matching literals conservatively instead of guessing which
+        // consumer owns them.
+        add("style", s);
+        add("font", s);
+        add("fx", s);
+        if (s.find('[') != std::string::npos) {
+            core::RichTextParseOptions options;
+            options.validate_reference = [&](std::string_view tag, std::string_view id,
+                                             const std::vector<core::RichTextMaterialAttribute>&)
+                -> std::optional<std::string> {
+                add(tag, id);
+                return std::nullopt;
+            };
+            (void)core::parse_rich_text(s, options);
+        }
+    } else if (value.is_structured()) {
+        for (const auto& child : value)
+            collect_typography_roots(child, typography, materials, roots);
+    }
+}
+
+struct TypographyExportProjection {
+    std::set<std::string> discarded_assets;
+    std::set<std::string> retained_assets;
+    std::set<std::string> discarded_materials;
+};
+
+TypographyExportProjection project_typography_for_export(const core::CompiledProject& compiled,
+                                                         const Json& project, Json& wire,
+                                                         const Json& selected_catalogs,
+                                                         const Json& selected_locales,
+                                                         const Json& effective_materials)
+{
+    TypographyExportProjection result;
+    const auto& typography = compiled.typography();
+    const auto* graph = compiled.feature_contract();
+    if (!graph || !wire.contains("typography"))
+        return result;
+    std::set<core::MaterialId> style_materials, materials;
+    for (const auto& material : compiled.material_interfaces())
+        materials.insert(material.id);
+    for (const auto& [_, style] : typography.styles)
+        if (style.fields.material)
+            style_materials.insert(style.fields.material->material);
+    std::set<core::FeatureDependency> roots;
+    if (typography.default_font_family)
+        roots.emplace(*typography.default_font_family);
+    if (typography.default_style)
+        roots.emplace(*typography.default_style);
+    roots.insert(typography.fallback_font_stack.begin(), typography.fallback_font_stack.end());
+    for (const auto& locale : compiled.localization().locales)
+        if (std::ranges::find(selected_locales, Json(locale.locale)) != selected_locales.end())
+            roots.insert(locale.font_stack.begin(), locale.font_stack.end());
+    // Only style-owned Materials are candidates for removal in this slice.
+    // Existing independent Material library retention remains unchanged.
+    for (const auto& material : materials)
+        if (!style_materials.contains(material))
+            roots.emplace(material);
+    for (const auto& [key, value] : wire.items())
+        if (key != "typography" && key != "resources" && key != "localization")
+            collect_typography_roots(value, typography, materials, roots);
+    collect_typography_roots(selected_catalogs, typography, materials, roots);
+    // Authored inline script/text references can have been lowered out of
+    // gameplay JSON; keep those literal roots as well.
+    for (const auto* key : {"scripts", "layouts", "scenes", "dialogues", "rooms", "interactions"})
+        if (project.contains(key))
+            collect_typography_roots(project.at(key), typography, materials, roots);
+    const std::vector<core::FeatureDependency> selected(roots.begin(), roots.end());
+    const auto closure = graph->projected_package_inclusion(selected);
+    if (!closure)
+        throw std::runtime_error(closure.error().front().message);
+    const auto& retained = closure.value().resources;
+    for (const auto& resource : retained)
+        if (const auto* asset = std::get_if<core::AssetId>(&resource))
+            result.retained_assets.insert(asset->text());
+    auto& projected = wire["typography"];
+    for (const auto& [id, family] : typography.font_families) {
+        if (retained.contains(id))
+            continue;
+        projected["fontFamilies"].erase(id.text());
+        result.discarded_assets.insert(family.regular.text());
+        for (const auto* face : {&family.bold, &family.italic, &family.bold_italic})
+            if (*face)
+                result.discarded_assets.insert((*face)->text());
+    }
+    for (const auto& [id, style] : typography.styles) {
+        if (retained.contains(id))
+            continue;
+        projected["styles"].erase(id.text());
+        if (style.fields.material)
+            for (const auto& texture : style.fields.material->textures)
+                result.discarded_assets.insert(texture.source.text());
+    }
+    for (const auto& id : style_materials) {
+        if (retained.contains(id))
+            continue;
+        result.discarded_materials.insert(id.text());
+        if (effective_materials.contains(id.text()))
+            collect_asset_refs(effective_materials.at(id.text()), result.discarded_assets);
+        if (object(project, "materials").contains(id.text()))
+            collect_asset_refs(project.at("materials").at(id.text()), result.discarded_assets);
+    }
+    // A removed family/Material may share a face or texture with a retained
+    // non-Typography consumer. Preserve all such independent references.
+    for (const auto& [key, value] : project.items()) {
+        if (key == "typography" || key == "materials" || key == "localization" || key == "tests" ||
+            key == "editor")
+            continue;
+        collect_asset_refs(value, result.retained_assets);
+    }
+    for (const auto& [id, material] : effective_materials.items())
+        if (!result.discarded_materials.contains(id))
+            collect_asset_refs(material, result.retained_assets);
+    for (const auto& [id, material] : object(project, "materials").items())
+        if (!result.discarded_materials.contains(id))
+            collect_asset_refs(material, result.retained_assets);
+    return result;
+}
 
 std::string physical_source_path(std::string_view root, const std::string& relative)
 {
@@ -440,6 +605,16 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     referenced.insert(asset->text());
             }
         }
+        TypographyExportProjection typography_projection;
+        if (profile.value("excludeUnusedAssets", true) && string(profile, "kind") == "runtime") {
+            typography_projection = project_typography_for_export(
+                *decoded.value_if(), project, wire, catalogs, selected, effective_materials);
+            for (const auto& id : typography_projection.discarded_assets)
+                if (!typography_projection.retained_assets.contains(id))
+                    referenced.erase(id);
+            referenced.insert(typography_projection.retained_assets.begin(),
+                              typography_projection.retained_assets.end());
+        }
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;
@@ -514,8 +689,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
 
         for (const auto& id : selected_variants)
             payload_assets.insert(id);
-        // Typography's FeatureContractGraph closure above retains all declared
-        // families' faces, including the selected locales' fallback families.
+        // Typography projection retains the selected locale fallback families,
+        // default style and every declared Composition style alternative.
         referenced.insert(selected_variants.begin(), selected_variants.end());
         referenced.insert(fallback_assets.begin(), fallback_assets.end());
 
@@ -655,9 +830,16 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             }
         }
 
-        const auto metadata = native_runtime_material_metadata(project, effective_materials);
+        auto material_project = project;
+        auto retained_materials = effective_materials;
+        for (const auto& id : typography_projection.discarded_materials) {
+            material_project["materials"].erase(id);
+            retained_materials.erase(id);
+        }
+        const auto metadata =
+            native_runtime_material_metadata(material_project, retained_materials);
         const bool has_materials = !metadata.at("materials").empty();
-        if (has_materials) {
+        if (has_materials || !typography_projection.discarded_materials.empty()) {
             Json interfaces = Json::array();
             for (const auto& [id, material] : metadata.at("materials").items()) {
                 const auto& shader =
@@ -675,7 +857,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         }
         if (!profile.value("stripShaderSources", true)) {
             std::set<std::string> shader_paths;
-            for (const auto& [id, material] : effective_materials.items()) {
+            for (const auto& [id, material] : retained_materials.items()) {
                 (void)id;
                 for (const auto* key : {"vertexSource", "fragmentSource", "varyingDefinition"}) {
                     const auto identity = material.at("shader").at(key).get<std::string>();

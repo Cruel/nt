@@ -90,8 +90,7 @@ struct FontCoverageFingerprint {
         // needs the stronger original metadata + content proof, even if a
         // different file happened to contain identical bytes at the end.
         return *this == other && source_identity == other.source_identity &&
-               byte_size == other.byte_size &&
-               mtime_nanoseconds == other.mtime_nanoseconds;
+               byte_size == other.byte_size && mtime_nanoseconds == other.mtime_nanoseconds;
     }
 };
 
@@ -160,10 +159,10 @@ SystemFontWatch* watched_system_font(const std::filesystem::path& candidate,
     watch->fd = ::inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (watch->fd < 0)
         return nullptr;
-    constexpr auto file_events = IN_ATTRIB | IN_MODIFY | IN_CLOSE_WRITE | IN_DELETE_SELF |
-                                 IN_MOVE_SELF;
-    constexpr auto directory_events = file_events | IN_CREATE | IN_DELETE | IN_MOVED_FROM |
-                                      IN_MOVED_TO;
+    constexpr auto file_events =
+        IN_ATTRIB | IN_MODIFY | IN_CLOSE_WRITE | IN_DELETE_SELF | IN_MOVE_SELF;
+    constexpr auto directory_events =
+        file_events | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO;
     if (::inotify_add_watch(watch->fd, candidate.c_str(), file_events) < 0 ||
         ::inotify_add_watch(watch->fd, candidate.parent_path().c_str(), directory_events) < 0)
         return nullptr;
@@ -267,23 +266,21 @@ noveltea::text::FontAssetReadResult read_font_asset(const void* context,
     if (!input)
         return {.bytes = {}, .error = "font file could not be opened"};
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontAssetReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileByteReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontAssetReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileByteReads>();
     if (bytes.empty())
         return {.bytes = {}, .error = "font file is empty"};
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileBytesRead>(bytes.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontBytesRead>(bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileBytesRead>(
+        bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontBytesRead>(
+        bytes.size());
     return {.bytes = std::move(bytes), .error = {}};
 }
 
-FontCoverageFingerprint font_coverage_fingerprint(const FontCoverageFileSource& source,
-                                                  std::string logical_path,
-                                                  const std::map<std::string, std::string>* revisions,
-                                                  noveltea::tooling::FontCoverageSourceProofs* proofs)
+FontCoverageFingerprint
+font_coverage_fingerprint(const FontCoverageFileSource& source, std::string logical_path,
+                          const std::map<std::string, std::string>* revisions,
+                          noveltea::tooling::FontCoverageSourceProofs* proofs)
 {
     FontCoverageFingerprint fingerprint{
         .logical_path = std::move(logical_path),
@@ -364,7 +361,7 @@ FontCoverageFingerprint font_coverage_fingerprint(const FontCoverageFileSource& 
         return fingerprint;
     }
     fingerprint.mtime_nanoseconds = static_cast<std::uint64_t>(seconds) * 1'000'000'000ULL +
-                                     static_cast<std::uint64_t>(nanoseconds);
+                                    static_cast<std::uint64_t>(nanoseconds);
     fingerprint.source_identity =
         "posix:" + std::to_string(static_cast<unsigned long long>(info.st_dev)) + ":" +
         std::to_string(static_cast<unsigned long long>(info.st_ino));
@@ -379,8 +376,8 @@ FontCoverageFingerprint font_coverage_fingerprint(const FontCoverageFileSource& 
         const auto relative = fingerprint.logical_path.substr(9);
         const auto observed = revisions->find(relative);
         std::error_code path_error;
-        const auto canonical_root = std::filesystem::weakly_canonical(source.project_root,
-                                                                      path_error);
+        const auto canonical_root =
+            std::filesystem::weakly_canonical(source.project_root, path_error);
         if (!path_error && observed != revisions->end() &&
             observed->second.starts_with("physical:") &&
             *candidate == (canonical_root / relative).lexically_normal()) {
@@ -412,8 +409,7 @@ FontCoverageFingerprint font_coverage_fingerprint(const FontCoverageFileSource& 
                               std::to_string(fingerprint.mtime_nanoseconds);
         system_watch = watched_system_font(*candidate, physical);
         if (system_watch) {
-            fingerprint.source_identity += ":watch:" +
-                                           std::to_string(system_watch->generation);
+            fingerprint.source_identity += ":watch:" + std::to_string(system_watch->generation);
             if (!system_watch->content_revision.empty()) {
                 fingerprint.exact_content_revision = system_watch->content_revision;
                 return fingerprint;
@@ -430,26 +426,22 @@ FontCoverageFingerprint font_coverage_fingerprint(const FontCoverageFileSource& 
     }
     const std::string bytes{std::istreambuf_iterator<char>{input},
                             std::istreambuf_iterator<char>{}};
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontProofReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileByteReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileBytesRead>(bytes.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontBytesRead>(bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontProofReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileByteReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileBytesRead>(
+        bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontBytesRead>(
+        bytes.size());
     if (input.bad() || bytes.size() != fingerprint.byte_size) {
         fingerprint.error = "font source changed during content verification";
         return fingerprint;
     }
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontProofHashes>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ContentHashes>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontProofHashes>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ContentHashes>();
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ContentBytesHashed>(bytes.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FontBytesHashed>(bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontBytesHashed>(
+        bytes.size());
     fingerprint.exact_content_revision = noveltea::core::xxh3_128_revision(bytes);
 #ifdef __linux__
     if (system_watch)
@@ -478,9 +470,10 @@ std::set<std::string> locale_font_sources(const nlohmann::json& locale)
     return paths;
 }
 
-std::vector<FontCoverageFingerprint> font_coverage_fingerprints(
-    const nlohmann::json& request, const std::map<std::string, std::string>* revisions,
-    noveltea::tooling::FontCoverageSourceProofs* proofs)
+std::vector<FontCoverageFingerprint>
+font_coverage_fingerprints(const nlohmann::json& request,
+                           const std::map<std::string, std::string>* revisions,
+                           noveltea::tooling::FontCoverageSourceProofs* proofs)
 {
     const auto project_root = string_value(request, "projectRoot");
     const auto configured_system_root = string_value(request, "systemRoot");
@@ -489,7 +482,8 @@ std::vector<FontCoverageFingerprint> font_coverage_fingerprints(
                                  : std::filesystem::path(configured_system_root);
     FontCoverageFileSource source{.project_root = project_root, .system_root = system_root};
     std::set<std::string> logical_paths{std::string(noveltea::kSystemFontAsset)};
-    if (const auto locales = request.find("locales"); locales != request.end() && locales->is_array()) {
+    if (const auto locales = request.find("locales");
+        locales != request.end() && locales->is_array()) {
         for (const auto& locale : *locales) {
             if (!locale.is_object())
                 continue;
@@ -534,7 +528,8 @@ validate_font_coverage_request(const nlohmann::json& request,
     if (!system_handle)
         return failure("Font coverage could not load the safe system fallback font '" +
                        std::string(noveltea::kSystemFontAsset) + "' from system root '" +
-                       system_root.string() + "'. Check that the system font assets are available.");
+                       system_root.string() +
+                       "'. Check that the system font assets are available.");
     engine.set_default_font_family(system_handle);
 
     nlohmann::json diagnostics = nlohmann::json::array();
@@ -686,7 +681,7 @@ validate_font_coverage_request(const nlohmann::json& request,
                 shaped = shaped_text_cache.emplace(coverage_key, std::move(gaps)).first;
             }
             for (const auto& gap : shaped->second) {
-                diagnostics.push_back(nlohmann::json::object({
+                auto diagnostic = nlohmann::json::object({
                     {"code", "localization.font_coverage"},
                     {"severity", bool_value(locale_request, "supported") ? "error" : "warning"},
                     {"path", source_path},
@@ -696,7 +691,13 @@ validate_font_coverage_request(const nlohmann::json& request,
                     {"fontStack", coverage_context.effective_font_stack},
                     {"message", "Locale '" + locale + "' cannot shape cluster '" + gap +
                                     "' with its effective font stack."},
-                }));
+                });
+                if (const auto style = string_value(message, "textStyle"); !style.empty()) {
+                    diagnostic["textStyle"] = style;
+                    diagnostic["message"] =
+                        diagnostic.at("message").get<std::string>() + " Text Style: " + style + ".";
+                }
+                diagnostics.push_back(std::move(diagnostic));
             }
         }
     }
@@ -718,15 +719,14 @@ bool retained_font_system_sources_current()
         if (watch->content_revision.empty() || !watch->healthy())
             return false;
         struct stat info {};
-        if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) ||
-            info.st_size < 0 || info.st_mtim.tv_sec < 0 || info.st_mtim.tv_nsec < 0)
+        if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+            info.st_mtim.tv_sec < 0 || info.st_mtim.tv_nsec < 0)
             return false;
         const auto physical =
             "posix:" + std::to_string(static_cast<unsigned long long>(info.st_dev)) + ":" +
             std::to_string(static_cast<unsigned long long>(info.st_ino)) + ":" +
             std::to_string(static_cast<std::uint64_t>(info.st_size)) + ":" +
-            std::to_string(static_cast<std::uint64_t>(info.st_mtim.tv_sec) *
-                               1'000'000'000ULL +
+            std::to_string(static_cast<std::uint64_t>(info.st_mtim.tv_sec) * 1'000'000'000ULL +
                            static_cast<std::uint64_t>(info.st_mtim.tv_nsec));
         if (physical != watch->physical_identity)
             return false;
@@ -748,8 +748,10 @@ std::string font_coverage_ledger()
                 fingerprints.push_back({{"path", fingerprint.logical_path},
                                         {"revision", fingerprint.exact_content_revision},
                                         {"error", fingerprint.error}});
-            result.push_back({{"request", entry.request}, {"fingerprints", fingerprints},
-                              {"exitCode", entry.exit_code}, {"response", entry.response_json},
+            result.push_back({{"request", entry.request},
+                              {"fingerprints", fingerprints},
+                              {"exitCode", entry.exit_code},
+                              {"response", entry.response_json},
                               {"failure", entries == &font_coverage_failures}});
         }
     // Persist a bounded subset of individual shaping proofs as well. A
@@ -827,8 +829,8 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
             }
             for (const auto& fingerprint : item.at("fingerprints")) {
                 if (!fingerprint.is_object() || fingerprint.size() != 3 ||
-                    !fingerprint.at("path").is_string() || !fingerprint.at("revision").is_string() ||
-                    !fingerprint.at("error").is_string())
+                    !fingerprint.at("path").is_string() ||
+                    !fingerprint.at("revision").is_string() || !fingerprint.at("error").is_string())
                     return false;
                 FontCoverageFingerprint restored;
                 restored.logical_path = fingerprint.at("path").get<std::string>();
@@ -854,10 +856,10 @@ NativeOperationResult validate_font_coverage(std::string_view request_json)
     return validate_font_coverage(request_json, nullptr, no_resident_evidence);
 }
 
-NativeOperationResult validate_font_coverage(
-    std::string_view request_json,
-    const std::map<std::string, std::string>* observed_project_revisions,
-    FontCoverageSourceProofs& proofs)
+NativeOperationResult
+validate_font_coverage(std::string_view request_json,
+                       const std::map<std::string, std::string>* observed_project_revisions,
+                       FontCoverageSourceProofs& proofs)
 {
     const auto request = request_json.empty() ? nlohmann::json::object()
                                               : nlohmann::json::parse(request_json, nullptr, false);
@@ -867,8 +869,7 @@ NativeOperationResult validate_font_coverage(
     if (!request.contains("locales") || !request.at("locales").is_array() ||
         request.at("locales").empty()) {
         auto response = validate_font_coverage_request(request);
-        return {.exit_code = response.value("ok", false) ? 0 : 1,
-                .response_json = response.dump()};
+        return {.exit_code = response.value("ok", false) ? 0 : 1, .response_json = response.dump()};
     }
     struct LocaleResult {
         std::string key;
@@ -892,15 +893,14 @@ NativeOperationResult validate_font_coverage(
     }
     if (duplicate_locale) {
         auto response = validate_font_coverage_request(request);
-        return {.exit_code = response.value("ok", false) ? 0 : 1,
-                .response_json = response.dump()};
+        return {.exit_code = response.value("ok", false) ? 0 : 1, .response_json = response.dump()};
     }
     // Unlike a transient read failure, an absent fallback font is a stable
     // physical fact until the next exact path check observes its creation.
     const auto whole_fonts =
         font_coverage_fingerprints(request, observed_project_revisions, &proofs);
-    const bool whole_proven = std::all_of(
-        whole_fonts.begin(), whole_fonts.end(), [](const auto& value) {
+    const bool whole_proven =
+        std::all_of(whole_fonts.begin(), whole_fonts.end(), [](const auto& value) {
             return value.error.empty() && !value.source_identity.empty() &&
                    !value.exact_content_revision.empty();
         });
@@ -933,11 +933,11 @@ NativeOperationResult validate_font_coverage(
         for (const auto& source : whole_fonts)
             if (sources.contains(source.logical_path))
                 item.fingerprints.push_back(source);
-        item.eligible = std::all_of(item.fingerprints.begin(), item.fingerprints.end(),
-                                    [](const auto& font) {
-                                        return font.error.empty() && !font.source_identity.empty() &&
-                                               !font.exact_content_revision.empty();
-                                    });
+        item.eligible =
+            std::all_of(item.fingerprints.begin(), item.fingerprints.end(), [](const auto& font) {
+                return font.error.empty() && !font.source_identity.empty() &&
+                       !font.exact_content_revision.empty();
+            });
         if (item.eligible) {
             std::scoped_lock lock(font_coverage_cache_mutex);
             for (const auto& cached : font_coverage_cache)
@@ -964,14 +964,14 @@ NativeOperationResult validate_font_coverage(
             response["work"] = {{"executedLocales", executed},
                                 {"reusedLocales", request.at("locales").size() - executed}};
             if (whole_proven &&
-                fresh.value("error", std::string{}).starts_with(
-                    "Font coverage could not load the safe system fallback font") &&
-                font_coverage_fingerprints(request, observed_project_revisions, &proofs) == whole_fonts) {
+                fresh.value("error", std::string{})
+                    .starts_with("Font coverage could not load the safe system fallback font") &&
+                font_coverage_fingerprints(request, observed_project_revisions, &proofs) ==
+                    whole_fonts) {
                 std::scoped_lock lock(font_coverage_cache_mutex);
                 if (font_coverage_failures.size() == 8)
                     font_coverage_failures.erase(font_coverage_failures.begin());
-                font_coverage_failures.push_back(
-                    {request.dump(), whole_fonts, 1, fresh.dump()});
+                font_coverage_failures.push_back({request.dump(), whole_fonts, 1, fresh.dump()});
             }
             return {.exit_code = 1, .response_json = response.dump()};
         }
@@ -994,12 +994,12 @@ NativeOperationResult validate_font_coverage(
     // Project-owned fonts and all other tracked physical inputs.
     const auto after = font_coverage_fingerprints(request, observed_project_revisions, &proofs);
     if (after.size() != whole_fonts.size() ||
-        !std::equal(after.begin(), after.end(), whole_fonts.begin(),
-                    [](const auto& left, const auto& right) {
-                        return left.same_physical_capture(right);
-                    }))
+        !std::equal(
+            after.begin(), after.end(), whole_fonts.begin(),
+            [](const auto& left, const auto& right) { return left.same_physical_capture(right); }))
         return {.exit_code = 1,
-                .response_json = failure("Font sources changed during coverage validation.").dump()};
+                .response_json =
+                    failure("Font sources changed during coverage validation.").dump()};
     {
         std::scoped_lock lock(font_coverage_cache_mutex);
         if (retained_shape_results.size() + pending_shapes.size() > 4096)

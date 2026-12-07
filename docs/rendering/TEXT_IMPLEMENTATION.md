@@ -100,7 +100,20 @@ Material spans but rejects dialogue pacing and object links. Composition
 bindings target `text.style`, `text.content`, and `text.reveal`; string bindings
 always produce literal plain text. The replace-only `textReveal` Motion Track
 channel supplies the occurrence's sampled reveal, separate from authored data.
-Stage rendering and preview realization are tracked by #723.
+The Canvas and World realizers retain the shaped glyph layout and sample
+reveal independently of shaping. Static focused rendering can sample a Stage,
+Composition, or Text Style through the same glyph renderer.
+
+The `text-style` Composition input kind requires a nonempty `allowedStyles`
+set and a typed `{kind: text-style, id: ...}` value. Native validation checks
+each declared alternative's font coverage for the bound authored Message.
+Changing the input domain invalidates the font projection source proof even
+when the Project's other semantic validation contributions can be reused.
+Runtime export with `excludeUnusedAssets` keeps all structural feature roots,
+default/fallback typography, selected locale stacks and static text references;
+unused style declarations and exclusively owned faces/Materials can be pruned.
+The full declaration graph remains the validation authority. The `sc2:` hash
+uses the sorted allowed-style set, not the order or appearance of those styles.
 
 Timed page breaks retain their authored delay through page extraction. The disposable presenter
 counts Gameplay clock time only after the current page has fully revealed; click and timer expiry

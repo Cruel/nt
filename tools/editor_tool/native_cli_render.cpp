@@ -416,6 +416,13 @@ void load_composition_inputs(Options& options)
     for (const auto& [name, value] : options.stage.inputs.items()) {
         if (!value.is_object())
             continue;
+        // Text Styles are a closed registry domain, not an independent
+        // record collection. The pinned Typography owner already covers
+        // every permitted alternative; the typed contract checks membership.
+        if (value.size() == 2 && value.value("kind", Json{}) == "text-style" &&
+            value.contains("id") && value.at("id").is_string() &&
+            core::TextStyleId::create(value.at("id").get<std::string>()))
+            continue;
         if (value.size() != 1 || !value.contains("$ref"))
             fail(4, "render.invalid_inputs", "Invalid typed Composition input: " + name);
         const auto& ref = value.at("$ref");

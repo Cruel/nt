@@ -77,10 +77,15 @@ TEST_CASE("Composition Text Style domains are closed and retain all transitive a
     FeatureResources catalog{{normal, {}},   {accent, {font, material}},
                              {font, {face}}, {face, {}},
                              {material, {}}, {unrelated, {}}};
-    const auto graph = FeatureContractGraph::compile(definitions, catalog);
+    const std::array<FeatureDependency, 1> declaration_only{unrelated};
+    const auto graph =
+        FeatureContractGraph::compile(definitions, catalog, {}, {}, nullptr, {}, declaration_only);
     REQUIRE(graph);
-    const auto& included = graph.value().package_inclusion().resources;
-    CHECK(included == std::set<FeatureResource>{normal, accent, font, face, material});
+    CHECK(graph.value().validation().resources.contains(unrelated));
+    const auto included = graph.value().projected_package_inclusion({});
+    REQUIRE(included);
+    CHECK(included.value().resources ==
+          std::set<FeatureResource>{normal, accent, font, face, material});
     catalog.erase(accent);
     CHECK_FALSE(FeatureContractGraph::compile(definitions, catalog));
 }

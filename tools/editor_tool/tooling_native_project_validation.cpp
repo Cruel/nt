@@ -97,6 +97,22 @@ complete_project_source_revisions(const std::map<std::string, std::string>* revi
     return inputs;
 }
 
+// Stage Text uses the owning Composition's closed style domain. Unlike a
+// Room presentation-only edit, a Stage/Composition edit can alter shaping
+// inputs without changing the old global localization contribution counters.
+std::map<std::string, std::string>
+stage_text_projection_revisions(const std::map<std::string, std::string>* revisions)
+{
+    std::map<std::string, std::string> inputs;
+    if (revisions)
+        for (const auto& [path, revision] : *revisions)
+            if (revision != "absent" &&
+                (path == "typography.yaml" || path.starts_with("records/stages/") ||
+                 path.starts_with("records/compositions/") || path.starts_with("i18n/")))
+                inputs.emplace(path, revision);
+    return inputs;
+}
+
 // Each existing daemon Project-owner process is single-root. This native state
 // lives inside that owner, not in a parallel daemon or a persistent cache.
 struct OwnerValidation {
@@ -167,6 +183,7 @@ struct OwnerValidation {
     // Derived only from this session's last certified localization generation.
     // A new admission cannot borrow another Project's source projection.
     std::optional<Json> font_inputs;
+    std::map<std::string, std::string> stage_text_projection_sources;
     std::optional<Json> certified_font_result;
     std::optional<Json> certified_font_inputs;
     std::map<std::string, std::string> certified_font_sources;
@@ -201,6 +218,7 @@ struct OwnerValidation {
         complete_project.reset();
         complete_project_sources.clear();
         font_inputs.reset();
+        stage_text_projection_sources.clear();
         certified_font_result.reset();
         certified_font_inputs.reset();
         certified_font_sources.clear();
@@ -334,6 +352,7 @@ Json stage_ledger(const OwnerValidation& state)
             {"materials", *state.material_records},
             {"assets", *state.material_assets},
             {"materialSources", state.material_sources},
+            {"stageTextProjectionSources", state.stage_text_projection_sources},
             {"fonts", Json::parse(noveltea::tooling::font_coverage_ledger())},
             {"shaders", state.shader_cache.ledger()}};
 }
@@ -399,6 +418,7 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
         if (!current || !state.portable_check || !state.notice_check || !state.font_inputs ||
             !state.material_records || !state.material_assets ||
             state.material_sources != material_source_revisions(current) ||
+            state.stage_text_projection_sources != stage_text_projection_revisions(current) ||
             !state.portable_check->matches_portable(current) ||
             !state.notice_check->matches(current) ||
             !notice_fences_current(state.notice_check->inputs, state.root))
@@ -415,7 +435,7 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
             return false;
         try {
             const auto ledger = Json::parse(serialized);
-            if (!ledger.is_object() || ledger.size() != 8 || !ledger.at("projection").is_object() ||
+            if (!ledger.is_object() || ledger.size() != 9 || !ledger.at("projection").is_object() ||
                 ledger.at("projection").size() != 3 || !ledger.at("materials").is_object() ||
                 !ledger.at("assets").is_object() || !ledger.at("materialSources").is_object())
                 throw std::runtime_error("Malformed external validation ledger.");
@@ -436,6 +456,10 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
                 ledger.at("materialSources").get<std::map<std::string, std::string>>();
             if (sources != material_source_revisions(revisions))
                 throw std::runtime_error("Stale Material stage source generation.");
+            const auto text_sources =
+                ledger.at("stageTextProjectionSources").get<std::map<std::string, std::string>>();
+            if (text_sources != stage_text_projection_revisions(revisions))
+                throw std::runtime_error("Stale Stage Text font projection source generation.");
             const auto check = [&](const Json& value) -> OwnerValidation::ExternalCheck {
                 if (!value.is_object() || value.size() != 3 || !value.at("inputs").is_object() ||
                     !value.at("paths").is_array() || !value.at("revisions").is_object())
@@ -469,6 +493,7 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
             state.material_programs = projection.at("materialCompilerPrograms");
             state.material_effective = projection.at("materialEffectiveInputs");
             state.font_inputs = projection.at("fontCoverageInputs");
+            state.stage_text_projection_sources = text_sources;
             // A cold ledger hit can restore independent stage evidence without ever
             // constructing the complete Project. Pin that evidence to the entire
             // verified YAML/localization generation for later resident reuse.
@@ -512,7 +537,7 @@ void restore_independent_stage_evidence(OwnerValidation& state, std::string_view
     // Never import the old portable, notice or Material projection here.
     try {
         const auto ledger = Json::parse(serialized);
-        if (!ledger.is_object() || ledger.size() != 8)
+        if (!ledger.is_object() || (ledger.size() != 8 && ledger.size() != 9))
             return;
         state.shader_cache.restore_ledger(state.root, ledger.at("shaders"));
         noveltea::tooling::restore_font_coverage_ledger(ledger.at("fonts").dump());
@@ -1039,33 +1064,36 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                 throw std::runtime_error(resolved.error().front().message);
             const auto& style = resolved.value();
             const auto append = [&](std::string text, const std::string& alias, unsigned bits,
-                                    double size) {
+                                    double size,
+                                    const typography_model::ResolvedTypography& run_style) {
                 if (text.empty())
                     return;
                 auto use = message;
                 use["text"] = std::move(text);
                 use["fonts"] = stack_for(alias, bits);
                 use["fontSize"] = size;
-                use["letterSpacing"] = style.letter_spacing;
-                use["openTypeFeatures"] = style.open_type_features;
+                use["letterSpacing"] = run_style.letter_spacing;
+                use["openTypeFeatures"] = run_style.open_type_features;
+                if (style_id)
+                    use["textStyle"] = style_id->text();
                 use["styleSignature"] = Json{{"family", alias},
                                              {"fontStyle", bits},
                                              {"size", size},
-                                             {"lineHeight", style.line_height},
-                                             {"letterSpacing", style.letter_spacing},
-                                             {"openTypeFeatures", style.open_type_features},
-                                             {"syntheticStyles", style.synthetic_styles}}
+                                             {"lineHeight", run_style.line_height},
+                                             {"letterSpacing", run_style.letter_spacing},
+                                             {"openTypeFeatures", run_style.open_type_features},
+                                             {"syntheticStyles", run_style.synthetic_styles}}
                                             .dump();
                 output.push_back(std::move(use));
             };
             const auto text = message.at("text").get<std::string>();
             if (format.value("markup", std::string{}) != "active-text") {
-                append(text, style.font_family.text(), core::FontRegular, style.size);
+                append(text, style.font_family.text(), core::FontRegular, style.size, style);
                 return;
             }
             // Use the same BBCode grammar as the runtime, including real bold/italic faces.
             core::RichTextParseOptions options;
-            options.default_style.font_alias = style.font_family.text();
+            options.static_text = format.value("staticText", false);
             options.default_style.font_size = static_cast<unsigned>(style.size);
             const auto rich = core::parse_rich_text(text, options);
             for (const auto& run : rich.runs) {
@@ -1082,10 +1110,14 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                                                         : run.style.font_alias,
                            run.style.font_style,
                            run.style.explicit_size ? run.style.font_size
-                                                   : inline_style.value().size);
+                                                   : inline_style.value().size,
+                           inline_style.value());
                 } else {
-                    append(run.text, run.style.font_alias, run.style.font_style,
-                           run.style.explicit_size ? run.style.font_size : style.size);
+                    append(run.text,
+                           run.style.font_alias.empty() ? style.font_family.text()
+                                                        : run.style.font_alias,
+                           run.style.font_style,
+                           run.style.explicit_size ? run.style.font_size : style.size, style);
                 }
             }
         };
@@ -1119,8 +1151,19 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                     Json::array({{{"messageId", id}, {"sourcePath", source_path}, {"text", text}}});
                 if (pattern)
                     append_pattern_texts(*pattern, id, source_path, effective);
-                for (const auto& message : effective)
-                    project_use(message, format, messages);
+                for (const auto& message : effective) {
+                    if (format.contains("allowedStyles")) {
+                        std::set<std::string> styles;
+                        for (const auto& style : format.at("allowedStyles"))
+                            styles.insert(style.get<std::string>());
+                        for (const auto& style : styles) {
+                            auto selected = format;
+                            selected["style"] = style;
+                            project_use(message, selected, messages);
+                        }
+                    } else
+                        project_use(message, format, messages);
+                }
             }
         }
         auto language = locale.substr(0, locale.find('-'));
@@ -1639,13 +1682,9 @@ Json validate(std::string_view request_text)
     // mutation before the public request. Compare the authoritative input
     // generation, not just this request's semantic work counters. Binary
     // Asset edits do not alter this input projection.
-    const auto typography_revision = [](const auto& revisions) {
-        const auto found = revisions.find("typography.yaml");
-        return found == revisions.end() ? std::string("absent") : found->second;
-    };
-    if (state.complete_project && state.session->verified_source_revisions_view() &&
-        typography_revision(state.complete_project_sources) !=
-            typography_revision(*state.session->verified_source_revisions_view()))
+    if (state.font_inputs &&
+        state.stage_text_projection_sources !=
+            stage_text_projection_revisions(state.session->verified_source_revisions_view()))
         state.font_inputs.reset();
     if (state.complete_project &&
         state.complete_project_sources !=
@@ -1923,6 +1962,8 @@ Json validate(std::string_view request_text)
                     result["fontCoverageInputs"] =
                         native_font_coverage_inputs(*state.session, admitted);
                     state.font_inputs = result["fontCoverageInputs"];
+                    state.stage_text_projection_sources = stage_text_projection_revisions(
+                        state.session->verified_source_revisions_view());
                     result["work"]["fontInputReuses"] = 0;
                 }
                 // Font shaping is executed in this same serialized resident owner,

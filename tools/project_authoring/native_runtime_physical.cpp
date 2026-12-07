@@ -447,6 +447,8 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                                    "Runtime export requests an unsupported shader variant.");
         ShaderCompilerService compiler;
         for (const auto& [material_id, value] : effective.items()) {
+            if (!metadata.at("materials").contains(material_id))
+                continue; // Export projection excluded this declaration.
             if (!value.value("custom", false))
                 continue;
             if (cancelled && cancelled())

@@ -544,6 +544,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(std::move(checked.error()));
     }
+    graph.m_package_roots = declared;
     declared.insert(declared.end(), extra_resource_roots.begin(), extra_resource_roots.end());
     auto closure = graph.closure(declared);
     if (!closure)
@@ -612,6 +613,14 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
         pending.insert(pending.end(), found->second.edges.begin(), found->second.edges.end());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
+}
+
+Result<FeatureClosure, Diagnostics> FeatureContractGraph::projected_package_inclusion(
+    std::span<const FeatureDependency> retained_roots) const
+{
+    auto roots = m_package_roots;
+    roots.insert(roots.end(), retained_roots.begin(), retained_roots.end());
+    return closure(roots);
 }
 
 Result<FeatureClosure, Diagnostics>

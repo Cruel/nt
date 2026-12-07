@@ -632,6 +632,12 @@ if(BUILD_TESTING)
         COMMAND "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
             "${CMAKE_SOURCE_DIR}/tests/projects/feature-lab")
     set_tests_properties(native_runtime_cache_publish PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME native_cli_stage_text_typography
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_text_typography.py"
+            "$<TARGET_FILE:noveltea-native-cli>"
+            "$<TARGET_FILE:noveltea-runtime-cache-publish-certify>"
+            "${CMAKE_SOURCE_DIR}")
+    set_tests_properties(native_cli_stage_text_typography PROPERTIES TIMEOUT 120)
     add_test(NAME native_cli_shader_integrity
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/shader_integrity.py"
             "$<TARGET_FILE:noveltea-native-cli>"

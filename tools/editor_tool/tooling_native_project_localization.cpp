@@ -653,7 +653,7 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     std::string record_dependencies = Json(named_keys).dump();
     record_dependencies.push_back('\0');
     record_dependencies.append(localization.at("structuredMessageIds").dump());
-    record_dependencies.append("\0typography-usage-v1", 20);
+    record_dependencies.append("\0typography-usage-v2", 20);
     // Inherited Archetypes, Traits and Variables can change effective text
     // without modifying the consumer's normalized record.
     for (const auto& [owner, snapshot] : record_snapshots)
@@ -830,6 +830,31 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                         owner_usage_formats[path] = std::move(format);
                     }
                 }
+        // Coverage is a property of each effective Text Style choice, not
+        // just the authored base style. A node's local Composition contract
+        // is the closed upper bound even when nested mounts forward inputs.
+        if (family == "stages" || family == "compositions") {
+            for (auto& [path, format] : owner_usage_formats.items()) {
+                const std::string_view suffix = path.ends_with("/text/content/source")
+                                                    ? "/text/content/source"
+                                                    : "/text/content";
+                if (!path.starts_with("/" + owner + "/") || !path.ends_with(suffix))
+                    continue;
+                const auto relative = path.substr(owner.size() + 1);
+                const auto* node =
+                    semantic_value(record, relative.substr(0, relative.size() - suffix.size()));
+                if (!node || !node->contains("text"))
+                    continue;
+                format["staticText"] = true;
+                if (family != "compositions" || !node->contains("bindings"))
+                    continue;
+                const auto binding = node->at("bindings").value("text.style", std::string{});
+                const auto inputs = record.at("data").value("inputs", Json::object());
+                if (!binding.empty() && inputs.contains(binding) &&
+                    inputs.at(binding).value("type", std::string{}) == "text-style")
+                    format["allowedStyles"] = inputs.at(binding).at("allowedStyles");
+            }
+        }
         const Json fragment{{"messages", owner_messages},
                             {"usages", owner_usages},
                             {"presentations", owner_presentations},

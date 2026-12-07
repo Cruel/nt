@@ -59,6 +59,11 @@ public:
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
+    // Export may omit unreferenced catalog declarations. Structural Stage,
+    // Composition and Motion Track roots (including closed input domains)
+    // remain mandatory; the caller supplies the retained global roots.
+    [[nodiscard]] Result<FeatureClosure, Diagnostics>
+    projected_package_inclusion(std::span<const FeatureDependency> retained_roots) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     mandatory_readiness(std::span<const StageMount> mounted) const;
     // Exact published/candidate occurrence roots, including resolved Composition overrides.
@@ -89,6 +94,7 @@ private:
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
+    std::vector<FeatureDependency> m_package_roots;
     std::map<StageId, FeatureClosure> m_effective_stages;
     std::map<CompositionId, std::set<FeatureDependency>> m_composition_signal_roots;
     std::map<CompositionId, CompositionContract> m_composition_contracts;
