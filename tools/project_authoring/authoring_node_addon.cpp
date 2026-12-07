@@ -1040,7 +1040,7 @@ napi_value call(napi_env env, napi_callback_info info)
             const auto id = request.at("recordId").as<std::string>();
             const auto locale = request.at("locale").as<std::string>();
             if ((subject != "stage" && subject != "composition" && subject != "room" &&
-                 subject != "layout") ||
+                 subject != "layout" && subject != "text-style") ||
                 id.empty() || id.size() > 256 || locale.size() > 256)
                 throw std::runtime_error("Invalid focused working subject, ID or locale.");
             std::set<std::string> input_owners;
@@ -1049,6 +1049,11 @@ napi_value call(napi_env env, napi_callback_info info)
                 for (const auto& input : inputs.object_range()) {
                     const auto& value = input.value();
                     if (!value.is_object())
+                        continue;
+                    // Text Style choices are closed by the Composition's own
+                    // declared domain. They are typed values, not extra asset
+                    // roots, and the entire allowed domain is already pinned.
+                    if (value.contains("kind") && value.at("kind") == "text-style")
                         continue;
                     const auto& ref = value.at("$ref");
                     input_owners.insert(ref.at("collection").as<std::string>() + "/" +

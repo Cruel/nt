@@ -3,6 +3,7 @@ import {
   findPreviewRootsImpactedByPathUnion,
   findPreviewRootsImpactedByPaths,
   recordNodeKey,
+  projectFieldNodeKey,
   serializeAuthoringDependencyNodeKey,
 } from '../../shared/authoring-graph-queries';
 import {
@@ -116,6 +117,10 @@ export class FocusedPreviewFreshnessCoordinator {
   }
 
   private rootKeyText(state: FocusedPreviewDesiredState): string {
+    if (state.root.kind === 'text-style-preview')
+      return serializeAuthoringDependencyNodeKey(
+        projectFieldNodeKey(`/typography/styles/${state.root.recordId}`),
+      );
     if (state.root.kind === 'shader-preview')
       throw new Error(
         'Authored Shader focused previews were removed; shader source previews use source tabs.',

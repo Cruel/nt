@@ -4,6 +4,7 @@ import {
   layoutPreviewInputsSchema,
   roomPreviewInputsSchema,
   stagePreviewInputsSchema,
+  textStylePreviewInputsSchema,
   transportPinnedFocusedDocument,
   type FocusedPreviewDocumentKind,
   type FocusedPreviewHostCapabilities,
@@ -65,7 +66,9 @@ async function prepareNativeDocument(
           ? 'composition'
           : root.kind === 'room-preview'
             ? 'room'
-            : 'layout',
+            : root.kind === 'text-style-preview'
+              ? 'text-style'
+              : 'layout',
     recordId: root.recordId,
     locale: effectivePreviewLocale(context.project),
     displayPreference,
@@ -103,6 +106,7 @@ for (const [kind, collection, inputSchema, topologyDependent] of [
   ['composition-preview', 'compositions', compositionPreviewInputsSchema, true],
   ['room-preview', 'rooms', roomPreviewInputsSchema, true],
   ['layout-preview', 'layouts', layoutPreviewInputsSchema, false],
+  ['text-style-preview', 'typography/styles', textStylePreviewInputsSchema, false],
 ] as const) {
   adapters.set(kind, {
     inputSchema,

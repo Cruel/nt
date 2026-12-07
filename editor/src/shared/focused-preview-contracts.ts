@@ -87,6 +87,12 @@ export const compositionPreviewInputsSchema = stagePreviewInputsSchema.extend({
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
   testInputs: compositionSchemas.values.default({}),
 });
+export const textStylePreviewInputsSchema = stagePreviewInputsSchema.extend({
+  sampleText: z
+    .string()
+    .max(16 * 1024)
+    .optional(),
+});
 export type LayoutPreviewInputs = z.infer<typeof layoutPreviewInputsSchema>;
 export const shaderPreviewInputsSchema = strict({});
 export type ShaderPreviewInputs = Record<string, never>;

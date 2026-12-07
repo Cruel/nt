@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
@@ -248,6 +248,132 @@ describe.skipIf(!preparationWitness)('native pseudo-localization differential wi
   });
 });
 describe.skipIf(!addon || !cli)('real native host and pinned editor transport', () => {
+  it('prepares an interactive Text Style card and a closed-domain Composition choice', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-style-'));
+    const server = new EnginePreviewServer();
+    let bridge: NativeAuthoringSessionBridge | undefined;
+    try {
+      await cp(path.resolve(process.cwd(), '../tests/projects/spatial-reference-a'), root, {
+        recursive: true,
+        filter: (file) => !file.split(path.sep).includes('.noveltea'),
+      });
+      await writeFile(
+        path.join(root, 'typography.yaml'),
+        `fontFamilies: {}
+styles:
+  normal: {size: 24}
+  accent: {size: 48}
+  unrelated: {size: 72}
+`,
+      );
+      await writeFile(
+        path.join(root, 'records/compositions/caption.yaml'),
+        `id: caption
+label: Caption
+data:
+  inputs:
+    appearance:
+      type: text-style
+      allowedStyles: [normal, accent]
+      default: {kind: text-style, id: normal}
+  nodes:
+    - id: label
+      text:
+        content: {markup: plain, source: {kind: inline, text: Caption}}
+        bounds: {x: 0, "y": 0, width: 300, height: 100}
+        style: normal
+      bindings: {text.style: appearance}
+`,
+      );
+      bridge = new NativeAuthoringSessionBridge(
+        { requireActiveProjectRoot: () => root, isCurrent: () => true },
+        {
+          addonPath: path.resolve(addon!),
+          workerScript: path.resolve(
+            process.cwd(),
+            'dist-electron/authoring-worker/native-authoring-worker.cjs',
+          ),
+          pollIntervalMs: 0,
+        },
+      );
+      const working = new NativeAuthoringWorkingProject(bridge);
+      await working.open('focused-style');
+      const revision = working.workingRevision()!;
+      server.setProjectFilePath(path.join(root, 'project.yaml'), 'focused-style');
+      const prepare = (request: NativeFocusedWorkingRequest) =>
+        prepareNativeFocusedWorking({
+          projectSessionId: 'focused-style',
+          projectRoot: root,
+          expectedWorkingRevision: revision,
+          request,
+          shaderVariant: 'essl-300',
+          previewServer: server,
+          captureSnapshot: () => working.prepareFocusedWorking(revision, request),
+          isCurrent: () => working.workingRevision() === revision,
+        });
+      const cardRequest = {
+        ...stageRequest,
+        subject: 'text-style',
+        recordId: 'accent',
+        previewInputs: { sampleTimeMs: 250, sampleText: '[b]Sample[/b]' },
+      } as const;
+      const card = await prepare(cardRequest);
+      expect(card.status, JSON.stringify(card.diagnostics)).toBe('prepared');
+      if (card.status !== 'prepared') throw new Error('Expected Text Style card.');
+      expect(card.document.kind).toBe('text-style-preview');
+      expect(card.document.data).toMatchObject({
+        schema: 'noveltea.stage-preview',
+        sampleTimeMs: 250,
+        typography: { styles: { accent: { size: 48 } } },
+        stages: [{ id: 'accent' }],
+      });
+      expect(
+        (
+          await prepare({
+            ...cardRequest,
+            previewInputs: { sampleTimeMs: 250, sampleText: '[wait]' },
+          })
+        ).status,
+      ).toBe('blocked');
+      const compositionRequest = {
+        ...stageRequest,
+        subject: 'composition',
+        recordId: 'caption',
+        previewInputs: {
+          sampleTimeMs: 250,
+          space: 'canvas-2d',
+          testInputs: {
+            appearance: { kind: 'text-style', id: 'accent' },
+          },
+        },
+      } satisfies NativeFocusedWorkingRequest;
+      const composition = await prepare(compositionRequest);
+      expect(composition.status, JSON.stringify(composition.diagnostics)).toBe('prepared');
+      if (composition.status !== 'prepared') throw new Error('Expected Composition document.');
+      expect(composition.document.data).toMatchObject({
+        compositionContext: {
+          inputs: {
+            appearance: { kind: 'text-style', id: 'accent' },
+          },
+        },
+      });
+      expect(
+        (
+          await prepare({
+            ...compositionRequest,
+            previewInputs: {
+              ...compositionRequest.previewInputs,
+              testInputs: { appearance: { kind: 'text-style', id: 'unrelated' } },
+            },
+          })
+        ).status,
+      ).toBe('blocked');
+    } finally {
+      await bridge?.closeAndWait();
+      await server.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
   it('prepares an unsaved Room and explicit Stage mounts through the same native working host', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-focused-room-'));
     let bridge: NativeAuthoringSessionBridge | undefined;

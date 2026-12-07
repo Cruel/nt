@@ -11,6 +11,29 @@ from tempfile import TemporaryDirectory
 preparation, harness, source = (Path(value).resolve() for value in sys.argv[1:4])
 
 
+def compare_native_wasm(native, wasm, width=1280, height=720):
+    # The native renderer supplies RGBA and Chromium supplies BGRA. The
+    # fixture paints white glyphs, so channel ordering is immaterial here.
+    # Use a spatial tolerance, not a whole-frame mean that could hide missing
+    # text in a mostly empty viewport. Allow at most 2px displacement and 5%
+    # unmatched foreground in either direction, and 15% coverage variation.
+    assert len(native) == len(wasm) == width * height * 4
+    def mask(pixels):
+        return {(i % width, i // width) for i in range(width * height)
+                if min(pixels[i * 4:i * 4 + 3]) > 180}
+    a, b = mask(native), mask(wasm)
+    assert min(len(a), len(b)) > 100, (len(a), len(b))
+    def unmatched(left, right):
+        return sum(not any((x + dx, y + dy) in right
+                           for dx in range(-2, 3) for dy in range(-2, 3))
+                   for x, y in left) / len(left)
+    missing, extra = unmatched(a, b), unmatched(b, a)
+    ratio = len(b) / len(a)
+    print(f"Native/WASM white glyph coverage: {len(a)}/{len(b)}, ratio={ratio:.4f}, "
+          f"unmatched native={missing:.4f}, unmatched WASM={extra:.4f}")
+    assert 0.85 <= ratio <= 1.15 and max(missing, extra) <= 0.05
+
+
 def main():
     with TemporaryDirectory(prefix="nt-interactive-stage-text-") as folder:
         base = Path(folder)
@@ -113,6 +136,19 @@ data:
             assert (width, height) == (1280, 720)
             assert pixels == sample.read_bytes(), "CLI and focused scrub pixels differ at 500 ms"
             print("Matched native CLI and focused scrub pixels at 500 ms.")
+        if len(sys.argv) > 5:
+            web = Path(sys.argv[5]).resolve()
+            web_transport = base / "web-transport"
+            web_transport.mkdir()
+            subprocess.run([str(preparation), "--emit-interactive-witness", str(root),
+                            "stage", "text-stage", "en", str(web_transport), "essl-300"],
+                           check=True, timeout=120)
+            subprocess.run([str(source / "editor/node_modules/.bin/electron"), "--no-sandbox",
+                            str(source / "editor/scripts/certify-stage-transform-delta.cjs"),
+                            str(web), str(web_transport), "--native-prepared-only",
+                            "--stage-text-parity"], check=True, timeout=120,
+                           env={**os.environ, "ELECTRON_DISABLE_SECURITY_WARNINGS": "true"})
+            compare_native_wasm(sample.read_bytes(), (web_transport / "wasm-500.bgra").read_bytes())
 
 
 if __name__ == "__main__":

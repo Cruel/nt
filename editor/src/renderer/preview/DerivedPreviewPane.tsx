@@ -66,7 +66,9 @@ export function focusedPreviewTarget(root: PreviewRootKey): PreviewTarget {
             ? 'stages'
             : root.kind === 'composition-preview'
               ? 'compositions'
-              : 'rooms',
+              : root.kind === 'text-style-preview'
+                ? 'typography'
+                : 'rooms',
     entityId: root.recordId,
     kind: root.kind.replace('-preview', ''),
   };

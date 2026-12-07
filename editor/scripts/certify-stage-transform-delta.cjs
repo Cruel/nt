@@ -20,6 +20,7 @@ assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html miss
 // maintaining another handwritten representation of its spatial geometry.
 const fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
 const outlineMode = process.argv.includes('--outline-pixels');
+const stageTextParity = process.argv.includes('--stage-text-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -363,8 +364,8 @@ async function main() {
     return;
   }
   const win = new BrowserWindow({
-    width: 960,
-    height: 540,
+    width: stageTextParity ? 1280 : 960,
+    height: stageTextParity ? 720 : 540,
     useContentSize: true,
     webPreferences: { backgroundThrottling: false },
   });
@@ -448,6 +449,67 @@ async function main() {
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (stageTextParity) {
+      // Capture the actual widget at the same logical dimensions and time
+      // as the native witness. Do not use the delta fixture's transforms.
+      const generation = sequence;
+      const whitePixels = (bitmap) => {
+        let count = 0;
+        for (let i = 0; i < bitmap.length; i += 4)
+          if (Math.min(bitmap[i], bitmap[i + 1], bitmap[i + 2]) > 180) ++count;
+        return count;
+      };
+      const samples = [];
+      for (const [index, time] of [0, 1000, 500, 1000, 500].entries()) {
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: index + 1,
+          sampleTimeMs: time,
+        });
+        // The acknowledgement is a native command acknowledgement, not a
+        // compositor presentation fence. Wait for a stable rendered sample.
+        let previous = null;
+        let stable = 0;
+        let bitmap;
+        for (let attempt = 0; attempt < 120; ++attempt) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const image = await win.webContents.capturePage();
+          assert.deepEqual(image.getSize(), { width: 1280, height: 720 });
+          bitmap = image.toBitmap();
+          stable = previous?.equals(bitmap) ? stable + 1 : 0;
+          previous = bitmap;
+          const count = whitePixels(bitmap);
+          const ready =
+            time === 0
+              ? count === 0
+              : time === 1000
+                ? count > 100 && (index !== 3 || count === samples[1].count)
+                : count > 0 && count < samples[1].count;
+          if (attempt >= 5 && stable >= 3 && ready) break;
+          if (attempt === 119)
+            throw new Error(`Unstable Text sample ${time}: ${count} white pixels`);
+        }
+        samples.push({ time, count: whitePixels(bitmap), bitmap });
+      }
+      assert.ok(
+        samples[1].bitmap.equals(samples[3].bitmap),
+        'World clock independent full-reveal sample',
+      );
+      assert.ok(
+        samples[2].bitmap.equals(samples[4].bitmap),
+        'Deterministic repeated half-reveal sample',
+      );
+      fs.writeFileSync(path.join(fixtureRoot, 'wasm-500.bgra'), samples[2].bitmap);
+      console.log(
+        JSON.stringify({
+          phase: 'stage-text-wasm',
+          counts: samples.map(({ time, count }) => ({ time, count })),
+        }),
+      );
+      win.destroy();
+      return;
+    }
     const again = await send({
       type: 'apply-focused-editor-document',
       document,

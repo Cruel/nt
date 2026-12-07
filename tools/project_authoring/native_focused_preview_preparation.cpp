@@ -1300,7 +1300,11 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                             : options.subject == "layout"      ? "layouts/"
                             : options.subject == "room"        ? "rooms/"
                                                                : "";
-        if (std::string_view(family).empty() || !snapshot.owners.contains(family + options.id))
+        const auto owns_subject = options.subject == "text-style"
+                                      ? snapshot.owners.contains("typography")
+                                      : !std::string_view(family).empty() &&
+                                            snapshot.owners.contains(family + options.id);
+        if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
         if (options.subject != "layout" && options.subject != "room") {
@@ -1315,6 +1319,8 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 throw Failure(4, "Invalid focused Composition space.");
             options.inputs = object(inputs, "testInputs");
         }
+        if (options.subject == "text-style" && inputs.contains("sampleText"))
+            options.sample_text = string(inputs, "sampleText");
         const auto& display = object(preview, "displayPreference");
         const auto mode = string(display, "mode");
         if (mode == "custom") {

@@ -3,6 +3,7 @@ import {
   compositionPreviewInputsSchema,
   previewDisplayPreferenceSchema,
   stagePreviewInputsSchema,
+  textStylePreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 
 // Certification-only transport. The main process never sends a renderer-selected
@@ -270,6 +271,13 @@ export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject',
       ...focusedWorkingRequestFields,
       subject: z.literal('layout'),
       previewInputs: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('text-style'),
+      previewInputs: textStylePreviewInputsSchema.omit({ displayPreference: true }),
     })
     .strict(),
 ]);
