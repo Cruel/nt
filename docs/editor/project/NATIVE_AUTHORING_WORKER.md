@@ -200,6 +200,19 @@ physical mutation denial; `native-authoring-worker.test.ts` verifies the actual 
 and worker transport. The renderer's existing TypeScript graph is unchanged until the
 atomic #521 cutover.
 
+### Focused working preparation (#715)
+
+`prepareFocusedWorking(handle, expectedWorkingRevision, request)` detaches a
+native dependency closure for a Stage, Composition, Room, or Layout, including
+unsaved normalized records, exact physical source revisions, text and shader
+overlays, and localized Asset selections. Composition input resource references
+participate in the closure. The worker and main working adapter reject stale
+accepted replies; the standalone addon does not link the host compiler or engine.
+The snapshot's XXH3-128 `sourceRevision` identifies the detached admission
+evidence, not the SHA-256 focused document or Stage transform delta revision.
+This operation is a source-admission boundary only; the interactive host
+preparation and renderer cutover are separate steps of #715.
+
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.
 Each observation verifies exact physical source bytes; OS watcher hints are

@@ -8,6 +8,10 @@ import {
 } from '../../shared/native-dirty-owner-paths';
 import type { NativeAuthoringCommand } from './native-authoring-worker-contract';
 import type { NativeAuthoringPreparation } from './native-authoring-worker-contract';
+import type {
+  NativeFocusedWorkingPreparation,
+  NativeFocusedWorkingRequest,
+} from './native-authoring-worker-contract';
 import type { PatchAck } from './native-authoring-worker-contract';
 import type {
   NativeSemanticGraph,
@@ -359,6 +363,28 @@ export class NativeAuthoringWorkingProject {
         throw new Error('Native complete Project preparation advanced the working generation.');
       if (result.accepted && !result.completeProject)
         throw new Error('Native complete Project omitted its effective records.');
+      return result;
+    });
+  }
+
+  /** Detach a focused closure at the caller's exact working revision. */
+  async prepareFocusedWorking(
+    expectedRevision: number,
+    request: NativeFocusedWorkingRequest,
+  ): Promise<NativeFocusedWorkingPreparation> {
+    return this.serial(async () => {
+      if (!this.view || this.view.workingRevision !== expectedRevision)
+        throw new Error('Stale focused working Project preparation revision.');
+      const result = await this.bridge.request({
+        operation: 'prepareFocusedWorking',
+        expectedRevision,
+        request,
+      });
+      if (
+        result.workingRevision !== expectedRevision ||
+        this.view.workingRevision !== expectedRevision
+      )
+        throw new Error('Native focused Project preparation returned a stale working revision.');
       return result;
     });
   }

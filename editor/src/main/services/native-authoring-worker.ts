@@ -10,6 +10,7 @@ import {
   assertPatchAck,
   nativeSaveUnitPathsSchema,
   nativeAuthoringPreparationSchema,
+  nativeFocusedWorkingPreparationSchema,
   nativeAuthoringSnapshotSchema,
   nativeSemanticGraphReplySchema,
   assertNativeSemanticGraphReply,
@@ -69,6 +70,7 @@ interface NativeBinding {
   ): string;
   save(handle: unknown, revision: string): string;
   prepareWorking(handle: unknown, revision: number, testId: string): string;
+  prepareFocusedWorking(handle: unknown, revision: number, request: string): string;
   prepareCompleteWorking(
     handle: unknown,
     revision: number,
@@ -251,6 +253,22 @@ parent.on('message', (raw: unknown) => {
           requestId: command.requestId,
           result: nativeAuthoringCleanValidationSchema.parse(
             JSON.parse(binding.validateClean(handle)),
+          ),
+        };
+        break;
+      case 'prepareFocusedWorking':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: nativeFocusedWorkingPreparationSchema.parse(
+            JSON.parse(
+              binding.prepareFocusedWorking(
+                handle,
+                command.expectedRevision,
+                JSON.stringify(command.request),
+              ),
+            ),
           ),
         };
         break;

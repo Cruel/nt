@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1028,6 +1029,68 @@ napi_value call(napi_env env, napi_callback_info info)
             }
             return result;
         }
+        if (name == "prepareFocusedWorking") {
+            if (argc != 3)
+                throw std::runtime_error("Focused preparation requires revision and request.");
+            std::int64_t revision = -1;
+            if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
+                throw std::runtime_error("Invalid focused working revision.");
+            const auto request = Json::parse(string_arg(env, argv[2]));
+            const auto subject = request.at("subject").as<std::string>();
+            const auto id = request.at("recordId").as<std::string>();
+            const auto locale = request.at("locale").as<std::string>();
+            if ((subject != "stage" && subject != "composition" && subject != "room" &&
+                 subject != "layout") ||
+                id.empty() || id.size() > 256 || locale.size() > 256)
+                throw std::runtime_error("Invalid focused working subject, ID or locale.");
+            std::set<std::string> input_owners;
+            if (subject == "composition") {
+                const auto& inputs = request.at("previewInputs").at("testInputs");
+                for (const auto& input : inputs.object_range()) {
+                    const auto& value = input.value();
+                    if (!value.is_object())
+                        continue;
+                    const auto& ref = value.at("$ref");
+                    input_owners.insert(ref.at("collection").as<std::string>() + "/" +
+                                        ref.at("id").as<std::string>());
+                }
+            }
+            const auto prepared = session.project->prepare_focused_working(
+                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners);
+            Json result = Json::object();
+            result["accepted"] = prepared.accepted;
+            result["error"] = prepared.error;
+            result["workingRevision"] = prepared.working_revision;
+            result["graphGeneration"] =
+                prepared.graph_generation ? Json(*prepared.graph_generation) : Json::null();
+            result["owners"] = Json::array();
+            for (const auto& owner : prepared.owners)
+                result["owners"].push_back(owner);
+            result["project"] =
+                prepared.accepted ? Json::parse(prepared.project_json) : Json::null();
+            result["locale"] = prepared.locale;
+            const auto as_object = [](const auto& entries) {
+                Json object = Json::object();
+                for (const auto& [path, value] : entries)
+                    object[path] = value;
+                return object;
+            };
+            result["sourceRevisions"] = as_object(prepared.source_revisions);
+            result["textOverlays"] = as_object(prepared.text_overlays);
+            result["shaderOverlays"] = as_object(prepared.shader_overlays);
+            result["localizedAssets"] = as_object(prepared.localized_assets);
+            result["diagnostics"] =
+                Json::parse(
+                    noveltea::authoring::validation_result_json(
+                        noveltea::authoring::ValidationResult{false, "", prepared.diagnostics}))
+                    .at("diagnostics");
+            // Physical revisions alone do not identify unsaved normalized records or overlays.
+            result["sourceRevision"] =
+                prepared.accepted
+                    ? Json(noveltea::authoring::exact_source_revision(result.to_string()))
+                    : Json::null();
+            return js_string(env, result.to_string());
+        }
         if (name == "prepareWorking" || name == "prepareCompleteWorking") {
             if (argc != 3 && argc != 4)
                 throw std::runtime_error("Working preparation requires revision and Test ID.");
@@ -1258,6 +1321,7 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "semanticGraph",
                                     "prepareWorking",
                                     "prepareCompleteWorking",
+                                    "prepareFocusedWorking",
                                     "publishMaterialCompilerResult"};
     for (const auto* name : operations) {
         napi_value callback = nullptr;

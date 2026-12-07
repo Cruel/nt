@@ -14,6 +14,7 @@ import {
   type NativeAuthoringCommand,
   type NativeAuthoringEvent,
   type NativeAuthoringPreparation,
+  type NativeFocusedWorkingPreparation,
 } from './native-authoring-worker-contract';
 import type { ActiveProjectSessionService } from './active-project-session-service';
 
@@ -220,6 +221,9 @@ export class NativeAuthoringSessionBridge {
     command: Extract<Command, { operation: 'prepareCompleteWorking' }>,
   ): Promise<NativeAuthoringPreparation>;
   request(
+    command: Extract<Command, { operation: 'prepareFocusedWorking' }>,
+  ): Promise<NativeFocusedWorkingPreparation>;
+  request(
     command: Extract<Command, { operation: 'semanticGraph' }> & {
       knownGraphGeneration?: undefined;
     },
@@ -241,6 +245,7 @@ export class NativeAuthoringSessionBridge {
         operation:
           | 'prepareWorking'
           | 'prepareCompleteWorking'
+          | 'prepareFocusedWorking'
           | 'validateClean'
           | 'validateWorking'
           | 'semanticGraph'
@@ -251,6 +256,7 @@ export class NativeAuthoringSessionBridge {
     Exclude<
       Response['result'],
       | NativeAuthoringPreparation
+      | NativeFocusedWorkingPreparation
       | NativeAuthoringCleanValidation
       | NativeAuthoringWorkingValidation
       | PatchAck
@@ -348,6 +354,17 @@ export class NativeAuthoringSessionBridge {
         }
       }
       const graphReply = result !== null && 'graphGeneration' in result && 'mode' in result;
+      const focusedReply = result !== null && 'localizedAssets' in result;
+      if (pending.command.operation === 'prepareFocusedWorking' || focusedReply) {
+        if (
+          pending.command.operation !== 'prepareFocusedWorking' ||
+          !focusedReply ||
+          (result.accepted && result.workingRevision !== pending.command.expectedRevision)
+        ) {
+          this.fail(state, new Error('Native focused working preparation identity mismatch.'));
+          return;
+        }
+      }
       if (pending.command.operation === 'semanticGraph' || graphReply) {
         try {
           if (

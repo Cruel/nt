@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import {
+  compositionPreviewInputsSchema,
+  previewDisplayPreferenceSchema,
+  stagePreviewInputsSchema,
+} from '../../shared/focused-preview-contracts';
 
 // Certification-only transport. The main process never sends a renderer-selected
 // filesystem path to the worker: its root is resolved from active Project authority.
@@ -231,6 +236,84 @@ export const nativeAuthoringPreparationSchema = z
     referencedAssetIds: z.array(z.string()).optional(),
   })
   .strict();
+
+const focusedWorkingRequestFields = {
+  recordId: z.string().min(1).max(256),
+  locale: z.string().max(256),
+  displayPreference: previewDisplayPreferenceSchema,
+};
+
+export const nativeFocusedWorkingRequestSchema = z.discriminatedUnion('subject', [
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('stage'),
+      previewInputs: stagePreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('composition'),
+      previewInputs: compositionPreviewInputsSchema.omit({ displayPreference: true }),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('room'),
+      previewInputs: z.object({}).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      ...focusedWorkingRequestFields,
+      subject: z.literal('layout'),
+      previewInputs: z.object({}).strict(),
+    })
+    .strict(),
+]);
+export type NativeFocusedWorkingRequest = z.infer<typeof nativeFocusedWorkingRequestSchema>;
+
+export const nativeFocusedWorkingPreparationSchema = z
+  .object({
+    accepted: z.boolean(),
+    error: z.string(),
+    workingRevision: z.number().int().nonnegative(),
+    graphGeneration: z.number().int().positive().nullable(),
+    owners: z.array(z.string()),
+    project: z.record(z.string(), z.unknown()).nullable(),
+    locale: z.string(),
+    sourceRevision: z
+      .string()
+      .regex(/^xxh3-128:[0-9a-f]{32}$/)
+      .nullable(),
+    sourceRevisions: z.record(z.string(), z.string()),
+    textOverlays: z.record(z.string(), z.string()),
+    shaderOverlays: z.record(z.string(), z.string()),
+    localizedAssets: z.record(z.string(), z.string()),
+    diagnostics: z.array(nativeAuthoringDiagnosticSchema),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (
+      value.accepted
+        ? !value.project ||
+          !value.graphGeneration ||
+          !value.sourceRevision ||
+          !value.locale ||
+          value.owners.length === 0 ||
+          value.error !== ''
+        : value.project !== null || value.sourceRevision !== null || value.error === ''
+    ) {
+      ctx.addIssue({ code: 'custom', message: 'Invalid focused working admission proof.' });
+    }
+    for (const path of [...Object.keys(value.textOverlays), ...Object.keys(value.shaderOverlays)]) {
+      if (value.accepted && !Object.hasOwn(value.sourceRevisions, path))
+        ctx.addIssue({ code: 'custom', message: 'Unpinned focused working overlay.' });
+    }
+  });
+export type NativeFocusedWorkingPreparation = z.infer<typeof nativeFocusedWorkingPreparationSchema>;
 
 export const nativeValidationWorkCountersSchema = z
   .object({
@@ -505,6 +588,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeAuthoringResultSchema,
         nativeAuthoringObservationSchema,
         nativeAuthoringPreparationSchema,
+        nativeFocusedWorkingPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
         nativeSemanticGraphReplySchema,
@@ -543,6 +627,14 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       expectedRevision: z.number().int().nonnegative(),
       testId: z.string().max(256).default(''),
       editorProjection: z.boolean().default(false),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('prepareFocusedWorking'),
+      expectedRevision: z.number().int().nonnegative(),
+      request: nativeFocusedWorkingRequestSchema,
     })
     .strict(),
   z
