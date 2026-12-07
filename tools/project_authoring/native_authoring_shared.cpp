@@ -963,8 +963,8 @@ Json map_data(const Json& project, const NativeMessageProjection& messages, cons
 
 Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
 {
-    // Publish custom uniform declarations used by spatial drivers. Keep the
-    // existing interface of unrelated Materials (and their save contracts).
+    // Publish custom uniform declarations used by spatial drivers and
+    // ActiveText BBCode spans. Keep unrelated Materials' interfaces unchanged.
     std::map<std::string, std::set<std::string>> driven;
     const auto scan = [&](const auto& self, const Json& node) -> void {
         for (const auto& driver : node.value("reactiveDrivers", Json::array())) {
@@ -1050,6 +1050,9 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
             names.insert(name);
         for (const auto& [name, value] : object(preset->at("shader"), "standardUniforms").items())
             names.insert(name);
+        if (preset->at("role") == "active-text")
+            for (const auto& [name, value] : effective.items())
+                names.insert(name);
         if (const auto found = driven.find(id); found != driven.end())
             names.insert(found->second.begin(), found->second.end());
         for (const auto& name : names)
