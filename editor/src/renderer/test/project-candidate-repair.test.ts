@@ -167,6 +167,20 @@ describe('pre-admission Project Candidate repair', () => {
     });
   });
 
+  it('recognizes sparse Typography as independent Project evidence', async () => {
+    await withCandidate(async (root) => {
+      const repairs = new ProjectCandidateRepairService();
+      await writeFile(
+        path.join(root, 'editor.yaml'),
+        'chapters: {}\ntags: {}\nrecordMetadata: {}\n',
+      );
+      await writeFile(path.join(root, 'typography.yaml'), 'unrelated: true\n');
+      expect(await repairs.registerFailedOpen(root)).toBeNull();
+      await writeFile(path.join(root, 'typography.yaml'), 'styles:\n  body:\n    size: 28\n');
+      expect((await repairs.registerFailedOpen(root))?.recognition).toBe('strong');
+    });
+  });
+
   it('does not grant a missing-manifest capability from symlinked source collections', async () => {
     await withCandidate(async (root) => {
       const outside = await mkdtemp(path.join(tmpdir(), 'nt-symlink-evidence-'));

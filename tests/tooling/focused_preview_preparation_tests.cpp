@@ -305,6 +305,39 @@ int main(int argc, char** argv)
         require(repeated.prepared && repeated.prepared->request_wire == prepared.request_wire,
                 "Repeated fixed-input preparation produced a different document or manifest.");
         {
+            require(!prepared.request_wire.at("data").contains("typography"),
+                    "Absent Typography should use engine defaults.");
+            Fixture styled_fixture(argv[1]);
+            const auto styled_root = styled_fixture.directory / "project";
+            const auto styled_session = authoring::ProjectSession::open_editor(styled_root, error);
+            require(styled_session != nullptr, error);
+            const auto edit = styled_session->patch(
+                styled_session->working_revision(),
+                {{authoring::RoomPatch::Operation::Add, "/typography",
+                  R"({"defaultStyle":"body","styles":{"body":{"fontFamily":"sys","size":28,"letterSpacing":2}}})"}});
+            require(edit.accepted && edit.snapshot.valid, "Working Typography was rejected.");
+            const auto styled_snapshot = styled_session->prepare_focused_working(
+                styled_session->working_revision(), "stage", "layered");
+            require(styled_snapshot.accepted, styled_snapshot.error);
+            require(styled_snapshot.owners.contains("typography"),
+                    "Focused preparation omitted the Typography owner.");
+            const auto styled_dir = styled_fixture.directory / "private";
+            const auto styled =
+                cli::prepare_focused_stage(styled_snapshot, styled_root, styled_dir, options);
+            require(styled.prepared.has_value(), styled.diagnostics.empty()
+                                                     ? "Styled focused Stage failed."
+                                                     : styled.diagnostics.front().message);
+            const auto& typography = styled.prepared->request_wire.at("data").at("typography");
+            require(typography.at("defaultStyle") == "body" &&
+                        typography.at("styles").at("body").at("size") == 28,
+                    "Focused preview did not carry the effective working Typography.");
+            const auto removed = styled_session->patch(
+                styled_session->working_revision(),
+                {{authoring::RoomPatch::Operation::Remove, "/typography", ""}});
+            require(removed.accepted && removed.snapshot.valid,
+                    "Working Typography deletion was rejected.");
+        }
+        {
             const auto interactive_dir = fixture.directory / "interactive";
             fs::create_directory(interactive_dir);
             cli::FocusedStageOptions live{.id = "layered", .request_id = "live"};

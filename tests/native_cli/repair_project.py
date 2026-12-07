@@ -134,6 +134,15 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
         'sourceLocale: en\ndefaultLocale: en\nlocales:\n  en:\n    supported: true\n')
     assert repair(contextual)['candidateRecognition'] == 'strong'
 
+    typography_context = candidate('typography-context')
+    shutil.copy2(contextual / 'editor.yaml', typography_context / 'editor.yaml')
+    typography = typography_context / 'typography.yaml'
+    typography.write_text('unrelated: true\n')
+    assert repair(typography_context, code=3)['diagnostics'][0]['code'] == \
+        'REPAIR_CANDIDATE_NOT_RECOGNIZED'
+    typography.write_text('styles:\n  body:\n    size: 28\n')
+    assert repair(typography_context)['candidateRecognition'] == 'strong'
+
     # Valid managed markers alone identify the Project Candidate. Bootstrap
     # creation/insertion must leave user text unchanged outside the block.
     marker_only = candidate('markers-only')

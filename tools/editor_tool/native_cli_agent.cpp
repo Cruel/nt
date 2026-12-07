@@ -1,6 +1,7 @@
 #include "native_cli_agent.hpp"
 #include "native_agent_kit_generated.hpp"
 #include "../project_authoring/yaml_codec.hpp"
+#include "../project_authoring/contracts.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <miniz.h>
@@ -208,9 +209,8 @@ bool matches_context_source(const fs::path& file, std::string_view kind)
                value.value("tags", Json()).is_object() &&
                value.value("recordMetadata", Json()).is_object();
     if (kind == "typography")
-        return value.value("fontFamilies", Json()).is_object() &&
-               value.value("styles", Json()).is_object() &&
-               (!value.at("fontFamilies").empty() || !value.at("styles").empty());
+        return !value.empty() &&
+               authoring::validate_record("WorkspaceTypography", value.dump()).accepted;
     if (kind == "traits") {
         if (value.empty())
             return false;

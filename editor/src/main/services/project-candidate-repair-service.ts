@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import type { ToolDiagnostic } from '../../shared/editor-tooling';
 import { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
+import { authoringTypographySchema } from '../../shared/project-schema/authoring-typography';
 export { candidateManifestSyntaxDiagnostics } from '../../shared/project-candidate-syntax';
 import type {
   CandidateRepairSource,
@@ -146,9 +147,8 @@ async function candidateRecognition(
       evidence++;
     if (
       kind === 'typography' &&
-      ordinaryObject(value.fontFamilies) &&
-      ordinaryObject(value.styles) &&
-      (Object.keys(value.fontFamilies).length > 0 || Object.keys(value.styles).length > 0)
+      Object.keys(value).length > 0 &&
+      authoringTypographySchema.safeParse(value).success
     )
       evidence++;
     if (evidence >= 2) return 'strong';
