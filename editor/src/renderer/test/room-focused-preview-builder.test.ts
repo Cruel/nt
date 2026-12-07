@@ -196,6 +196,13 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
       const document = roomPreviewDocumentSchema.parse(reply.data);
       expect(document.spatial).toBeUndefined();
       expect(document.composition?.exportName).toBe('compose_world_lab');
+      expect(document.composition?.source.kind).toBe('inline');
+      if (document.composition?.source.kind === 'inline') {
+        expect(document.composition.source.text).toContain('__nt_factories["notice-board"]');
+        expect(document.composition.source.text).not.toContain(
+          '__nt_factories["notice-board-hooks"]',
+        );
+      }
       expect(document.luaAdmission.variableIds).toContain('world-composition-enabled');
       expect(document.luaAdmission.compositionDraftCharacterIds).toContain('pilot-guide');
       expect(
@@ -332,6 +339,83 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         ownerId: 'key',
         propertyId: 'heat',
         result: { kind: 'value', value: 0.75 },
+      },
+    ]);
+  });
+
+  it('admits queries from reachable external RML templates and typed local identities only', () => {
+    const project = fixture();
+    for (const id of ['template-read', 'script-read', 'unused-template-read', 'undeclared-read']) {
+      project.variables[id] = { id, label: id, data: defaultVariableData() };
+    }
+    project.characters.alice!.localProperties = [
+      { id: 'trust', label: 'Trust', type: 'number', nullable: false, value: 7 },
+      { id: 'secret', label: 'Secret', type: 'number', nullable: false, value: 11 },
+    ];
+    const asset = (id: string) => ({
+      id,
+      label: id,
+      data: {
+        kind: 'text' as const,
+        source: { type: 'project-file' as const, path: `assets/ui/${id}.rml` },
+        aliases: [],
+        imageMetadata: null,
+        attachments: [],
+      },
+    });
+    for (const id of ['document', 'shell', 'nested', 'unused']) project.assets[id] = asset(id);
+    const ref = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
+    const overlay = defaultLayoutData('Overlay', 'document');
+    overlay.target = 'room-overlay';
+    overlay.rml = { sourceMode: 'asset', sourceText: '', sourceAsset: ref('document') };
+    overlay.dependencies.templates = [ref('shell'), ref('nested'), ref('unused')];
+    overlay.dependencies.scripts = ['scripts/overlay.lua'];
+    project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
+    project.rooms.bedroom!.data.overlays = [
+      {
+        id: 'status',
+        layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        condition: { kind: 'always' },
+        visible: true,
+        order: 3,
+      },
+    ];
+    const sources = {
+      'assets/ui/document.rml':
+        '<rml><head><link type="text/template" href="project:/assets/ui/shell.rml"/></head><body template="shell" /></rml>',
+      'assets/ui/shell.rml':
+        '<template name="shell"><head><link type="text/template" href="nested.rml"/></head><body/></template>',
+      'assets/ui/nested.rml':
+        '<template name="nested"><head><script src="project:/scripts/overlay.lua"/></head><body><button onclick="Game.prop(\'template-read\')" /></body></template>',
+      'assets/ui/unused.rml':
+        '<template name="unused"><body><button onclick="Game.prop(\'unused-template-read\')" /></body></template>',
+      'scripts/overlay.lua':
+        'local actor = assert(noveltea.project.character("alice")); local trust = actor:prop("trust"); local v = Game.prop("script-read"); local other = noveltea.project.character("alice"); other = nil; other:prop("secret"); local note = "undeclared-read"',
+    };
+    const witness = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+      input: JSON.stringify({
+        project: authoringProjectSchema.parse(project),
+        roomId: 'bedroom',
+        locale: 'en',
+        execution: true,
+        sources,
+      }),
+      encoding: 'utf8',
+    });
+    expect(witness.status, witness.stderr).toBe(0);
+    const reply = JSON.parse(witness.stdout);
+    expect(reply.executableRmlLayouts).toEqual(['overlay']);
+    const admission = focusedLuaAdmissionSchema.parse(reply.luaAdmission);
+    expect(admission.variableIds).toEqual(['script-read', 'template-read']);
+    expect(admission.properties).toEqual([
+      { ownerKind: 'character', ownerId: 'alice', propertyId: 'trust' },
+    ]);
+    expect(focusedRoomQueryStateSchema.parse(reply.queryState).properties).toEqual([
+      {
+        ownerKind: 'character',
+        ownerId: 'alice',
+        propertyId: 'trust',
+        result: { kind: 'value', value: 7 },
       },
     ]);
   });

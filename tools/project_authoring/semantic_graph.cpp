@@ -281,7 +281,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
         return fields;
     }
     if (role == "condition-variable" || role == "variable-ref")
-        return {std::string(target) + "/data/type", std::string(target) + "/data/defaultValue",
+        return {std::string(target) + "/data/type", std::string(target) + "/data/value",
                 std::string(target) + "/data/enumValues"};
     if (role == "animation-frame" || role == "animation-video")
         return {std::string(target) + "/data/kind"};
@@ -381,6 +381,8 @@ struct Builder {
                 item["facets"].push_back("resource");
                 item["facets"].push_back("preview-ui");
             }
+            if (source_kind == "lua-focused-query")
+                item["facets"].push_back("preview-ui");
         }
         if (selected_role == "localization-text") {
             item["facets"] = Json::array({"tooling-reference", "preview-ui", "validation"});
@@ -395,7 +397,9 @@ struct Builder {
             item["facets"].push_back("preview-visual");
         if (selected_role == "system-layout" || selected_role == "room-overlay-layout" ||
             selected_role == "room-placement-layout" || selected_role.starts_with("layout-") ||
-            selected_role == "default-font" || selected_role == "font-stack")
+            selected_role == "default-font" || selected_role == "font-stack" ||
+            selected_role == "room-script-hook" || selected_role == "room-compose-script" ||
+            selected_role == "variable-ref" || selected_role == "condition-variable")
             item["facets"].push_back("preview-ui");
         if (selected_role == "room-background" || selected_role.starts_with("layout-") ||
             selected_role == "material-texture" || selected_role == "default-font" ||
@@ -405,6 +409,19 @@ struct Builder {
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);
         if (source_edge) {
             consumed = {target_path + "/@identity"};
+            if (source_kind == "lua-focused-query") {
+                const auto family = member_string(target, "collection");
+                if (family == "variables")
+                    consumed = impact_paths("variable-ref", target_path);
+                else
+                    consumed = {target_path + "/@identity",
+                                target_path + "/data/displayName",
+                                target_path + "/localProperties",
+                                target_path + "/defaultProperties",
+                                target_path + "/traits",
+                                target_path + "/archetype",
+                                target_path + "/archetypeOverrides"};
+            }
             if (source_kind == "lua-import" || source_kind == "script" ||
                 source_kind == "stylesheet" || source_kind.starts_with("template")) {
                 const auto family = member_string(target, "collection");
@@ -1314,6 +1331,27 @@ TextGraphContribution project_text_graph(const std::string& path, const SourceAn
             occurrence["recognizedBy"] = "native." + reference.kind;
             occurrence["target"] = target;
             result.occurrences.push_back(std::move(occurrence));
+        }
+    }
+    // Query-state dependencies have a separate aggregate edge from tooling
+    // occurrences. They invalidate focused previews without promoting an
+    // arbitrary lexical match to an executable or resource dependency.
+    for (const auto& query : analysis.focused_queries) {
+        if (query.kind == "location" || query.kind == "draft" ||
+            !collection_known(query.collection))
+            continue;
+        const auto target = record_key(query.collection, query.id);
+        if (!environment.node_keys.contains(target.to_string()))
+            continue;
+        const auto target_path = "/" + query.collection + "/" + escape_pointer(query.id);
+        for (const auto& owner : owners) {
+            const auto split = owner.find('/');
+            if (split == owner.npos || !collection_known(owner.substr(0, split)))
+                continue;
+            const auto origin = record_key(owner.substr(0, split), owner.substr(split + 1));
+            if (environment.node_keys.contains(origin.to_string()))
+                result.graph.edge(origin, target, "/" + owner + "/@focused-query", target_path,
+                                  "lua-recognized-reference", "blocked", "lua-focused-query");
         }
     }
     std::set<std::size_t> named_literal_starts;
@@ -2804,6 +2842,11 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
         std::set<std::string> identity_owners;
         std::map<std::string, std::set<std::string>> query_exits;
         const auto admit_edge = [&](const Json& edge) {
+            // The host's scoped Room query-state projection consumes these
+            // identities independently; never traverse their gameplay body
+            // as a Stage/Layout resource dependency.
+            if (member_string(edge, "sourcePath").ends_with("/@focused-query"))
+                return;
             const auto& target = edge.at("target");
             if (!graph.nodes.contains(target.to_string()))
                 throw std::runtime_error("Missing focused dependency: " +

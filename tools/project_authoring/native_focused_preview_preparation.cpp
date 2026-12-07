@@ -431,24 +431,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         std::optional<Json> room_lua_project;
         if (room && interactive) {
             room_semantics = lower_focused_room_semantics(project, options.id, locale);
+            if (!messages.rewritten_sources.empty())
+                room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
             room_execution = lower_focused_room_execution(
-                project, options.id, *room_semantics, [&](const std::string& path) {
+                project, options.id, *room_semantics,
+                [&](const std::string& path) {
                     if (!staging.revisions.contains(path))
                         throw Failure(4, "Unpinned focused Room source: " + path);
                     return read_bounded(checked_path(staging.sources, path),
                                         Limits{}.max_source_bytes, 4);
-                });
-            if (!messages.rewritten_sources.empty()) {
-                room_lua_project = lower_focused_room_managed_lua(project, messages, locale);
+                },
+                room_lua_project ? &*room_lua_project : nullptr);
+            if (room_lua_project) {
                 room_semantics =
                     lower_focused_room_semantics(*room_lua_project, options.id, locale);
-                auto& hook = room_execution->composition;
-                if (!hook.is_null() && hook.at("source").at("kind") == "inline")
-                    hook["source"]["text"] = room_lua_project->at("scripts")
-                                                 .at(hook.at("moduleId").get<std::string>())
-                                                 .at("data")
-                                                 .at("source")
-                                                 .at("source");
             }
         } else if (room)
             initial_room_project = compile_native_compiled_project(presentation_project);

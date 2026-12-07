@@ -42,7 +42,8 @@ struct FocusedRoomExecution {
 [[nodiscard]] FocusedRoomExecution lower_focused_room_execution(
     const nlohmann::json& project, const std::string& room_id,
     const FocusedRoomSemantics& semantics,
-    const std::function<std::string(const std::string&)>& read_pinned_source);
+    const std::function<std::string(const std::string&)>& read_pinned_source,
+    const nlohmann::json* localized_inline_sources = nullptr);
 
 [[nodiscard]] nlohmann::json lower_focused_room_managed_lua(const nlohmann::json& project,
                                                             const NativeMessageProjection& messages,

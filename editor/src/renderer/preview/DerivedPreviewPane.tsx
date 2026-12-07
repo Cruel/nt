@@ -103,9 +103,10 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const projectInstanceId = useProjectStore((state) => state.projectInstanceId);
   const projectRevision = useProjectStore((state) => state.projectRevision);
   const nativeWorkingRevision = useCommandStore((state) =>
-    state.nativeProjectSessionId !== projectSessionId || projectSessionId === null
+    projectSessionId === null
       ? undefined
-      : state.nativeProjectionRevision !== projectRevision ||
+      : state.nativeProjectSessionId !== projectSessionId ||
+          state.nativeProjectionRevision !== projectRevision ||
           (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
           state.nativeMutationFailure
         ? null

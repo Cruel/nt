@@ -44,6 +44,44 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 7 && std::string_view(argv[1]) == "--emit-interactive-witness") {
+            Fixture fixture(fs::canonical(argv[2]));
+            const auto root = fixture.directory / "project";
+            const auto output = fs::absolute(argv[6]);
+            require(fs::is_directory(output) && fs::is_empty(output),
+                    "Witness output must be an empty directory.");
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            const auto snapshot =
+                session->prepare_focused_working(0, argv[3], argv[4], argv[5], {}, true);
+            require(snapshot.accepted, snapshot.error);
+            cli::FocusedStageOptions options{.id = argv[4],
+                                             .request_id = "native-interactive-witness"};
+            options.subject = argv[3];
+            options.locale = snapshot.locale;
+            options.shader_variant = "essl-300";
+            options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto prepared =
+                cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);
+            std::string diagnostics;
+            for (const auto& item : prepared.diagnostics)
+                diagnostics += item.message + "\n";
+            require(prepared.prepared.has_value(), diagnostics);
+            const auto& envelope = prepared.prepared->request_wire;
+            const auto token = std::string(32, 'a');
+            const auto fetch_root = output / "__focused-prepared" / token;
+            fs::create_directories(fetch_root);
+            for (std::size_t i = 0; i < envelope.at("resources").size(); ++i) {
+                const auto logical =
+                    envelope.at("resources").at(i).at("logicalPath").get<std::string>();
+                require(logical.starts_with("project:/"), "Unexpected witness resource path.");
+                fs::copy_file(prepared.prepared->resource_root / logical.substr(9),
+                              fetch_root / std::to_string(i));
+            }
+            std::ofstream(output / "focused-document.json") << envelope.dump();
+            return 0;
+        }
         if (argc == 5 && std::string_view(argv[1]) == "--room-document-witness") {
             Fixture fixture(fs::canonical(argv[2]));
             const auto root = fixture.directory / "project";

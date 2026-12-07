@@ -1404,6 +1404,27 @@ This is not a
 packaged-editor or large-Project performance qualification; see the
 [#676 scale and acceptance report](../project/SPATIAL_EDIT_PERFORMANCE_676.md).
 
+For #715, the same harness can apply a real interactive native preparation
+instead of constructing its own Stage document. Build the host
+`noveltea-focused-preparation-certify` target and optimized Web preview first.
+For example, with the host build in `build/linux-debug`:
+
+```sh
+scratch=$(mktemp -d)
+build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --emit-interactive-witness tests/projects/spatial-reference-a stage layered en "$scratch"
+xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs \
+  ../build/web-editor-preview/apps/editor_preview "$scratch" --native-prepared-only
+rm -rf "$scratch"
+```
+
+The witness checks the exact staged bytes against the native manifest, applies
+the native document twice, and verifies stable resource generation. For a Stage,
+it also applies chained transform deltas from the native full-document revision
+and rejects stale replay. Room, Composition and Layout subjects can use the
+same witness. This exercises the optimized WASM/widget boundary, not the
+independent packaged-editor matched-host latency acceptance gate.
+
 The focused native envelope is closed and versioned:
 
 ```ts

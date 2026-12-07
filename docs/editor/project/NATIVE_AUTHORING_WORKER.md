@@ -244,13 +244,23 @@ literal query evidence, explicit authored dependencies, room occurrences and
 Material property bindings. Structured condition state does not itself grant
 Lua access. Compose selection uses direct and literal bootstrap registrations;
 the selected handler's admitted source is prepared without running bootstrap.
+Literal imports of the selected Compose handler are bundled from the pinned
+source closure with per-module environments, cached exports and cycle checks.
+The focused bundle does not invoke gameplay bootstrap or lifecycle callbacks;
+hook registrations in the admitted source do not change the selected handler.
+Dynamic imports outside the admitted literal closure are rejected.
+Simple literal local identity aliases support indirect property queries, and
+declared, reachable RML templates and external scripts contribute query
+evidence. Typed query edges invalidate the preview when their consumed values
+change, without introducing gameplay-body traversal into the resource closure.
 The shared host prepares the Room's Stage mounts, Layouts, images, shaders,
 animations and video resources. Managed inline Lua messages use the native
 message projection for the selected locale. The legacy builders remain as
 differential witnesses pending duplicate removal and packaged WASM/performance
 certification. Exact literal recognition is not a general Lua data-flow
-analysis; computed queries need explicit dependencies. Full external RML
-template/script and indirect query parity must still be verified.
+analysis; computed queries need explicit dependencies. The coordinator waits
+for native session acknowledgement rather than selecting a legacy builder
+during Project rotation.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source
 observer outside the Electron main/renderer threads, initially at 200 ms.

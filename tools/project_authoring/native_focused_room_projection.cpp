@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string_view>
@@ -589,7 +590,8 @@ Json lower_focused_room_layout_mounts(const Json& mounts, const Json& layout_doc
 
 FocusedRoomExecution lower_focused_room_execution(
     const Json& project, const std::string& room_id, const FocusedRoomSemantics& semantics,
-    const std::function<std::string(const std::string&)>& read_pinned_source)
+    const std::function<std::string(const std::string&)>& read_pinned_source,
+    const Json* localized_inline_sources)
 {
     FocusedRoomExecution result;
     result.composition = nullptr;
@@ -784,6 +786,66 @@ FocusedRoomExecution lower_focused_room_execution(
                  : Json{{"kind", "project-file"},
                         {"logicalPath", "project:/" + module.at("path").get<std::string>()}}}};
         admit_module(winner->module, true);
+        std::set<std::string> modules;
+        bool needs_module_scope = false;
+        for (const auto& [id, _] : visited_modules) {
+            modules.insert(id);
+            const auto& analysis = script_analysis(id);
+            needs_module_scope |= !analysis.literal_room_hooks.empty();
+            needs_module_scope |=
+                std::ranges::any_of(analysis.recognized_references, [](const auto& ref) {
+                    return ref.recognized_by == "noveltea.script-module-import";
+                });
+        }
+        needs_module_scope |= modules.size() > 1;
+        const auto executable_source = [&](const std::string& id) {
+            const auto& module = (localized_inline_sources ? *localized_inline_sources : project)
+                                     .at("scripts")
+                                     .at(id)
+                                     .at("data")
+                                     .at("source");
+            return source(module);
+        };
+        if (needs_module_scope) {
+            // The focused presenter already executes one inline module under
+            // its restricted query/draft capability. Materialize exactly the
+            // admitted literal module closure into that existing source
+            // component. No project bootstrap/on_ready invocation or global
+            // ScriptRuntime registry mutation is permitted in this context.
+            // Each module receives a private environment, cached exports and
+            // the same restricted import table; hook declarations have no
+            // lifecycle effect because the Compose winner is already fixed.
+            std::string bundle = R"LUA(local __nt_factories, __nt_exports, __nt_loading = {}, {}, {}
+local function __nt_import(id)
+  if __nt_exports[id] ~= nil then return __nt_exports[id] end
+  if __nt_loading[id] then error('Focused Script Module import cycle: '..id) end
+  local factory = __nt_factories[id]
+  if not factory then error('Focused Script Module not admitted: '..tostring(id)) end
+  __nt_loading[id] = true
+  local result = table.pack(factory())
+  if result.n ~= 1 or type(result[1]) ~= 'table' then error('Script Modules must return exactly one exports table') end
+  __nt_exports[id] = result[1]
+  __nt_loading[id] = nil
+  return result[1]
+end
+local __nt_hooks = {register=function(kind, hook, selector, module, export)
+  if kind ~= 'room' or type(hook) ~= 'string' or type(selector) ~= 'string' or type(module) ~= 'string' or type(export) ~= 'string' then error('Invalid focused Room hook declaration') end
+end}
+)LUA";
+            for (const auto& id : modules) {
+                bundle += "__nt_factories[" + Json(id).dump() + "] = function()\n";
+                bundle += "local import, hooks = __nt_import, __nt_hooks\nlocal _ENV = "
+                          "setmetatable({}, {__index = _ENV})\n";
+                bundle += executable_source(id) + "\nend\n";
+            }
+            bundle += "return __nt_import(" + Json(winner->module).dump() + ")\n";
+            if (bundle.size() > 4 * 1024 * 1024)
+                throw std::runtime_error(
+                    "Focused Room Compose module closure exceeds the source limit.");
+            result.composition["source"] = {{"kind", "inline"}, {"text", std::move(bundle)}};
+        } else if (module.at("kind") == "inline-lua") {
+            result.composition["source"]["text"] = executable_source(winner->module);
+        }
     }
     // Only sources that can actually execute in a focused Room are admitted.
     // Lifecycle programs, target Room sources, and unrelated bootstrap modules
@@ -811,23 +873,62 @@ FocusedRoomExecution lower_focused_room_execution(
                            .value("additionalDependencies", Json::object())
                            .value("targets", Json::array()));
         const auto& rml = layout.at("rml");
-        const auto rml_text =
-            rml.at("sourceMode") == "inline"
-                ? rml.at("sourceText").get<std::string>()
-                : read_pinned_source(project.at("assets")
-                                         .at(ref_id(rml.at("sourceAsset")).get<std::string>())
-                                         .at("data")
-                                         .at("source")
-                                         .at("path")
-                                         .get<std::string>());
-        const auto rml_analysis = analyze(id + ".rml", rml_text);
-        if (rml_analysis.contains_rml_lua)
-            result.executable_rml_layouts.insert(id);
-        admit(rml_analysis, false);
+        const auto asset_path = [&](const Json& reference) {
+            return project.at("assets")
+                .at(ref_id(reference).get<std::string>())
+                .at("data")
+                .at("source")
+                .at("path")
+                .get<std::string>();
+        };
+        const auto& dependencies = layout.at("dependencies");
+        std::set<std::string> templates, scripts, visited_rml;
+        for (const auto& reference : dependencies.value("templates", Json::array()))
+            templates.insert(asset_path(reference));
+        for (const auto& path : dependencies.at("scripts"))
+            scripts.insert(path.get<std::string>());
+        const auto resolve_reference = [](const std::string& from, const std::string& target) {
+            if (target.starts_with("project:/"))
+                return target.substr(9);
+            if (target.empty() || target.front() == '/' || target.find(':') != target.npos ||
+                target.find('\\') != target.npos)
+                return std::string{};
+            return (std::filesystem::path(from).parent_path() / target)
+                .lexically_normal()
+                .generic_string();
+        };
+        // Only declared, reachable templates may contribute executable RML
+        // evidence. A template name in <body template=...> is not a path.
+        // The reader is already confined to the admitted private source tree.
+        std::function<void(const std::string&, const std::string&, unsigned)> visit_rml;
+        visit_rml = [&](const std::string& path, const std::string& source_text, unsigned depth) {
+            if (visited_rml.contains(path))
+                return;
+            if (depth > 32 || visited_rml.size() >= 1024)
+                throw std::runtime_error("Focused Layout template analysis limit exceeded: " + id);
+            visited_rml.insert(path);
+            const auto analysis = analyze(path, source_text);
+            if (analysis.contains_rml_lua)
+                result.executable_rml_layouts.insert(id);
+            admit(analysis, false);
+            for (const auto& reference : analysis.references) {
+                const auto resolved = resolve_reference(path, reference.target);
+                if (reference.kind == "script" && scripts.contains(resolved))
+                    result.executable_rml_layouts.insert(id);
+                else if ((reference.kind == "template-link" || reference.kind == "template-use") &&
+                         templates.contains(resolved) && !visited_rml.contains(resolved))
+                    visit_rml(resolved, read_pinned_source(resolved), depth + 1);
+            }
+        };
+        const bool inline_rml = rml.at("sourceMode") == "inline";
+        const auto rml_path = inline_rml ? "__noveltea_inline_layout_" + id + ".rml"
+                                         : asset_path(rml.at("sourceAsset"));
+        visit_rml(
+            rml_path,
+            inline_rml ? rml.at("sourceText").get<std::string>() : read_pinned_source(rml_path), 0);
         admit(analyze(id + ".lua", layout.at("lua").at("sourceText").get<std::string>()), false);
-        for (const auto& path : layout.at("dependencies").at("scripts"))
-            admit(analyze(path.get<std::string>(), read_pinned_source(path.get<std::string>())),
-                  false);
+        for (const auto& path : scripts)
+            admit(analyze(path, read_pinned_source(path)), false);
     }
     for (const auto& occurrence : room.at("interactables")) {
         const auto id = ref_id(occurrence.at("interactable")).get<std::string>();

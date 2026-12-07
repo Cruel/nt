@@ -419,6 +419,88 @@ async function main() {
     return result;
   };
   await wait((m) => m.type === 'ready', 'ready');
+  if (process.argv.includes('--native-prepared-only')) {
+    assert.ok(fixtureRoot, 'Native prepared witness requires its temporary artifact directory');
+    const envelope = JSON.parse(
+      fs.readFileSync(path.join(fixtureRoot, 'focused-document.json'), 'utf8'),
+    );
+    const document = {
+      kind: envelope.kind,
+      recordId: envelope.recordId,
+      projectInstanceId: 'native-prepared-cert',
+      projectRevision: 1,
+      inputRevision: sha('native-prepared-input'),
+      revision: envelope.revision,
+      resourceRevision: envelope.resourceRevision,
+      resources: envelope.resources.map((entry, i) => {
+        const pinnedFetchPath = `__focused-prepared/${'a'.repeat(32)}/${i}`;
+        const bytes = fs.readFileSync(path.join(fixtureRoot, pinnedFetchPath));
+        assert.equal(sha(bytes), entry.contentHash);
+        assert.equal(bytes.length, entry.byteSize);
+        return { ...entry, usageRoles: [], pinnedFetchPath };
+      }),
+      data: envelope.data,
+    };
+    const ack = await send({
+      type: 'apply-focused-editor-document',
+      document,
+      retiredOverlayIds: [],
+    });
+    assert.equal(ack.disposition, 'applied');
+    assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    const again = await send({
+      type: 'apply-focused-editor-document',
+      document,
+      retiredOverlayIds: [],
+    });
+    assert.equal(again.resourceStageGeneration, ack.resourceStageGeneration);
+    if (document.kind === 'stage-preview') {
+      // The initial revision comes from the real host, not the synthetic
+      // Stage used by the low-level delta timing fixture below.
+      const stage = document.data.stages.find((item) => item.id === document.recordId);
+      const node = stage?.nodes.find((item) => !item.camera);
+      assert.ok(node, 'Native Stage witness requires a non-Camera root node');
+      let baseRevision = again.revision;
+      for (let i = 0; i < 2; i++) {
+        const transforms = [
+          {
+            nodeAddress: { compositionInstances: [], terminal: [node.id] },
+            transform: { ...node.transform, position: [i + 1, 0, 0] },
+          },
+        ];
+        const nextRevision = sha(
+          JSON.stringify({ baseRevision, projectRevision: i + 2, transforms }),
+        );
+        const delta = {
+          projectInstanceId: document.projectInstanceId,
+          recordId: document.recordId,
+          baseRevision,
+          nextRevision,
+          retiredOverlayIds: [],
+          transforms,
+        };
+        const applied = await send({ type: 'apply-stage-transform-delta', delta });
+        assert.equal(applied.resourceStageGeneration, ack.resourceStageGeneration);
+        assert.equal(applied.revision, nextRevision);
+        assert.equal(
+          (await send({ type: 'apply-stage-transform-delta', delta }, false)).errorCode,
+          'focused-preview.delta-rejected',
+        );
+        baseRevision = applied.revision;
+      }
+    }
+    console.log(
+      JSON.stringify({
+        phase: 'native-prepared-wasm',
+        kind: document.kind,
+        recordId: document.recordId,
+        resources: document.resources.length,
+        revision: ack.revision,
+      }),
+    );
+    win.destroy();
+    return;
+  }
   if (process.argv.includes('--room-viewport-only')) {
     const seed = makeDocument('canvas-2d');
     delete seed.data.environment.profile.scalePolicy;

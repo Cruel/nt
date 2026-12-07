@@ -282,6 +282,8 @@ int main(int argc, char** argv)
             << "hooks.register(\"room\", \"active-text\", \"enter\", "
                "\"notice-board-hooks\")\n"
             << "local current = noveltea.project.room(\"active-text\")\n"
+            << "local title = Game.prop(\"board-title\")\n"
+            << "local not_a_query = 'world-composition-enabled'\n"
             << "local missing = import(\"missing-script-oracle\")\n"
             << "local text = 'import(\"notice-board-hooks\")'\n";
         std::string error;
@@ -319,6 +321,7 @@ int main(int argc, char** argv)
         require(collections.size() == 16, "Native graph must enumerate all 16 record collections.");
         bool room_asset = false, room_asset_repair = false, cursor = false;
         bool linked_stylesheet = false, linked_template = false, imported_module = false;
+        bool focused_variable = false, lexical_variable_edge = false;
         for (const auto& edge : base.at("edges").array_range()) {
             room_asset |= edge.at("role") == "room-background" &&
                           edge.at("target").at("kind") == "record" &&
@@ -362,6 +365,19 @@ int main(int argc, char** argv)
                     !has_facet("validation") &&
                     edge.at("targetImpactPaths")[0] == "/scripts/feature-lab-bootstrap/data/source";
             }
+            if (source_owner.at("kind") == "record" && source_owner.at("collection") == "scripts" &&
+                source_owner.at("id") == "graph-oracle" && target.at("kind") == "record" &&
+                target.at("collection") == "variables" && has_facet("preview-ui")) {
+                lexical_variable_edge |= target.at("id") == "world-composition-enabled";
+                if (target.at("id") == "board-title") {
+                    const auto& paths = edge.at("targetImpactPaths");
+                    focused_variable |=
+                        std::find(paths.array_range().begin(), paths.array_range().end(),
+                                  Json("/variables/board-title/data/value")) !=
+                            paths.array_range().end() &&
+                        !has_facet("validation") && !has_facet("resource");
+                }
+            }
         }
         require(room_asset, "Native YAML scalar Asset roles are not indexed.");
         require(room_asset_repair,
@@ -369,6 +385,8 @@ int main(int argc, char** argv)
         require(linked_stylesheet && linked_template && imported_module,
                 "Physical stylesheet/template and Lua import edges have targeted resource/preview "
                 "purposes without semantic validation dependencies");
+        require(focused_variable && !lexical_variable_edge,
+                "Focused query impact consumes Variable values, not unrelated lexical literals.");
         const auto& style_owners = base.at("sourceOwners").at("assets/ui/shared.rcss");
         require(std::find(style_owners.array_range().begin(), style_owners.array_range().end(),
                           Json("/assets/counter-shared-style")) !=

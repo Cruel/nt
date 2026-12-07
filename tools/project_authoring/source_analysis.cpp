@@ -518,6 +518,46 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
             return at < tokens.size() && tokens[at].kind != Token::Kind::String &&
                    tokens[at].text == value;
         };
+        // A simple literal identity assigned to a local supports the common
+        // `local actor = noveltea.project.character("id"); actor:prop("p")`
+        // idiom. This is scoped source evidence, not general Lua data-flow.
+        // Ambiguous/reassigned names require explicit authored dependencies.
+        struct IdentityAlias {
+            std::string collection, id;
+            std::size_t declaration;
+        };
+        std::map<std::string, IdentityAlias> aliases;
+        std::set<std::string> ambiguous_aliases;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (!symbol(i, "local") || i + 10 >= tokens.size() ||
+                tokens[i + 1].kind != Token::Kind::Identifier || !symbol(i + 2, "="))
+                continue;
+            auto call = i + 3;
+            const bool asserted = matches(call, {"assert", "("});
+            if (asserted)
+                call += 2;
+            for (const auto& [kind, family] : {std::pair{"room", "rooms"},
+                                               {"character", "characters"},
+                                               {"interactable", "interactables"}}) {
+                if (!matches(call, {"noveltea", ".", "project", ".", kind, "("}) ||
+                    !literal(call + 6) || !symbol(call + 7, ")") ||
+                    (asserted && !symbol(call + 8, ")")))
+                    continue;
+                const auto& name = tokens[i + 1].text;
+                if (!aliases.emplace(name, IdentityAlias{family, tokens[call + 6].text, i + 1})
+                         .second)
+                    ambiguous_aliases.insert(name);
+            }
+        }
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i].kind != Token::Kind::Identifier)
+                continue;
+            const auto alias = aliases.find(tokens[i].text);
+            if (alias == aliases.end() || i == alias->second.declaration)
+                continue;
+            if (symbol(i + 1, "=") || symbol(i + 1, ",") || (i && symbol(i - 1, "local")))
+                ambiguous_aliases.insert(alias->first);
+        }
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const auto query = [&](std::size_t arg, std::string kind, std::string collection) {
                 if (literal(arg) && symbol(arg + 1, ")"))
@@ -557,6 +597,21 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                 symbol(i + 11, ")"))
                 output.focused_queries.push_back({"property", tokens[i + 6].text + "s",
                                                   tokens[i + 8].text, tokens[i + 10].text});
+            if (tokens[i].kind == Token::Kind::Identifier) {
+                const auto alias = aliases.find(tokens[i].text);
+                if (alias != aliases.end() && !ambiguous_aliases.contains(alias->first) &&
+                    i > alias->second.declaration && symbol(i + 1, ":")) {
+                    const auto& identity = alias->second;
+                    if (symbol(i + 2, "prop") && symbol(i + 3, "(") && literal(i + 4) &&
+                        symbol(i + 5, ")"))
+                        output.focused_queries.push_back(
+                            {"property", identity.collection, identity.id, tokens[i + 4].text});
+                    if (identity.collection == "interactables" && symbol(i + 2, "location") &&
+                        symbol(i + 3, "(") && symbol(i + 4, ")"))
+                        output.focused_queries.push_back(
+                            {"location", "interactableInstances", identity.id, {}});
+                }
+            }
             for (const auto& [method, collection] :
                  {std::pair{"set_character_visible", "characters"},
                   {"set_interactable_visible", "interactables"}}) {
