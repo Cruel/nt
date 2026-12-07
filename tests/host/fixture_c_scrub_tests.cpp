@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 
 namespace noveltea::host {
 namespace {
@@ -33,12 +34,15 @@ struct EngineShutdown {
     ~EngineShutdown() { engine.shutdown(); }
 };
 
-RendererScreenshotCapture capture(Engine& engine, std::uint64_t id)
+RendererScreenshotCapture capture(Engine& engine, std::uint64_t id,
+                                  const std::function<void()>& first_tick = {})
 {
     auto& renderer = EngineTooling::renderer(engine);
     REQUIRE(renderer.request_screenshot_capture({id, 1280, 720}));
     for (int frame = 0; frame < 30; ++frame) {
         REQUIRE(engine.tick());
+        if (frame == 0 && first_tick)
+            first_tick();
         if (auto pixels = renderer.take_screenshot_capture()) {
             REQUIRE(pixels->request_id == id);
             REQUIRE(pixels->width == 1280);
@@ -263,7 +267,7 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
                                        .project_asset_root = root,
                                        .load_title_screen = false,
                                        .enable_audio = false},
-                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+                                      {.fixed_delta_seconds = 0.025, .preview_widget = true}));
     auto& preview = EngineTooling::preview(engine);
     REQUIRE(preview.apply_focused_editor_document(std::move(request)));
     for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
@@ -300,11 +304,33 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
             }
         return count;
     };
+    const auto live_reveal = [&]() -> double {
+        const auto current = EngineTooling::focused_stage_view(engine);
+        REQUIRE(current);
+        for (const auto& output : current->frame->outputs)
+            for (const auto& command : output.batch.commands())
+                if (command.text)
+                    return command.text->reveal;
+        FAIL("Stage Text paint missing from live output");
+        return 0;
+    };
+    // At 25 ms fixed steps, capture the next rendered sample at exactly 500 ms.
+    for (int frame = 0; frame < 40 && live_reveal() < 0.475 - 1e-6; ++frame)
+        REQUIRE(engine.tick());
+    std::uint64_t live_ms = 0;
+    const auto live = capture(engine, 10, [&] {
+        live_ms = static_cast<std::uint64_t>(std::llround(live_reveal() * 1000));
+    });
+    REQUIRE(live_ms == 500);
+    REQUIRE(EngineTooling::set_focused_preview_sample_time(engine, {generation, 1, live_ms}));
+    REQUIRE(engine.tick());
+    CHECK(capture(engine, 11).pixels == live.pixels);
+
     const std::array<std::uint64_t, 4> times{0, 1000, 500, 1000};
     std::array<RendererScreenshotCapture, 4> images;
     for (std::size_t i = 0; i < times.size(); ++i) {
         REQUIRE(
-            EngineTooling::set_focused_preview_sample_time(engine, {generation, i + 1, times[i]}));
+            EngineTooling::set_focused_preview_sample_time(engine, {generation, i + 2, times[i]}));
         REQUIRE(engine.tick());
         images[i] = capture(engine, i + 1);
     }
@@ -313,6 +339,18 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     CHECK(count_white(images[2]) > 0);
     CHECK(count_white(images[2]) < count_white(images[1]));
     CHECK(images[1].pixels == images[3].pixels);
+    // Transport the matched sample to the CLI comparison without persisting
+    // generated images or changing the project fixture.
+    if (const auto* parity = std::getenv("NOVELTEA_STAGE_TEXT_PARITY")) {
+        std::ofstream out(parity, std::ios::binary);
+        const auto& image = images[2];
+        for (std::uint32_t row = 0; row < image.height; ++row) {
+            const auto source = image.yflip ? image.height - 1 - row : row;
+            out.write(reinterpret_cast<const char*>(image.pixels.data() + source * image.pitch),
+                      image.width * 4);
+        }
+        REQUIRE(out.good());
+    }
 
     // A candidate referencing a missing Font Family must not replace the
     // previously admitted text or its resource lease set.
@@ -340,6 +378,32 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     CHECK(renderer.prepare_stage_text_draw(replay, true).has_value());
     CHECK(retained_text.material_resources->bindings.at("caption-fx").program->handle ==
           retained_program);
+
+    // The retained packet needs neither a current catalog nor fresh transient
+    // allocation. A rejected larger budget leaves its previous reservation
+    // intact. A failure after preparing the first batch must rewind both
+    // arenas, including the glyph slices, before the replay is attempted.
+    QuadBatch valid;
+    valid.draw(QuadCommand{.text = replay});
+    auto invalid_paint = replay;
+    auto invalid_layout = std::make_shared<ActiveTextLayout>(*replay.layout);
+    invalid_layout->glyphs.front().has_shaped_glyph = false;
+    invalid_paint.layout = invalid_layout;
+    QuadBatch invalid;
+    invalid.draw(QuadCommand{.rect = {0, 0, 10, 10}});
+    invalid.draw(QuadCommand{.text = invalid_paint});
+    const QuadBatch* candidate_batches[] = {&valid, &invalid};
+    REQUIRE(renderer.admit_direct_canvas(candidate_batches, 3));
+    const QuadBatch* replay_batches[] = {&valid};
+    auto replay_packets = renderer.retain_direct_canvas(replay_batches);
+    REQUIRE(replay_packets);
+    CHECK_FALSE(renderer.admit_direct_canvas(candidate_batches, 3, nullptr, SIZE_MAX));
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        auto failed = renderer.prepare_direct_canvas(candidate_batches);
+        REQUIRE_FALSE(failed);
+        CHECK(failed.error().front().code == "stage.text_submission_failed");
+    }
+    CHECK(renderer.prepare_direct_canvas(replay_packets.value()));
     renderer.set_shader_material_project(nullptr);
 }
 } // namespace

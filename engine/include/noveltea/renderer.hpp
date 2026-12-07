@@ -156,7 +156,8 @@ public:
     // are submitted. The prepared packets expire at end_frame().
     [[nodiscard]] core::Result<void, core::Diagnostics>
     admit_direct_canvas(std::span<const QuadBatch* const> batches, std::size_t quad_budget,
-                        const QuadBatch* binding_samples = nullptr);
+                        const QuadBatch* binding_samples = nullptr,
+                        std::size_t text_quad_budget = 0);
     [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
     prepare_direct_canvas(std::span<const QuadBatch* const> batches);
     // CPU-only, replayable sample. Resolves bindings once and pins their assets.
@@ -171,7 +172,7 @@ public:
     void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
     // Only committed demand is renewed immediately after bgfx::frame(), ahead
     // of other consumers in the next frame.
-    void set_direct_canvas_next_budget(std::size_t quads) noexcept;
+    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads = 0) noexcept;
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
@@ -241,7 +242,8 @@ public:
     void draw_text(const TextRun& run);
     void draw_active_text(const ActiveTextLayout& layout);
     [[nodiscard]] std::optional<PreparedStageTextDraw>
-    prepare_stage_text_draw(const StageTextPaint& paint, bool validation_only = false);
+    prepare_stage_text_draw(const StageTextPaint& paint, bool validation_only = false,
+                            bool direct_canvas = false);
     TextMetrics measure_text(FontHandle font, std::string_view text, float size) const;
 
     const char* renderer_name() const;

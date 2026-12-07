@@ -872,6 +872,7 @@ void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
 std::uint32_t RenderHost::frame()
 {
     direct_canvas.reset();
+    direct_stage_text.reset();
     return m_bgfx_frame = bgfx::frame();
 }
 

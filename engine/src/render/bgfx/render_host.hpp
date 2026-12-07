@@ -39,6 +39,9 @@ public:
     [[nodiscard]] bool reserve(std::size_t quads, const bgfx::VertexLayout& layout);
     [[nodiscard]] std::optional<Slice> take(std::uint32_t quads);
     [[nodiscard]] std::size_t remaining() const noexcept { return m_reserved - m_used; }
+    [[nodiscard]] std::size_t cursor() const noexcept { return m_used; }
+    // Only unsubmitted preparation may rewind a cursor.
+    void rewind(std::size_t cursor) noexcept { m_used = cursor; }
     void reset() noexcept
     {
         m_chunks.clear();
@@ -232,6 +235,7 @@ public:
     std::unique_ptr<BgfxTypedAssetLoader> typed_asset_loader;
     std::unique_ptr<BgfxMaterialBinder> material_binder;
     DirectCanvasArena direct_canvas;
+    DirectCanvasArena direct_stage_text;
 
 private:
     friend class RenderPassContext;

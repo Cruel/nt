@@ -337,6 +337,22 @@ target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
     noveltea_engine nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AND
+   TARGET noveltea-focused-preparation-certify)
+    find_program(NOVELTEA_STAGE_TEXT_XVFB_RUN xvfb-run)
+    if(NOVELTEA_STAGE_TEXT_XVFB_RUN)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_test(NAME noveltea_stage_text_live_scrub_cli
+            COMMAND "${NOVELTEA_STAGE_TEXT_XVFB_RUN}" -a "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/tests/native_cli/interactive_stage_text.py"
+                "$<TARGET_FILE:noveltea-focused-preparation-certify>"
+                "$<TARGET_FILE:noveltea_fixture_c_scrub_tests>"
+                "${CMAKE_SOURCE_DIR}" "$<TARGET_FILE:noveltea-native-cli>")
+        set_tests_properties(noveltea_stage_text_live_scrub_cli PROPERTIES
+            LABELS "gpu;presentation;stage-text" TIMEOUT 180)
+    endif()
+endif()
+
 add_library(noveltea_player_bootstrap_test_support OBJECT
     "${CMAKE_SOURCE_DIR}/engine/src/core/player_bootstrap.cpp"
 )

@@ -220,10 +220,12 @@ struct RealizedStageFrame {
 
 struct DirectCanvasDemand {
     std::size_t quads = 0;
+    std::size_t text_quads = 0;
     std::vector<const QuadBatch*> batches;
     std::vector<std::pair<const RealizedStageFrame*, const RealizedStageOutput*>> outputs;
     void add(const QuadBatch& batch, std::size_t extra = 0);
     void add_quads(std::size_t count) noexcept;
+    void add_text_quads(std::size_t count) noexcept;
     void add_frame(const RealizedStageFrame& frame);
     void add_output(const RealizedStageFrame& frame, const RealizedStageOutput& output,
                     std::size_t extra = 0);

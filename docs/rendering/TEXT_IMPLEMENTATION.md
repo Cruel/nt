@@ -107,6 +107,11 @@ Composition, or Text Style through the same glyph renderer.
 Prepared Text occurrences retain the exact Material, shader program and texture
 leases used during admission. Validation checks the entire shaped layout,
 including hidden glyphs, without allocating duplicate transient geometry.
+Direct Canvas reserves full-reveal glyph geometry before publication, separately
+from ordinary quad storage. A glyph can require fill, shadow, underline and
+strike quads. The reservation includes hidden occurrences and retained transition
+endpoints and is renewed ahead of other transient consumers each frame. Failed
+unsubmitted draw preparation rewinds both reservation cursors for exact replay.
 Canvas and World geometry use the authored rectangle expanded by a conservative
 logical-pixel SDF/outline/glow/shadow envelope. Offscreen text can skip glyph
 submission while retaining its geometry for selection and framing. Custom

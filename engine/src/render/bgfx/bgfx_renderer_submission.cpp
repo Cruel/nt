@@ -177,14 +177,14 @@ Renderer::prepare_direct_canvas(std::span<const QuadBatch* const> batches)
 
 core::Result<void, core::Diagnostics>
 Renderer::admit_direct_canvas(std::span<const QuadBatch* const> batches, std::size_t quad_budget,
-                              const QuadBatch* binding_samples)
+                              const QuadBatch* binding_samples, std::size_t text_quad_budget)
 {
-    return m_geometry->admit_direct_canvas(batches, quad_budget, binding_samples);
+    return m_geometry->admit_direct_canvas(batches, quad_budget, binding_samples, text_quad_budget);
 }
 
-void Renderer::set_direct_canvas_next_budget(std::size_t quads) noexcept
+void Renderer::set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads) noexcept
 {
-    m_geometry->set_direct_canvas_next_budget(quads);
+    m_geometry->set_direct_canvas_next_budget(quads, text_quads);
 }
 
 void Renderer::draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect viewport,

@@ -8,6 +8,7 @@
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 #include "render/bgfx/text/bgfx_glyph_atlas.hpp"
+#include "render/bgfx/text/bgfx_text_vertex_layout.hpp"
 #include "noveltea/text/text_asset_loader.hpp"
 #include "text/text_engine.hpp"
 
@@ -201,7 +202,8 @@ public:
     std::optional<PreparedStageTextDraw> prepare_active_text(
         const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
         bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
-        const StageTextPaint* stage = nullptr, bool validation_only = false);
+        const StageTextPaint* stage = nullptr, bool validation_only = false,
+        bgfx_backend::DirectCanvasArena* reserved = nullptr);
 
 private:
     const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase, bool requires_sdf)
@@ -465,7 +467,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
 std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
     bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
-    const StageTextPaint* stage, bool validation_only)
+    const StageTextPaint* stage, bool validation_only, bgfx_backend::DirectCanvasArena* reserved)
 {
     if (!bgfx::isValid(m_program) || material_binder == nullptr) {
         return std::nullopt;
@@ -709,14 +711,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         }
     }
 
-    bgfx::VertexLayout vertex_layout;
-    vertex_layout.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
-        .end();
+    const auto vertex_layout = bgfx_backend::active_text_vertex_layout();
 
     const Rect physical_bounds =
         reference_to_text_target_raster(layout.bounds, viewport_local_target);
@@ -796,6 +791,8 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         bgfx::TransientIndexBuffer indices;
         bgfx::ProgramHandle program;
         bgfx_backend::PreparedMaterialBindings bindings;
+        std::uint32_t first_quad;
+        std::uint32_t quads;
     };
     std::vector<Draw> draws;
     const auto prepare_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
@@ -824,6 +821,30 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             // Material resources without consuming transient draw buffers.
             if (validation_only)
                 continue;
+            const auto quads = static_cast<std::uint32_t>(vertices.size() / 4);
+            if (reserved) {
+                // Each batch consists of independent quads. Split at arena
+                // chunk boundaries and rebase the local 16-bit indices.
+                std::uint32_t first = 0;
+                while (first < quads) {
+                    const auto slice = reserved->take(quads - first);
+                    if (!slice)
+                        return false;
+                    auto* dst_vertices =
+                        reinterpret_cast<TextVertex*>(slice->vertices.data) + slice->first_quad * 4;
+                    auto* dst_indices = reinterpret_cast<std::uint16_t*>(slice->indices.data) +
+                                        slice->first_quad * 6;
+                    std::memcpy(dst_vertices, vertices.data() + first * 4,
+                                slice->quads * 4 * sizeof(TextVertex));
+                    for (std::uint32_t i = 0; i < slice->quads * 6; ++i)
+                        dst_indices[i] =
+                            static_cast<std::uint16_t>(indices[first * 6 + i] - first * 4);
+                    draws.push_back({slice->vertices, slice->indices, program, bindings,
+                                     slice->first_quad, slice->quads});
+                    first += slice->quads;
+                }
+                continue;
+            }
             bgfx::TransientVertexBuffer tvb;
             bgfx::TransientIndexBuffer tib;
             if (!bgfx::allocTransientBuffers(&tvb, vertex_layout,
@@ -835,7 +856,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             }
             std::memcpy(tvb.data, vertices.data(), vertices.size() * sizeof(TextVertex));
             std::memcpy(tib.data, indices.data(), indices.size() * sizeof(uint16_t));
-            draws.push_back({tvb, tib, program, std::move(bindings)});
+            draws.push_back({tvb, tib, program, std::move(bindings), 0, quads});
         }
         return true;
     };
@@ -857,8 +878,8 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
                 bgfx::setScissor(UINT16_MAX);
             bgfx::setTransform(transform.data());
             draw.bindings.bind();
-            bgfx::setVertexBuffer(0, &draw.vertices);
-            bgfx::setIndexBuffer(&draw.indices);
+            bgfx::setVertexBuffer(0, &draw.vertices, draw.first_quad * 4, draw.quads * 4);
+            bgfx::setIndexBuffer(&draw.indices, draw.first_quad * 6, draw.quads * 6);
             bgfx::setState(state);
             bgfx::submit(view, draw.program);
         }
@@ -996,7 +1017,8 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
 }
 
 std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const StageTextPaint& paint,
-                                                                       bool validation_only)
+                                                                       bool validation_only,
+                                                                       bool direct_canvas)
 {
     auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
     if (!text || !paint.layout)
@@ -1009,7 +1031,8 @@ std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const Sta
     text->set_standard_inputs(inputs);
     return text->prepare_active_text(*paint.layout, FontHandle{m_default_text_font},
                                      m_shader_materials, m_render_host->material_binder.get(),
-                                     false, &paint, validation_only);
+                                     false, &paint, validation_only,
+                                     direct_canvas ? &m_render_host->direct_stage_text : nullptr);
 }
 
 } // namespace noveltea

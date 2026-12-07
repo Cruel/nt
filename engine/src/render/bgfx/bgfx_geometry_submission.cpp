@@ -8,6 +8,7 @@
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
+#include "render/bgfx/text/bgfx_text_vertex_layout.hpp"
 
 #include <SDL3/SDL_log.h>
 #include <bgfx/bgfx.h>
@@ -347,7 +348,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= command.color.a;
-        auto prepared = m_prepare_text ? m_prepare_text(paint) : std::nullopt;
+        auto prepared = m_prepare_text ? m_prepare_text(paint, false) : std::nullopt;
         if (!prepared)
             return false;
         (*prepared)(view, std::nullopt);
@@ -535,7 +536,9 @@ void GeometrySubmission::submit_promotion(std::uint16_t view, std::uint16_t text
 void GeometrySubmission::reset_direct_canvas()
 {
     m_direct_canvas_next_budget = 0;
+    m_direct_text_next_budget = 0;
     m_render_host->direct_canvas.reset();
+    m_render_host->direct_stage_text.reset();
 }
 
 core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
@@ -625,14 +628,41 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
     const auto reject = [](const char* code, const char* message) {
         return Result::failure({{.code = code, .message = message}});
     };
-    std::size_t total = 0;
+    std::size_t total = 0, text_quads = 0;
     for (const auto& batch : batches) {
         if (!batch || batch->commands.commands().size() > SIZE_MAX - total)
             return reject("stage.transient_capacity", "Invalid retained Canvas batch");
-        total += batch->commands.commands().size();
+        for (const auto& command : batch->commands.commands()) {
+            if (!command.text) {
+                ++total;
+            } else if (command.text->layout) {
+                const auto glyphs = command.text->layout->glyphs.size();
+                if (glyphs > (SIZE_MAX - text_quads) / 4)
+                    return reject("stage.transient_capacity", "Invalid retained Text budget");
+                text_quads += 4 * glyphs;
+            }
+        }
     }
     if (total > m_render_host->direct_canvas.remaining())
         return reject("stage.transient_capacity", "Direct Canvas reserved geometry exhausted");
+    if (text_quads > m_render_host->direct_stage_text.remaining())
+        return reject("stage.transient_capacity", "Direct Canvas reserved Text geometry exhausted");
+    // Neither endpoint has submitted yet. If a later binding or glyph fails,
+    // reclaim both cursors so the already-published replay can still render.
+    struct PreparationReservation {
+        bgfx_backend::DirectCanvasArena& canvas;
+        bgfx_backend::DirectCanvasArena& text;
+        std::size_t canvas_cursor = canvas.cursor();
+        std::size_t text_cursor = text.cursor();
+        bool complete = false;
+        ~PreparationReservation()
+        {
+            if (!complete) {
+                canvas.rewind(canvas_cursor);
+                text.rewind(text_cursor);
+            }
+        }
+    } reservation{m_render_host->direct_canvas, m_render_host->direct_stage_text};
     std::vector<DirectCanvasBatchLease> result;
     result.reserve(batches.size());
     for (const auto& retained : batches) {
@@ -644,7 +674,7 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
             if (draw.text) {
                 auto paint = *commands[draw.first].text;
                 paint.opacity *= commands[draw.first].color.a;
-                auto prepared = m_prepare_text(paint);
+                auto prepared = m_prepare_text(paint, true);
                 if (!prepared)
                     return reject("stage.text_submission_failed",
                                   "Stage Text geometry or Material binding unavailable");
@@ -675,12 +705,14 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
         }
         result.push_back(std::move(packet));
     }
+    reservation.complete = true;
     return Result::success(std::move(result));
 }
 
 core::Result<void, core::Diagnostics>
 GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batches,
-                                        std::size_t quad_budget, const QuadBatch* binding_samples)
+                                        std::size_t quad_budget, const QuadBatch* binding_samples,
+                                        std::size_t text_quad_budget)
 {
     using Result = core::Result<void, core::Diagnostics>;
     auto prepared = retain_direct_canvas(batches);
@@ -698,19 +730,21 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     if (!m_render_host->direct_canvas.reserve(std::max(quad_budget, count), quad_vertex_layout()))
         return Result::failure({{.code = "stage.transient_capacity",
                                  .message = "Direct Canvas geometry reservation unavailable"}});
-    std::uint64_t text_vertices = 0, text_indices = 0;
+    std::size_t text_quads = 0;
     for (const auto* batch : batches)
         for (const auto& command : batch->commands())
             if (command.text && command.text->layout) {
-                // Same conservative stride/alignment allowance as the surface
-                // executor, including shadow and both decoration quads.
-                text_vertices += 64 * command.text->layout->glyphs.size();
-                text_indices += 24 * command.text->layout->glyphs.size();
+                const auto glyphs = command.text->layout->glyphs.size();
+                if (glyphs > (SIZE_MAX - text_quads) / 4)
+                    return Result::failure({{.code = "stage.transient_capacity",
+                                             .message = "Direct Canvas Text budget overflow"}});
+                text_quads += 4 * glyphs;
             }
-    if (text_vertices && !world_transient_capacity(text_vertices, text_indices))
+    if (!m_render_host->direct_stage_text.reserve(std::max(text_quad_budget, text_quads),
+                                                  active_text_vertex_layout()))
         return Result::failure(
             {{.code = "stage.transient_capacity",
-              .message = "Direct Canvas full-reveal Text geometry exceeds transient capacity"}});
+              .message = "Direct Canvas full-reveal Text reservation unavailable"}});
     return Result::success();
 }
 
@@ -729,6 +763,9 @@ void GeometrySubmission::renew_direct_canvas_reservation()
     if (m_direct_canvas_next_budget &&
         !m_render_host->direct_canvas.reserve(m_direct_canvas_next_budget, quad_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Canvas reservation lost");
+    if (m_direct_text_next_budget && !m_render_host->direct_stage_text.reserve(
+                                         m_direct_text_next_budget, active_text_vertex_layout()))
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Stage Text reservation lost");
 }
 
 void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& batch,
@@ -919,7 +956,7 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= opacity * command.color.a;
-        auto prepared = m_prepare_text ? m_prepare_text(paint) : std::nullopt;
+        auto prepared = m_prepare_text ? m_prepare_text(paint, false) : std::nullopt;
         if (!prepared)
             return false;
         (*prepared)(view, raster_clip);

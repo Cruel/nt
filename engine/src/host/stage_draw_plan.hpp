@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#include "noveltea/active_text_layout.hpp"
 #include "noveltea/stage_presentation.hpp"
 
 #include <algorithm>
@@ -193,6 +194,30 @@ template<class Visitor> void visit_direct_batches(StageDrawPlan& plan, Visitor&&
     return frame && frame->direct_replay ? stage_direct_quad_count(frame->direct_replay->plan) : 0;
 }
 
+[[nodiscard]] inline std::size_t stage_direct_replay_text_count(const RealizedStageFrame* frame)
+{
+    if (!frame || !frame->direct_replay)
+        return 0;
+    const auto& plan = frame->direct_replay->plan;
+    DirectCanvasDemand demand;
+    const auto count = [&](const QuadBatch& batch) {
+        for (const auto& command : batch.commands())
+            if (command.text && command.text->layout) {
+                const auto glyphs = command.text->layout->glyphs.size();
+                demand.add_text_quads(glyphs > SIZE_MAX / 4 ? SIZE_MAX : 4 * glyphs);
+            }
+    };
+    for (const auto& output : plan.outputs)
+        if (output.direct) {
+            count(output.world);
+            count(output.underlay);
+        }
+    for (const auto& overlay : plan.overlays)
+        if (overlay.direct)
+            count(overlay.batch);
+    return demand.text_quads;
+}
+
 inline void include_stage_replay_demand(DirectCanvasDemand& demand)
 {
     std::set<const RealizedStageFrame*> seen;
@@ -204,6 +229,9 @@ inline void include_stage_replay_demand(DirectCanvasDemand& demand)
         const auto replay = stage_direct_replay_count(frame);
         if (replay > base.quads)
             demand.add_quads(replay - base.quads);
+        const auto replay_text = stage_direct_replay_text_count(frame);
+        if (replay_text > base.text_quads)
+            demand.add_text_quads(replay_text - base.text_quads);
     }
 }
 

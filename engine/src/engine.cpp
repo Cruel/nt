@@ -1386,7 +1386,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                 return core::Result<void, core::Diagnostics>::failure(
                                     std::move(bindings).error());
                             auto canvas = m_renderer.admit_direct_canvas(
-                                direct.batches, direct.quads, &bindings.value());
+                                direct.batches, direct.quads, &bindings.value(), direct.text_quads);
                             if (!canvas)
                                 return canvas;
                             auto replay = capture_admitted_stage_replay(m_renderer, candidate);
@@ -3956,7 +3956,8 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
     auto bindings = m_focused_stage.direct_canvas_binding_samples(direct);
     if (!bindings)
         return Result::failure(std::move(bindings).error());
-    auto canvas = m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+    auto canvas = m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value(),
+                                                 direct.text_quads);
     if (!canvas)
         return canvas;
     auto replay = capture_admitted_stage_replay(m_renderer, frame);
@@ -4047,8 +4048,8 @@ void Engine::Impl::resize_stage_presentation()
             auto bindings = m_stage_presentation.direct_canvas_binding_samples(direct);
             if (!bindings)
                 return Result::failure(std::move(bindings).error());
-            auto canvas =
-                m_renderer.admit_direct_canvas(direct.batches, direct.quads, &bindings.value());
+            auto canvas = m_renderer.admit_direct_canvas(direct.batches, direct.quads,
+                                                         &bindings.value(), direct.text_quads);
             if (!canvas)
                 return canvas;
             auto replay = capture_admitted_stage_replay(m_renderer, candidate);
@@ -4758,27 +4759,39 @@ void Engine::Impl::render()
         for (auto& command : output.commands)
             m_pending_debug_ui_commands.push_back(std::move(command));
     }
-    std::size_t next_canvas_budget = 0;
+    std::size_t next_canvas_budget = 0, next_text_budget = 0;
     if (const auto* frame = m_stage_presentation.frame()) {
-        next_canvas_budget =
-            m_stage_transitions.direct_canvas_demand(*frame, m_stage_presentation.revision()).quads;
+        auto demand =
+            m_stage_transitions.direct_canvas_demand(*frame, m_stage_presentation.revision());
+        include_stage_replay_demand(demand);
+        next_canvas_budget = demand.quads;
+        next_text_budget = demand.text_quads;
         auto replay_budget = stage_direct_replay_count(frame);
+        auto replay_text = stage_direct_replay_text_count(frame);
         if (const auto& whole = m_stage_transitions.render_state()) {
             const auto* source = m_stage_presentation.frame(whole->source);
             const auto* target = m_stage_presentation.frame(whole->target);
             replay_budget = std::max(
                 replay_budget, stage_direct_replay_count(source) +
                                    (source == target ? 0 : stage_direct_replay_count(target)));
+            DirectCanvasDemand retained;
+            retained.add_text_quads(stage_direct_replay_text_count(source));
+            if (source != target)
+                retained.add_text_quads(stage_direct_replay_text_count(target));
+            replay_text = std::max(replay_text, retained.text_quads);
         }
         next_canvas_budget = std::max(next_canvas_budget, replay_budget);
+        next_text_budget = std::max(next_text_budget, replay_text);
     }
     if (const auto* frame = m_focused_stage.frame()) {
         DirectCanvasDemand focused;
         focused.add_frame(*frame);
         next_canvas_budget =
             std::max({next_canvas_budget, focused.quads, stage_direct_replay_count(frame)});
+        next_text_budget =
+            std::max({next_text_budget, focused.text_quads, stage_direct_replay_text_count(frame)});
     }
-    m_renderer.set_direct_canvas_next_budget(next_canvas_budget);
+    m_renderer.set_direct_canvas_next_budget(next_canvas_budget, next_text_budget);
     if (m_render_perf_logging) {
         const uint64_t start = SDL_GetPerformanceCounter();
         m_renderer.end_frame();

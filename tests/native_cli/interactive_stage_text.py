@@ -96,9 +96,23 @@ data:
         shutil.copy2(transport / "focused-document.json", mount / "focused-document.json")
         # The engine harness consumes the same pinned interactive document as
         # the editor, but uses native logical paths instead of the HTTP server.
+        sample = base / "scrub-500.rgba"
         subprocess.run([str(harness), "[stage-text][gpu]", "--reporter", "compact"],
-                       env={**os.environ, "NOVELTEA_STAGE_TEXT_FOCUSED": str(mount)},
+                       env={**os.environ, "NOVELTEA_STAGE_TEXT_FOCUSED": str(mount),
+                            "NOVELTEA_STAGE_TEXT_PARITY": str(sample)},
                        check=True, timeout=120)
+        if len(sys.argv) > 4:
+            from focused_render import decode_png
+            cli = Path(sys.argv[4]).resolve()
+            png = base / "cli-500.png"
+            subprocess.run([str(cli), "--no-daemon", "--project", str(root), "render", "stage",
+                            "text-stage", "--backend", "software", "--locale", "en",
+                            "--width", "1280", "--height", "720", "--time-ms", "500",
+                            "--output", str(png)], check=True, timeout=120)
+            width, height, pixels = decode_png(png)
+            assert (width, height) == (1280, 720)
+            assert pixels == sample.read_bytes(), "CLI and focused scrub pixels differ at 500 ms"
+            print("Matched native CLI and focused scrub pixels at 500 ms.")
 
 
 if __name__ == "__main__":

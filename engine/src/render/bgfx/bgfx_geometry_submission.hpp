@@ -40,7 +40,7 @@ public:
     bool ready() const noexcept;
     bool world_mesh_ready() const noexcept;
     void set_stage_text_preparer(
-        std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&)> prepare)
+        std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool)> prepare)
     {
         m_prepare_text = std::move(prepare);
     }
@@ -80,7 +80,8 @@ public:
 
     core::Result<void, core::Diagnostics> admit_direct_canvas(std::span<const QuadBatch* const>,
                                                               std::size_t quad_budget,
-                                                              const QuadBatch* binding_samples);
+                                                              const QuadBatch* binding_samples,
+                                                              std::size_t text_quad_budget);
     core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
         retain_direct_canvas(std::span<const QuadBatch* const>);
     core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
@@ -89,9 +90,10 @@ public:
         prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease>);
     void submit_direct_canvas(const PreparedDirectCanvasBatch&, std::uint16_t view,
                               std::optional<RasterScissor> clip);
-    void set_direct_canvas_next_budget(std::size_t quads) noexcept
+    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads) noexcept
     {
         m_direct_canvas_next_budget = quads;
+        m_direct_text_next_budget = text_quads;
     }
     void renew_direct_canvas_reservation();
     void reset_direct_canvas();
@@ -112,8 +114,9 @@ private:
     const ShaderMaterialProject* const& m_shader_materials;
     const ShaderStandardInputs& m_shader_standard_inputs;
     const ShaderMaterialProject& m_builtin_hotspot_materials;
-    std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&)> m_prepare_text;
+    std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool)> m_prepare_text;
     std::size_t m_direct_canvas_next_budget = 0;
+    std::size_t m_direct_text_next_budget = 0;
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;
     uint16_t m_world_surface_program = UINT16_MAX;

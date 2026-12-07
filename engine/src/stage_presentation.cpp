@@ -1,4 +1,5 @@
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
@@ -500,6 +501,11 @@ void DirectCanvasDemand::add_quads(std::size_t count) noexcept
     quads = count > SIZE_MAX - quads ? SIZE_MAX : quads + count;
 }
 
+void DirectCanvasDemand::add_text_quads(std::size_t count) noexcept
+{
+    text_quads = count > SIZE_MAX - text_quads ? SIZE_MAX : text_quads + count;
+}
+
 void DirectCanvasDemand::add(const QuadBatch& batch, std::size_t extra)
 {
     add_quads(batch.commands().size());
@@ -520,6 +526,24 @@ void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
                                     const RealizedStageOutput& output, std::size_t extra)
 {
     add(output.batch, extra);
+    // Budget for every Text occurrence in this mount, not only the currently
+    // visible subset: visibility and reveal tracks can expose it without a
+    // new structural publication. Each glyph can emit fill, shadow, underline
+    // and strike quads. Repeated transition endpoints count independently.
+    if (frame.snapshot && !frame.texts.empty()) {
+        const auto stage = std::ranges::find(frame.snapshot->stages, output.geometry.stage,
+                                             &core::MountedStage::key);
+        if (stage != frame.snapshot->stages.end()) {
+            for (const auto& node : stage->nodes) {
+                auto text = frame.texts.lower_bound({node.occurrence, 0});
+                for (; text != frame.texts.end() && text->first.node == node.occurrence; ++text)
+                    if (text->second.layout) {
+                        const auto glyphs = text->second.layout->glyphs.size();
+                        add_text_quads(glyphs > SIZE_MAX / 4 ? SIZE_MAX : 4 * glyphs);
+                    }
+            }
+        }
+    }
     const auto entry = std::pair{&frame, &output};
     if (std::ranges::find(outputs, entry) == outputs.end())
         outputs.push_back(entry);

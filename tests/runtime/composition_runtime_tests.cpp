@@ -218,6 +218,89 @@ TEST_CASE("Composition cuts roll back and signal waits match the mounted instanc
     CHECK(scene(session).position.next_step == id<SceneStepId>("after"));
 }
 
+TEST_CASE("Stage Text style cuts roll back and restore the admitted non-default style",
+          "[composition][runtime][stage-text]")
+{
+    auto doc = document();
+    doc["typography"] = nlohmann::json::parse(R"json({
+        "fontFamilies":{},"fallbackFontStack":[],
+        "styles":{"normal":{},"accent":{"size":32},"unrelated":{}}
+    })json");
+    auto& badge = doc["compositions"][0];
+    badge["inputs"]["style"] = nlohmann::json::parse(R"json({
+        "type":"text-style","allowedStyles":["normal","accent"],
+        "default":{"kind":"text-style","id":"normal"}
+    })json");
+    badge["nodes"].push_back(nlohmann::json::parse(R"json({
+        "id":"caption","text":{"content":{"markup":"plain","source":{"kind":"message","id":1}},
+        "bounds":{"x":0,"y":0,"width":100,"height":40},"style":"normal"},
+        "bindings":{"text.style":"style"}
+    })json"));
+    auto& cue = doc["definitions"]["scenes"][0]["program"]["events"][0]["instruction"];
+    cue["set"]["style"] = {{"kind", "text-style"}, {"id", "accent"}};
+    auto invalid_doc = doc;
+    invalid_doc["definitions"]["scenes"][0]["program"]["events"][0]["instruction"]["set"]["style"]
+               ["id"] = "unrelated";
+    CHECK_FALSE(decode_compiled_project(invalid_doc, "invalid-style-cue.json"));
+    auto decoded = decode_compiled_project(doc, "style-runtime.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    const auto effective_style = [](const StageSnapshot& snapshot, const char* mount) {
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.key.address.composition_instances ==
+                        std::vector<StageNodePath>{{id<StageNodeId>(mount)}} &&
+                    node.key.address.terminal == StageNodePath{id<StageNodeId>("caption")})
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* text = std::get_if<StageText>(&attachment))
+                            return text->style;
+        return std::optional<TextStyleId>{};
+    };
+    auto started = session.dispatch(StartRuntimeInput{});
+    REQUIRE(started.accepted());
+    REQUIRE(port.pending);
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    CHECK(effective_style(*started.publication->stages, "a") == id<TextStyleId>("accent"));
+    CHECK(effective_style(*started.publication->stages, "b") == id<TextStyleId>("normal"));
+    REQUIRE(session.settle_presentation_publication(*port.pending, false));
+    port.pending.reset();
+    CHECK(session.presentation_state().stage_composition_inputs().empty());
+    CHECK(scene(session).position.next_step == id<SceneStepId>("cue"));
+
+    auto retried = session.dispatch(AdvanceTimeInput{});
+    REQUIRE(retried.accepted());
+    REQUIRE(port.pending);
+    REQUIRE(retried.publication);
+    REQUIRE(retried.publication->stages);
+    CHECK(effective_style(*retried.publication->stages, "a") == id<TextStyleId>("accent"));
+    REQUIRE(session.settle_presentation_publication(*port.pending, true));
+    port.pending.reset();
+    REQUIRE(session.dispatch(AdvanceTimeInput{}).accepted());
+    REQUIRE(scene(session).position.next_step == id<SceneStepId>("wait"));
+    REQUIRE(session.dispatch(SaveRuntimeInput{TypedSaveSlotId::manual(1)}).accepted());
+    REQUIRE(saves.has_slot(TypedSaveSlotId::manual(1)).value());
+
+    Presentation restored_port;
+    auto restored = runtime::RuntimeSession::restore(project, scripts, model, restored_port, saves,
+                                                     TypedSaveSlotId::manual(1));
+    REQUIRE(restored);
+    auto published = restored.value()->publish_initial_state();
+    REQUIRE(published.accepted());
+    REQUIRE(published.publication);
+    REQUIRE(published.publication->stages);
+    CHECK(effective_style(*published.publication->stages, "a") == id<TextStyleId>("accent"));
+    CHECK(effective_style(*published.publication->stages, "b") == id<TextStyleId>("normal"));
+    CHECK(restored.value()->presentation_state().stage_composition_inputs().size() == 1);
+}
+
 TEST_CASE("Composition signal wait rejects an undeclared signal", "[composition][runtime]")
 {
     auto doc = document();
