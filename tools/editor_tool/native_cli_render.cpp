@@ -403,7 +403,8 @@ Json prepare_request(const Options& options, const fs::path& root, const fs::pat
 {
     const auto process = run_preparation(options, root, staging, deadline);
     if (process.status != 0)
-        fail(6, "render.preparation_process", "Focused preparation process failed.");
+        fail(6, "render.preparation_process",
+             "Focused preparation process failed (status " + std::to_string(process.status) + ").");
     return read_json(staging / "preparation.json");
 }
 

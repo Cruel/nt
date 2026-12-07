@@ -2691,9 +2691,11 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             return Json::parse(effective.effective_json);
         };
         const auto root_key = record_key(collection, id).to_string();
-        if (!graph.nodes.contains(root_key))
-            throw std::runtime_error("Focused " + std::string(subject) +
-                                     " does not exist: " + std::string(id));
+        if (!graph.nodes.contains(root_key)) {
+            result.error =
+                "Focused " + std::string(subject) + " does not exist: " + std::string(id);
+            return result;
+        }
         // Traverse existing semantic edges by owner, including nested nodes.
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.

@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <algorithm>
@@ -58,14 +59,36 @@ struct TemporaryProject {
     std::filesystem::path root;
     explicit TemporaryProject(const std::filesystem::path& fixture)
     {
-        root = std::filesystem::temp_directory_path() /
-               ("noveltea-project-session-" +
-                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::copy(fixture, root, std::filesystem::copy_options::recursive);
-        // The checked-in native CLI smoke Project may have disposable local
-        // caches. Every certification requires a truly cold independent copy.
-        std::error_code ignored;
-        std::filesystem::remove_all(root / ".noveltea" / "cache", ignored);
+        const auto source = std::filesystem::canonical(fixture);
+        require(std::filesystem::is_regular_file(source / "project.yaml"),
+                "Missing certification Project manifest: " + source.string());
+        std::random_device random;
+        for (int attempt = 0; attempt < 64; ++attempt) {
+            auto candidate =
+                std::filesystem::temp_directory_path() /
+                ("noveltea-project-session-" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+                 std::to_string(random()));
+            if (std::filesystem::create_directory(candidate)) {
+                root = std::move(candidate);
+                break;
+            }
+        }
+        require(!root.empty(), "Cannot reserve independent certification Project directory");
+        try {
+            // Never traverse generated state in the shared fixture: another
+            // CTest may create or remove its local cache during this copy.
+            for (const auto& entry : std::filesystem::directory_iterator(source)) {
+                if (entry.path().filename() == ".noveltea")
+                    continue;
+                std::filesystem::copy(entry.path(), root / entry.path().filename(),
+                                      std::filesystem::copy_options::recursive);
+            }
+        } catch (...) {
+            std::error_code ignored;
+            std::filesystem::remove_all(root, ignored);
+            throw;
+        }
     }
     ~TemporaryProject()
     {

@@ -359,7 +359,9 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
     expected_renderer = "metal" if metal else "opengl"
     shader_variant = "metal" if metal else "glsl-330"
     unavailable_backend = "software" if metal else "hardware"
-    if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
+    if media_only and (ffmpeg is None or ffmpeg == Path(".")) and os.environ.get("NOVELTEA_FFMPEG"):
+        # CTest passes an empty --ffmpeg when the tool is staged by the
+        # consuming CI job after configure; argparse maps that to Path(".").
         ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp).resolve()
