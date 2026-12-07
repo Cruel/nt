@@ -1223,8 +1223,10 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 integer(ratio, "width"), integer(ratio, "height"), orientation == "portrait"};
         } else if (mode != "project")
             throw Failure(4, "Invalid focused display mode.");
-        const auto root = fs::u8path(string(request, "projectRoot"));
-        const auto staging = fs::u8path(string(request, "privateRoot"));
+        const auto root_text = string(request, "projectRoot");
+        const auto staging_text = string(request, "privateRoot");
+        const auto root = fs::path(std::u8string(root_text.begin(), root_text.end()));
+        const auto staging = fs::path(std::u8string(staging_text.begin(), staging_text.end()));
         const auto prepared = prepare_focused_stage(snapshot, root, staging, options);
         Json diagnostics = Json::array();
         for (const auto& diagnostic : prepared.diagnostics) {

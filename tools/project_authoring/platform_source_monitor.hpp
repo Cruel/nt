@@ -90,7 +90,8 @@ public:
         std::scoped_lock lock(mutex_);
         if (link_unsafe_ || volume_ == INVALID_HANDLE_VALUE)
             return;
-        const auto path = root_ / std::filesystem::u8path(relative);
+        const auto path =
+            root_ / std::filesystem::path(std::u8string(relative.begin(), relative.end()));
         const HANDLE handle =
             CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
