@@ -92,6 +92,30 @@ it('limits compiled Material integers to the exactly representable Shader range'
   ).toBe(false);
 });
 
+it('hashes Text Style domain membership but not ordering', () => {
+  const withDomain = (allowedStyles: string[]) =>
+    parseCompiledProjectWire({
+      ...representativeWireFixture(),
+      compositions: [
+        {
+          id: 'caption',
+          nodes: [],
+          inputs: {
+            style: {
+              type: 'text-style',
+              allowedStyles,
+              default: { kind: 'text-style', id: 'normal' },
+            },
+          },
+        },
+      ],
+    });
+  const baseline = withDomain(['normal', 'accent']);
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract(withDomain(['accent', 'normal']))).toBe(hash);
+  expect(computeCompiledProjectSaveContract(withDomain(['normal']))).not.toBe(hash);
+});
+
 function representativeWireFixture() {
   return {
     schema: 'noveltea.compiled.project',

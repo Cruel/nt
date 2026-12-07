@@ -82,6 +82,10 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
                            std::istreambuf_iterator<char>());
     auto document = nlohmann::json::parse(text, nullptr, false);
     if (composition_mounts) {
+        document["typography"] = nlohmann::json::parse(R"json({
+            "fontFamilies": {}, "fallbackFontStack": [],
+            "styles": {"normal": {}, "accent": {"size": 32}, "unrelated": {}}
+        })json");
         for (auto& scene : document["definitions"]["scenes"])
             if (scene["id"] == "opening") {
                 scene["stage"] = {{"kind", "staged-room"},
@@ -109,7 +113,9 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
                 "offset":{"type":"vec2","default":[0,0]},
                 "image":{"type":"asset","allowedKinds":["image","data"],
                          "default":{"kind":"asset","id":"image-main"}},
-                "tint":{"type":"color","default":"#ffffff"}
+                "tint":{"type":"color","default":"#ffffff"},
+                "style":{"type":"text-style","allowedStyles":["normal","accent"],
+                         "default":{"kind":"text-style","id":"normal"}}
             },"nodes":[{"id":"child","bindings":{"visible":"visible"}}]}
         ])json");
         document["roomStageMounts"] = nlohmann::json::parse(R"json(
@@ -856,7 +862,8 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     inputs_row["compositionInputs"] = {
         {"visible", false},
         {"offset", {1.0, 2.0}},
-        {"image", {{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}}}};
+        {"image", {{"kind", "resource"}, {"type", "asset"}, {"id", "image-main"}}},
+        {"style", {{"kind", "resource"}, {"type", "text-style"}, {"id", "caption"}}}};
     auto inputs_decoded = decode_save_state_wire(inputs_only, "composition-inputs-only.json");
     REQUIRE(inputs_decoded);
     REQUIRE(inputs_decoded.value().stage_composition_inputs.size() == 1);
@@ -864,6 +871,7 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK(std::get<bool>(inputs.at("visible")) == false);
     CHECK(std::get<Vec2>(inputs.at("offset")) == Vec2{1, 2});
     CHECK(std::get<AssetId>(inputs.at("image")) == id<AssetId>("image-main"));
+    CHECK(std::get<TextStyleId>(inputs.at("style")) == id<TextStyleId>("caption"));
     // This fixture has no mounted Composition contract, so project-aware decoding rejects it.
     CHECK_FALSE(decode_save_state(project, inputs_only, "composition-inputs-only.json"));
     inputs_row["compositionInputs"]["image"]["type"] = "layout";
@@ -900,10 +908,13 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
     const CompositionInputs overrides{{"visible", false},
                                       {"offset", Vec2{1, 2}},
                                       {"tint", std::string("#123456")},
-                                      {"image", id<AssetId>("image-arrival-dialogue")}};
+                                      {"image", id<AssetId>("image-arrival-dialogue")},
+                                      {"style", id<TextStyleId>("accent")}};
     REQUIRE(state.value().set_stage_composition_inputs(project, a, overrides));
     CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"visible", 2.0}}));
     CHECK_FALSE(state.value().set_stage_composition_inputs(project, a, {{"private", true}}));
+    CHECK_FALSE(state.value().set_stage_composition_inputs(
+        project, a, {{"style", id<TextStyleId>("unrelated")}}));
     CHECK_FALSE(state.value().set_stage_composition_inputs(
         project, a, {{"image", id<AssetId>("data-config")}}));
     CHECK_FALSE(state.value().set_stage_composition_inputs(
@@ -919,6 +930,8 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
     CHECK_FALSE(candidate.value().resolve(a)->composition_inputs.at("visible") ==
                 CompositionValue{true});
     CHECK(candidate.value().resolve(b)->composition_inputs.at("visible") == CompositionValue{true});
+    CHECK(candidate.value().resolve(a)->composition_inputs.at("style") ==
+          CompositionValue{id<TextStyleId>("accent")});
 
     auto saved = make_save_state(project, state.value());
     REQUIRE(saved);
@@ -932,6 +945,8 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
         rows[0]["compositionInputs"]["image"] ==
         nlohmann::json{{"kind", "resource"}, {"type", "asset"}, {"id", "image-arrival-dialogue"}});
     CHECK(rows[1]["motion"].is_null());
+    CHECK(rows[0]["compositionInputs"]["style"] ==
+          nlohmann::json{{"kind", "resource"}, {"type", "text-style"}, {"id", "accent"}});
     CHECK(rows[1]["compositionInputs"]["offset"] == nlohmann::json::array({4.0, 5.0}));
     auto decoded = decode_save_state(project, encoded.value(), "composition-save.json");
     REQUIRE(decoded);
@@ -947,6 +962,9 @@ TEST_CASE("Desired Composition inputs survive a save independently per public mo
     invalid = encoded.value();
     invalid["presentation"]["stageNodes"][0]["compositionInputs"]["image"]["id"] = "data-config";
     CHECK_FALSE(decode_save_state(project, invalid, "outside-closure.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["compositionInputs"]["style"]["id"] = "unrelated";
+    CHECK_FALSE(decode_save_state(project, invalid, "outside-style-domain.json"));
     REQUIRE(state.value().set_stage_composition_inputs(project, a, {}));
     CHECK_FALSE(state.value().stage_composition_inputs().contains(a));
     CHECK(state.value().stage_composition_inputs().contains(b));

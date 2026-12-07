@@ -1,5 +1,6 @@
 #include "native_compiled_project_save_contract.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -124,10 +125,25 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
             for (auto& record : projection[field]) {
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");
-                if (std::string_view(field) == "compositions")
+                if (std::string_view(field) == "compositions") {
                     for (const auto* key : {"inputs", "signals"})
                         if (record.contains(key) && record.at(key).empty())
                             record.erase(key);
+                    const auto canonicalize_styles = [](Json& declaration) {
+                        if (declaration.value("type", "") == "text-style" &&
+                            declaration.contains("allowedStyles")) {
+                            auto& styles = declaration.at("allowedStyles");
+                            std::sort(styles.begin(), styles.end());
+                        }
+                    };
+                    if (record.contains("inputs"))
+                        for (auto& input : record.at("inputs"))
+                            canonicalize_styles(input);
+                    if (record.contains("signals"))
+                        for (auto& signal : record.at("signals"))
+                            for (auto& type : signal)
+                                canonicalize_styles(type);
+                }
             }
     const auto serialized =
         canonical(std::move(projection)).dump(-1, ' ', false, Json::error_handler_t::strict);

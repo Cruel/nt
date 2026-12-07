@@ -43,6 +43,48 @@ TEST_CASE("Composition types reject invalid enum, color and asset kind", "[compo
     CHECK_FALSE(validate_composition_value(image, id<AssetId>("music"), "", &assets));
 }
 
+TEST_CASE("Composition Text Style domains are closed and retain all transitive alternatives",
+          "[composition]")
+{
+    const auto normal = id<TextStyleId>("normal");
+    const auto accent = id<TextStyleId>("accent");
+    const auto unrelated = id<TextStyleId>("unrelated");
+    const auto font = id<FontFamilyId>("accent-family");
+    const auto face = id<AssetId>("accent-face");
+    const auto material = id<MaterialId>("accent-material");
+    CompositionInputType domain{.kind = CompositionInputKind::TextStyle,
+                                .allowed_styles = {normal, accent}};
+    CHECK(validate_composition_value(domain, normal));
+    CHECK(validate_composition_value(domain, accent));
+    CHECK_FALSE(validate_composition_value(domain, unrelated));
+    CHECK_FALSE(validate_composition_value(domain, std::string("normal")));
+    CHECK_FALSE(validate_composition_type({CompositionInputKind::TextStyle}));
+    auto duplicate = domain;
+    duplicate.allowed_styles.push_back(normal);
+    CHECK_FALSE(validate_composition_type(duplicate));
+    auto narrower = domain;
+    narrower.allowed_styles = {normal};
+    CHECK(composition_type_assignable(narrower, domain));
+    CHECK_FALSE(composition_type_assignable(domain, narrower));
+
+    const auto component = id<CompositionId>("caption");
+    Composition composition{component, {}};
+    composition.contract.inputs.emplace("style", CompositionInput{domain, normal});
+    CHECK(resolve_composition_inputs(composition.contract, {}, {{"style", accent}}));
+    CHECK_FALSE(resolve_composition_inputs(composition.contract, {}, {{"style", unrelated}}));
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(component, composition);
+    FeatureResources catalog{{normal, {}},   {accent, {font, material}},
+                             {font, {face}}, {face, {}},
+                             {material, {}}, {unrelated, {}}};
+    const auto graph = FeatureContractGraph::compile(definitions, catalog);
+    REQUIRE(graph);
+    const auto& included = graph.value().package_inclusion().resources;
+    CHECK(included == std::set<FeatureResource>{normal, accent, font, face, material});
+    catalog.erase(accent);
+    CHECK_FALSE(FeatureContractGraph::compile(definitions, catalog));
+}
+
 TEST_CASE("Composition mount binds each occurrence independently", "[composition]")
 {
     SpatialDefinitions definitions;

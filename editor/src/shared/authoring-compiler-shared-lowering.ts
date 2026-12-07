@@ -387,6 +387,7 @@ type AuthoredCompositionValue = NonNullable<StageNodeData['inputs']>[string];
 type CompiledCompositionValue = NonNullable<StageNodeWire['inputs']>[string];
 export function lowerCompositionValue(value: AuthoredCompositionValue): CompiledCompositionValue {
   if (typeof value !== 'object' || Array.isArray(value)) return value;
+  if ('kind' in value) return value;
   const { collection, id } = value.$ref;
   switch (collection) {
     case 'assets':

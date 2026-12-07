@@ -11,7 +11,7 @@
 namespace noveltea::core {
 
 using CompositionValue = std::variant<bool, std::int64_t, double, std::string, Color, Vec2, Vec3,
-                                      AssetId, AnimationId, MaterialId, MotionTrackId>;
+                                      AssetId, AnimationId, MaterialId, MotionTrackId, TextStyleId>;
 using CompositionInputs = std::map<std::string, CompositionValue>;
 
 } // namespace noveltea::core

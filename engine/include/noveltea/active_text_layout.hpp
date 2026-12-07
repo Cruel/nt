@@ -60,6 +60,7 @@ struct ActiveTextLayoutOptions {
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
     std::map<std::string, ActiveTextSpanStyle> named_styles{};
+    float reveal_feather_glyphs = 1.0f;
 };
 
 struct ActiveTextGlyphVisual {

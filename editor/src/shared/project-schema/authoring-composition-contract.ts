@@ -22,6 +22,7 @@ const compositionType = z.enum([
   'animation',
   'material',
   'motion-track',
+  'text-style',
 ]);
 const compositionTypeFields = {
   type: compositionType,
@@ -30,6 +31,7 @@ const compositionTypeFields = {
     .array(z.enum(['image', 'font', 'audio', 'video', 'text', 'data', 'binary']))
     .min(1)
     .optional(),
+  allowedStyles: z.array(entityIdSchema).min(1).optional(),
 };
 export const compositionInputTypeSchema = z.object(compositionTypeFields).strict();
 export const compositionSignalsSchema = z.record(
@@ -86,9 +88,19 @@ const compositionResourceReference = z
       .strict(),
   })
   .strict();
-export const compositionSchemas = compositionContractSchemas(compositionResourceReference);
 const wireRef = <T extends string>(kind: T) =>
   z.object({ kind: z.literal(kind), id: entityIdSchema }).strict();
+// Text Styles are keys in the root Typography registry, not record collections.
+const textStyleReference = wireRef('text-style');
+export const compositionSchemas = compositionContractSchemas(
+  z.union([compositionResourceReference, textStyleReference]),
+);
 export const compiledCompositionSchemas = compositionContractSchemas(
-  z.union([wireRef('asset'), wireRef('animation'), wireRef('material'), wireRef('motion-track')]),
+  z.union([
+    wireRef('asset'),
+    wireRef('animation'),
+    wireRef('material'),
+    wireRef('motion-track'),
+    textStyleReference,
+  ]),
 );

@@ -222,6 +222,9 @@ std::optional<CompositionValue> composition_value(Decoder& decoder, const Json& 
         } else if (*kind == "motion-track") {
             if (auto id = decode_reference<MotionTrackId>(decoder, value, path, "motion-track"))
                 return CompositionValue{*id};
+        } else if (*kind == "text-style") {
+            if (auto id = decode_reference<TextStyleId>(decoder, value, path, "text-style"))
+                return CompositionValue{*id};
         }
     }
     decoder.error(k_code_type, "Invalid Composition value.", path);
@@ -247,7 +250,8 @@ std::optional<CompositionInputType> composition_type(Decoder& decoder, const Jso
                                         {"asset", K::Asset},
                                         {"animation", K::Animation},
                                         {"material", K::Material},
-                                        {"motion-track", K::MotionTrack}});
+                                        {"motion-track", K::MotionTrack},
+                                        {"text-style", K::TextStyle}});
     if (!kind)
         return std::nullopt;
     CompositionInputType result{*kind};
@@ -273,6 +277,16 @@ std::optional<CompositionInputType> composition_type(Decoder& decoder, const Jso
         if (decoded)
             result.allowed_kinds = std::move(*decoded);
     }
+    if (const auto* values = field(value, "allowedStyles")) {
+        if (*kind != K::TextStyle)
+            decoder.error(k_code_variant, "Only Text Style inputs have allowedStyles.",
+                          pointer_child(path, "allowedStyles"));
+        auto decoded = decoder.array<TextStyleId>(
+            *values, pointer_child(path, "allowedStyles"),
+            [&](const Json& v, const std::string& p) { return decoder.id<TextStyleId>(v, p); });
+        if (decoded)
+            result.allowed_styles = std::move(*decoded);
+    }
     if (auto valid = validate_composition_type(result, path); !valid)
         for (const auto& diagnostic : valid.error())
             decoder.error(diagnostic.code, diagnostic.message, diagnostic.json_pointer);
@@ -291,8 +305,8 @@ CompositionContract composition_contract(Decoder& decoder, const Json& value,
             for (const auto& [name, declaration] : declarations->items()) {
                 const auto ip = pointer_child(p, name);
                 if (!decoder.object(declaration, ip,
-                                    {"type", "values", "allowedKinds", "default", "label", "group",
-                                     "min", "max", "step", "viewportHandle"}))
+                                    {"type", "values", "allowedKinds", "allowedStyles", "default",
+                                     "label", "group", "min", "max", "step", "viewportHandle"}))
                     continue;
                 auto type = composition_type(decoder, declaration, ip);
                 const auto* raw = decoder.member(declaration, "default", ip);
@@ -330,7 +344,8 @@ CompositionContract composition_contract(Decoder& decoder, const Json& value,
                 auto& signal = result.signals[name];
                 for (const auto& [key, type] : fields.items()) {
                     const auto fp = pointer_child(sp, key);
-                    if (decoder.object(type, fp, {"type", "values", "allowedKinds"}))
+                    if (decoder.object(type, fp,
+                                       {"type", "values", "allowedKinds", "allowedStyles"}))
                         if (auto decoded = composition_type(decoder, type, fp))
                             signal.emplace(key, std::move(*decoded));
                 }

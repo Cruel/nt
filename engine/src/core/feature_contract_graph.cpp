@@ -58,7 +58,8 @@ void append_composition_value(std::set<FeatureDependency>& edges, const Composit
         [&](const auto& item) {
             using T = std::decay_t<decltype(item)>;
             if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
-                          std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId>)
+                          std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId> ||
+                          std::is_same_v<T, TextStyleId>)
                 edges.emplace(item);
         },
         value);
@@ -399,6 +400,16 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         for (const auto& [name, input] : composition.contract.inputs) {
             (void)name;
             append_composition_value(entry.edges, input.default_value);
+            for (const auto& style : input.type.allowed_styles)
+                entry.edges.insert(style);
+        }
+        for (const auto& [name, signal] : composition.contract.signals) {
+            (void)name;
+            for (const auto& [field, type] : signal) {
+                (void)field;
+                for (const auto& style : type.allowed_styles)
+                    entry.edges.insert(style);
+            }
         }
         if (id != composition.id || !collect(collect, entry, composition.nodes, 0))
             return graph_error<FeatureContractGraph>("spatial.invalid_composition",

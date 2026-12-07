@@ -3104,6 +3104,10 @@ function fnv1a32(value: string, seed: number): string {
  * Bootstrap/module code, and referenced resource identities are included.
  */
 export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc2:${string}` {
+  const canonicalStyleDomain = <T extends { type: string; allowedStyles?: string[] }>(type: T): T =>
+    type.type === 'text-style' && type.allowedStyles
+      ? { ...type, allowedStyles: [...type.allowedStyles].sort() }
+      : type;
   const projection: CanonicalJson = {
     bootstrapModule: project.bootstrapModule as CanonicalJson,
     archetypes: project.archetypes as CanonicalJson,
@@ -3151,8 +3155,31 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
             ({ motionTracks, inputs, signals, ...composition }) => ({
               ...composition,
               ...(motionTracks?.length ? { motionTracks } : {}),
-              ...(inputs && Object.keys(inputs).length ? { inputs } : {}),
-              ...(signals && Object.keys(signals).length ? { signals } : {}),
+              ...(inputs && Object.keys(inputs).length
+                ? {
+                    inputs: Object.fromEntries(
+                      Object.entries(inputs).map(([name, input]) => [
+                        name,
+                        canonicalStyleDomain(input),
+                      ]),
+                    ),
+                  }
+                : {}),
+              ...(signals && Object.keys(signals).length
+                ? {
+                    signals: Object.fromEntries(
+                      Object.entries(signals).map(([name, signal]) => [
+                        name,
+                        Object.fromEntries(
+                          Object.entries(signal).map(([field, type]) => [
+                            field,
+                            canonicalStyleDomain(type),
+                          ]),
+                        ),
+                      ]),
+                    ),
+                  }
+                : {}),
             }),
           ) as CanonicalJson,
         }

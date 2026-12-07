@@ -111,6 +111,21 @@ TEST_CASE("ActiveTextLayout reveals logical clusters atomically in visual bidi o
     CHECK(layout.glyphs.front().cluster_index == 1);
     CHECK(layout.glyphs.front().normalized_cluster_index == 1.0f);
     CHECK(layout.glyphs.front().glyph_reveal_progress == 1.0f);
+
+    options.reveal_feather_glyphs = 2.0f;
+    options.reveal_progress = 0.5f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    for (const auto& glyph : layout.glyphs)
+        CHECK(glyph.glyph_reveal_progress ==
+              Catch::Approx(glyph.cluster_index == 0 ? 0.75f : 0.25f));
+    options.reveal_progress = 0.0f;
+    CHECK(build_active_text_layout(doc, options, shaped).glyphs.empty());
+    options.reveal_progress = 1.0f;
+    layout = build_active_text_layout(doc, options, shaped);
+    REQUIRE(layout.glyphs.size() == 3);
+    for (const auto& glyph : layout.glyphs)
+        CHECK(glyph.glyph_reveal_progress == 1.0f);
 }
 
 TEST_CASE(

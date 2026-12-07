@@ -2094,11 +2094,13 @@ nlohmann::json encode_composition_value(const CompositionValue& value)
                 return nullptr;
             } else if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
                                  std::is_same_v<T, MaterialId> ||
-                                 std::is_same_v<T, MotionTrackId>) {
-                constexpr auto type = std::is_same_v<T, AssetId>       ? "asset"
-                                      : std::is_same_v<T, AnimationId> ? "animation"
-                                      : std::is_same_v<T, MaterialId>  ? "material"
-                                                                       : "motion-track";
+                                 std::is_same_v<T, MotionTrackId> ||
+                                 std::is_same_v<T, TextStyleId>) {
+                constexpr auto type = std::is_same_v<T, AssetId>         ? "asset"
+                                      : std::is_same_v<T, AnimationId>   ? "animation"
+                                      : std::is_same_v<T, MaterialId>    ? "material"
+                                      : std::is_same_v<T, MotionTrackId> ? "motion-track"
+                                                                         : "text-style";
                 return {{"kind", "resource"}, {"type", type}, {"id", item.text()}};
             } else
                 return item;
@@ -2129,6 +2131,9 @@ std::optional<CompositionValue> decode_composition_value(Decoder& d, const nlohm
                     return CompositionValue{std::move(*parsed)};
             } else if (*type == "motion-track") {
                 if (auto parsed = d.id<MotionTrackId>(*id, child(pointer, "id")))
+                    return CompositionValue{std::move(*parsed)};
+            } else if (*type == "text-style") {
+                if (auto parsed = d.id<TextStyleId>(*id, child(pointer, "id")))
                     return CompositionValue{std::move(*parsed)};
             }
         }

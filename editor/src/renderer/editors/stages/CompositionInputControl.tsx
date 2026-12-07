@@ -51,7 +51,9 @@ export function CompositionInputControl({
   const textValue = Array.isArray(value)
     ? value.join(', ')
     : typeof value === 'object'
-      ? value.$ref.id
+      ? 'kind' in value
+        ? value.id
+        : value.$ref.id
       : String(value);
   function commitText(text: string) {
     let next: CompositionValue = text;
@@ -88,7 +90,7 @@ export function CompositionInputControl({
             disabled={disabled}
             onChange={(event) => onValue(event.currentTarget.checked)}
           />
-        ) : resourceCollection || type === 'enum' ? (
+        ) : resourceCollection || type === 'enum' || type === 'text-style' ? (
           <select
             aria-label={label}
             className="w-full rounded border bg-background"
@@ -98,7 +100,9 @@ export function CompositionInputControl({
               onValue(
                 resourceCollection
                   ? { $ref: { collection: resourceCollection, id: event.currentTarget.value } }
-                  : event.currentTarget.value,
+                  : type === 'text-style'
+                    ? { kind: 'text-style', id: event.currentTarget.value }
+                    : event.currentTarget.value,
               )
             }
           >
@@ -108,7 +112,9 @@ export function CompositionInputControl({
                     {record.label}
                   </option>
                 ))
-              : declaration.values?.map((option) => <option key={option}>{option}</option>)}
+              : (type === 'text-style' ? declaration.allowedStyles : declaration.values)?.map(
+                  (option) => <option key={option}>{option}</option>,
+                )}
           </select>
         ) : (
           <input

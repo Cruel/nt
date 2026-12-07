@@ -945,7 +945,8 @@ Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProjec
             [&](const auto& item) {
                 using T = std::decay_t<decltype(item)>;
                 if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
-                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId>)
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId> ||
+                              std::is_same_v<T, TextStyleId>)
                     resources.emplace_back(item);
             },
             value);
@@ -1845,7 +1846,8 @@ validate_mounted_composition_signal(const CompiledProject& project, const StageS
             [&](const auto& item) {
                 using T = std::decay_t<decltype(item)>;
                 if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
-                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId>)
+                              std::is_same_v<T, MaterialId> || std::is_same_v<T, MotionTrackId> ||
+                              std::is_same_v<T, TextStyleId>)
                     resources.emplace_back(item);
             },
             value);

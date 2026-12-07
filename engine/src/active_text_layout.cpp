@@ -471,8 +471,12 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                 cluster_starts.insert(glyph.source_byte_begin);
     const std::vector<uint32_t> clusters(cluster_starts.begin(), cluster_starts.end());
     const auto full_plan = build_visible_text_plan(page, options, 1.0f);
-    const float revealed_clusters =
-        std::clamp(options.reveal_progress, 0.0f, 1.0f) * static_cast<float>(clusters.size());
+    const float feather =
+        std::isfinite(options.reveal_feather_glyphs) && options.reveal_feather_glyphs > 0.0f
+            ? options.reveal_feather_glyphs
+            : 1.0f;
+    const double revealed_clusters = static_cast<double>(options.reveal_progress) *
+                                     (static_cast<double>(clusters.size()) - 1.0 + feather);
 
     std::size_t line_index = 0;
     for (const auto& line : shaped_layout.lines) {
@@ -492,7 +496,12 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                                                               positioned.source_byte_begin) -
                                              clusters.begin());
                 const float reveal =
-                    std::clamp(revealed_clusters - static_cast<float>(cluster), 0.0f, 1.0f);
+                    options.reveal_progress >= 1.0f ? 1.0f
+                    : options.reveal_progress <= 0.0f
+                        ? 0.0f
+                        : static_cast<float>(std::clamp(
+                              (revealed_clusters - static_cast<double>(cluster)) / feather, 0.0,
+                              1.0));
                 if (reveal <= 0.0f)
                     continue;
                 auto visual = make_visual(metadata->glyph, options);

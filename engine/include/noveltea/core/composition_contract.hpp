@@ -20,13 +20,15 @@ enum class CompositionInputKind {
     Asset,
     Animation,
     Material,
-    MotionTrack
+    MotionTrack,
+    TextStyle
 };
 
 struct CompositionInputType {
     CompositionInputKind kind;
     std::vector<std::string> enum_values = {};
     std::vector<compiled::AssetKind> allowed_kinds = {};
+    std::vector<TextStyleId> allowed_styles = {};
     bool operator==(const CompositionInputType&) const = default;
 };
 

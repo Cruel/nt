@@ -42,7 +42,8 @@ export function typeAssignable(source: InputType, destination: InputType) {
   return (
     source.type === destination.type &&
     (source.values ?? []).every((value) => destination.values?.includes(value)) &&
-    (source.allowedKinds ?? []).every((kind) => destination.allowedKinds?.includes(kind))
+    (source.allowedKinds ?? []).every((kind) => destination.allowedKinds?.includes(kind)) &&
+    (source.allowedStyles ?? []).every((style) => destination.allowedStyles?.includes(style))
   );
 }
 export function initialValue(
@@ -65,6 +66,10 @@ export function initialValue(
       return [0, 0];
     case 'vec3':
       return [0, 0, 0];
+    case 'text-style': {
+      const id = type.allowedStyles?.find((id) => !!project.typography?.styles[id]);
+      return id ? { kind: 'text-style', id } : undefined;
+    }
     default: {
       const collection =
         type.type === 'asset'
@@ -95,6 +100,7 @@ export function validateType(type: InputType) {
       type: type.type,
       values: type.values,
       allowedKinds: type.allowedKinds,
+      allowedStyles: type.allowedStyles,
     }).success
   )
     throw new Error('Invalid input type.');
@@ -112,6 +118,13 @@ export function validateType(type: InputType) {
     throw new Error('Only enum inputs support enumerated values.');
   if (type.type !== 'asset' && type.allowedKinds !== undefined)
     throw new Error('Only Asset inputs support allowed kinds.');
+  if (
+    type.type === 'text-style' &&
+    (!type.allowedStyles?.length || new Set(type.allowedStyles).size !== type.allowedStyles.length)
+  )
+    throw new Error('Select at least one distinct Text Style.');
+  if (type.type !== 'text-style' && type.allowedStyles !== undefined)
+    throw new Error('Only Text Style inputs support allowed styles.');
 }
 export function valueMatches(
   type: InputType,
@@ -139,8 +152,17 @@ export function valueMatches(
         value.length === (type.type === 'vec2' ? 2 : 3) &&
         value.every(Number.isFinite)
       );
+    case 'text-style':
+      return (
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        'kind' in value &&
+        value.kind === 'text-style' &&
+        !!type.allowedStyles?.includes(value.id) &&
+        !!project.typography?.styles[value.id]
+      );
     default: {
-      if (typeof value !== 'object' || Array.isArray(value)) return false;
+      if (typeof value !== 'object' || Array.isArray(value) || !('$ref' in value)) return false;
       const collection =
         type.type === 'asset'
           ? 'assets'

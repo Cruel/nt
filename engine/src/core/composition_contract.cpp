@@ -90,6 +90,15 @@ Result<void, Diagnostics> validate_composition_type(const CompositionInputType& 
         return invalid(composition_pointer_child(path, "allowedKinds"),
                        "Only an asset input has allowed asset kinds");
     }
+    if (type.kind == K::TextStyle) {
+        const std::set<TextStyleId> unique(type.allowed_styles.begin(), type.allowed_styles.end());
+        if (unique.empty() || unique.size() != type.allowed_styles.size())
+            return invalid(composition_pointer_child(path, "allowedStyles"),
+                           "Text Style input requires non-empty unique allowed styles");
+    } else if (!type.allowed_styles.empty()) {
+        return invalid(composition_pointer_child(path, "allowedStyles"),
+                       "Only a Text Style input has allowed styles");
+    }
     return Result<void, Diagnostics>::success();
 }
 
@@ -156,6 +165,10 @@ Result<void, Diagnostics> validate_composition_value(const CompositionInputType&
         break;
     case K::MotionTrack:
         matches = std::holds_alternative<MotionTrackId>(value);
+        break;
+    case K::TextStyle:
+        if (const auto* v = std::get_if<TextStyleId>(&value))
+            matches = std::ranges::find(type.allowed_styles, *v) != type.allowed_styles.end();
         break;
     }
     return matches ? Result<void, Diagnostics>::success()
@@ -245,7 +258,8 @@ bool composition_type_assignable(const CompositionInputType& source,
             a, [&](const auto& v) { return std::ranges::find(b, v) != b.end(); });
     };
     return subset(source.enum_values, destination.enum_values) &&
-           subset(source.allowed_kinds, destination.allowed_kinds);
+           subset(source.allowed_kinds, destination.allowed_kinds) &&
+           subset(source.allowed_styles, destination.allowed_styles);
 }
 
 Result<CompositionInputs, Diagnostics>

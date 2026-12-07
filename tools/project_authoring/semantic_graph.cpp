@@ -673,6 +673,33 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             graph.edge(owner, record_key("variables", id), path + "/$var",
                        "/variables/" + escape_pointer(id), "variable-ref");
     }
+    // Composition Text Style values address the project Typography registry,
+    // rather than a record collection. Retain the complete closed domain even
+    // when the non-default style is not otherwise referenced.
+    const auto collection = member_string(owner, "collection");
+    if (collection == "stages" || collection == "compositions" || collection == "motion-tracks" ||
+        collection == "scenes") {
+        const auto add_style_edge = [&](const std::string& id, const std::string& source) {
+            if (!id.empty()) {
+                const auto target = "/typography/styles/" + escape_pointer(id);
+                graph.edge(owner, project_key(target), source, target, "typography-style");
+            }
+        };
+        if (member_string(value, "kind") == "text-style" &&
+            (path.find("/inputs/") != path.npos || path.find("/set/") != path.npos ||
+             path.ends_with("/literal")))
+            add_style_edge(member_string(value, "id"), path + "/id");
+        if (collection == "compositions" && member_string(value, "type") == "text-style" &&
+            value.contains("allowedStyles") && value.at("allowedStyles").is_array()) {
+            std::size_t index = 0;
+            for (const auto& style : value.at("allowedStyles").array_range()) {
+                if (style.is_string())
+                    add_style_edge(style.as<std::string>(),
+                                   path + "/allowedStyles/" + std::to_string(index));
+                ++index;
+            }
+        }
+    }
     if (value.contains("room") && value.contains("placement") && value.at("room").is_string() &&
         value.at("placement").is_string()) {
         const auto room = value.at("room").as<std::string>();

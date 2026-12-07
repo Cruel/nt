@@ -165,6 +165,15 @@ Resource-valued inputs and signal literals use an explicit typed authoring refer
 for example `{ $ref: { collection: assets, id: portrait } }`, so that a string
 input is never mistaken for a resource reference.
 
+Text Styles belong to the root Typography registry rather than a record collection.
+A `text-style` input declares a nonempty, unique `allowedStyles` array of existing
+style IDs; its values use `{ kind: text-style, id: caption }` in authored and compiled
+data. Defaults, mount values, cue operands and restored overrides must belong to that
+domain. The declared graph includes every allowed style's transitive dependencies;
+mounted readiness includes the effective value. The Save File V1 resource value uses
+`{ kind: resource, type: text-style, id: caption }`. The `sc2:` projection treats
+`allowedStyles` as a set, so reordering alone does not invalidate saves.
+
 A `wait-composition-signal` Scene event selects a signal by `owner`, `signalId`,
 and `target`: either `{kind: instance, slotId, address}` or
 `{kind: composition, composition}`. The saved semantic wait retains this durable
