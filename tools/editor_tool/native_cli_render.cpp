@@ -459,6 +459,18 @@ int run_native_render_preparation(const fs::path& input)
 #endif
         options.stage.inputs = request["inputs"];
         collect_input_owners(options);
+        // Compiler and media scratch belong to the parent's control root,
+        // including empty shaderc directories and files left by killed children.
+        // Set this only inside the validated, disposable preparation process.
+#if defined(_WIN32)
+        for (const auto* name : {L"TMP", L"TEMP", L"TMPDIR"})
+            if (_wputenv_s(name, input.parent_path().c_str()) != 0 ||
+                !SetEnvironmentVariableW(name, input.parent_path().c_str()))
+                return 1;
+#else
+        if (setenv("TMPDIR", input.parent_path().c_str(), 1) != 0)
+            return 1;
+#endif
         return request["proof"].is_null() ? prepare_body(options, root, staging)
                                           : reprove_body(options, root, staging, request["proof"]);
     } catch (const std::exception&) {

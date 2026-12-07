@@ -434,7 +434,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                         type(status["available"]) is bool and
                         status["available"] == (expected == 0),
                         f"Malformed public status metadata: {status}")
-            require(not any(scratch.iterdir()), "Private render staging leaked")
+            leaked = sorted(str(path.relative_to(scratch)) for path in scratch.iterdir())
+            require(not leaked, f"Private render staging leaked: {leaked}")
             require(not list(base.glob(".noveltea-render-*")), "Sibling output temporary leaked")
             return response
 
