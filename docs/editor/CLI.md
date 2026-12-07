@@ -110,6 +110,9 @@ exports, but have no runtime effect and do not require a Story root. See
 
 ## Static rendering (Linux)
 
+See the [Linux focused rendering qualification ledger](../architecture/certifications/cli-focused-rendering.md)
+for the installed-archive gates and current certification status.
+
 ```sh
 noveltea render status --backend software --json
 noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json

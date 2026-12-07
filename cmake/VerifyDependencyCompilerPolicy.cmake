@@ -84,10 +84,14 @@ foreach(index RANGE 0 ${last_command})
     # host-tool certifications (including Android Gradle/APK fixtures) are
     # isolated from players and use the host exception/RTTI model. Narrative
     # sources are exempt only when compiled into their host-only CLI target.
+    # Focused preparation's JSON/source-staging witness is also host compiler
+    # tooling; the separate engine/windowless witness remains under runtime policy.
     noveltea_is_host_narrative_source("${source}" host_narrative_source)
     if(source MATCHES "/tools/(editor_tool|project_authoring)/" OR
        (host_narrative_source AND output MATCHES "CMakeFiles[/\\]noveltea_narrative\\.dir[/\\]") OR
-       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]")
+       output MATCHES "CMakeFiles[/\\]noveltea-cli-(windows-pe|platform-publication|macos-export|android-export)-certify\\.dir[/\\]" OR
+       (source MATCHES "/tests/tooling/focused_preview_preparation_tests\\.cpp$" AND
+        output MATCHES "CMakeFiles[/\\]noveltea-focused-preparation-certify\\.dir[/\\]"))
         set(is_first_party FALSE)
     endif()
     if(is_first_party)

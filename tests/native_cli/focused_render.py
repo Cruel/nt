@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""#708 Stage tracer bullet: private worker and installed CLI witnesses.
+"""Focused rendering: private worker and installed CLI witnesses.
 
 No display server, GPU, Pillow, or auxiliary renderer is needed. The host
 certification executable emits the real typed request for the worker witness.
@@ -31,6 +31,14 @@ def digest(data):
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False).encode()
+
+
+def authored_files(root):
+    """Snapshot authored bytes and non-cache local tracking/save state."""
+    return {path.relative_to(root).as_posix(): digest(path.read_bytes())
+            for path in root.rglob("*") if path.is_file()
+            and not (path.relative_to(root).parts[:2] in
+                     ((".noveltea", "cache"), (".noveltea", "build")))}
 
 
 def decode_png(path):
@@ -322,6 +330,8 @@ def worker_witness(preparation, worker, source_root):
 
 def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
                    room_query_only=False):
+    if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
+        ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
@@ -329,6 +339,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
         shutil.copy2(cli, relocated / "noveltea")
         shutil.copy2(cli.parent / "noveltea-engine-worker", relocated / "noveltea-engine-worker")
         shutil.copytree(cli.parent / "assets/system", relocated / "assets/system")
+        if (cli.parent / "tools").is_dir():
+            shutil.copytree(cli.parent / "tools", relocated / "tools")
         cli = relocated / "noveltea"
         worker = relocated / "noveltea-engine-worker"
         scratch = base / "scratch"
@@ -338,6 +350,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                     "NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT", "NOVELTEA_NO_DAEMON"):
             env.pop(key, None)
         env.update(TMPDIR=str(scratch), LIBGL_ALWAYS_SOFTWARE="1")
+        for key in ("NOVELTEA_FFMPEG", "NOVELTEA_FFMPEG_ROOT", "LD_PRELOAD", "LD_LIBRARY_PATH"):
+            env.pop(key, None)
         projects = {}
         for family in ("a", "b", "c"):
             root = base / ("project-" + family)
@@ -353,13 +367,37 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                     isinstance(response["diagnostics"], list),
                     f"Invalid CLI envelope: {response}")
             require(expected == 0 or "render" not in response, "Failure published render metadata")
+            for diagnostic in response["diagnostics"]:
+                require(isinstance(diagnostic, dict) and
+                        all(isinstance(diagnostic.get(key), str)
+                            for key in ("code", "severity", "path", "message")),
+                        f"Malformed public diagnostic: {diagnostic}")
+            if "render" in response:
+                render = response["render"]
+                require(set(render) == {"subject", "id", "sourceRevision", "output",
+                                        "width", "height", "timeMs", "locale", "requestedBackend",
+                                        "backend", "acceleration", "vendor", "device"} and
+                        re.fullmatch(r"sha256:[0-9a-f]{64}", render["sourceRevision"]) and
+                        all(type(render[key]) is int for key in ("width", "height", "timeMs")) and
+                        all(isinstance(render[key], str) for key in
+                            ("subject", "id", "output", "locale", "requestedBackend",
+                             "backend", "acceleration", "vendor", "device")),
+                        f"Malformed public frame metadata: {render}")
+            if "renderStatus" in response:
+                status = response["renderStatus"]
+                require(set(status) == {"available", "requestedBackend", "backend",
+                                        "acceleration", "vendor", "device"} and
+                        type(status["available"]) is bool and
+                        status["available"] == (expected == 0),
+                        f"Malformed public status metadata: {status}")
             require(not any(scratch.iterdir()), "Private render staging leaked")
             require(not list(base.glob(".noveltea-render-*")), "Sibling output temporary leaked")
             return response
 
         def call(args, expected=0, overrides=None, cwd=base):
             completed = subprocess.run([cli, "--json", *args], cwd=cwd,
-                                       env={**env, **(overrides or {})},
+                                       env={key: value for key, value in
+                                            {**env, **(overrides or {})}.items() if value is not None},
                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
             return check_process(completed.returncode, completed.stdout, completed.stderr, expected)
 
@@ -739,7 +777,16 @@ while True:
         require(status["available"] and status["backend"] == "opengl" and
                 status["acceleration"] == "software" and status["requestedBackend"] == "software",
                 f"Status did not witness software readback: {status}")
-        status = call(["render", "status", "--backend", "hardware"], 6)["renderStatus"]
+        print("Installed software renderer:", json.dumps(status, sort_keys=True), flush=True)
+        automatic = call(["render", "status", "--backend", "auto"], overrides={
+            "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
+        })["renderStatus"]
+        require(automatic["available"] and automatic["acceleration"] == "software",
+                f"CPU-only auto did not select software: {automatic}")
+        print("Installed auto renderer:", json.dumps(automatic, sort_keys=True), flush=True)
+        status = call(["render", "status", "--backend", "hardware"], 6, overrides={
+            "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
+        })["renderStatus"]
         require(not status["available"], "Explicit hardware accepted software")
 
         pixels = {}
@@ -1006,6 +1053,7 @@ while True:
         sentinel = b"existing output must survive"
         output.write_bytes(sentinel)
         baseline = frame_args("layered", output)
+        source_snapshot = authored_files(projects["a"])
         for args in (["render"], ["render", "composition", "tile"],
                      ["render", "status", "--output", "x.png"],
                      ["--project", str(projects["a"]), "render", "status"],
@@ -1013,11 +1061,13 @@ while True:
                      ["render", "status", "--timeout-ms", "0"],
                      ["render", "status", "--backend", "auto", "--backend", "auto"],
                      [*baseline, "--width", "2"],
+                     [*frame_args("layered", output)[:-4], "--width", "8193"],
                      [*baseline, "--time-ms", "-1"], [*baseline, "--camera"],
                      ["render", "stage", "layered", "--output", "bad.jpg"]):
             call(args, 2)
         call(["render", "stage", "layered", "--output", str(output)], 3)
         call(frame_args("not-a-stage", output), 4)
+        call([*frame_args("layered", output)[:-4], "--width", "8192", "--height", "8192"], 4)
         call([*baseline, "--camera", "missing-camera"], 4)
         call([*baseline, "--locale", "unknown"], 4)
         require(output.read_bytes() == sentinel, "Admission failure destroyed previous output")
@@ -1052,13 +1102,19 @@ while True:
         # correctness. Real success above always uses the installed engine.
         wrapper = base / "worker-proxy"
         wrapper.write_text(r"""#!/usr/bin/env python3
-import hashlib, json, os, pathlib, signal, subprocess, sys, time
+import hashlib, json, os, pathlib, resource, signal, subprocess, sys, time
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 request_path, response_path = map(pathlib.Path, sys.argv[1:])
 request = json.loads(request_path.read_text())
 mode = os.environ["NT_RENDER_WITNESS_MODE"]
 real = os.environ["NT_RENDER_WITNESS_REAL"]
 if mode == "crash":
     os.kill(os.getpid(), signal.SIGKILL)
+if mode == "crash-auto":
+    with pathlib.Path(os.environ["NT_RENDER_WITNESS_READY"]).open("a") as log:
+        log.write(request["backend"] + "\n")
+    if request["backend"] == "auto":
+        os.kill(os.getpid(), signal.SIGABRT)
 if mode == "hang":
     child = subprocess.Popen(["sleep", "60"])
     pathlib.Path(os.environ["NT_RENDER_WITNESS_READY"]).write_text(
@@ -1072,12 +1128,25 @@ if mode == "fallback" and request["backend"] == "auto":
         "renderer": None, "diagnostics": [{"severity": "error",
         "code": "render.graphics_init_failed", "path": "/", "message": "Synthetic init failure"}]}))
     sys.exit(1)
-completed = subprocess.run([real, str(request_path), str(response_path)])
+if mode == "source-restore":
+    source = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
+    original = source.read_bytes()
+    source.write_bytes(b"deliberately invalid during worker rendering")
+    try:
+        completed = subprocess.run([real, str(request_path), str(response_path)])
+    finally:
+        source.write_bytes(original)
+else:
+    completed = subprocess.run([real, str(request_path), str(response_path)])
 if completed.returncode:
     sys.exit(completed.returncode)
 if mode == "malformed":
     response = json.loads(response_path.read_text())
     response["unexpected"] = True
+    response_path.write_text(json.dumps(response))
+elif mode == "backend-mismatch":
+    response = json.loads(response_path.read_text())
+    response["renderer"]["acceleration"] = "hardware"
     response_path.write_text(json.dumps(response))
 elif mode == "png":
     frame = request_path.parent / "frame.png"
@@ -1091,6 +1160,10 @@ elif mode == "png-structure":
 elif mode in ("source-drift", "destination-drift"):
     path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
     path.write_bytes(path.read_bytes() + b"\n")
+elif mode == "destination-symlink":
+    path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
+    path.rename(path.with_suffix(".incumbent"))
+    path.symlink_to(os.environ["NT_RENDER_WITNESS_TARGET"])
 sys.exit(0)
 """)
         wrapper.chmod(0o700)
@@ -1103,6 +1176,7 @@ sys.exit(0)
 
         call(baseline, 6, proxy("crash"))
         call(baseline, 70, proxy("malformed"))
+        call(baseline, 70, proxy("backend-mismatch"))
         call(baseline, 70, proxy("png"))
         call(baseline, 70, proxy("png-structure"))
         call(baseline, 6, {"NOVELTEA_ENGINE_WORKER": str(base / "absent-worker")})
@@ -1119,9 +1193,25 @@ sys.exit(0)
         call(baseline, 5, proxy("source-drift", NT_RENDER_WITNESS_DRIFT=str(stage_source)))
         stage_source.write_bytes(original_source)
         require(output.read_bytes() == sentinel, "Source drift published stale PNG")
+        # A transient change is not a mixed-revision render: the real worker
+        # reads the private pinned bytes, and the final proof sees the restored
+        # exact source. Its decoded pixels must still match the original.
+        call(baseline, overrides=proxy("source-restore", NT_RENDER_WITNESS_DRIFT=str(asset)))
+        require(verify_pixels(output, "layered") == pixels["layered"],
+                "Worker used live source rather than pinned bytes")
+        output.write_bytes(sentinel)
         call(baseline, 5, proxy("destination-drift", NT_RENDER_WITNESS_DRIFT=str(output)))
         require(output.read_bytes() == sentinel + b"\n", "Destination drift was overwritten")
         output.write_bytes(sentinel)
+        victim = base / "untouched.png"
+        victim.write_bytes(b"must not be replaced")
+        call(baseline, 5, proxy("destination-symlink", NT_RENDER_WITNESS_DRIFT=str(output),
+                                NT_RENDER_WITNESS_TARGET=str(victim)))
+        require(output.is_symlink() and victim.read_bytes() == b"must not be replaced" and
+                output.with_suffix(".incumbent").read_bytes() == sentinel,
+                "Destination symlink race modified incumbent or link target")
+        output.unlink()
+        output.with_suffix(".incumbent").rename(output)
 
         ready.unlink(missing_ok=True)
         process = subprocess.Popen([cli, "--json", *baseline], cwd=base,
@@ -1149,11 +1239,20 @@ sys.exit(0)
                 response["renderStatus"]["acceleration"] == "software" and
                 any(d["code"] == "render.software_fallback" and d["severity"] == "warning"
                     for d in response["diagnostics"]), "Auto retry did not preserve failure warning")
+        ready.unlink(missing_ok=True)
+        response = call(["render", "status"], overrides=proxy("crash-auto"))
+        require(ready.read_text().splitlines() == ["auto", "software"] and
+                response["renderStatus"]["available"] and
+                any(d["code"] == "render.worker_failed" and d["severity"] == "warning"
+                    for d in response["diagnostics"]),
+                "Pre-response fatal abort did not retry exactly once")
         (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
         call(["render", "status"], 6)
         call(baseline, 6)
         require(output.read_bytes() == sentinel, "Missing shaders destroyed previous output")
-    print("Relocated public Stage CLI witness passed.")
+        require(authored_files(projects["a"]) == source_snapshot,
+                "Render modified authored sources, localization tracking or saves")
+    print("Relocated public focused-render CLI witness passed.")
 
 
 if __name__ == "__main__":

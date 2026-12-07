@@ -196,6 +196,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         "${CMAKE_SOURCE_DIR}/tests/tooling/windowless_capture_tests.cpp")
     target_link_libraries(noveltea-windowless-capture-certify PRIVATE
         noveltea_engine PNG::PNG)
+    noveltea_apply_runtime_compiler_policy(noveltea-windowless-capture-certify)
     noveltea_apply_policy_warnings(noveltea-windowless-capture-certify)
 endif()
 
