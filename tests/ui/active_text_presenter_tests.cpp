@@ -7,6 +7,7 @@
 #include "ui/rmlui/active_text_presenter.hpp"
 
 #include <cmath>
+#include <bit>
 #include <limits>
 #include <memory>
 #include <variant>
@@ -110,7 +111,7 @@ TEST_CASE("ActiveTextPresenter owns local page playback but not desired gameplay
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("First[p]Second");
+    auto view = make_room_view("First[page]Second");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
@@ -125,7 +126,7 @@ TEST_CASE("ActiveTextPresenter owns local page playback but not desired gameplay
     presenter.refresh_layout(&view, surface());
     CHECK(presenter.render_snapshot().visible_text == "Second");
 
-    auto replacement = make_room_view("Replacement first[p]Replacement second");
+    auto replacement = make_room_view("Replacement first[page]Replacement second");
     (void)presenter.advance(&replacement, 2.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "Replacement second");
@@ -136,13 +137,13 @@ TEST_CASE("ActiveTextPresenter remaps page-local reveal from normalized progress
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("AAAA[p]BBBB");
+    auto view = make_room_view("AAAA[page]BBBB");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
     REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
 
-    auto replacement = make_room_view("AA[p]BBBBBB");
+    auto replacement = make_room_view("AA[page]BBBBBB");
     (void)presenter.advance(&replacement, 0.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "BB");
@@ -152,7 +153,7 @@ TEST_CASE("ActiveTextPresenter consumes a timed page advance exactly once")
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("First[p=1]Second[p]Third");
+    auto view = make_room_view("First[page 1s]Second[page]Third");
 
     (void)presenter.advance(&view, 0.25f);
     presenter.refresh_layout(&view, surface());
@@ -182,18 +183,75 @@ TEST_CASE("ActiveTextPresenter consumes a timed page advance exactly once")
     CHECK(presenter.render_snapshot().visible_text.empty());
 }
 
+TEST_CASE("ActiveTextPresenter no-wait continues once after a lock and continuation gate")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("A[pause 1s lock][nw]");
+    CHECK_FALSE(presenter.advance(&view, 0.5f));
+    CHECK_FALSE(presenter.activate(&view, 0, 0).input);
+    CHECK_FALSE(presenter.advance(&view, 1.0f));
+    view.can_continue = true;
+    view.effective_gameplay_pause.paused = true;
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    view.effective_gameplay_pause.paused = false;
+    const auto continued = presenter.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(*continued));
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+}
+
+TEST_CASE("ActiveTextPresenter reconstructs a lock from the committed Dialogue cursor")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[pause 1s lock]B[nw]",
+                                         .markup = core::TextMarkup::ActiveText}};
+    view.can_continue = true;
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    CHECK_FALSE(presenter.advance(&view, 0.5f));
+    CHECK_FALSE(presenter.activate_continue(&view).input);
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().visible_text == "A");
+    // A fresh presenter restores only the semantic cursor, not elapsed timer state.
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.5f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    const auto reveal = restored.advance(&view, 0.6f);
+    REQUIRE(reveal);
+    CHECK(std::holds_alternative<core::AdvanceDialogueRevealInput>(*reveal));
+    view.dialogue->reveal_progress = 1.0;
+    const auto continued = restored.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    // A rollback to the same occurrence re-arms disposable playback.
+    view.dialogue->reveal_progress = 0.5;
+    CHECK_FALSE(restored.advance(&view, 0.0f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+}
+
 TEST_CASE(
     "ActiveTextPresenter remaps normalized progress when markup changes but plain text does not")
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("AAAA[p]BBBB");
+    auto view = make_room_view("AAAA[page]BBBB");
 
     (void)presenter.advance(&view, 2.0f);
     presenter.refresh_layout(&view, surface());
     REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
 
-    auto replacement = make_room_view("AA[p]AABBBB");
+    auto replacement = make_room_view("AA[page]AABBBB");
     (void)presenter.advance(&replacement, 0.0f);
     presenter.refresh_layout(&replacement, surface());
     CHECK(presenter.render_snapshot().visible_text == "AA");
@@ -222,11 +280,11 @@ TEST_CASE("ActiveTextPresenter scales its fixed base size inside the supplied lo
           layout.bounds.y + layout.bounds.height);
 }
 
-TEST_CASE("ActiveTextPresenter preserves fractional effect offsets in context logical space")
+TEST_CASE("ActiveTextPresenter retains semantic object hit bounds independently of Material")
 {
     noveltea::core::Diagnostics diagnostics;
     noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
-    auto view = make_room_view("[a1 e=s t=1][[Key|key-object]][/a1]");
+    auto view = make_room_view("[fx=shake][obj=key-object]Key[/obj][/fx]");
     (void)presenter.advance(&view, 2.0f);
     (void)presenter.advance(&view, 0.25f);
     presenter.refresh_layout(&view, surface(1.25f));
@@ -234,12 +292,7 @@ TEST_CASE("ActiveTextPresenter preserves fractional effect offsets in context lo
     const auto& layout = presenter.render_snapshot();
     REQUIRE_FALSE(layout.glyphs.empty());
     REQUIRE_FALSE(layout.object_spans.empty());
-    CHECK(layout.glyphs.front().offset.x != Catch::Approx(0.0f));
-    CHECK(layout.glyphs.front().offset.y != Catch::Approx(0.0f));
-    CHECK(layout.glyphs.front().offset.x !=
-          Catch::Approx(std::round(layout.glyphs.front().offset.x)));
-    CHECK(layout.glyphs.front().offset.y !=
-          Catch::Approx(std::round(layout.glyphs.front().offset.y)));
+    CHECK(layout.glyphs.front().material_id == "shake");
     const auto& hit_rect = layout.object_spans.front().rects.front();
     const noveltea::Vec2 logical_hit{hit_rect.x + hit_rect.width * 0.5f,
                                      hit_rect.y + hit_rect.height * 0.5f};
@@ -273,7 +326,7 @@ TEST_CASE("ActiveTextPresenter reacquires its font after project font generation
                                     .synthetic_styles = true});
     assets.configure_fonts(std::move(font_config));
 
-    const std::string rich_text = "[font id=sys]System[/font] project default";
+    const std::string rich_text = "[font=sys]System[/font] project default";
     const auto parsed = noveltea::core::parse_rich_text(rich_text);
     REQUIRE(parsed.runs.size() >= 2u);
     CHECK(parsed.runs.front().style.font_alias == "sys");

@@ -1,0 +1,8 @@
+id: lab-tremble
+label: lab-tremble
+data:
+  base:
+    kind: preset
+    preset: tremble
+  parameters: {}
+  textures: {}

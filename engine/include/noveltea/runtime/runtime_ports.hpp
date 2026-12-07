@@ -103,6 +103,7 @@ struct ScriptInvocationRequest {
     RuntimeSourceContext source_context;
     ScriptInvocationResultKind result_kind = ScriptInvocationResultKind::None;
     std::optional<std::string> asset_path;
+    core::TextMarkup text_markup = core::TextMarkup::Plain;
     bool operator==(const ScriptInvocationRequest&) const = default;
 };
 

@@ -126,40 +126,29 @@ std::string fnv1a(std::string_view source)
 
 std::string linguistic(std::string_view source)
 {
-    // Mirror authoring-localization-workflow.ts: expand [[label|objectId]],
-    // strip Dialogue/ActiveText markup, retain recognized object cue IDs in
-    // their encounter order, and then normalize Unicode whitespace.
-    std::string expanded;
+    // Mirror the editor's cue projection: escaped brackets are literal, and only
+    // explicit object spans contribute object identities in encounter order.
     std::vector<std::string> objects;
-    const std::regex shorthand(R"(\[\[([^\]|]*)\|([^\]]+)\]\])");
-    const std::string input(source);
-    std::size_t cursor = 0;
-    for (std::sregex_iterator it(input.begin(), input.end(), shorthand), end; it != end; ++it) {
-        const auto& match = *it;
-        expanded += input.substr(cursor, static_cast<std::size_t>(match.position()) - cursor);
-        expanded += match[1].str();
-        objects.push_back(trimmed_text(match[2].str()));
-        cursor = static_cast<std::size_t>(match.position() + match.length());
-    }
-    expanded += input.substr(cursor);
-
     std::string plain;
-    const std::regex object_token(R"(^\[(?:o|object)(?:\s+id)?=([^\]]+)\]$)",
-                                  std::regex_constants::icase);
-    for (std::size_t index = 0; index < expanded.size();) {
-        if (expanded[index] != '[') {
-            const auto point = next_utf8(expanded, index);
-            plain.append(expanded, index, point.size);
+    for (std::size_t index = 0; index < source.size();) {
+        const char ch = source[index];
+        if ((ch == '[' || ch == ']') && index + 1 < source.size() && source[index + 1] == ch) {
+            plain.push_back(ch);
+            index += 2;
+            continue;
+        }
+        if (ch != '[') {
+            const auto point = next_utf8(source, index);
+            plain.append(source, index, point.size);
             index += point.size;
             continue;
         }
-        const auto close = expanded.find(']', index + 1);
+        const auto close = source.find(']', index + 1);
         if (close == std::string::npos)
             break; // Same invalid-markup projection as parseDialogueCueMarkup.
-        const auto token = expanded.substr(index, close - index + 1);
-        std::smatch match;
-        if (std::regex_match(token, match, object_token)) {
-            const auto id = trimmed_text(match[1].str());
+        const auto token = source.substr(index + 1, close - index - 1);
+        if (token.starts_with("obj=")) {
+            const auto id = trimmed_text(token.substr(4));
             if (!id.empty())
                 objects.push_back(id);
         }

@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <fast_float/fast_float.h>
 
 namespace noveltea {
 namespace {
@@ -143,10 +144,10 @@ collect_effective_interface(const ShaderMaterialProject& project,
 
 [[nodiscard]] std::optional<float> parse_float_literal(std::string_view value)
 {
-    std::string owned(value);
-    char* end = nullptr;
-    const float parsed = std::strtof(owned.c_str(), &end);
-    if (end == owned.c_str() || end != owned.c_str() + owned.size() || !std::isfinite(parsed))
+    float parsed = 0.0f;
+    const auto result = fast_float::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
+        !std::isfinite(parsed))
         return std::nullopt;
     return parsed;
 }
@@ -254,6 +255,11 @@ parse_material_override_value(ShaderUniformType type, std::string_view value)
 }
 
 } // namespace
+
+bool valid_active_text_material_parameter(ShaderUniformType type, std::string_view value)
+{
+    return parse_material_override_value(type, value).has_value();
+}
 
 bool ShaderMaterialProjectParseResult::has_errors() const noexcept
 {

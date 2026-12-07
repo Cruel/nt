@@ -819,7 +819,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
 #undef BUILD_DEFINITION_INDEX
 #undef BUILD_INDEX
 
-    diagnostics = compiled::detail::validate_semantics(input);
+    std::set<MessageId> active_text_messages;
+    diagnostics = compiled::detail::validate_semantics(input, &active_text_messages);
     if (!diagnostics.empty())
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 
@@ -929,8 +930,9 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));
     }
-    return Result<CompiledProject, Diagnostics>::success(
-        CompiledProject(std::move(input), std::move(features)));
+    CompiledProject project(std::move(input), std::move(features));
+    project.m_active_text_messages = std::move(active_text_messages);
+    return Result<CompiledProject, Diagnostics>::success(std::move(project));
 }
 
 const std::set<std::string>& CompiledProject::required_features() const noexcept

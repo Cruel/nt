@@ -105,18 +105,18 @@ describe('localization workflow state', () => {
     const project = createAuthoringProject();
     project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
     const room = defaultRoomData('Foyer');
-    room.description = inlineTextContent('[[Key|key-a]] [b]Welcome[/b]', 'active-text');
+    room.description = inlineTextContent('[obj=key-a]Key[/obj] [b]Welcome[/b]', 'active-text');
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
     const messageId = structuredMessageForPath(project, '/rooms/foyer/data/description')!.id;
     const original = localizationMessageWorkflowView(project, messageId)!;
     project.localization.translations.fr = {
-      [messageId]: createLocalizationTranslation(original, '[[Clé|key-a]] [b]Bienvenue[/b]'),
+      [messageId]: createLocalizationTranslation(original, '[obj=key-a]Clé[/obj] [b]Bienvenue[/b]'),
     };
 
     const visualOnly = structuredClone(project);
     visualOnly.rooms.foyer!.data.description.source = {
       kind: 'inline',
-      text: '[[Key|key-a]] [i]Welcome[/i]',
+      text: '[obj=key-a]Key[/obj] [i]Welcome[/i]',
     };
     const visualTarget = localizationTargetWorkflowView(
       visualOnly,
@@ -129,7 +129,7 @@ describe('localization workflow state', () => {
     const retargetedObject = structuredClone(project);
     retargetedObject.rooms.foyer!.data.description.source = {
       kind: 'inline',
-      text: '[[Key|key-b]] [b]Welcome[/b]',
+      text: '[obj=key-b]Key[/obj] [b]Welcome[/b]',
     };
     const objectTarget = localizationTargetWorkflowView(
       retargetedObject,
@@ -141,7 +141,7 @@ describe('localization workflow state', () => {
     const relabeledObject = structuredClone(project);
     relabeledObject.rooms.foyer!.data.description.source = {
       kind: 'inline',
-      text: '[[Door key|key-a]] [b]Welcome[/b]',
+      text: '[obj=key-a]Door key[/obj] [b]Welcome[/b]',
     };
     const labelTarget = localizationTargetWorkflowView(
       relabeledObject,
@@ -153,20 +153,20 @@ describe('localization workflow state', () => {
     const ordered = createAuthoringProject();
     ordered.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
     const orderedRoom = defaultRoomData('Foyer');
-    orderedRoom.description = inlineTextContent('[[Use|key-a]] [[Use|key-b]]', 'active-text');
+    orderedRoom.description = inlineTextContent('[obj=key-a]Use[/obj] [obj=key-b]Use[/obj]', 'active-text');
     ordered.rooms.foyer = { id: 'foyer', label: 'Foyer', data: orderedRoom };
     const orderedId = structuredMessageForPath(ordered, '/rooms/foyer/data/description')!.id;
     const orderedView = localizationMessageWorkflowView(ordered, orderedId)!;
     ordered.localization.translations.fr = {
       [orderedId]: createLocalizationTranslation(
         orderedView,
-        '[[Utiliser|key-a]] [[Utiliser|key-b]]',
+        '[obj=key-a]Utiliser[/obj] [obj=key-b]Utiliser[/obj]',
       ),
     };
     const swapped = structuredClone(ordered);
     swapped.rooms.foyer!.data.description.source = {
       kind: 'inline',
-      text: '[[Use|key-b]] [[Use|key-a]]',
+      text: '[obj=key-b]Use[/obj] [obj=key-a]Use[/obj]',
     };
     expect(
       localizationTargetWorkflowView(

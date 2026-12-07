@@ -44,7 +44,10 @@ export function serializeDialogueCueMarkup(text: string, cues: readonly Dialogue
       if (cue.kind === 'active-text' || cue.kind === 'invalid-markup') result += cue.token;
       else result += semanticToken(cue);
     }
-    if (offset < codePoints.length) result += codePoints[offset];
+    if (offset < codePoints.length) {
+      const char = codePoints[offset];
+      result += char === '[' || char === ']' ? char + char : char;
+    }
   }
   return result;
 }
@@ -99,6 +102,14 @@ export function parseDialogueCueMarkup(source: string): ParsedDialogueCueMarkup 
   let order = 0;
 
   for (let index = 0; index < source.length;) {
+    const char = source[index];
+    if ((char === '[' || char === ']') && source[index + 1] === char) {
+      text += char;
+      index += 2;
+      ++plainOffset;
+      order = 0;
+      continue;
+    }
     const codePoint = source.codePointAt(index);
     if (codePoint === undefined) break;
     if (source[index] !== '[') {

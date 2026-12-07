@@ -806,7 +806,7 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
                                                    settings.display.world_raster_policy,
                                                    settings.display.bar_color};
     manifest.accessibility = core::RuntimePackageAccessibility{settings.accessibility.ui_scale,
-                                                                settings.accessibility.text_scale};
+                                                               settings.accessibility.text_scale};
     manifest.shader_variants = {variant};
     manifest.shader_materials =
         core::RuntimePackageShaderMaterials{"shader-materials.json", "noveltea.shader-materials"};
@@ -829,10 +829,10 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
     bridge.bind_mandatory_asset_gate(&gate);
     ActiveTextLayout live_layout;
     std::optional<core::PresentationSnapshotRevision> live_revision;
-    REQUIRE(bridge.bind_snapshot_backend(
-        [&](const core::RuntimePresentationSnapshot& snapshot,
-            const RuntimePresentationBridge::SnapshotAdmission& admit,
-            const core::CoordinatedOperationDelivery*) {
+    REQUIRE(
+        bridge.bind_snapshot_backend([&](const core::RuntimePresentationSnapshot& snapshot,
+                                         const RuntimePresentationBridge::SnapshotAdmission& admit,
+                                         const core::CoordinatedOperationDelivery*) {
             auto result = admit();
             if (!result)
                 return result;
@@ -887,7 +887,7 @@ TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admiss
 
     auto target = source;
     target.revision = core::PresentationSnapshotRevision::from_number(2);
-    target.text_and_choice.active_text_body = "[mat id=late-text]BBBB[/mat]";
+    target.text_and_choice.active_text_body = "[fx=late-text]BBBB[/fx]";
     REQUIRE(bridge.reconcile_publication(target).empty());
     REQUIRE(bridge.mandatory_assets_pending());
     REQUIRE(executor.run_until_idle(1024));

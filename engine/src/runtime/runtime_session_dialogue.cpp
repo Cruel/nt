@@ -415,16 +415,17 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
     m_scripts.set_runtime_locale(m_runtime_locale);
 
     const core::MessageRealizer realizer(m_project.localization());
-    const auto realize_occurrence =
-        [&](const core::CapturedMessageOccurrence& occurrence) -> std::optional<std::string> {
-        const auto realized =
-            realizer.realize({occurrence.message_id, m_runtime_locale, occurrence.arguments});
+    const auto realize_occurrence = [&](const core::CapturedMessageOccurrence& occurrence,
+                                        core::TextMarkup markup =
+                                            core::TextMarkup::Plain) -> std::optional<std::string> {
+        const auto realized = realizer.realize(
+            {occurrence.message_id, m_runtime_locale, occurrence.arguments, markup});
         return realized ? std::optional<std::string>{realized->text} : std::nullopt;
     };
 
     if (auto presented = m_kernel->state().presented_text();
         presented && presented->localized_message) {
-        if (auto text = realize_occurrence(*presented->localized_message)) {
+        if (auto text = realize_occurrence(*presented->localized_message, presented->markup)) {
             presented->text = std::move(*text);
             auto refreshed = m_kernel->state().present_text(m_project, *presented);
             if (!refreshed)
@@ -454,7 +455,12 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
                 for (auto& option : value.options) {
                     if (!option.localized_message)
                         continue;
-                    auto text = realize_occurrence(*option.localized_message);
+                    auto text = [&] {
+                        if constexpr (std::is_same_v<T, core::SceneChoiceState>)
+                            return realize_occurrence(*option.localized_message);
+                        else
+                            return realize_occurrence(*option.localized_message, option.markup);
+                    }();
                     if (text)
                         option.label = std::move(*text);
                     else
@@ -477,7 +483,7 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
         for (auto& entry : m_kernel->state().m_text_log) {
             if (!entry.localized_message)
                 continue;
-            auto text = realize_occurrence(*entry.localized_message);
+            auto text = realize_occurrence(*entry.localized_message, entry.markup);
             if (!text) {
                 result.diagnostics.push_back(diagnostic(
                     "runtime.localized_text_log_unavailable",

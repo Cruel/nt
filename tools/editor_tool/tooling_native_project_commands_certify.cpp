@@ -1250,7 +1250,8 @@ void certify(const std::filesystem::path& source)
                                  ":\n"
                                  "    key: lab.active-text-fingerprint\n"
                                  "    kind: named\n"
-                                 "    source: 'Visit [[Bridge|a b]] and [o=door]!'\n");
+                                 "    source: 'Visit [obj=bridge]Bridge[/obj] and [[label|id]] "
+                                 "[obj=door]![/obj]'\n");
         std::ofstream out(named_path, std::ios::binary | std::ios::trunc);
         out << named;
     }
@@ -1261,8 +1262,8 @@ void certify(const std::filesystem::path& source)
                                       {"messageIds", Json::array({active_text_message})}});
     require(active_text.value("ok", false) &&
                 active_text.at("fingerprints").at(active_text_message) ==
-                    "fnv1a:46aa084a16e962163b654bc0d4a6297a",
-            "Native named-Message fingerprint retains ActiveText object identity, shorthands "
+                    "fnv1a:3b4cb53bab3973ef599db52999d5742b",
+            "Native named-Message fingerprint retains ActiveText object identity, literal brackets "
             "and cue order: " +
                 active_text.dump().substr(0, 430));
 

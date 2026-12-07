@@ -291,6 +291,13 @@ TEST_CASE("Message realization validates typed arguments and formats values for 
     };
 
     const MessageRealizer realizer(localization);
+    const auto escaped = realizer.realize(
+        {7,
+         "en",
+         {{"name", std::string{"[wait]"}}, {"count", std::int64_t{1}}, {"score", 2.0}},
+         TextMarkup::ActiveText});
+    REQUIRE(escaped);
+    CHECK(escaped->text.starts_with("[[wait]]:"));
     const auto realized = realizer.realize(
         {7,
          "de",

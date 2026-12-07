@@ -1144,8 +1144,9 @@ TEST_CASE("ActiveText mandatory admission collects explicit Materials and preser
     late_font["path"] = "assets/fonts/late-font.ttf";
     late_font["aliases"] = nlohmann::json::array();
     document["resources"]["assets"].push_back(std::move(late_font));
-    auto package =
-        package_from_document(std::move(document), "active-text-admission.json", true);
+    document["typography"]["fontFamilies"]["late-font"] = {
+        {"regular", {{"kind", "asset"}, {"id", "late-font"}}}, {"syntheticStyles", true}};
+    auto package = package_from_document(std::move(document), "active-text-admission.json", true);
     PlannerFixture fixture;
     const auto generation = fixture.manager.source_generation_on_owner();
     const auto index =
@@ -1156,7 +1157,7 @@ TEST_CASE("ActiveText mandatory admission collects explicit Materials and preser
     source.text_and_choice.active_text_body = "Previously committed text";
     core::RuntimePresentationSnapshot target = source;
     target.revision = core::PresentationSnapshotRevision::from_number(2);
-    target.text_and_choice.active_text_body = "[f=late-font][mat id=text-material]Next[/mat][/f]";
+    target.text_and_choice.active_text_body = "[font=late-font][fx=text-material]Next[/fx][/font]";
     const auto collected = collector.collect({.current_presentation = &target});
     REQUIRE(collected.diagnostics.empty());
     REQUIRE(find_request<assets::MaterialAssetRequest>(
@@ -1202,13 +1203,13 @@ TEST_CASE("ActiveText mandatory admission rejects unknown or wrong-role inline r
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {41});
     const assets::MandatoryAssetDependencyCollector collector(index);
     core::RuntimePresentationSnapshot snapshot;
-    snapshot.text_and_choice.active_text_body = "[mat id=sprite-material]Wrong role[/mat]";
+    snapshot.text_and_choice.active_text_body = "[fx=sprite-material]Wrong role[/fx]";
     CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
                    "assets.active_text_material_invalid"));
-    snapshot.text_and_choice.active_text_body = "[mat id=missing-material]Missing[/mat]";
+    snapshot.text_and_choice.active_text_body = "[fx=missing-material]Missing[/fx]";
     CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
                    "assets.prefetch_missing_material"));
-    snapshot.text_and_choice.active_text_body = "[f=missing-font]Missing[/f]";
+    snapshot.text_and_choice.active_text_body = "[font=missing-font]Missing[/font]";
     CHECK(has_code(collector.collect({.current_presentation = &snapshot}).diagnostics,
                    "assets.active_text_font_unknown"));
 }

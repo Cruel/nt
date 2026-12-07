@@ -516,11 +516,11 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
                                              const PositionedGlyph& positioned) {
         // ActiveText shaping and rasterization use this same TextEngine, so the font handle and
         // glyph index are guaranteed to refer to the same authoritative face registry.
-        const bool requires_sdf = visual.scale != 1.0f || !visual.material_id.empty() ||
-                                  visual.glow > 0.0f || has_sdf_style(visual.text_style);
+        const bool requires_sdf =
+            visual.scale != 1.0f || !visual.material_id.empty() || has_sdf_style(visual.text_style);
         const auto placement =
-            glyph_origin(positioned.position.x + positioned.offset.x + visual.offset.x,
-                         positioned.logical_pixel_size, requires_sdf, viewport_local_target);
+            glyph_origin(positioned.position.x + positioned.offset.x, positioned.logical_pixel_size,
+                         requires_sdf, viewport_local_target);
         const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase, requires_sdf);
         const float glyph_scale = glyph && positioned.logical_pixel_size > 0.0f
                                       ? glyph->raster_pixel_size / positioned.logical_pixel_size
@@ -544,8 +544,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         }
 
         const float base_x0 = placement.x + glyph_bearing_x;
-        const float base_y0 =
-            positioned.position.y + positioned.offset.y - glyph_bearing_y + visual.offset.y;
+        const float base_y0 = positioned.position.y + positioned.offset.y - glyph_bearing_y;
         const float pivot_x = base_x0 + base_width * 0.5f;
         const float pivot_y = base_y0 + base_height * 0.5f;
         const float x0 = pivot_x + (base_x0 - pivot_x) * visual_scale;
@@ -553,7 +552,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         const float x1 = x0 + glyph_width;
         const float y1 = y0 + glyph_height;
         const Color color = active_text_glow_color(
-            visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, visual.glow);
+            visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
         const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
         const uint16_t base = static_cast<uint16_t>(vertices.size());
         vertices.push_back({x0, y0, glyph->u0, glyph->v0, color.r, color.g, color.b, alpha});
@@ -596,8 +595,8 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         const auto metrics = m_text.metrics(positioned.font, positioned.raster_pixel_size);
         const float logical_per_pixel =
             positioned.logical_pixel_size / std::max(positioned.raster_pixel_size, 1.0f);
-        const float x0 = positioned.position.x + visual.offset.x;
-        const float baseline = positioned.position.y + visual.offset.y;
+        const float x0 = positioned.position.x;
+        const float baseline = positioned.position.y;
         const auto append_decoration = [&](float position, float thickness) {
             const float height = thickness * logical_per_pixel * scale;
             if (height <= 0.0f)
@@ -610,7 +609,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             if (vertices.size() > std::numeric_limits<uint16_t>::max() - 4u)
                 return;
             const Color color = active_text_glow_color(
-                visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, visual.glow);
+                visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
             const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
             const uint16_t base = static_cast<uint16_t>(vertices.size());
             vertices.push_back({x0, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});

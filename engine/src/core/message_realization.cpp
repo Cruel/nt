@@ -1,4 +1,5 @@
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 #include <array>
@@ -321,7 +322,7 @@ std::optional<std::string> format_value(const MessageArgumentValue& value,
 std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
                                        const std::vector<MessageArgument>& arguments,
                                        const compiled::Localization& localization,
-                                       std::string_view locale)
+                                       std::string_view locale, TextMarkup markup)
 {
     if (entry.arguments.empty())
         return arguments.empty() ? std::optional<std::string>{entry.value} : std::nullopt;
@@ -364,7 +365,8 @@ std::optional<std::string> interpolate(const compiled::LocalizationEntry& entry,
             });
             if (value == values.end())
                 return std::nullopt;
-            output.append(value->second);
+            output.append(markup == TextMarkup::ActiveText ? escape_rich_text_literal(value->second)
+                                                           : value->second);
             index = close + 1;
             continue;
         }
@@ -503,7 +505,7 @@ const MessageArgument* find_argument(const std::vector<MessageArgument>& argumen
 std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& entry,
                                            const std::vector<MessageArgument>& arguments,
                                            const compiled::Localization& localization,
-                                           std::string_view locale)
+                                           std::string_view locale, TextMarkup markup)
 {
     if (!entry.pattern || entry.pattern->nodes.empty() ||
         entry.pattern->root >= entry.pattern->nodes.size())
@@ -518,7 +520,7 @@ std::optional<std::string> realize_pattern(const compiled::LocalizationEntry& en
             auto leaf = entry;
             leaf.value = node.text;
             leaf.pattern.reset();
-            return interpolate(leaf, arguments, localization, locale);
+            return interpolate(leaf, arguments, localization, locale, markup);
         }
 
         const auto* argument = find_argument(arguments, node.argument);
@@ -608,10 +610,10 @@ MessageRealizer::realize(const MessageRealizationRequest& request) const
         request.locale.empty() ? std::string_view{m_localization.default_locale} : request.locale;
     if (const auto negotiated = supported_locale(m_localization, requested)) {
         if (const auto* entry = find_message(m_localization, *negotiated, request.message_id)) {
-            auto text =
-                entry->pattern
-                    ? realize_pattern(*entry, request.arguments, m_localization, *negotiated)
-                    : interpolate(*entry, request.arguments, m_localization, *negotiated);
+            auto text = entry->pattern ? realize_pattern(*entry, request.arguments, m_localization,
+                                                         *negotiated, request.markup)
+                                       : interpolate(*entry, request.arguments, m_localization,
+                                                     *negotiated, request.markup);
             if (!text)
                 return std::nullopt;
             return RealizedMessage{std::move(*text), *negotiated};
@@ -621,9 +623,9 @@ MessageRealizer::realize(const MessageRealizationRequest& request) const
     if (const auto* source =
             find_message(m_localization, m_localization.source_locale, request.message_id)) {
         auto text = source->pattern ? realize_pattern(*source, request.arguments, m_localization,
-                                                      m_localization.source_locale)
+                                                      m_localization.source_locale, request.markup)
                                     : interpolate(*source, request.arguments, m_localization,
-                                                  m_localization.source_locale);
+                                                  m_localization.source_locale, request.markup);
         if (!text)
             return std::nullopt;
         return RealizedMessage{std::move(*text), m_localization.source_locale};

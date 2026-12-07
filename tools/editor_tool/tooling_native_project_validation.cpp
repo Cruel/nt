@@ -91,9 +91,8 @@ complete_project_source_revisions(const std::map<std::string, std::string>* revi
     if (!revisions)
         return inputs;
     for (const auto& [path, revision] : *revisions)
-        if (revision != "absent" &&
-            (path.ends_with(".yaml") || path.ends_with(".yml") ||
-             (path.starts_with("i18n/") && path.ends_with(".json"))))
+        if (revision != "absent" && (path.ends_with(".yaml") || path.ends_with(".yml") ||
+                                     (path.starts_with("i18n/") && path.ends_with(".json"))))
             inputs.emplace(path, revision);
     return inputs;
 }
@@ -726,17 +725,19 @@ Json portable_inputs(const Json& project)
 #if defined(_WIN32)
 std::string windows_notice_change_time(const std::filesystem::path& path)
 {
-    const HANDLE handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | FILE_READ_DATA,
-                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const HANDLE handle =
+        CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | FILE_READ_DATA,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE)
         return "unreadable";
     FILE_BASIC_INFO basic{};
     BY_HANDLE_FILE_INFORMATION identity{};
-    const bool safe = GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) != 0 &&
-                      GetFileInformationByHandle(handle, &identity) != 0 &&
-                      (identity.dwFileAttributes &
-                       (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) == 0;
+    const bool safe =
+        GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof(basic)) != 0 &&
+        GetFileInformationByHandle(handle, &identity) != 0 &&
+        (identity.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ==
+            0;
     if (!safe) {
         CloseHandle(handle);
         return "unreadable";
@@ -751,8 +752,8 @@ std::string windows_notice_change_time(const std::filesystem::path& path)
         if (record->MajorVersion == 2 &&
             record->RecordLength >= offsetof(USN_RECORD_V2, FileName) &&
             record->RecordLength <= returned) {
-            const auto fence = "usn:" + std::to_string(record->Usn) + ":change:" +
-                               std::to_string(basic.ChangeTime.QuadPart);
+            const auto fence = "usn:" + std::to_string(record->Usn) +
+                               ":change:" + std::to_string(basic.ChangeTime.QuadPart);
             CloseHandle(handle);
             return fence;
         }
@@ -986,6 +987,10 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
         return "project:/" + asset.at("source").at("path").get<std::string>();
     };
     const auto usage_formats = sources.value("usageFormats", Json::object());
+    const bool has_active_text =
+        std::any_of(usage_formats.begin(), usage_formats.end(), [](const Json& format) {
+            return format.is_object() && format.value("markup", std::string{}) == "active-text";
+        });
     for (const auto& locale_definition : typed_localization.locales) {
         const auto& locale = locale_definition.locale;
         const auto& definition = locales.at(locale);
@@ -996,7 +1001,7 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
             throw std::runtime_error(default_style.error().front().message);
         const auto stack_for = [&](const std::string& alias, unsigned style_bits) {
             Json fonts = Json::array();
-            const auto append = [&](const std::string& family_id, bool allow_legacy_asset) {
+            const auto append = [&](const std::string& family_id) {
                 if (family_id == "sys") {
                     fonts.push_back(noveltea::kSystemFontAsset);
                     return;
@@ -1010,19 +1015,13 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                         found->second, (style_bits & core::FontBold) != 0,
                         (style_bits & core::FontItalic) != 0);
                     fonts.push_back(asset_path(face.asset));
-                } else if (allow_legacy_asset) {
-                    // Pre-#722 [f=] refers to an Asset alias, not a Font Family ID.
-                    auto legacy = core::AssetId::create(family_id);
-                    if (!legacy)
-                        throw std::runtime_error("Invalid inline font alias: " + family_id);
-                    fonts.push_back(asset_path(legacy.value()));
                 } else {
                     throw std::runtime_error("Unknown Font Family: " + family_id);
                 }
             };
-            append(alias, true);
+            append(alias);
             for (const auto& id : locale_definition.font_stack)
-                append(id.text(), false);
+                append(id.text());
             return fonts;
         };
         const auto fonts = stack_for(default_style.value().font_family.text(), core::FontRegular);
@@ -1064,14 +1063,31 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                 append(text, style.font_family.text(), core::FontRegular, style.size);
                 return;
             }
-            // Use the current runtime grammar, including real bold/italic faces.
-            // #722 replaces this parser atomically; coverage consumes its runs.
+            // Use the same BBCode grammar as the runtime, including real bold/italic faces.
             core::RichTextParseOptions options;
             options.default_style.font_alias = style.font_family.text();
             options.default_style.font_size = static_cast<unsigned>(style.size);
             const auto rich = core::parse_rich_text(text, options);
-            for (const auto& run : rich.runs)
-                append(run.text, run.style.font_alias, run.style.font_style, run.style.font_size);
+            for (const auto& run : rich.runs) {
+                if (!run.style.style_id.empty()) {
+                    const auto id = core::TextStyleId::create(run.style.style_id);
+                    if (!id)
+                        throw std::runtime_error("Invalid inline Text Style ID.");
+                    const auto inline_style = typography_model::resolve_typography(
+                        typography, typed_localization, locale, id.value());
+                    if (!inline_style)
+                        throw std::runtime_error(inline_style.error().front().message);
+                    append(run.text,
+                           run.style.font_alias.empty() ? inline_style.value().font_family.text()
+                                                        : run.style.font_alias,
+                           run.style.font_style,
+                           run.style.explicit_size ? run.style.font_size
+                                                   : inline_style.value().size);
+                } else {
+                    append(run.text, run.style.font_alias, run.style.font_style,
+                           run.style.explicit_size ? run.style.font_size : style.size);
+                }
+            }
         };
         Json messages = Json::array();
         for (const auto& view : sources.at("messages")) {
@@ -1121,6 +1137,7 @@ Json native_font_coverage_inputs(noveltea::authoring::ProjectSession& session, c
                                 {"text", definition.at("displayName")}});
         result.push_back({{"locale", locale},
                           {"supported", definition.value("supported", false)},
+                          {"hasActiveText", has_active_text},
                           {"fonts", fonts},
                           {"fingerprint", std::string{}},
                           {"messages", std::move(messages)}});
@@ -1631,8 +1648,8 @@ Json validate(std::string_view request_text)
             typography_revision(*state.session->verified_source_revisions_view()))
         state.font_inputs.reset();
     if (state.complete_project &&
-        state.complete_project_sources != complete_project_source_revisions(
-                                              state.session->verified_source_revisions_view()))
+        state.complete_project_sources !=
+            complete_project_source_revisions(state.session->verified_source_revisions_view()))
         state.complete_project.reset();
     // Even a presentation-only YAML mutation must retire the complete
     // Project projection: a later text edit must not accidentally reuse the
@@ -2061,8 +2078,15 @@ Json validate(std::string_view request_text)
                 const auto first = revisions.lower_bound(prefix);
                 return first != revisions.end() && first->first.starts_with(prefix);
             };
+            // The same compiled semantic proof validates BBCode references and
+            // every localized leaf, even in projects without spatial records.
+            const bool has_active_text =
+                state.font_inputs && std::any_of(state.font_inputs->begin(),
+                                                 state.font_inputs->end(), [](const Json& locale) {
+                                                     return locale.value("hasActiveText", false);
+                                                 });
             if (has_records("records/stages/") || has_records("records/compositions/") ||
-                has_records("records/motion-tracks/")) {
+                has_records("records/motion-tracks/") || has_active_text) {
                 const auto prepared = state.session->prepare_complete_working(
                     state.session->working_revision(), {}, true, true);
                 if (!prepared.accepted)

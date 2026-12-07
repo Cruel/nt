@@ -199,7 +199,8 @@ public:
     [[nodiscard]] core::Result<std::string, RuntimeExecutionError>
     resolve(const core::TextSource& source, std::string_view runtime_locale);
     [[nodiscard]] core::Result<runtime::ScriptTextResult, RuntimeExecutionError>
-    resolve_causal_text(const core::TextSource& source, std::string_view runtime_locale);
+    resolve_causal_text(const core::TextSource& source, std::string_view runtime_locale,
+                        core::TextMarkup markup);
 
     [[nodiscard]] core::Result<core::WaitEvaluation, core::Diagnostics>
     begin(const core::WaitSpec& wait);

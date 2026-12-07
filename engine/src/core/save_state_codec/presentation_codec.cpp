@@ -1390,9 +1390,9 @@ nlohmann::json encode_presented_text(const CompiledProject& project,
     std::string text = value->text;
     if (value->localized_message) {
         const MessageRealizer realizer(project.localization());
-        if (const auto realized = realizer.realize({value->localized_message->message_id,
-                                                    project.localization().source_locale,
-                                                    value->localized_message->arguments});
+        if (const auto realized = realizer.realize(
+                {value->localized_message->message_id, project.localization().source_locale,
+                 value->localized_message->arguments, value->markup});
             realized)
             text = realized->text;
     }
@@ -1437,11 +1437,13 @@ nlohmann::json encode_choice(const CompiledProject& project,
         return nullptr;
     const MessageRealizer realizer(project.localization());
     const auto canonical_text = [&](std::string_view current,
-                                    const std::optional<CapturedMessageOccurrence>& occurrence) {
+                                    const std::optional<CapturedMessageOccurrence>& occurrence,
+                                    TextMarkup markup = TextMarkup::Plain) {
         if (!occurrence)
             return std::string(current);
-        const auto realized = realizer.realize(
-            {occurrence->message_id, project.localization().source_locale, occurrence->arguments});
+        const auto realized =
+            realizer.realize({occurrence->message_id, project.localization().source_locale,
+                              occurrence->arguments, markup});
         return realized ? realized->text : std::string(current);
     };
     return std::visit(
@@ -1467,7 +1469,8 @@ nlohmann::json encode_choice(const CompiledProject& project,
                 for (const auto& option : choice.options)
                     options.push_back(
                         {{"edge", option.edge.text()},
-                         {"label", canonical_text(option.label, option.localized_message)},
+                         {"label",
+                          canonical_text(option.label, option.localized_message, option.markup)},
                          {"enabled", option.enabled},
                          {"markup", encode_enum(option.markup)},
                          {"localizedMessage", encode_captured_message(option.localized_message)}});

@@ -110,11 +110,17 @@ ActiveTextComponentSnapshot make_active_text_snapshot(const core::TypedRuntimeUI
         text = &*state.dialogue->line;
     if (text != nullptr) {
         snapshot.body = text->text;
-        snapshot.rich_text = core::parse_rich_text(text->text);
+        snapshot.rich_text =
+            core::parse_rich_text(text->markup == core::TextMarkup::ActiveText
+                                      ? text->text
+                                      : core::escape_rich_text_literal(text->text));
         snapshot.awaiting_continue = state.can_continue;
     } else if (state.room) {
         snapshot.body = state.room->description;
-        snapshot.rich_text = core::parse_rich_text(state.room->description);
+        snapshot.rich_text =
+            core::parse_rich_text(state.room->description_markup == core::TextMarkup::ActiveText
+                                      ? state.room->description
+                                      : core::escape_rich_text_literal(state.room->description));
     }
     if (shader_materials != nullptr)
         (void)resolve_active_text_material_occurrences(*shader_materials, snapshot.rich_text);

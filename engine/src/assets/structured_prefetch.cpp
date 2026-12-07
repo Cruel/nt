@@ -1079,7 +1079,12 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                     ? typography_project.localization().default_locale
                                     : impl.active_locale;
             const auto config = project_font_config(typography_project, locale);
-            auto document = core::parse_rich_text(*body);
+            auto document = core::parse_rich_text(
+                !text.active_text_body && text.text && text.text->markup == core::TextMarkup::Plain
+                    ? core::escape_rich_text_literal(*body)
+                    : *body);
+            for (const auto& diagnostic : document.diagnostics)
+                add_diagnostic(current_diagnostics, diagnostic.code, diagnostic.message);
             const auto& materials = impl.package->shader_materials();
             std::set<std::string> fonts{config.default_alias, std::string(kSystemFontAlias)};
             std::set<std::string> material_ids;
@@ -1093,8 +1098,13 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             for (const auto& run : document.runs) {
                 if (!run.style.font_alias.empty())
                     fonts.insert(run.style.font_alias);
+                else if (const auto* style = config.named_style(run.style.style_id))
+                    fonts.insert(style->font_family.text());
                 if (!run.style.material_id.empty())
                     material_ids.insert(run.style.material_id);
+                else if (const auto* style = config.named_style(run.style.style_id);
+                         style && style->material)
+                    material_ids.insert(style->material->material.text());
             }
             for (const auto& alias : fonts) {
                 if (alias != kSystemFontAlias && alias != kSystemFontDisplayName &&

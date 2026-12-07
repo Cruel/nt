@@ -1305,7 +1305,7 @@ RuntimeExecutor::resolve(const core::TextSource& source, std::string_view runtim
 
 core::Result<runtime::ScriptTextResult, RuntimeExecutionError>
 RuntimeExecutor::resolve_causal_text(const core::TextSource& source,
-                                     std::string_view runtime_locale)
+                                     std::string_view runtime_locale, core::TextMarkup markup)
 {
     if (const auto* lua = std::get_if<core::LuaTextExpression>(&source)) {
         runtime::ScriptInvocationRequest request{
@@ -1315,7 +1315,8 @@ RuntimeExecutor::resolve_causal_text(const core::TextSource& source,
             .invocation = std::nullopt,
             .source_context = m_gateway.current_source_context(),
             .result_kind = runtime::ScriptInvocationResultKind::Text,
-            .asset_path = std::nullopt};
+            .asset_path = std::nullopt,
+            .text_markup = markup};
         auto result = m_scripts.invoke(request, m_expression_capabilities);
         const auto* outcome = result.value_if();
         if (outcome == nullptr)
@@ -1965,7 +1966,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_gateway.request_autosave_safe_point();
                     return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::ShowTextInstruction>) {
-                    auto text = resolve_causal_text(value.text.source, runtime_locale);
+                    auto text =
+                        resolve_causal_text(value.text.source, runtime_locale, value.text.markup);
                     if (!text) {
                         if (const auto* diagnostics = std::get_if<core::Diagnostics>(&text.error()))
                             return fault(*diagnostics);
@@ -2417,7 +2419,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     core::SceneChoiceState state{
                         frame->scene, step, std::nullopt, {}, std::nullopt};
                     if (value.prompt) {
-                        auto prompt = resolve_causal_text(value.prompt->source, runtime_locale);
+                        auto prompt = resolve_causal_text(value.prompt->source, runtime_locale,
+                                                          value.prompt->markup);
                         if (!prompt) {
                             if (const auto* diagnostics =
                                     std::get_if<core::Diagnostics>(&prompt.error()))
@@ -2450,7 +2453,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                     "Scene choice condition produced no value"));
                             enabled = *condition_value;
                         }
-                        auto label = resolve_causal_text(option.label.source, runtime_locale);
+                        auto label = resolve_causal_text(option.label.source, runtime_locale,
+                                                         option.label.markup);
                         if (!label) {
                             if (const auto* diagnostics =
                                     std::get_if<core::Diagnostics>(&label.error()))

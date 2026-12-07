@@ -1786,6 +1786,22 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
         m_state->action_gateway =
             std::make_unique<ui::rmlui::RuntimeUiActionGateway>(m_state->typed_diagnostics);
     m_state->action_gateway->set_lua_state(m_state->lua_state);
+    m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
+        if (!state->active_text_presenter || !state->host)
+            return std::nullopt;
+        auto* doc = state->system_document(core::compiled::SystemLayoutRole::GameHud);
+        if (!doc || !active_text_surface(*doc, *state->host))
+            return std::nullopt;
+        auto activation =
+            state->active_text_presenter->activate_continue(state->action_gateway->view());
+        if (!activation.consumed)
+            return std::nullopt;
+        if (activation.local_state_changed) {
+            state->refresh_game_hud_map();
+            state->refresh_active_text_layout();
+        }
+        return !activation.input || state->dispatch_layout_typed_input(*activation.input);
+    });
     m_state->refresh_action_gateway_shell_slots();
     if (!m_state->data_model) {
         auto* state = m_state;
@@ -3571,6 +3587,8 @@ void RuntimeUI::clear_gameplay_ui_values()
 {
     if (!m_state)
         return;
+    if (m_state->active_text_presenter)
+        m_state->active_text_presenter->reset_playback();
     if (m_state->action_gateway)
         m_state->action_gateway->clear_gameplay_values();
     if (m_state->data_model)

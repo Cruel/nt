@@ -30,10 +30,16 @@ FontAssetConfig project_font_config(const core::CompiledProject& project, std::s
         if (auto resolved = core::compiled::resolve_typography(typography, project.localization(),
                                                                definition.locale, std::nullopt))
             config.locale_styles.emplace(definition.locale, std::move(resolved).value());
+    for (const auto& definition : project.localization().locales)
+        for (const auto& [id, style] : typography.styles)
+            if (auto resolved = core::compiled::resolve_typography(
+                    typography, project.localization(), definition.locale, id))
+                config.named_styles[definition.locale].emplace(id.text(),
+                                                               std::move(resolved).value());
     config.select_locale(std::string(locale));
     for (const auto& id : typography.fallback_font_stack)
         config.fallback_aliases.push_back(id.text());
-    // Preserve Asset aliases for pre-#722 inline markup and Layout dependencies.
+    // Layout dependencies still use font Asset aliases; ActiveText uses Font Families.
     for (const auto& asset : project.assets()) {
         if (asset.kind != core::compiled::AssetKind::Font || asset.id.text() == "sys")
             continue;

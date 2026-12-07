@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,6 +25,18 @@ struct ActiveTextStyleVisual {
     float glow_intensity = 0;
 
     bool operator==(const ActiveTextStyleVisual&) const = default;
+};
+
+struct ActiveTextSpanStyle {
+    std::string font_alias;
+    float size = 24.0f;
+    float line_spacing = 1.2f;
+    float letter_spacing = 0.0f;
+    std::vector<OpenTypeFeature> open_type_features{};
+    Color color{1, 1, 1, 1};
+    ActiveTextStyleVisual text_style{};
+    std::string material_id;
+    std::vector<core::RichTextMaterialOverride> material_overrides;
 };
 
 struct ActiveTextLayoutOptions {
@@ -46,6 +59,7 @@ struct ActiveTextLayoutOptions {
     ActiveTextStyleVisual text_style{};
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
+    std::map<std::string, ActiveTextSpanStyle> named_styles{};
 };
 
 struct ActiveTextGlyphVisual {
@@ -65,13 +79,10 @@ struct ActiveTextGlyphVisual {
     unsigned int font_size = 12;
     unsigned int font_style = core::FontRegular;
     float scale = 1.0f;
-    Vec2 offset{};
-    float glow = 0.0f;
     std::string object_id;
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
     bool diff = false;
-    core::RichTextAnimation animation{};
     PositionedGlyph shaped_glyph{};
     bool has_shaped_glyph = false;
     ActiveTextStyleVisual text_style{};

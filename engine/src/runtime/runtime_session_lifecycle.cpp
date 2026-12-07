@@ -86,10 +86,11 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     if (runtime_locale.empty())
         runtime_locale = project.localization().default_locale;
     const core::MessageRealizer restore_realizer(project.localization());
-    const auto realize_restored =
-        [&](const core::CapturedMessageOccurrence& occurrence) -> std::optional<std::string> {
-        const auto realized =
-            restore_realizer.realize({occurrence.message_id, runtime_locale, occurrence.arguments});
+    const auto realize_restored = [&](const core::CapturedMessageOccurrence& occurrence,
+                                      core::TextMarkup markup =
+                                          core::TextMarkup::Plain) -> std::optional<std::string> {
+        const auto realized = restore_realizer.realize(
+            {occurrence.message_id, runtime_locale, occurrence.arguments, markup});
         return realized ? std::optional<std::string>{realized->text} : std::nullopt;
     };
     const auto unavailable = []() {
@@ -101,7 +102,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     };
     if (auto& presented = decoded.value_if()->presented_text;
         presented && presented->localized_message) {
-        auto text = realize_restored(*presented->localized_message);
+        auto text = realize_restored(*presented->localized_message, presented->markup);
         if (!text)
             return unavailable();
         presented->text = std::move(*text);
@@ -123,7 +124,12 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
                 for (auto& option : value.options) {
                     if (!option.localized_message)
                         continue;
-                    auto text = realize_restored(*option.localized_message);
+                    auto text = [&] {
+                        if constexpr (std::is_same_v<T, core::SceneChoiceState>)
+                            return realize_restored(*option.localized_message);
+                        else
+                            return realize_restored(*option.localized_message, option.markup);
+                    }();
                     if (text)
                         option.label = std::move(*text);
                     else
@@ -137,7 +143,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     for (auto& entry : decoded.value_if()->text_log) {
         if (!entry.localized_message)
             continue;
-        auto text = realize_restored(*entry.localized_message);
+        auto text = realize_restored(*entry.localized_message, entry.markup);
         if (!text)
             return unavailable();
         entry.text = std::move(*text);

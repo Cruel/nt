@@ -46,11 +46,6 @@ std::vector<std::size_t> active_text_page_boundaries(const core::RichTextDocumen
     for (const auto& page_break : document.page_breaks) {
         add_boundary(page_break.run_index);
     }
-    for (std::size_t run_index = 0; run_index < document.runs.size(); ++run_index) {
-        if (document.runs[run_index].animation.wait_for_click) {
-            add_boundary(run_index + 1u);
-        }
-    }
     add_boundary(document.runs.size());
     std::sort(boundaries.begin(), boundaries.end());
     boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
@@ -65,8 +60,6 @@ Color to_color(const core::RichTextColor& color)
 {
     return Color::from_rgba8(color.r, color.g, color.b, color.a);
 }
-
-constexpr unsigned int kRichTextDefaultFontSize = 12;
 
 uint32_t active_text_style_bits(unsigned int style) noexcept
 {
@@ -86,12 +79,21 @@ uint32_t active_text_style_bits(unsigned int style) noexcept
     return bits;
 }
 
+const ActiveTextSpanStyle* named_style(const ActiveTextGlyph& glyph,
+                                       const ActiveTextLayoutOptions& options)
+{
+    if (glyph.style.style_id.empty())
+        return nullptr;
+    const auto found = options.named_styles.find(glyph.style.style_id);
+    return found == options.named_styles.end() ? nullptr : &found->second;
+}
+
 float resolved_glyph_size(const ActiveTextGlyph& glyph, const ActiveTextLayoutOptions& options)
 {
-    const float tagged =
-        (glyph.style.font_size > 0 && glyph.style.font_size != kRichTextDefaultFontSize)
-            ? static_cast<float>(glyph.style.font_size)
-            : options.default_text_size;
+    const auto* named = named_style(glyph, options);
+    const float tagged = glyph.style.explicit_size
+                             ? static_cast<float>(glyph.style.font_size)
+                             : (named ? named->size : options.default_text_size);
     const bool highlighted = !options.highlight_object_id.empty() &&
                              glyph.style.object_id == options.highlight_object_id;
     return tagged * (highlighted ? std::max(options.highlight_font_size_multiplier, 0.01f) : 1.0f);
@@ -101,8 +103,7 @@ float animation_scale(const ActiveTextGlyph& glyph, const ActiveTextLayoutOption
 {
     const bool highlighted = !options.highlight_object_id.empty() &&
                              glyph.style.object_id == options.highlight_object_id;
-    return glyph.scale *
-           (highlighted ? std::max(options.highlight_font_size_multiplier, 0.01f) : 1.0f);
+    return highlighted ? std::max(options.highlight_font_size_multiplier, 0.01f) : 1.0f;
 }
 
 VisibleTextPlan build_visible_text_plan(const core::RichTextDocument& document,
@@ -140,33 +141,32 @@ ActiveTextGlyphVisual make_visual(const ActiveTextGlyph& glyph,
     visual.run_index = glyph.run_index;
     visual.glyph_index = glyph.glyph_index;
     visual.cluster_index = glyph.glyph_index;
+    const auto* named = named_style(glyph, options);
     visual.color = to_color(glyph.style.color);
-    if (glyph.style.color.r == 0 && glyph.style.color.g == 0 && glyph.style.color.b == 0 &&
-        glyph.style.color.a == 255) {
-        visual.color = options.default_color;
+    if (!glyph.style.explicit_color) {
+        visual.color = named ? named->color : options.default_color;
     }
     visual.alpha = std::clamp(glyph.alpha, 0.0f, 1.0f);
     visual.font_alias = glyph.style.font_alias;
+    if (visual.font_alias.empty() && named)
+        visual.font_alias = named->font_alias;
     visual.font_size =
         static_cast<unsigned int>(std::max(std::round(resolved_glyph_size(glyph, options)), 1.0f));
     visual.font_style = glyph.style.font_style;
     visual.scale = animation_scale(glyph, options);
-    visual.offset = glyph.offset;
-    visual.glow = glyph.glow;
     visual.object_id = glyph.style.object_id;
     visual.material_id = glyph.style.material_id;
     visual.material_overrides = glyph.style.material_overrides;
     if (visual.material_id.empty()) {
-        visual.material_id = options.material_id;
-        visual.material_overrides = options.material_overrides;
+        visual.material_id = named ? named->material_id : options.material_id;
+        visual.material_overrides = named ? named->material_overrides : options.material_overrides;
     }
-    visual.text_style = options.text_style;
+    visual.text_style = named ? named->text_style : options.text_style;
     if (glyph.style.outline_thickness > 0.0f) {
         visual.text_style.outline = to_color(glyph.style.outline_color);
         visual.text_style.outline_size = glyph.style.outline_thickness;
     }
     visual.diff = glyph.style.diff;
-    visual.animation = glyph.animation;
     return visual;
 }
 
@@ -281,19 +281,20 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
             continue;
         }
         TextSpan span;
+        const auto* named = named_style(metadata.glyph, options);
         span.source_byte_begin = metadata.source_byte_begin;
         span.source_byte_end = metadata.source_byte_end;
-        span.font_alias = metadata.glyph.style.font_alias.empty() ? options.default_font_alias
-                                                                  : metadata.glyph.style.font_alias;
+        span.font_alias = metadata.glyph.style.font_alias.empty()
+                              ? (named ? named->font_alias : options.default_font_alias)
+                              : metadata.glyph.style.font_alias;
         span.font_style = active_text_style_bits(metadata.glyph.style.font_style);
         span.size = resolved_glyph_size(metadata.glyph, options);
-        span.letter_spacing = options.letter_spacing;
-        span.open_type_features = options.open_type_features;
-        span.line_height = options.line_spacing;
+        span.letter_spacing = named ? named->letter_spacing : options.letter_spacing;
+        span.open_type_features = named ? named->open_type_features : options.open_type_features;
+        span.line_height = named ? named->line_spacing : options.line_spacing;
         span.color = to_color(metadata.glyph.style.color);
-        if (metadata.glyph.style.color.r == 0 && metadata.glyph.style.color.g == 0 &&
-            metadata.glyph.style.color.b == 0 && metadata.glyph.style.color.a == 255) {
-            span.color = options.default_color;
+        if (!metadata.glyph.style.explicit_color) {
+            span.color = named ? named->color : options.default_color;
         }
         span.alpha = std::clamp(metadata.glyph.alpha, 0.0f, 1.0f);
         // Rendering color/reveal metadata is resolved from the original
@@ -304,7 +305,8 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
             if (previous.source_byte_end == span.source_byte_begin &&
                 previous.font_alias == span.font_alias && previous.font_style == span.font_style &&
                 previous.size == span.size && previous.letter_spacing == span.letter_spacing &&
-                previous.open_type_features == span.open_type_features) {
+                previous.open_type_features == span.open_type_features &&
+                previous.line_height == span.line_height) {
                 previous.source_byte_end = span.source_byte_end;
                 continue;
             }
@@ -507,8 +509,7 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
 
                 const float advance_width = std::max(positioned.advance.x, 1.0f);
                 const float height = line_height;
-                visual.bounds = {positioned.position.x + visual.offset.x,
-                                 line.baseline - line_height + visual.offset.y, advance_width,
+                visual.bounds = {positioned.position.x, line.baseline - line_height, advance_width,
                                  height};
                 add_object_span_rect(layout, object_indices, visual);
                 layout.glyphs.push_back(std::move(visual));
@@ -617,8 +618,7 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                 auto visual = make_visual(glyph, options);
                 visual.source_byte_begin = metadata.source_byte_begin;
                 visual.source_byte_end = metadata.source_byte_end;
-                visual.bounds = {x + visual.offset.x, y + visual.offset.y, shaped_glyph.advance,
-                                 line_height};
+                visual.bounds = {x, y, shaped_glyph.advance, line_height};
                 if (shaped_glyph.has_positioned) {
                     auto positioned = shaped_glyph.positioned;
                     positioned.source_byte_begin = metadata.source_byte_begin;

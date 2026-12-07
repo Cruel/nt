@@ -14,42 +14,42 @@ data:
           text:
             source:
               kind: inline
-              text: Plain [b]bold [i]bold italic[/i] bold[/b] plain. [u]underline[/u] [strike]strike[/strike]. [c=#8fd8ff]blue [b]nested[/b][/c] normal. [bc=#071018][bs=2]outlined[/bs][/bc] normal. [s=38]large[/s] normal. [f=sys][b]synthetic bold[/b] [i]synthetic italic[/i][/f]. [f=dejavusans-bold]real bold face[/f] [f=dejavusans-oblique]real oblique face[/f]. [x=8][y=-5]offset[b] restored[/b].
+              text: Plain [b]bold [i]bold italic[/i] bold[/b] plain. [u]underline[/u] [s]strike[/s]. [color=#8fd8ff]blue [b]nested[/b][/color] normal. [style=lab-outlined]outlined[/style] normal. [size=38]large[/size] normal. [font=sys][b]synthetic bold[/b] [i]synthetic italic[/i][/font]. [font=dejavusans][b]real bold face[/b] [i]real oblique face[/i][/font].
             markup: active-text
         - id: pages
           type: line
           text:
             source:
               kind: inline
-              text: "First page: continue only after reveal. [p]Second manual page: combine é and Å without splitting clusters. [p=0.6]Delayed page after 600 ms. Resize before continuing; text should reflow without losing the page/input boundary."
+              text: "First page: continue only after reveal. [page]Second manual page: combine é and Å without splitting clusters. [page 600ms]Delayed page after 600 ms. Resize before continuing; text should reflow without losing the page/input boundary."
             markup: active-text
         - id: effects
           type: line
           text:
             source:
               kind: inline
-              text: "[a effect=fade time=0.8]Fade[/a] [a effect=fadeacross time=0.8]Fade across[/a] [a effect=glow time=0.9 loop=3,0.2,1]Glow[/a] [a effect=nod time=0.9 loop=3,0.2,1]Nod[/a] [a effect=shake time=0.9 loop=3,0.2,1]Shake[/a] [a effect=tremble time=0.9 loop=3,0.2,1]Tremble[/a] [a effect=pop time=0.7]Pop[/a]. [a effect=fade time=1.5 wait=1 cs=0]Non-skippable wait[/a] then normal text."
+              text: "[fx=lab-fade]Fade[/fx] [fx=lab-fade-across]Fade across[/fx] [fx=lab-glow-pulse]Glow[/fx] [fx=lab-nod]Nod[/fx] [fx=lab-shake]Shake[/fx] [fx=lab-tremble]Tremble[/fx] [fx=lab-pop]Pop[/fx]. [pause 1.5s lock]Non-skippable pause[wait] then normal text."
             markup: active-text
         - id: diff
           type: line
           text:
             source:
               kind: inline
-              text: Unchanged notice. [d]Only this newly emphasized phrase[/d]. Unchanged ending.
+              text: Unchanged notice. [color=#960000]Only this newly emphasized phrase[/color]. Unchanged ending.
             markup: active-text
         - id: objects
           type: line
           text:
             source:
               kind: inline
-              text: "Only the linked phrase is an object span: [o=notice-button]the red notice button with a deliberately long label that can wrap across lines at larger text scales[/o]. Plain text beside it is not an interaction target. Hover and activate the linked phrase; the selected subject should be notice-button, not another button. Plain non-span text continues/reveals instead of selecting it."
+              text: "Only the linked phrase is an object span: [obj=notice-button]the red notice button with a deliberately long label that can wrap across lines at larger text scales[/obj]. Plain text beside it is not an interaction target. Hover and activate the linked phrase; the selected subject should be notice-button, not another button. Plain non-span text continues/reveals instead of selecting it."
             markup: active-text
         - id: unicode
           type: line
           text:
             source:
               kind: inline
-              text: "Latin clusters: é Å ﬁ. Mixed direction: [f=dejavusans]English العربية 123 עברית English[/f]. CJK: [f=ipag]日本語 中文[/f]. Wrap and enlarge text; compare readable clusters, order and fallback. No color-emoji claim."
+              text: "Latin clusters: é Å ﬁ. Mixed direction: [font=dejavusans]English العربية 123 עברית English[/font]. CJK: [font=ipag]日本語 中文[/font]. Wrap and enlarge text; compare readable clusters, order and fallback. No color-emoji claim."
             markup: active-text
         - id: notice-done
           type: line

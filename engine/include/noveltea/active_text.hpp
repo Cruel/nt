@@ -20,11 +20,7 @@ struct ActiveTextGlyph {
     std::size_t glyph_index = 0;
     std::size_t run_glyph_index = 0;
     core::RichTextStyle style{};
-    core::RichTextAnimation animation{};
-    Vec2 offset{};
     float alpha = 1.0f;
-    float scale = 1.0f;
-    float glow = 0.0f;
 };
 
 struct ActiveTextRunFrame {

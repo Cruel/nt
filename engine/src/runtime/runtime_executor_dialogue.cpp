@@ -407,7 +407,8 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
                     return commit(next);
             }
 
-            auto resolved = resolve_causal_text(line->text.source, runtime_locale);
+            auto resolved =
+                resolve_causal_text(line->text.source, runtime_locale, line->text.markup);
             if (!resolved)
                 return fault(execution_diagnostics(resolved.error()));
             auto* text = resolved.value_if();
@@ -625,7 +626,8 @@ RuntimeExecutor::run_dialogue_unit(std::string_view runtime_locale)
             }
             if (!enabled && !dialogue->settings.show_disabled_choices)
                 continue;
-            auto resolved = resolve_causal_text(edge->label.source, runtime_locale);
+            auto resolved =
+                resolve_causal_text(edge->label.source, runtime_locale, edge->label.markup);
             if (!resolved)
                 return fault(execution_diagnostics(resolved.error()));
             auto* label = resolved.value_if();

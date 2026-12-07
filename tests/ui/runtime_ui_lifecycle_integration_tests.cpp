@@ -3086,7 +3086,10 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
         noveltea::core::TextLogEntry{.kind = noveltea::core::TextLogEntryKind::Line,
                                      .origin = noveltea::core::SystemTextLogOrigin{},
                                      .speaker = speaker.value(),
-                                     .text = "[b]First <unsafe>[/b]",
+                                     .text = "[b]First <unsafe>[/b] [obj=key][font=sys][size=42]"
+                                             "[fx=shake][s][color=#abcdef]linked[/color][/s]"
+                                             "[/fx][/size][/font][/obj][pause 1s lock][wait]"
+                                             "[page][fast][nw]",
                                      .markup = noveltea::core::TextMarkup::ActiveText},
         noveltea::core::TextLogEntry{.kind = noveltea::core::TextLogEntryKind::Choice,
                                      .origin = noveltea::core::SystemTextLogOrigin{},
@@ -3146,6 +3149,12 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     REQUIRE(bodies.size() == 1);
     const auto first_body = bodies.front()->GetInnerRML();
     CHECK(first_body.find("nt-active-text__run--bold") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--strike") != std::string::npos);
+    CHECK(first_body.find("abcdef") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--object") == std::string::npos);
+    CHECK(first_body.find("shake") == std::string::npos);
+    CHECK(first_body.find("font-size") == std::string::npos);
+    CHECK(first_body.find("[pause") == std::string::npos);
     Rml::ElementList unsafe_elements;
     bodies.front()->GetElementsByTagName(unsafe_elements, "unsafe");
     CHECK(unsafe_elements.empty());

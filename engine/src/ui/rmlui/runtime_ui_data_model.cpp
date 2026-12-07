@@ -140,31 +140,6 @@ std::string color_attr(const core::RichTextColor& color)
     return out.str();
 }
 
-std::string effect_name(core::TextEffect effect)
-{
-    switch (effect) {
-    case core::TextEffect::Fade:
-        return "fade";
-    case core::TextEffect::FadeAcross:
-        return "fade-across";
-    case core::TextEffect::Glow:
-        return "glow";
-    case core::TextEffect::Nod:
-        return "nod";
-    case core::TextEffect::Shake:
-        return "shake";
-    case core::TextEffect::Test:
-        return "test";
-    case core::TextEffect::Tremble:
-        return "tremble";
-    case core::TextEffect::Pop:
-        return "pop";
-    case core::TextEffect::None:
-        break;
-    }
-    return "none";
-}
-
 std::string run_class(const core::RichTextRun& run)
 {
     std::string classes = "nt-active-text__run";
@@ -180,9 +155,6 @@ std::string run_class(const core::RichTextRun& run)
         classes += " nt-active-text__run--diff";
     if (!run.style.object_id.empty())
         classes += " nt-active-text__run--object";
-    if (run.animation.type != core::TextEffect::None)
-        classes += " nt-active-text__run--effect nt-active-text__run--effect-" +
-                   effect_name(run.animation.type);
     return classes;
 }
 
@@ -191,73 +163,113 @@ std::string glyph_text_rml(std::string_view text)
     return text == " " ? "&#160;" : escape_rml(text);
 }
 
-std::string glyph_style_rml(const ActiveTextGlyph& glyph)
+core::RichTextColor static_color(const core::compiled::MaterialColorValue& color,
+                                 double intensity = 1.0)
+{
+    const auto channel = [](double value) {
+        return static_cast<std::uint8_t>(std::clamp(value, 0.0, 1.0) * 255.0 + 0.5);
+    };
+    return {channel(color.r), channel(color.g), channel(color.b), channel(color.a * intensity)};
+}
+
+std::string glyph_style_rml(const ActiveTextGlyph& glyph,
+                            const core::compiled::ResolvedTypography* named)
 {
     std::ostringstream style;
-    style << "color: #" << std::hex << std::setw(2) << std::setfill('0')
-          << static_cast<int>(glyph.style.color.r) << std::setw(2)
-          << static_cast<int>(glyph.style.color.g) << std::setw(2)
-          << static_cast<int>(glyph.style.color.b) << std::dec << ";";
-    if (glyph.style.font_size != 12)
-        style << "font-size: " << glyph.style.font_size << "px;";
+    if (glyph.style.explicit_color)
+        style << "color: " << color_attr(glyph.style.color) << ";";
     if ((glyph.style.font_style & core::FontBold) != 0)
         style << "font-weight: bold;";
     if ((glyph.style.font_style & core::FontItalic) != 0)
-        style << "color: #bfe3ff;";
-    if ((glyph.style.font_style & core::FontUnderlined) != 0)
+        style << "font-style: italic;";
+    if ((glyph.style.font_style & core::FontStrikeThrough) != 0)
+        style << "text-decoration: line-through;";
+    else if ((glyph.style.font_style & core::FontUnderlined) != 0)
         style << "text-decoration: underline;";
+    if (named) {
+        style << "line-height: " << named->line_height
+              << ";letter-spacing: " << named->letter_spacing << "px;";
+        std::vector<std::string> effects;
+        if (named->outline && named->outline->size > 0.0) {
+            std::ostringstream effect;
+            effect << "outline(" << named->outline->size << "px "
+                   << color_attr(static_color(named->outline->color)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (named->shadow) {
+            std::ostringstream effect;
+            const auto& shadow = *named->shadow;
+            if (shadow.softness > 0.0)
+                effect << "glow(0px " << shadow.softness << "px ";
+            else
+                effect << "shadow(";
+            effect << shadow.offset.x << "px " << shadow.offset.y << "px "
+                   << color_attr(static_color(shadow.color)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (named->glow && named->glow->radius > 0.0 && named->glow->intensity > 0.0) {
+            std::ostringstream effect;
+            effect << "glow(" << named->glow->radius << "px "
+                   << color_attr(static_color(named->glow->color, named->glow->intensity)) << ")";
+            effects.push_back(effect.str());
+        }
+        if (!effects.empty()) {
+            style << "font-effect: ";
+            for (std::size_t i = 0; i < effects.size(); ++i)
+                style << (i == 0 ? "" : ", ") << effects[i];
+            style << ";";
+        }
+    }
     return style.str();
 }
 
-std::string glyph_rml(const ActiveTextGlyph& glyph)
+std::string glyph_rml(const ActiveTextGlyph& glyph, const core::compiled::ResolvedTypography* named)
 {
     core::RichTextRun class_source;
     class_source.style = glyph.style;
-    class_source.animation = glyph.animation;
 
     std::ostringstream out;
     out << "<span class=\"nt-active-text__glyph " << run_class(class_source) << "\"";
-    out << " style=\"" << glyph_style_rml(glyph) << "\"";
+    out << " style=\"" << glyph_style_rml(glyph, named) << "\"";
     out << " data-run-index=\"" << glyph.run_index << "\"";
     out << " data-glyph-index=\"" << glyph.glyph_index << "\"";
-    if (!glyph.style.object_id.empty())
-        out << " data-object-id=\"" << escape_rml(glyph.style.object_id) << "\"";
-    if (!glyph.style.material_id.empty())
-        out << " data-material=\"" << escape_rml(glyph.style.material_id) << "\"";
-    if (!glyph.style.font_alias.empty())
-        out << " data-font=\"" << escape_rml(glyph.style.font_alias) << "\"";
-    if (glyph.style.font_size != 12)
-        out << " data-font-size=\"" << glyph.style.font_size << "\"";
-    if (glyph.offset.x != 0.0f)
-        out << " data-x-offset=\"" << std::fixed << std::setprecision(3) << glyph.offset.x << "\"";
-    if (glyph.offset.y != 0.0f)
-        out << " data-y-offset=\"" << std::fixed << std::setprecision(3) << glyph.offset.y << "\"";
-    if (glyph.scale != 1.0f)
-        out << " data-scale=\"" << std::fixed << std::setprecision(3) << glyph.scale << "\"";
     if (glyph.alpha != 1.0f)
         out << " data-alpha=\"" << std::fixed << std::setprecision(3) << glyph.alpha << "\"";
-    if (glyph.glow != 0.0f)
-        out << " data-glow=\"" << std::fixed << std::setprecision(3) << glyph.glow << "\"";
     if (glyph.style.diff)
         out << " data-diff=\"true\"";
-    if (glyph.animation.type != core::TextEffect::None) {
-        out << " data-effect=\"" << effect_name(glyph.animation.type) << "\"";
-        out << " data-effect-fallback=\"semantic\"";
-        if (glyph.animation.duration_ms > 0)
-            out << " data-effect-duration-ms=\"" << glyph.animation.duration_ms << "\"";
-        if (glyph.animation.delay_ms > 0)
-            out << " data-effect-delay-ms=\"" << glyph.animation.delay_ms << "\"";
-    }
-    out << " data-color=\"" << color_attr(glyph.style.color) << "\">" << glyph_text_rml(glyph.text)
-        << "</span>";
+    out << " data-color=\"" << color_attr(glyph.style.color) << "\">";
+    const bool both = (glyph.style.font_style & (core::FontUnderlined | core::FontStrikeThrough)) ==
+                      (core::FontUnderlined | core::FontStrikeThrough);
+    if (both)
+        out << "<span style=\"text-decoration: underline;\">";
+    out << glyph_text_rml(glyph.text);
+    if (both)
+        out << "</span>";
+    out << "</span>";
     return out.str();
 }
 
-std::string text_log_body_rml(const core::TextLogEntry& entry)
+std::string text_log_body_rml(const core::TextLogEntry& entry,
+                              const assets::AssetManager* asset_manager)
 {
-    const auto document = core::parse_rich_text(entry.text);
-    if (document.runs.empty())
+    if (entry.markup != core::TextMarkup::ActiveText)
         return paragraph_rml(entry.text);
+    auto document = core::parse_rich_text(entry.text);
+    for (auto& run : document.runs) {
+        if (asset_manager && !run.style.explicit_color)
+            if (const auto* style = asset_manager->font_config().named_style(run.style.style_id)) {
+                run.style.color = static_color(style->color);
+                run.style.explicit_color = true;
+            }
+        run.style.object_id.clear();
+        run.style.font_alias.clear();
+        run.style.material_id.clear();
+        run.style.material_attributes.clear();
+        run.style.material_overrides.clear();
+        run.style.explicit_size = false;
+    }
+    if (document.runs.empty())
+        return paragraph_rml(document.plain_text);
 
     const auto frame =
         build_active_text_frame(document, ActiveTextOptions{.reveal_progress = 1.0f});
@@ -284,13 +296,16 @@ std::string text_log_body_rml(const core::TextLogEntry& entry)
                 close_paragraph();
             else {
                 open_paragraph();
-                out << glyph_rml(glyph);
+                const auto* named =
+                    asset_manager ? asset_manager->font_config().named_style(run.style.style_id)
+                                  : nullptr;
+                out << glyph_rml(glyph, named);
             }
         }
     }
     close_paragraph();
     const auto rich = out.str();
-    return rich.empty() ? paragraph_rml(entry.text) : rich;
+    return rich.empty() ? paragraph_rml(document.plain_text) : rich;
 }
 
 template<class Id>
@@ -1619,10 +1634,10 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
     }
     for (std::size_t i = 0; i < view.text_log.entries.size(); ++i) {
         const auto& entry = view.text_log.entries[i];
-        out.text_log.entries.push_back({static_cast<std::uint64_t>(i), text_log_kind(entry.kind),
-                                        entry.speaker.has_value(),
-                                        entry.speaker ? entry.speaker->text() : std::string{},
-                                        entry.text, text_log_body_rml(entry)});
+        out.text_log.entries.push_back(
+            {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
+             entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
+             text_log_body_rml(entry, m_impl->license_assets)});
     }
     m_impl->dirty_all();
 }

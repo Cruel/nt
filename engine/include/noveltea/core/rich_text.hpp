@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,38 +12,6 @@
 #include "noveltea/core/diagnostic.hpp"
 
 namespace noveltea::core {
-
-enum class TextStyleType : int {
-    None = 0,
-    Animation = 1,
-    Bold,
-    BorderColor,
-    BorderSize,
-    Color,
-    Diff,
-    Font,
-    Italic,
-    Material,
-    Object,
-    PageBreak,
-    Size,
-    Strike,
-    Underline,
-    XOffset,
-    YOffset,
-};
-
-enum class TextEffect : int {
-    None = 0,
-    Fade = 1,
-    FadeAcross,
-    Glow,
-    Nod,
-    Shake,
-    Test,
-    Tremble,
-    Pop,
-};
 
 enum FontStyle : unsigned int {
     FontRegular = 0,
@@ -59,18 +28,13 @@ struct RichTextColor {
     std::uint8_t a = 255;
 };
 
-struct RichTextAnimation {
-    TextEffect type = TextEffect::None;
-    std::string equation = "quad";
-    std::string value;
-    int duration_ms = 0;
-    int delay_ms = 0;
-    int loop_count = 0;
-    int loop_delay_ms = 0;
-    float speed = 1.0f;
-    bool loop_yoyo = true;
-    bool skippable = true;
-    bool wait_for_click = false;
+enum class RichTextBeat {
+    None,
+    Pause,
+    LockedPause,
+    Wait,
+    Fast,
+    NoWait
 };
 
 struct RichTextMaterialAttribute {
@@ -97,16 +61,17 @@ struct RichTextMaterialOverride {
 };
 
 struct RichTextStyle {
+    std::string style_id;
     std::string font_alias;
     std::string material_id;
     std::vector<RichTextMaterialAttribute> material_attributes;
     std::vector<RichTextMaterialOverride> material_overrides;
     std::string object_id;
-    int x_offset = 0;
-    int y_offset = 0;
     unsigned int font_size = 12;
+    bool explicit_size = false;
     unsigned int font_style = FontRegular;
     RichTextColor color{};
+    bool explicit_color = false;
     RichTextColor outline_color{};
     float outline_thickness = 0.0f;
     bool diff = false;
@@ -115,7 +80,10 @@ struct RichTextStyle {
 struct RichTextRun {
     std::string text;
     RichTextStyle style;
-    RichTextAnimation animation;
+    RichTextBeat beat = RichTextBeat::None;
+    int duration_ms = 0;
+    float speed = 1.0f;
+    bool absolute_speed = false;
     bool new_group = false;
     bool start_on_new_line = false;
 };
@@ -135,7 +103,10 @@ struct RichTextDocument {
 
 struct RichTextParseOptions {
     RichTextStyle default_style{};
-    RichTextAnimation default_animation{};
+    // The owning authoring boundary validates every authored reference, even shadowed spans.
+    std::function<std::optional<std::string>(std::string_view, std::string_view,
+                                             const std::vector<RichTextMaterialAttribute>&)>
+        validate_reference{};
 };
 
 struct RichTextPage {
@@ -156,6 +127,7 @@ struct RichTextTimelineItem {
 [[nodiscard]] RichTextDocument parse_rich_text(std::string_view text,
                                                const RichTextParseOptions& options = {});
 [[nodiscard]] std::string strip_rich_text_tags(std::string_view text);
+[[nodiscard]] std::string escape_rich_text_literal(std::string_view text);
 [[nodiscard]] RichTextDocument diff_room_description(std::string_view previous,
                                                      std::string_view current,
                                                      const RichTextParseOptions& options = {});

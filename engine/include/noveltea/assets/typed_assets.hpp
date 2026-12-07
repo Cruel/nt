@@ -11,9 +11,11 @@
 #include <cstdint>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace noveltea::assets {
@@ -63,6 +65,16 @@ struct FontAssetConfig {
     std::vector<LocaleFontStackAssetConfig> locale_fallbacks;
     std::vector<FontFamilyAssetDesc> families;
     std::map<std::string, core::compiled::ResolvedTypography> locale_styles{};
+    std::map<std::string, std::map<std::string, core::compiled::ResolvedTypography>> named_styles{};
+
+    [[nodiscard]] const core::compiled::ResolvedTypography* named_style(std::string_view id) const
+    {
+        const auto locale = named_styles.find(active_locale);
+        if (locale == named_styles.end())
+            return nullptr;
+        const auto style = locale->second.find(std::string(id));
+        return style == locale->second.end() ? nullptr : &style->second;
+    }
 
     void select_locale(std::string locale)
     {

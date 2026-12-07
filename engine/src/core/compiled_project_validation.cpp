@@ -2,8 +2,10 @@
 
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/typography.hpp"
+#include "noveltea/render/material.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +79,7 @@ public:
 #undef INDEX
     }
 
-    Diagnostics run()
+    Diagnostics run(std::set<MessageId>* active_text_messages)
     {
         validate_localization();
         validate_typography();
@@ -85,6 +87,9 @@ public:
         validate_root_and_resources();
         validate_definitions();
         validate_spatial_references();
+        if (active_text_messages)
+            active_text_messages->insert(m_validated_active_text_messages.begin(),
+                                         m_validated_active_text_messages.end());
         return std::move(m_diagnostics);
     }
 
@@ -560,6 +565,48 @@ private:
         }
     }
 
+    void validate_active_text(std::string_view value, const std::string& path)
+    {
+        RichTextParseOptions options;
+        options.validate_reference = [&](std::string_view tag, std::string_view id,
+                                         const std::vector<RichTextMaterialAttribute>& attributes)
+            -> std::optional<std::string> {
+            if (tag == "style") {
+                const auto typed = TextStyleId::create(std::string(id));
+                if (!typed || !m_input.typography.styles.contains(typed.value()))
+                    return "Unknown Text Style: " + std::string(id);
+            } else if (tag == "font") {
+                const auto typed = FontFamilyId::create(std::string(id));
+                if (id != "sys" &&
+                    (!typed || !m_input.typography.font_families.contains(typed.value())))
+                    return "Unknown Font Family: " + std::string(id);
+            } else if (tag == "obj") {
+                const auto typed = InteractableInstanceId::create(std::string(id));
+                if (!typed || !m_interactable_instances.contains(typed.value()))
+                    return "Unknown Interactable Instance: " + std::string(id);
+            } else if (tag == "fx") {
+                const auto typed = MaterialId::create(std::string(id));
+                const auto* material = typed ? material_interface(typed.value()) : nullptr;
+                if (!material || material->role != MaterialRole::ActiveText)
+                    return "Unknown or incompatible ActiveText Material: " + std::string(id);
+                for (const auto& attribute : attributes) {
+                    const auto parameter =
+                        std::find_if(material->parameters.begin(), material->parameters.end(),
+                                     [&](const auto& item) { return item.name == attribute.name; });
+                    if (parameter == material->parameters.end() || parameter->renderer_binding ||
+                        !noveltea::valid_active_text_material_parameter(
+                            static_cast<noveltea::ShaderUniformType>(parameter->type),
+                            attribute.value))
+                        return "Invalid ActiveText Material parameter: " + attribute.name;
+                }
+            }
+            return std::nullopt;
+        };
+        const auto document = parse_rich_text(value, options);
+        for (const auto& diagnostic : document.diagnostics)
+            error(diagnostic.code, diagnostic.message, path + diagnostic.json_pointer);
+    }
+
     void validate_text(const TextContent& text, const std::string& path)
     {
         const auto* message = std::get_if<MessageRef>(&text.source);
@@ -568,6 +615,30 @@ private:
                   "Message ID '" + std::to_string(message->id) +
                       "' is absent from the source locale catalog.",
                   path + "/source/id");
+        if (text.markup != TextMarkup::ActiveText)
+            return;
+        if (const auto* literal = std::get_if<InlineText>(&text.source))
+            validate_active_text(literal->value, path + "/source/value");
+        if (!message || !m_validated_active_text_messages.insert(message->id).second)
+            return;
+        for (std::size_t i = 0; i < m_input.localization.catalogs.size(); ++i) {
+            const auto& catalog = m_input.localization.catalogs[i];
+            for (std::size_t j = 0; j < catalog.entries.size(); ++j) {
+                const auto& entry = catalog.entries[j];
+                if (entry.message_id != message->id)
+                    continue;
+                const auto entry_path =
+                    "/localization/catalogs/" + std::to_string(i) + "/entries/" + std::to_string(j);
+                validate_active_text(entry.value, entry_path + "/value");
+                if (entry.pattern)
+                    for (std::size_t k = 0; k < entry.pattern->nodes.size(); ++k) {
+                        const auto& node = entry.pattern->nodes[k];
+                        if (node.kind == MessagePatternNodeKind::Text)
+                            validate_active_text(node.text, entry_path + "/pattern/nodes/" +
+                                                                std::to_string(k) + "/text");
+                    }
+            }
+        }
     }
 
     void validate_condition(const Condition& condition, const std::string& path,
@@ -5475,6 +5546,7 @@ private:
     const CompiledProjectInput& m_input;
     Diagnostics m_diagnostics;
     std::unordered_set<MessageId> m_message_ids;
+    std::unordered_set<MessageId> m_validated_active_text_messages;
 #define MAP(member, id_type) std::unordered_map<id_type, std::size_t> m_##member
     MAP(properties, PropertyId);
     MAP(traits, TraitId);
@@ -5524,6 +5596,10 @@ std::vector<std::string> message_selector_contract(const LocalizationEntry& entr
     return result;
 }
 
-Diagnostics validate_semantics(const CompiledProjectInput& input) { return Validator(input).run(); }
+Diagnostics validate_semantics(const CompiledProjectInput& input,
+                               std::set<MessageId>* active_text_messages)
+{
+    return Validator(input).run(active_text_messages);
+}
 
 } // namespace noveltea::core::compiled::detail

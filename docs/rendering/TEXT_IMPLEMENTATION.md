@@ -79,12 +79,32 @@ The first implementation is render-thread-owned. FreeType faces and HarfBuzz fon
 
 ## Font Styling
 
+ActiveText uses strict BBCode v1. Formatting spans are `[b]`, `[i]`, `[u]`, `[s]`,
+`[style=id]`, `[font=family]`, `[size=pixels]`, and `[color=#rrggbbaa]`.
+`[fx=material parameter=value]` selects a single ActiveText Material for a span; an inner
+Material overrides the outer one. Object links use `[obj=id]`. Double brackets represent
+literal brackets, so the former shorthand is no longer an object link. Legacy effect tags
+and CPU displacement/easing are removed; kinetic effects are shader Materials.
+The parser preserves pacing beats separately from visual formatting, and authored references
+are checked at project validation. Plain text and interpolated ActiveText message arguments
+are treated as literal text rather than authored BBCode.
+
 Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. Real font faces take precedence over FreeType synthetic embolden/oblique; glyph cache entries distinguish synthetic styles. Underline and strikethrough use continuous quads over the shaped advances, positioned and sized using the resolved face's metrics (including OS/2 strike metrics when available). Plain and styled text can supply OpenType feature tags to HarfBuzz without changing UTF-8 cluster semantics.
 
 Timed page breaks retain their authored delay through page extraction. The disposable presenter
 counts Gameplay clock time only after the current page has fully revealed; click and timer expiry
 are alternative triggers for one page transition, never two advances in one update. The next
 page starts unrevealed. No timer is added to committed Dialogue state.
+
+Pacing is local to the page: `[speed *2]` multiplies the configured base reveal rate,
+while `[speed 60]` supplies an absolute rate. Sentence punctuation defaults to 150 ms
+and clause punctuation to 70 ms. A normal click snaps through soft pauses until the next
+`[wait]`, locked pause, page boundary, or end; semantic FastForward remains a runtime
+input and can bypass locks. `[fast]` snaps the preceding page prefix without crossing a
+hard stop. A final `[nw]` emits Continue only when the committed runtime permits it.
+Session replacement discards disposable pacing timers; the presenter reconstructs from the
+committed normalized Dialogue cursor. The TextLog keeps static decoration and named-style
+appearance but not object links, font/size overrides, shader Materials or flow beats.
 
 ActiveText shaping and glyph rasterization use the same renderer-owned `TextEngine`. RuntimeUI owns
 playback/layout metadata and retains asynchronous typed leases for the project default font plus each

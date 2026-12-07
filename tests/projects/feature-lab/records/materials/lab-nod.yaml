@@ -1,0 +1,8 @@
+id: lab-nod
+label: lab-nod
+data:
+  base:
+    kind: preset
+    preset: nod
+  parameters: {}
+  textures: {}

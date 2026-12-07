@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cmath>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -16,23 +17,6 @@ namespace {
 nlohmann::json encode_color(const RichTextColor& color)
 {
     return {{"r", color.r}, {"g", color.g}, {"b", color.b}, {"a", color.a}};
-}
-
-nlohmann::json encode_animation(const RichTextAnimation& animation)
-{
-    return {
-        {"type", static_cast<int>(animation.type)},
-        {"equation", animation.equation},
-        {"value", animation.value},
-        {"duration_ms", animation.duration_ms},
-        {"delay_ms", animation.delay_ms},
-        {"loop_count", animation.loop_count},
-        {"loop_delay_ms", animation.loop_delay_ms},
-        {"speed", animation.speed},
-        {"loop_yoyo", animation.loop_yoyo},
-        {"skippable", animation.skippable},
-        {"wait_for_click", animation.wait_for_click},
-    };
 }
 
 nlohmann::json encode_material_value(const RichTextMaterialValue& value)
@@ -68,16 +52,17 @@ nlohmann::json encode_style(const RichTextStyle& style)
                              {"value", encode_material_value(override_value.value)}});
     }
     return {
+        {"style_id", style.style_id},
         {"font_alias", style.font_alias},
         {"material_id", style.material_id},
         {"material_attributes", std::move(attributes)},
         {"material_overrides", std::move(overrides)},
         {"object_id", style.object_id},
-        {"x_offset", style.x_offset},
-        {"y_offset", style.y_offset},
         {"font_size", style.font_size},
+        {"explicit_size", style.explicit_size},
         {"font_style", style.font_style},
         {"color", encode_color(style.color)},
+        {"explicit_color", style.explicit_color},
         {"outline_color", encode_color(style.outline_color)},
         {"outline_thickness", style.outline_thickness},
         {"diff", style.diff},
@@ -89,7 +74,10 @@ nlohmann::json encode_run(const RichTextRun& run)
     return {
         {"text", run.text},
         {"style", encode_style(run.style)},
-        {"animation", encode_animation(run.animation)},
+        {"beat", static_cast<int>(run.beat)},
+        {"duration_ms", run.duration_ms},
+        {"speed", run.speed},
+        {"absolute_speed", run.absolute_speed},
         {"new_group", run.new_group},
         {"start_on_new_line", run.start_on_new_line},
     };
@@ -212,6 +200,7 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
 
             const auto style_value = run_value.find("style");
             if (style_value != run_value.end() && style_value->is_object()) {
+                run.style.style_id = style_value->value("style_id", "");
                 run.style.font_alias = style_value->value("font_alias", "");
                 run.style.material_id = style_value->value("material_id", "");
                 if (const auto attributes = style_value->find("material_attributes");
@@ -237,9 +226,9 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
                     }
                 }
                 run.style.object_id = style_value->value("object_id", "");
-                run.style.x_offset = style_value->value("x_offset", 0);
-                run.style.y_offset = style_value->value("y_offset", 0);
                 run.style.font_size = style_value->value("font_size", 12u);
+                run.style.explicit_size = style_value->value("explicit_size", false);
+                run.style.explicit_color = style_value->value("explicit_color", false);
                 run.style.font_style = style_value->value("font_style", 0u);
                 run.style.outline_thickness = style_value->value("outline_thickness", 0.0f);
                 run.style.diff = style_value->value("diff", false);
@@ -251,20 +240,32 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
                 }
             }
 
-            const auto animation_value = run_value.find("animation");
-            if (animation_value != run_value.end() && animation_value->is_object()) {
-                run.animation.type = static_cast<TextEffect>(animation_value->value("type", 0));
-                run.animation.equation = animation_value->value("equation", "quad");
-                run.animation.value = animation_value->value("value", "");
-                run.animation.duration_ms = animation_value->value("duration_ms", 0);
-                run.animation.delay_ms = animation_value->value("delay_ms", 0);
-                run.animation.loop_count = animation_value->value("loop_count", 0);
-                run.animation.loop_delay_ms = animation_value->value("loop_delay_ms", 0);
-                run.animation.speed = animation_value->value("speed", 1.0f);
-                run.animation.loop_yoyo = animation_value->value("loop_yoyo", true);
-                run.animation.skippable = animation_value->value("skippable", true);
-                run.animation.wait_for_click = animation_value->value("wait_for_click", false);
-            }
+            if (run_value.contains("animation"))
+                return false;
+            const auto beat = json_access::member(run_value, "beat");
+            const auto duration = json_access::member(run_value, "duration_ms");
+            const auto speed = json_access::member(run_value, "speed");
+            const auto absolute = json_access::member(run_value, "absolute_speed");
+            if (!beat || !duration || !speed || !absolute)
+                return false;
+            const auto kind = json_access::get<int>(*beat);
+            const auto milliseconds = json_access::get<int>(*duration);
+            const auto rate = json_access::get<float>(*speed);
+            const auto is_absolute = json_access::get<bool>(*absolute);
+            if (!kind || *kind < 0 || *kind > static_cast<int>(RichTextBeat::NoWait) ||
+                !milliseconds || *milliseconds < 0 || *milliseconds > 60000 || !rate ||
+                !std::isfinite(*rate) || !is_absolute || *rate < (*is_absolute ? 1.0f : 0.1f) ||
+                *rate > (*is_absolute ? 1000.0f : 10.0f))
+                return false;
+            run.beat = static_cast<RichTextBeat>(*kind);
+            run.duration_ms = *milliseconds;
+            run.speed = *rate;
+            run.absolute_speed = *is_absolute;
+            const bool pause =
+                run.beat == RichTextBeat::Pause || run.beat == RichTextBeat::LockedPause;
+            if ((pause != (run.duration_ms > 0)) ||
+                (run.beat != RichTextBeat::None && !run.text.empty()))
+                return false;
             document.runs.push_back(std::move(run));
         }
     }

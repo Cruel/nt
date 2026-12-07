@@ -50,6 +50,18 @@ describe('authoring dialogues schema', () => {
     expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
   });
 
+  it('round-trips escaped brackets as literal dialogue text', () => {
+    const source = '[[label|id]] [obj=key]Key[/obj]';
+    const parsed = parseDialogueCueMarkup(source);
+    expect(parsed.text).toBe('[label|id] Key');
+    expect(parsed.cues).toEqual([
+      expect.objectContaining({ kind: 'active-text', token: '[obj=key]' }),
+      expect.objectContaining({ kind: 'active-text', token: '[/obj]' }),
+    ]);
+    expect(parsed.diagnostics).toEqual([]);
+    expect(serializeDialogueCueMarkup(parsed.text, parsed.cues)).toBe(source);
+  });
+
   it('retains malformed source markup as an actionable invalid cue', () => {
     const parsed = parseDialogueCueMarkup('Hello [nt-cue id=broken]');
     expect(parsed.text).toBe('Hello ');

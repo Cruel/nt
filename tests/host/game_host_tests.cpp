@@ -2520,12 +2520,19 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
         {"color", "#000000"}, {"durationMs", 250}, {"kind", "fade"}, {"skippable", true}};
     if (reject_font) {
-        project["resources"]["assets"].push_back(
-            {{"id", "late-font"}, {"kind", "font"}, {"path", "assets/fonts/late.ttf"},
-             {"aliases", nlohmann::json::array()}});
+        project["resources"]["assets"].push_back({{"id", "late-font"},
+                                                  {"kind", "font"},
+                                                  {"path", "assets/fonts/late.ttf"},
+                                                  {"aliases", nlohmann::json::array()}});
+        project["typography"]["fontFamilies"]["late-font"] = {
+            {"regular", {{"kind", "asset"}, {"id", "late-font"}}}, {"syntheticStyles", true}};
+        if (!project["typography"].contains("fallbackFontStack"))
+            project["typography"]["fallbackFontStack"] = nlohmann::json::array();
+        if (!project["typography"].contains("styles"))
+            project["typography"]["styles"] = nlohmann::json::object();
         project["definitions"]["rooms"][1]["description"] = {
             {"markup", "active-text"},
-            {"source", {{"kind", "inline"}, {"text", "[font id=late-font]Hall room.[/font]"}}}};
+            {"source", {{"kind", "inline"}, {"text", "[font=late-font]Hall room.[/font]"}}}};
     }
     const auto fixture = project.dump();
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
@@ -2665,7 +2672,8 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         CHECK(runtime_ui.gameplay_values->view.room->description ==
               committed_ui.view.room->description);
         CHECK(assets.leased_font_on_owner(system_font));
-        CHECK_FALSE(assets.leased_font_on_owner({.alias = "late-font", .source_path = std::nullopt}));
+        CHECK_FALSE(
+            assets.leased_font_on_owner({.alias = "late-font", .source_path = std::nullopt}));
         host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
         gate.clear_package_on_owner();
         return;

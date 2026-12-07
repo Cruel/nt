@@ -2549,6 +2549,10 @@ public:
         return m_localization;
     }
     [[nodiscard]] const compiled::Typography& typography() const noexcept { return m_typography; }
+    [[nodiscard]] bool is_active_text_message(MessageId id) const noexcept
+    {
+        return m_active_text_messages.contains(id);
+    }
     [[nodiscard]] const compiled::LocalizationCatalog*
     find_localization_catalog(std::string_view locale) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
@@ -2713,6 +2717,7 @@ private:
     std::shared_ptr<const SpatialDefinitions> m_spatial;
     std::shared_ptr<const FeatureContractGraph> m_feature_contract;
     compiled::Typography m_typography;
+    std::set<MessageId> m_active_text_messages;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index
     NOVELTEA_COMPILED_INDEX(PropertyId, property);

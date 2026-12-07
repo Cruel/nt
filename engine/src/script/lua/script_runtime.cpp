@@ -579,6 +579,7 @@ struct ScriptRuntime::Impl {
     std::optional<core::compiled::Localization> localization;
     std::string runtime_locale;
     bool capture_managed_messages = false;
+    core::TextMarkup captured_text_markup = core::TextMarkup::Plain;
     std::vector<CapturedMessage> captured_messages;
 
     [[nodiscard]] std::optional<core::CapturedMessageOccurrence>
@@ -963,7 +964,8 @@ int ScriptRuntime::managed_message_callback(lua_State* state)
                     ? std::string_view{runtime->m_impl->localization->default_locale}
                     : std::string_view{runtime->m_impl->runtime_locale};
             const auto realized =
-                realizer.realize({static_cast<core::MessageId>(raw_id), locale, *arguments});
+                realizer.realize({static_cast<core::MessageId>(raw_id), locale, *arguments,
+                                  runtime->m_impl->captured_text_markup});
             if (!realized) {
                 error_message = "Managed Message could not be realized";
             } else {
@@ -1000,7 +1002,8 @@ int ScriptRuntime::message_ref_callback(lua_State* state)
                     runtime->m_impl->runtime_locale.empty()
                         ? std::string_view{runtime->m_impl->localization->default_locale}
                         : std::string_view{runtime->m_impl->runtime_locale};
-                const auto realized = realizer.realize({reference->value.id, locale, *arguments});
+                const auto realized = realizer.realize({reference->value.id, locale, *arguments,
+                                                        runtime->m_impl->captured_text_markup});
                 if (!realized) {
                     error_message = "Message reference could not be realized";
                 } else {
@@ -1942,9 +1945,11 @@ ScriptRuntime::invoke_in_environment(ScriptEnvironmentHandle environment,
     if (request.result_kind == runtime::ScriptInvocationResultKind::Text) {
         m_impl->captured_messages.clear();
         m_impl->capture_managed_messages = true;
+        m_impl->captured_text_markup = request.text_markup;
         const auto expression = string_chunk_expression(request.source);
         auto value = evaluate_string_in_environment(environment, expression, request.chunk_name);
         m_impl->capture_managed_messages = false;
+        m_impl->captured_text_markup = core::TextMarkup::Plain;
         if (!value) {
             m_impl->captured_messages.clear();
             return Result::failure(std::move(value).error());
@@ -2034,9 +2039,11 @@ ScriptRuntime::invoke(const runtime::ScriptInvocationRequest& request,
     case runtime::ScriptInvocationResultKind::Text: {
         m_impl->captured_messages.clear();
         m_impl->capture_managed_messages = true;
+        m_impl->captured_text_markup = request.text_markup;
         const auto expression = string_chunk_expression(request.source);
         auto result = evaluate_string(expression, request.chunk_name);
         m_impl->capture_managed_messages = false;
+        m_impl->captured_text_markup = core::TextMarkup::Plain;
         const auto* value = result.value_if();
         if (value == nullptr) {
             m_impl->captured_messages.clear();

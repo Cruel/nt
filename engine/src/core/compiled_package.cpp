@@ -115,6 +115,8 @@ void validate_localized_active_text(const CompiledProject& project,
         const auto& catalog = project.localization().catalogs[catalog_index];
         for (std::size_t entry_index = 0; entry_index < catalog.entries.size(); ++entry_index) {
             const auto& entry = catalog.entries[entry_index];
+            if (!project.is_active_text_message(entry.message_id))
+                continue;
             const std::string entry_path = "/localization/catalogs/" +
                                            std::to_string(catalog_index) + "/entries/" +
                                            std::to_string(entry_index);

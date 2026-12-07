@@ -20,4 +20,8 @@ fontFamilies:
       $ref:
         collection: assets
         id: ipag
-styles: {}
+styles:
+  lab-outlined:
+    outline:
+      color: "#071018"
+      size: 2

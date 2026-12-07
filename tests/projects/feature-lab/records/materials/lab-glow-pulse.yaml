@@ -1,0 +1,8 @@
+id: lab-glow-pulse
+label: lab-glow-pulse
+data:
+  base:
+    kind: preset
+    preset: glow-pulse
+  parameters: {}
+  textures: {}

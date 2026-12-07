@@ -3,6 +3,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
 
 #include <algorithm>
@@ -1361,11 +1362,18 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 return;
             }
             source_snapshot = std::move(*projected_source.value_if());
-            if (source_snapshot->text_and_choice.text)
+            if (source_snapshot->text_and_choice.text) {
+                const auto& text = *source_snapshot->text_and_choice.text;
                 source_snapshot->text_and_choice.active_text_body =
-                    source_snapshot->text_and_choice.text->text;
-            else if (source_room)
-                source_snapshot->text_and_choice.active_text_body = source_room->view.description;
+                    text.markup == core::TextMarkup::ActiveText
+                        ? text.text
+                        : core::escape_rich_text_literal(text.text);
+            } else if (source_room) {
+                source_snapshot->text_and_choice.active_text_body =
+                    source_room->view.description_markup == core::TextMarkup::ActiveText
+                        ? source_room->view.description
+                        : core::escape_rich_text_literal(source_room->view.description);
+            }
             if (source_stages.candidate) {
                 source_snapshot->stages = std::make_shared<const core::StageSnapshot>(
                     source_stages.candidate->snapshot());
@@ -1415,12 +1423,17 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     // may be a localized Room description rather than a PresentedTextState.
     if (!retain_previous_presentation) {
         auto& body = presentation_value.text_and_choice.active_text_body;
+        const auto encode = [](std::string value, core::TextMarkup markup) {
+            return markup == core::TextMarkup::ActiveText ? value
+                                                          : core::escape_rich_text_literal(value);
+        };
         if (gameplay_ui.scene && gameplay_ui.scene->text)
-            body = gameplay_ui.scene->text->text;
+            body = encode(gameplay_ui.scene->text->text, gameplay_ui.scene->text->markup);
         else if (gameplay_ui.dialogue && gameplay_ui.dialogue->line)
-            body = gameplay_ui.dialogue->line->text;
+            body = encode(gameplay_ui.dialogue->line->text, gameplay_ui.dialogue->line->markup);
         else if (gameplay_ui.room)
-            body = required_room_description.value_or(std::string{});
+            body = encode(required_room_description.value_or(std::string{}),
+                          gameplay_ui.room->description_markup);
         else
             body.reset();
     }

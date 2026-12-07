@@ -216,6 +216,11 @@ void RuntimeUiActionGateway::bind_layout_gameplay_admission(std::function<bool()
     m_layout_gameplay_admission = std::move(admission);
 }
 
+void RuntimeUiActionGateway::bind_continue_handler(std::function<std::optional<bool>()> handler)
+{
+    m_continue_handler = std::move(handler);
+}
+
 void RuntimeUiActionGateway::bind_static_initialization_failure(
     std::function<void(std::string)> failure)
 {
@@ -443,6 +448,10 @@ bool RuntimeUiActionGateway::action_continue()
 {
     if (!require_view())
         return false;
+    if (m_continue_handler && !m_static_initialization_failure &&
+        (!m_layout_gameplay_admission || m_layout_gameplay_admission()))
+        if (const auto handled = m_continue_handler())
+            return *handled;
     if (!view()->can_continue)
         return invalid("runtime_ui.continue_unavailable", "Continue is not currently enabled");
     return dispatch_layout_input(core::RuntimeInputMessage{core::ContinueInput{}});

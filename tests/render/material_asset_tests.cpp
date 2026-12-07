@@ -920,8 +920,8 @@ TEST_CASE("ActiveText Material occurrence overrides resolve and canonicalize typ
 {
     auto project = active_text_override_project();
     auto document = noveltea::core::parse_rich_text(
-        "[mat id=text/effect u_vec3=1,2,3 u_bool=true u_float=1.5 u_int=-4 "
-        "u_color=#ff008080 u_vec4=4,3,2,1 u_vec2=9,8]typed[/mat]");
+        "[fx=text/effect u_vec3=1,2,3 u_bool=true u_float=1.5 u_int=-4 "
+        "u_color=#ff008080 u_vec4=4,3,2,1 u_vec2=9,8]typed[/fx]");
     REQUIRE(document.diagnostics.empty());
 
     const auto diagnostics = noveltea::resolve_active_text_material_occurrences(project, document);
@@ -957,14 +957,14 @@ TEST_CASE("ActiveText Material occurrence resolver rejects non-authorable inputs
 
     SECTION("unknown parameter")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_missing=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_missing=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::UndeclaredUniform));
     }
     SECTION("renderer semantic uniform")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_time=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_time=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::RendererOwnedOverride));
@@ -972,21 +972,21 @@ TEST_CASE("ActiveText Material occurrence resolver rejects non-authorable inputs
     SECTION("sampler")
     {
         auto document =
-            noveltea::core::parse_rich_text("[mat id=text/effect s_textAtlas=anything]x[/mat]");
+            noveltea::core::parse_rich_text("[fx=text/effect s_textAtlas=anything]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::InvalidMaterialOverride));
     }
     SECTION("malformed typed value")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=text/effect u_bool=1]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=text/effect u_bool=1]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::InvalidMaterialOverride));
     }
     SECTION("wrong role")
     {
-        auto document = noveltea::core::parse_rich_text("[mat id=world/wrong]x[/mat]");
+        auto document = noveltea::core::parse_rich_text("[fx=world/wrong]x[/fx]");
         const auto diagnostics =
             noveltea::resolve_active_text_material_occurrences(project, document);
         CHECK(has_code(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole));

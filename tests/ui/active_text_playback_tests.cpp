@@ -176,3 +176,86 @@ TEST_CASE("ActiveTextPlayback page timer counts only owning-clock time after rev
     state = update_active_text_playback(state, input, config);
     CHECK(state.page_timer_expired);
 }
+
+TEST_CASE("ActiveTextPlayback respects relative and absolute speed and punctuation")
+{
+    ActiveTextPlaybackConfig config;
+    config.reveal_glyphs_per_second = 10.0f;
+    config.sentence_pause_seconds = 0.2f;
+    ActiveTextPlaybackInput input{
+        .body_key = "paced",
+        .glyph_count = 4,
+        .delta_seconds = 0.2f,
+        .pacing = make_active_text_pacing_plan(
+            core::parse_rich_text("[speed *2]A.[/speed][speed 5]BC[/speed]"), config)};
+    auto state = update_active_text_playback({}, input, config);
+    CHECK(state.reveal_progress == Catch::Approx(0.5f));
+    CHECK(state.pause_remaining == Catch::Approx(0.1f));
+    input.delta_seconds = 0.0f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.pause_remaining == Catch::Approx(0.1f));
+    input.delta_seconds = 0.3f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.reveal_progress == Catch::Approx(0.75f));
+    input.delta_seconds = 0.2f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.pacing_complete);
+}
+
+TEST_CASE("ActiveTextPlayback click stops at locked pauses and inline waits")
+{
+    ActiveTextPlaybackInput input{.body_key = "locked",
+                                  .glyph_count = 3,
+                                  .awaiting_continue = true,
+                                  .pacing = make_active_text_pacing_plan(
+                                      core::parse_rich_text("A[pause 1s lock]B[wait]C[nw]"))};
+    auto state = update_active_text_playback({}, input);
+    input.click = true;
+    state = update_active_text_playback(state, input);
+    REQUIRE(state.locked);
+    CHECK(state.reveal_progress == Catch::Approx(1.0f / 3));
+    CHECK_FALSE(state.can_continue);
+    state = update_active_text_playback(state, input);
+    CHECK(state.locked);
+    CHECK(state.pause_remaining == Catch::Approx(1.0f));
+    SECTION("Semantic skip bypasses locks and waits")
+    {
+        input.semantic_skip = true;
+        state = update_active_text_playback(state, input);
+        CHECK(state.pacing_complete);
+        CHECK(state.no_wait);
+    }
+    SECTION("Ordinary clicks cannot bypass locks")
+    {
+        input.click = false;
+        input.delta_seconds = 1.0f;
+        state = update_active_text_playback(state, input);
+        CHECK_FALSE(state.locked);
+        input.delta_seconds = 0.0f;
+        input.click = true;
+        state = update_active_text_playback(state, input);
+        REQUIRE(state.inline_wait);
+        CHECK(state.reveal_progress == Catch::Approx(2.0f / 3));
+        state = update_active_text_playback(state, input);
+        CHECK_FALSE(state.inline_wait);
+        CHECK(state.reveal_progress == Catch::Approx(2.0f / 3));
+        state = update_active_text_playback(state, input);
+        CHECK(state.pacing_complete);
+        CHECK(state.no_wait);
+    }
+}
+
+TEST_CASE("ActiveTextPlayback fast snaps only its preceding page prefix")
+{
+    ActiveTextPlaybackInput input{
+        .body_key = "fast",
+        .glyph_count = 4,
+        .pacing = make_active_text_pacing_plan(core::parse_rich_text("AB[fast]CD"))};
+    auto state = update_active_text_playback({}, input);
+    CHECK(state.reveal_progress == Catch::Approx(0.5f));
+    input.body_key = "next";
+    input.glyph_count = 2;
+    input.pacing = make_active_text_pacing_plan(core::parse_rich_text("EF"));
+    state = update_active_text_playback(state, input);
+    CHECK(state.reveal_progress == 0.0f);
+}

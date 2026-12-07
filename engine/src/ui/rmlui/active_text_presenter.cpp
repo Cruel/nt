@@ -46,6 +46,42 @@ typography_parameter(const core::compiled::MaterialParameterValue& value)
         value);
 }
 
+ActiveTextSpanStyle project_span_style(const core::compiled::ResolvedTypography& style, float scale)
+{
+    ActiveTextSpanStyle result;
+    result.font_alias = style.font_family.text();
+    result.size = static_cast<float>(style.size) * scale;
+    result.line_spacing = static_cast<float>(style.line_height);
+    result.letter_spacing = static_cast<float>(style.letter_spacing) * scale;
+    for (const auto& [tag, value] : style.open_type_features)
+        result.open_type_features.push_back({tag, value});
+    result.color = typography_color(style.color);
+    if (style.outline) {
+        result.text_style.outline = typography_color(style.outline->color);
+        result.text_style.outline_size = static_cast<float>(style.outline->size);
+    }
+    if (style.shadow) {
+        result.text_style.shadow = typography_color(style.shadow->color);
+        result.text_style.shadow_offset = {static_cast<float>(style.shadow->offset.x),
+                                           static_cast<float>(style.shadow->offset.y)};
+        result.text_style.shadow_softness = static_cast<float>(style.shadow->softness);
+    }
+    if (style.glow) {
+        result.text_style.glow = typography_color(style.glow->color);
+        result.text_style.glow_radius = static_cast<float>(style.glow->radius);
+        result.text_style.glow_intensity = static_cast<float>(style.glow->intensity);
+    }
+    if (style.material) {
+        result.material_id = style.material->material.text();
+        for (const auto& parameter : style.material->parameters)
+            if (const auto* literal = std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                    &parameter.source))
+                result.material_overrides.push_back(
+                    {parameter.name, typography_parameter(literal->value)});
+    }
+    return result;
+}
+
 core::RichTextDocument active_text_document(const core::TypedRuntimeUIViewState& state,
                                             const ShaderMaterialProject* shader_materials)
 {
@@ -68,20 +104,23 @@ std::string active_text_content_key(const core::TypedRuntimeUIViewState& state)
 
 ActiveTextPlaybackInput playback_input(const core::TypedRuntimeUIViewState& state,
                                        std::size_t page_index, float delta_seconds,
-                                       const ShaderMaterialProject* shader_materials)
+                                       const ShaderMaterialProject* shader_materials,
+                                       const ActiveTextPlaybackConfig& config)
 {
     const auto document = active_text_document(state, shader_materials);
     const auto page = active_text_document_page(document, page_index);
-    return ActiveTextPlaybackInput{.body_key = active_text_content_key(state),
-                                   .glyph_count = text::utf8_grapheme_count(page.plain_text),
-                                   .delta_seconds = delta_seconds,
-                                   .awaiting_continue = state.can_continue,
-                                   .page_break = page_index + 1u < active_text_page_count(document),
-                                   .page_delay_seconds =
-                                       page.page_breaks.empty()
-                                           ? 0.0f
-                                           : static_cast<float>(page.page_breaks.front().delay_ms) /
-                                                 1000.0f};
+    auto pacing = make_active_text_pacing_plan(page, config);
+    const auto glyph_count = pacing.rates.size();
+    return ActiveTextPlaybackInput{
+        .body_key = active_text_content_key(state),
+        .glyph_count = glyph_count,
+        .delta_seconds = delta_seconds,
+        .awaiting_continue = state.can_continue,
+        .page_break = page_index + 1u < active_text_page_count(document),
+        .page_delay_seconds = page.page_breaks.empty()
+                                  ? 0.0f
+                                  : static_cast<float>(page.page_breaks.front().delay_ms) / 1000.0f,
+        .pacing = std::move(pacing)};
 }
 
 std::uint64_t utf8_codepoint_count(std::string_view value) noexcept
@@ -191,6 +230,22 @@ ActiveTextPresenter::ActiveTextPresenter(core::Diagnostics& diagnostics)
 
 ActiveTextPresenter::~ActiveTextPresenter() = default;
 
+void ActiveTextPresenter::reset_playback() noexcept
+{
+    m_playback = {};
+    m_page_index = 0;
+    m_page_count = 1;
+    m_layout = {};
+    m_content_key.clear();
+    m_realization_key.clear();
+    m_overall_reveal_progress = 0.0;
+    m_committed_reveal_progress = 0.0;
+    m_time_seconds = 0.0;
+    m_timed_page_click_pending = false;
+    m_timed_page_expired_this_tick = false;
+    m_no_wait_emitted = false;
+}
+
 void ActiveTextPresenter::initialize(assets::AssetManager& assets,
                                      ActiveTextPresenterShaper shape_text,
                                      const ShaderMaterialProject* shader_materials)
@@ -220,6 +275,8 @@ void ActiveTextPresenter::ensure_font_requests_current(const core::RichTextDocum
     for (const auto& run : document.runs) {
         if (!run.style.font_alias.empty())
             aliases.push_back(run.style.font_alias);
+        else if (const auto* style = m_assets->font_config().named_style(run.style.style_id))
+            aliases.push_back(style->font_family.text());
     }
     std::sort(aliases.begin(), aliases.end());
     aliases.erase(std::unique(aliases.begin(), aliases.end()), aliases.end());
@@ -286,43 +343,51 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     const bool same_occurrence = !content_key.empty() && content_key == m_content_key;
     const bool realization_changed =
         view && same_occurrence && realization_key != m_realization_key;
+    const bool cursor_rolled_back = view && same_occurrence && view->dialogue &&
+                                    view->dialogue->reveal_progress < m_committed_reveal_progress;
     const double preserved_progress =
-        realization_changed
+        (realization_changed || cursor_rolled_back)
             ? (view->dialogue ? std::clamp(view->dialogue->reveal_progress, 0.0, 1.0)
                               : m_overall_reveal_progress)
             : 0.0;
+    float initial_progress = 0.0f;
     if (!content_key.empty() && content_key != m_content_key) {
         m_page_index = 0;
         m_overall_reveal_progress = 0.0;
         m_timed_page_click_pending = false;
-    } else if (realization_changed) {
-        remap_active_text_progress(document, preserved_progress, m_page_index,
-                                   m_playback.reveal_progress);
-        m_playback.page_delay_elapsed_seconds = 0.0f;
-        m_playback.page_timer_expired = false;
+        m_no_wait_emitted = false;
+        if (view->dialogue && view->dialogue->reveal_progress > 0.0)
+            remap_active_text_progress(document, view->dialogue->reveal_progress, m_page_index,
+                                       initial_progress);
+    } else if (realization_changed || cursor_rolled_back) {
+        remap_active_text_progress(document, preserved_progress, m_page_index, initial_progress);
+        m_playback.body_key.clear();
         m_timed_page_click_pending = false;
+        if (cursor_rolled_back)
+            m_no_wait_emitted = false;
     }
     m_content_key = content_key;
     m_realization_key = realization_key;
+    m_committed_reveal_progress = view && view->dialogue ? view->dialogue->reveal_progress : 0.0;
     m_page_count = active_text_page_count(document);
     m_timed_page_expired_this_tick = false;
 
     const auto previous_instance = m_playback.instance_id;
     ActiveTextPlaybackInput input;
     if (view)
-        input = playback_input(*view, m_page_index, delta_seconds, m_shader_materials);
+        input = playback_input(*view, m_page_index, delta_seconds, m_shader_materials,
+                               m_playback_config);
     else
         input.delta_seconds = delta_seconds;
     if (std::exchange(m_timed_page_click_pending, false))
         input.delta_seconds = 0.0f;
+    input.initial_progress = initial_progress;
     m_playback = update_active_text_playback(m_playback, input, m_playback_config);
-    if (realization_changed && previous_instance == 0)
-        remap_active_text_progress(document, preserved_progress, m_page_index,
-                                   m_playback.reveal_progress);
     if (m_playback.page_timer_expired && m_page_index + 1u < m_page_count) {
         ++m_page_index;
         m_playback = update_active_text_playback(
-            {}, playback_input(*view, m_page_index, 0.0f, m_shader_materials), m_playback_config);
+            {}, playback_input(*view, m_page_index, 0.0f, m_shader_materials, m_playback_config),
+            m_playback_config);
         m_time_seconds = 0.0;
         m_timed_page_expired_this_tick = true;
     } else if (m_playback.instance_id != previous_instance) {
@@ -333,8 +398,16 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     if (view)
         m_overall_reveal_progress =
             active_text_overall_progress(document, m_page_index, m_playback.reveal_progress);
-    return dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress, false,
-                                 m_shader_materials);
+    if (auto reveal = dialogue_reveal_input(view, m_page_index, m_playback.reveal_progress, false,
+                                            m_shader_materials))
+        return reveal;
+    if (view && view->can_continue && !view->effective_gameplay_pause.paused &&
+        m_playback.pacing_complete && m_playback.no_wait && !m_no_wait_emitted &&
+        m_page_index + 1u == m_page_count) {
+        m_no_wait_emitted = true;
+        return core::RuntimeInputMessage{core::ContinueInput{}};
+    }
+    return std::nullopt;
 }
 
 void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* view,
@@ -363,42 +436,23 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
     options.line_spacing = 1.35f;
     if (m_assets) {
         const auto& config = m_assets->font_config();
+        for (const auto& run : document.runs) {
+            if (!options.named_styles.contains(run.style.style_id))
+                if (const auto* style = config.named_style(run.style.style_id))
+                    options.named_styles.emplace(
+                        run.style.style_id, project_span_style(*style, surface->text_scale_factor));
+        }
         if (const auto found = config.locale_styles.find(config.active_locale);
             found != config.locale_styles.end()) {
-            const auto& style = found->second;
-            options.default_text_size = static_cast<float>(style.size) * surface->text_scale_factor;
-            options.line_spacing = static_cast<float>(style.line_height);
-            options.letter_spacing =
-                static_cast<float>(style.letter_spacing) * surface->text_scale_factor;
-            for (const auto& [tag, value] : style.open_type_features)
-                options.open_type_features.push_back({tag, value});
-            options.default_color = {
-                static_cast<float>(style.color.r), static_cast<float>(style.color.g),
-                static_cast<float>(style.color.b), static_cast<float>(style.color.a)};
-            if (style.outline) {
-                options.text_style.outline = typography_color(style.outline->color);
-                options.text_style.outline_size = static_cast<float>(style.outline->size);
-            }
-            if (style.shadow) {
-                options.text_style.shadow = typography_color(style.shadow->color);
-                options.text_style.shadow_offset = {static_cast<float>(style.shadow->offset.x),
-                                                    static_cast<float>(style.shadow->offset.y)};
-                options.text_style.shadow_softness = static_cast<float>(style.shadow->softness);
-            }
-            if (style.glow) {
-                options.text_style.glow = typography_color(style.glow->color);
-                options.text_style.glow_radius = static_cast<float>(style.glow->radius);
-                options.text_style.glow_intensity = static_cast<float>(style.glow->intensity);
-            }
-            if (style.material) {
-                options.material_id = style.material->material.text();
-                for (const auto& parameter : style.material->parameters)
-                    if (const auto* literal =
-                            std::get_if<core::compiled::MaterialApplicationLiteralSource>(
-                                &parameter.source))
-                        options.material_overrides.push_back(
-                            {parameter.name, typography_parameter(literal->value)});
-            }
+            const auto style = project_span_style(found->second, surface->text_scale_factor);
+            options.default_text_size = style.size;
+            options.line_spacing = style.line_spacing;
+            options.letter_spacing = style.letter_spacing;
+            options.open_type_features = style.open_type_features;
+            options.default_color = style.color;
+            options.text_style = style.text_style;
+            options.material_id = style.material_id;
+            options.material_overrides = style.material_overrides;
         }
     }
     options.reveal_progress = m_playback.reveal_progress;
@@ -449,6 +503,8 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
     // A click in the expiry update belongs to the page that just completed.
     if (m_timed_page_expired_this_tick || m_timed_page_click_pending)
         return activation;
+    if (m_playback.locked || (view && view->effective_gameplay_pause.paused))
+        return activation;
     if (const auto object_id = m_layout.object_at({x, y})) {
         auto interactable = core::InteractableInstanceId::create(*object_id);
         if (!interactable) {
@@ -466,8 +522,29 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
         return activation;
     }
 
-    if (m_playback.can_skip_reveal) {
-        m_playback = skip_active_text_reveal(m_playback);
+    return activate_continue(view);
+}
+
+ActiveTextPresenterActivation
+ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view)
+{
+    ActiveTextPresenterActivation activation;
+    if (!view || active_text_content_key(*view).empty())
+        return activation;
+    const auto document = active_text_document(*view, m_shader_materials);
+    if (document.plain_text.empty() && document.page_breaks.empty() &&
+        std::none_of(document.runs.begin(), document.runs.end(),
+                     [](const auto& run) { return run.beat != core::RichTextBeat::None; }))
+        return activation;
+    activation.consumed = true;
+    if (m_timed_page_expired_this_tick || m_timed_page_click_pending || m_playback.locked ||
+        view->effective_gameplay_pause.paused || active_text_content_key(*view) != m_content_key)
+        return activation;
+    if (m_playback.can_skip_reveal || m_playback.inline_wait) {
+        auto input =
+            playback_input(*view, m_page_index, 0.0f, m_shader_materials, m_playback_config);
+        input.click = true;
+        m_playback = update_active_text_playback(m_playback, input, m_playback_config);
         if (view)
             m_overall_reveal_progress =
                 active_text_overall_progress(active_text_document(*view, m_shader_materials),
@@ -480,7 +557,8 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
     if (m_playback.can_continue) {
         if (m_page_index + 1u < m_page_count) {
             if (view) {
-                const auto input = playback_input(*view, m_page_index, 0.0f, m_shader_materials);
+                const auto input = playback_input(*view, m_page_index, 0.0f, m_shader_materials,
+                                                  m_playback_config);
                 m_timed_page_click_pending = input.page_delay_seconds > 0.0f;
             }
             ++m_page_index;
@@ -491,12 +569,14 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
                     active_text_document(*view, m_shader_materials), m_page_index, 0.0f);
             m_time_seconds = 0.0;
             activation.local_state_changed = true;
-        } else {
+        } else if (!m_no_wait_emitted) {
             activation.input = core::RuntimeInputMessage{core::ContinueInput{}};
+            if (m_playback.no_wait)
+                m_no_wait_emitted = true;
         }
         return activation;
     }
-    if (view && view->can_continue)
+    if (view->can_continue && m_playback.pacing_complete && !m_no_wait_emitted)
         activation.input = core::RuntimeInputMessage{core::ContinueInput{}};
     return activation;
 }
