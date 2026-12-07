@@ -232,6 +232,35 @@ beforeEach(async () => {
     projectSessionId: '11111111-1111-4111-8111-111111111111',
   });
   await publishNativeViewGraphFixture();
+  const revision = `sha256:${'a'.repeat(64)}` as const;
+  // Pooling owns transport lifetime only. Native Room semantics have their
+  // own end-to-end focused preparation witnesses.
+  Object.defineProperty(window.noveltea, 'nativeProjectPrepareFocusedWorking', {
+    configurable: true,
+    value: vi.fn(
+      async (_session: string, workingRevision: number, request: { recordId: string }) => ({
+        status: 'prepared',
+        workingRevision,
+        resourceRevision: revision,
+        fetchPaths: {},
+        diagnostics: [],
+        document: {
+          protocol: 'noveltea.focused-editor-document',
+          protocolVersion: 1,
+          requestId: 'pooling-fixture',
+          applySequence: 1,
+          projectInstanceId: 'native-pooling-fixture',
+          resourceStageGeneration: 1,
+          kind: 'room-preview',
+          recordId: request.recordId,
+          revision,
+          resourceRevision: revision,
+          resources: [],
+          data: { schema: 'noveltea.room-preview' },
+        },
+      }),
+    ),
+  });
 });
 
 describe('RoomEditor persistent room preview', () => {
