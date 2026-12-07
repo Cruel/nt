@@ -31,8 +31,14 @@ def sha(path):
 
 
 def archive_files(installed):
-    return {path.relative_to(installed).as_posix(): sha(path)
-            for path in sorted(installed.rglob("*")) if path.is_file()}
+    files = {}
+    for path in sorted(installed.rglob("*")):
+        require(not path.is_symlink(), f"Unexpected installed archive symlink: {path}")
+        if path.is_file():
+            files[path.relative_to(installed).as_posix()] = sha(path)
+        else:
+            require(path.is_dir(), f"Unexpected installed archive entry: {path}")
+    return files
 
 
 def install_runtime(root, executables):
@@ -107,6 +113,17 @@ def qualify(cli, source_root, report, namespace_prefix):
                        "XDG_RUNTIME_DIR": "/tmp", "TMPDIR": "/tmp", "LANG": "C",
                        "NOVELTEA_NO_DAEMON": "1"}
         results = []
+        evidence = {"installed": str(installed), "elf": elf,
+                    "sha256": {p.name: sha(p) for p in executables},
+                    "archiveFiles": files,
+                    "archiveBytes": sum((installed / p).stat().st_size for p in files),
+                    "sourceSha": source_sha, "results": results, "passed": False}
+        report.parent.mkdir(parents=True, exist_ok=True)
+
+        def save_report():
+            report.write_text(json.dumps(evidence, indent=2) + "\n")
+
+        save_report()
 
         def run(*args, expected=0, json_mode=True):
             # Mount only non-graphics device files; never bind host /dev,
@@ -122,6 +139,11 @@ def qualify(cli, source_root, report, namespace_prefix):
                        *(["--json", "--no-daemon"] if json_mode else []), *args]
             proc = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=240)
+            attempt = {"args": args, "expectedExitCode": expected, "exitCode": proc.returncode,
+                       "stdout": proc.stdout.decode("utf-8", errors="replace"),
+                       "stderr": proc.stderr.decode("utf-8", errors="replace")}
+            results.append(attempt)
+            save_report()
             require(proc.returncode == expected,
                     f"{args}: exit {proc.returncode} != {expected}: {proc.stdout!r} {proc.stderr!r}")
             if json_mode:
@@ -134,7 +156,9 @@ def qualify(cli, source_root, report, namespace_prefix):
                 require(expected == 0 or "render" not in result, "Failure published render metadata")
             else:
                 result = None
-            results.append({"args": args, "exitCode": expected, "response": result})
+            attempt["response"] = result
+            del attempt["stdout"], attempt["stderr"]
+            save_report()
             print(f"isolated: {' '.join(args)} => {expected}", flush=True)
             return result
 
@@ -173,10 +197,18 @@ def qualify(cli, source_root, report, namespace_prefix):
         run(*frame, expected=6)
         require(sha(output) == before, "Unavailable graphics replaced output")
         (distribution / "noveltea-engine-worker").unlink()
+        # Do not accidentally prove only cache hits after worker removal.
+        for fixture in ("minimal", "feature-lab"):
+            shutil.rmtree(fixtures / fixture / ".noveltea", ignore_errors=True)
         run("--version")
         run("--project", "/fixtures/minimal", "validate")
         run("--project", "/fixtures/feature-lab", "validate")
         run("--project", "/fixtures/feature-lab", "test", "run", "properties-and-traits-flow")
+        run("--project", "/fixtures/minimal", "package", "export",
+            "--output", "/tmp/without-worker.ntpkg", "--allow-localization-warnings")
+        with ZipFile(root / "tmp/without-worker.ntpkg") as package:
+            require(package.testzip() is None and "game" in package.namelist(),
+                    "Missing-worker Runtime Package is invalid")
         ui = run("--project", "/fixtures/feature-lab", "test", "run", "conversation-paths-ui", expected=6)
         require(any("Runtime UI Test runner is unavailable" in diagnostic["message"]
                     for diagnostic in ui["diagnostics"]),
@@ -189,14 +221,9 @@ def qualify(cli, source_root, report, namespace_prefix):
                         for path in (root / "tmp").glob(pattern)),
                 "Isolated render left output staging")
 
-        report.parent.mkdir(parents=True, exist_ok=True)
         require(archive_files(installed) == files, "Qualification altered installed archive")
-        report.write_text(json.dumps({"installed": str(installed), "elf": elf,
-                                      "sha256": {p.name: sha(p) for p in executables},
-                                      "archiveFiles": files,
-                                      "archiveBytes": sum((installed / p).stat().st_size for p in files),
-                                      "sourceSha": source_sha,
-                                      "results": results}, indent=2) + "\n")
+        evidence["passed"] = True
+        save_report()
 
 
 def cpu_witness(cli, source_root, report, namespace_prefix):

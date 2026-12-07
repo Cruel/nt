@@ -94,13 +94,17 @@ record the selected baseline builds and their exact provenance.
 
 ```sh
 node editor/scripts/certify-native-cli-performance.mjs --matched-host \
-  "$BASE_SHA" "$CANDIDATE_SHA" "$BASE_CLI" "$CANDIDATE_CLI" \
+  "$BASE_CLI_SHA" "$CANDIDATE_SHA" "$BASE_EDITOR_SHA" "$BASE_CLI" "$CANDIDATE_CLI" \
   "$BASE_EDITOR" "$CANDIDATE_EDITOR" \
+  "$BASE_STAGE_MANIFEST" "$CANDIDATE_STAGE_MANIFEST" \
   build/reports/cli-focused-rendering/performance.json
 ```
 
-The matched mode binds each CLI to the expected compiled source identity,
-records executable and editor app.asar hashes, unpacked CLI distribution
+The matched mode binds each CLI to the expected compiled source identity
+and independently verifies the packaged editor's emitted bundles and runtime
+resources against its exact revision's stage manifest. The accepted Phase 2
+CLI and editor evidence revisions may differ. It records executable and
+editor app.asar/manifest hashes, unpacked CLI distribution
 sizes, cold standalone/daemon validation and 30 interleaved warm validation
 samples following five warmups. It reuses the existing 5,000-record packaged
 Stage benchmark with 50 measured release-to-ack samples after five warmups,
@@ -110,6 +114,23 @@ Both workloads must pass. Run on an idle matched host; preserve both editor
 reports. For an accepted baseline, retain the editor's package manifest as
 well as the hashes in the report. No performance conclusion can be drawn
 without actual baseline and candidate artifacts.
+
+The local accepted Phase 2 baseline artifacts were located and verified:
+
+| Artifact | Source revision |
+|---|---|
+| Installed CLI | `0facd771e5a93387cb4cbd4769261f2b2454d983` |
+| Packaged editor | `37ce913732321f4a6d6da3085143462ea5359cfd` |
+
+The baseline editor's manifest SHA-256 is
+`793d26853e60473275ef6cb440366b239be6756d8470f15e494b7361f4b01268`,
+and its app.asar SHA-256 is
+`e41fe0ec3656bc6647ae09d9ffb20cbf2e3f993fb919aad762e750c55f2fb0cd`.
+All 127 packaged runtime files checked against the manifest matched.
+The baseline CLI also successfully compiled the standalone shader and texture,
+exported the static Runtime Package, and passed the Feature Lab semantic Test
+chosen for chroot qualification. These fixture smoke results are not candidate
+performance or isolation results.
 
 ## Preliminary evidence, 2026-12-06
 

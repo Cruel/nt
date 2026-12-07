@@ -7,19 +7,21 @@ import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promi
 import os from 'node:os';
 import path from 'node:path';
 import { createCertificationRoot } from './certification-temp-root.mjs';
-import { readProductionSourceRevision } from './native-production-qualification.mjs';
+import { assertPackagedEditorRevision, readProductionSourceRevision } from './native-production-qualification.mjs';
 import { performance } from 'node:perf_hooks';
 
 // #716 compares independently built, explicitly identified artifacts on one
 // host. Keep the #519 compatibility gate below unchanged for its callers.
 async function matchedHost(args) {
-  assert.equal(args.length, 7,
-    'Usage: --matched-host BASE_SHA CANDIDATE_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR REPORT');
-  const [baselineSha, candidateSha, ...paths] = args;
+  assert.equal(args.length, 10,
+    'Usage: --matched-host BASE_CLI_SHA CANDIDATE_SHA BASE_EDITOR_SHA BASE_CLI CANDIDATE_CLI BASE_EDITOR CANDIDATE_EDITOR BASE_STAGE_MANIFEST CANDIDATE_STAGE_MANIFEST REPORT');
+  const [baselineSha, candidateSha, baselineEditorSha, ...paths] = args;
   assert.match(baselineSha, /^[a-f0-9]{40}$/);
   assert.match(candidateSha, /^[a-f0-9]{40}$/);
+  assert.match(baselineEditorSha, /^[a-f0-9]{40}$/);
   assert.notEqual(baselineSha, candidateSha);
-  const [baselineCli, candidateCli, baselineEditor, candidateEditor, reportPath] = paths.map(p => path.resolve(p));
+  const [baselineCli, candidateCli, baselineEditor, candidateEditor,
+    baselineManifest, candidateManifest, reportPath] = paths.map(p => path.resolve(p));
   const repository = path.resolve(import.meta.dirname, '../..');
   assert.equal(readProductionSourceRevision(repository), candidateSha);
   const scratch = await createCertificationRoot('nt-716-');
@@ -61,9 +63,9 @@ async function matchedHost(args) {
   };
   const sides = [];
   try {
-    for (const [label, sha, cli, editor] of [
-      ['baseline', baselineSha, baselineCli, baselineEditor],
-      ['candidate', candidateSha, candidateCli, candidateEditor],
+    for (const [label, sha, cli, editor, editorSha, manifest] of [
+      ['baseline', baselineSha, baselineCli, baselineEditor, baselineEditorSha, baselineManifest],
+      ['candidate', candidateSha, candidateCli, candidateEditor, candidateSha, candidateManifest],
     ]) {
       const home = path.join(scratch, label);
       const project = path.join(home, 'project');
@@ -78,7 +80,8 @@ async function matchedHost(args) {
       report.sides.push(side.result);
       assert.equal(invoke(side, ['--no-daemon', 'daemon', 'status']).value.daemon.build, 'git:' + sha);
       side.result.cliSha256 = await sha256(cli);
-      side.result.editorSha256 = await sha256(path.join(path.dirname(editor), 'resources/app.asar'));
+      side.result.editorProof = await assertPackagedEditorRevision(editor, manifest, editorSha);
+      side.result.editorManifest = manifest;
       side.result.packageBytes = await size(path.dirname(cli));
       side.result.coldStandaloneMs = invoke(side, ['--no-daemon', '--project', project, 'validate']).milliseconds;
       await rm(path.join(project, '.noveltea/cache'), { recursive: true, force: true });

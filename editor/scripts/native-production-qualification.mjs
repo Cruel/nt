@@ -59,6 +59,58 @@ export function readProductionSourceRevision(repositoryRoot, env = process.env) 
   return sha;
 }
 
+/** Bind the actual packaged Stage benchmark inputs to their source-owned stage
+ * manifest. The accepted Phase 2 CLI and editor may have different revisions;
+ * never infer editor provenance from the CLI's build identity or its filename. */
+export async function assertPackagedEditorRevision(executable, manifestPath, expectedRevision) {
+  assert.match(expectedRevision, /^[a-f0-9]{40}$/);
+  assert.ok((await stat(executable)).isFile(), 'Missing packaged editor executable.');
+  const bytes = await readFile(manifestPath);
+  const manifest = JSON.parse(bytes);
+  assert.equal(manifest.schema, 'noveltea.editor-stage-manifest');
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(manifest.buildRevision, expectedRevision, 'Packaged editor revision mismatch.');
+  assert.ok(Array.isArray(manifest.files), 'Missing editor stage file inventory.');
+  const { extractFile } = await import('@electron/asar');
+  const root = path.dirname(executable);
+  const asar = path.join(root, 'resources/app.asar');
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const verified = new Set();
+  for (const entry of manifest.files) {
+    assert.equal(typeof entry.path, 'string');
+    if (!entry.path.startsWith('app/dist-electron/') && !entry.path.startsWith('resources/'))
+      continue;
+    // electron-builder.config.mjs deliberately excludes build-only provenance
+    // metadata from the ASAR, not the executable bundles it authenticates.
+    if (entry.path.startsWith('app/dist-electron/') &&
+        entry.path.endsWith('/native-production-provenance.json'))
+      continue;
+    assert.ok(!entry.path.includes('\\') &&
+      entry.path.split('/').every(part => part && part !== '.' && part !== '..'),
+      'Unsafe editor stage file path.');
+    assert.equal(entry.type, 'file', 'Expected a regular editor runtime file.');
+    assert.ok(!verified.has(entry.path), 'Duplicate editor runtime file.');
+    const actual = entry.path.startsWith('app/')
+      ? extractFile(asar, entry.path.slice(4))
+      : await readFile(path.join(root, entry.path));
+    assert.equal(actual.length, entry.size, `Packaged editor file size mismatch: ${entry.path}`);
+    assert.equal(digest(actual), entry.sha256, `Packaged editor file hash mismatch: ${entry.path}`);
+    verified.add(entry.path);
+  }
+  for (const required of [
+    'app/dist-electron/main/main.cjs',
+    'app/dist-electron/renderer/index.html',
+    'app/dist-electron/authoring-worker/native-authoring-worker.cjs',
+    'resources/authoring/noveltea-authoring-node.node',
+    'resources/bin/noveltea',
+    'resources/engine-preview/index.html',
+  ]) {
+    assert.ok(verified.has(required), `Missing packaged editor benchmark input: ${required}`);
+  }
+  return { revision: expectedRevision, manifestSha256: digest(bytes),
+    appAsarSha256: digest(await readFile(asar)), verifiedFiles: verified.size };
+}
+
 /** Require the installed direct-C++ executable and its private engine worker.
  * Electron's JS module inventory is certified separately; no JS island belongs
  * to the CLI release artifact. */
