@@ -234,6 +234,28 @@ export async function runPackagedFieldBenchmark(
           "performance.getEntriesByName('noveltea.project-edit.stage-edit-configure').length > 0",
           'native Edit configuration',
         );
+        // The combined Transform gizmo can pick a rotation ring at the
+        // benchmark's projected center. Measure the same translation workload
+        // as #669, independent of the current combined-gizmo geometry.
+        const configurationCount = await evaluate<number>(
+          window,
+          "performance.getEntriesByName('noveltea.project-edit.stage-edit-configure').length",
+        );
+        const moveTool =
+          "Array.from(document.querySelectorAll('header button[aria-pressed]')).find(b=>b.textContent.trim().toLowerCase()==='move')";
+        await waitUntil(window, `Boolean(${moveTool})`, 'Stage Move button');
+        const moveActive = await evaluate<boolean>(
+          window,
+          `${moveTool}?.getAttribute('aria-pressed')==='true'`,
+        );
+        if (!moveActive) {
+          await evaluate(window, `${moveTool}.click(); true`);
+          await waitUntil(
+            window,
+            `${moveTool}?.getAttribute('aria-pressed')==='true' && performance.getEntriesByName('noveltea.project-edit.stage-edit-configure').length > ${configurationCount}`,
+            'native Move configuration',
+          );
+        }
         await sleep(500);
       };
       await openStage();
