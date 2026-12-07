@@ -2716,6 +2716,9 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
             else if (within(member_string(edge, "sourcePath"), "/settings/text") ||
                      (interactive_editor &&
                       within(member_string(edge, "sourcePath"), "/settings/cursors")) ||
+                     (interactive_editor && subject == "room" &&
+                      within(member_string(edge, "sourcePath"),
+                             "/settings/ui/systemLayouts/game-hud")) ||
                      (subject == "room" &&
                       (within(member_string(edge, "sourcePath"), "/bootstrapModule") ||
                        within(member_string(edge, "sourcePath"), "/settings/cursors"))))

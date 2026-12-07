@@ -235,8 +235,14 @@ The focused coordinator uses native preparation for acknowledged native Stage,
 Composition and Layout sessions. It retains the local routing identity and
 input revision while preserving the host's document/resource SHA-256 identities.
 Certified transform edits still take the incremental delta path before any full
-preparation. Interactive Room projection (including its pseudo-localized
-semantic text), removal of the duplicate Room and spatial/Layout builders,
+preparation. The host now has a separate interactive Room semantic projection
+for effective Archetype records, authored occurrences, Material applications,
+Hotspots, localized text, structured-condition Variables and ordered Layout
+mounts. It deliberately does not use the static Room executor to grant Lua
+query authority. Room integration still needs restricted Lua admission and
+query-state construction, composition-hook/source handling, and prepared
+animation/resource assembly. Until those boundaries are certified, the
+renderer retains the existing Room builder. Removal of duplicate builders
 and packaged WASM/performance certification remain pending.
 
 `editor/src/main/services/native-authoring-worker.ts` polls the C++ source

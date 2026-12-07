@@ -1629,6 +1629,28 @@ Json effective_room_authoring_data(const Json& project, const std::string& id, b
 }
 
 Json lower_subject_selector(const Json& source) { return selector(source); }
+Json effective_focused_authoring_record(const Json& project, const std::string& collection,
+                                        const std::string& id)
+{
+    if (collection != "rooms" && collection != "characters" && collection != "interactables")
+        throw std::runtime_error("Unsupported focused Archetype instance collection.");
+    return effective_record(project, collection.substr(0, collection.size() - 1),
+                            project.at(collection).at(id));
+}
+
+Json lower_focused_material_application(const Json& application)
+{
+    auto result = material_application(application);
+    result["materialId"] =
+        result.at("material").is_null() ? Json(nullptr) : result.at("material").at("id");
+    result.erase("material");
+    if (!result.contains("materialParameters"))
+        result["materialParameters"] = Json::array();
+    if (!result.contains("materialTextures"))
+        result["materialTextures"] = Json::array();
+    return result;
+}
+
 Json lower_focused_layout_resources(const Json& project, const NativeMessageProjection& messages)
 {
     return layouts(project, messages);

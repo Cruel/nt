@@ -17,6 +17,12 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 // Program compilation must not independently interpret inherited Room records.
 [[nodiscard]] nlohmann::json effective_room_authoring_data(const nlohmann::json& project,
                                                            const std::string& id, bool archetype);
+// Shared native Archetype and Material lowering for interactive focused Room
+// preparation. Keep gameplay and preview interpretation of these inputs aligned.
+[[nodiscard]] nlohmann::json effective_focused_authoring_record(const nlohmann::json& project,
+                                                                const std::string& collection,
+                                                                const std::string& id);
+[[nodiscard]] nlohmann::json lower_focused_material_application(const nlohmann::json& application);
 [[nodiscard]] nlohmann::json lower_subject_selector(const nlohmann::json& selector);
 [[nodiscard]] nlohmann::json lower_spatial_authoring_project(const nlohmann::json& project);
 [[nodiscard]] nlohmann::json lower_spatial_composition_value(nlohmann::json value);

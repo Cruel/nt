@@ -1,4 +1,5 @@
 #include "native_focused_preview_preparation.hpp"
+#include "native_focused_room_projection.hpp"
 #include "pseudo_localization.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
 
@@ -42,6 +43,46 @@ struct Fixture {
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--room-projection-witness") {
+            const std::string input{std::istreambuf_iterator<char>(std::cin),
+                                    std::istreambuf_iterator<char>()};
+            const auto request = nlohmann::json::parse(input);
+            const auto projected = cli::lower_focused_room_semantics(
+                request.at("project"), request.at("roomId").get<std::string>(),
+                request.at("locale").get<std::string>());
+            auto result =
+                nlohmann::json{{"room", projected.room},
+                               {"world", projected.world},
+                               {"ui", projected.ui},
+                               {"layoutMounts", projected.layout_mounts},
+                               {"animationIds", projected.animation_ids},
+                               {"conditionVariableIds", projected.condition_variable_ids}};
+            if (request.contains("layoutDocuments"))
+                result["layouts"] = cli::lower_focused_room_layout_mounts(
+                    projected.layout_mounts, request.at("layoutDocuments"),
+                    request.value("executableRmlLayouts", std::set<std::string>{}));
+            std::cout << result.dump();
+            return 0;
+        }
+        if (argc == 5 && std::string_view(argv[1]) == "--room-semantics-witness") {
+            const auto root = fs::canonical(argv[2]);
+            std::string error;
+            auto session = authoring::ProjectSession::open_editor(root, error);
+            require(session != nullptr, error);
+            const auto snapshot =
+                session->prepare_focused_working(0, "room", argv[3], argv[4], {}, true);
+            require(snapshot.accepted, snapshot.error);
+            const auto projected = cli::lower_focused_room_semantics(
+                nlohmann::json::parse(snapshot.project_json), argv[3], snapshot.locale);
+            std::cout << nlohmann::json{{"room", projected.room},
+                                        {"world", projected.world},
+                                        {"ui", projected.ui},
+                                        {"layoutMounts", projected.layout_mounts},
+                                        {"animationIds", projected.animation_ids},
+                                        {"conditionVariableIds", projected.condition_variable_ids}}
+                             .dump();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--pseudo-witness") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};

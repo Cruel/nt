@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import {
   recordNodeKey,
   serializeAuthoringDependencyNodeKey,
@@ -17,7 +19,17 @@ import {
   defaultInteractableData,
   defaultInteractableInstanceData,
 } from '../../shared/project-schema/authoring-interactables';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import {
+  authoringProjectSchema,
+  createAuthoringProject,
+} from '../../shared/project-schema/authoring-project';
+import { effectivePreviewLocale } from '../../shared/preview-locale';
+import {
+  focusedRoomIdentityAndVisitSchema,
+  focusedRoomWorldDefinitionSchema,
+  focusedRoomUiDefinitionSchema,
+  focusedRoomLayoutDefinitionSchema,
+} from '../../shared/project-schema/room-preview';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
@@ -94,6 +106,142 @@ async function build(project = fixture(), override?: AuthoringDependencyGraphSna
     activeShaderVariant: 'glsl-330',
   });
 }
+
+const nativeRoomWitness = process.env.NOVELTEA_FOCUSED_PREPARATION_CERTIFY;
+function nativeRoomProjection(project: ReturnType<typeof fixture>, layoutDocuments?: unknown[]) {
+  const normalized = authoringProjectSchema.parse(project);
+  const result = spawnSync(path.resolve(nativeRoomWitness!), ['--room-projection-witness'], {
+    input: JSON.stringify({
+      project: normalized,
+      roomId: 'bedroom',
+      locale: effectivePreviewLocale(normalized),
+      layoutDocuments,
+    }),
+    encoding: 'utf8',
+  });
+  expect(result.status, result.stderr).toBe(0);
+  const reply = JSON.parse(result.stdout);
+  return {
+    room: focusedRoomIdentityAndVisitSchema.parse(reply.room),
+    world: focusedRoomWorldDefinitionSchema.parse(reply.world),
+    ui: focusedRoomUiDefinitionSchema.parse(reply.ui),
+    animationIds: reply.animationIds,
+    conditionVariableIds: reply.conditionVariableIds,
+    layouts:
+      reply.layouts === undefined
+        ? undefined
+        : focusedRoomLayoutDefinitionSchema.array().parse(reply.layouts),
+  };
+}
+
+describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection', () => {
+  it.each(['en', 'fr-CA', PSEUDO_PREVIEW_LOCALE])(
+    'matches legacy Room text and authored world in %s',
+    async (locale) => {
+      const project = fixture();
+      project.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
+      project.localization.locales['fr-CA'] = {
+        supported: true,
+        parentLocale: 'fr',
+        fontStack: null,
+      };
+      project.localization.translations.fr = {
+        '018f4f8c-9b5d-7ae2-9b36-4c8af613f040': testTranslation('Une chambre calme.'),
+      };
+      project.editor.previewLocale = locale;
+      const legacy = await build(project);
+      const native = nativeRoomProjection(project);
+      expect(native.room).toEqual(legacy.data.room);
+      expect(native.world).toEqual(legacy.data.world);
+      expect(native.ui).toEqual(legacy.data.ui);
+    },
+  );
+
+  it('resolves the effective Archetype and keeps condition Variables distinct from Lua admission', async () => {
+    const project = fixture();
+    const inherited = structuredClone(project.rooms.bedroom!.data);
+    inherited.displayName = 'Inherited Bedroom';
+    inherited.placements[0]!.bounds = { x: 0.4, y: 0.3, width: 0.2, height: 0.25 };
+    project.archetypes['room-base'] = {
+      id: 'room-base',
+      label: 'Room Base',
+      data: { ...defaultArchetypeData('room'), overrides: { '/data': inherited } },
+    };
+    project.rooms.bedroom!.archetype = { $ref: { collection: 'archetypes', id: 'room-base' } };
+    project.rooms.bedroom!.archetypeOverrides = {};
+    project.rooms.bedroom!.data.displayName = 'Stale local Bedroom';
+    const legacy = await build(project);
+    const native = nativeRoomProjection(project);
+    expect(native.room).toEqual(legacy.data.room);
+    expect(native.world).toEqual(legacy.data.world);
+    expect(native.ui).toEqual(legacy.data.ui);
+    expect(native.conditionVariableIds).toEqual([]);
+  });
+
+  it('projects Room mounts from the prepared Layout catalog without leaking standalone sample state', async () => {
+    const project = fixture();
+    const overlay = defaultLayoutData('Overlay', 'document');
+    overlay.target = 'room-overlay';
+    overlay.rml.sourceText =
+      '<rml><head></head><body><nt-tr>Open <em>door</em>.</nt-tr></body></rml>';
+    overlay.lua.sourceText = 'return {}';
+    overlay.script.enabled = true;
+    project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
+    project.rooms.bedroom!.data.overlays = [
+      {
+        id: 'status',
+        layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        condition: { kind: 'always' },
+        visible: true,
+        order: 3,
+      },
+    ];
+    project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
+    const legacy = await build(project);
+    // The native host already prepares this standalone Layout document shape.
+    // Reuse the characterized adapter output here to test only mount lowering.
+    const layout = await focusedPreviewAdapterFor('layout-preview').build({
+      project,
+      projectSessionId: '11111111-1111-4111-8111-111111111111',
+      projectInstanceId: 'project-instance',
+      projectRevision: 1,
+      root: { kind: 'layout-preview', recordId: 'overlay' },
+      inputs: { displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
+      inputRevision: `sha256:${'0'.repeat(64)}`,
+      graph: null,
+      sourceAnalysis: [],
+      hostCapabilities: { activeShaderVariant: 'glsl-330' },
+    });
+    const native = nativeRoomProjection(project, [layout.data]);
+    expect(native.layouts).toEqual(legacy.data.layouts);
+    expect(native.layouts?.[1]).not.toHaveProperty('sampleState');
+  });
+
+  it.each([
+    ['world-composition', 1, 3, 3],
+    ['hotspots-and-cursors', 0, 2, 9],
+  ] as const)(
+    'projects the real Feature Lab %s Room from native source admission',
+    (roomId, cast, occurrences, hotspots) => {
+      const result = spawnSync(
+        path.resolve(nativeRoomWitness!),
+        ['--room-semantics-witness', path.resolve('../tests/projects/feature-lab'), roomId, 'en'],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const reply = JSON.parse(result.stdout);
+      const world = focusedRoomWorldDefinitionSchema.parse(reply.world);
+      expect(world.cast).toHaveLength(cast);
+      expect(world.interactables).toHaveLength(occurrences);
+      expect(world.hotspots).toHaveLength(hotspots);
+      expect(reply.animationIds.length).toBeGreaterThan(0);
+      expect(reply.layoutMounts[0].instanceId).toBe('game-hud');
+      expect(focusedRoomIdentityAndVisitSchema.parse(reply.room).roomId).toBe(roomId);
+      expect(focusedRoomUiDefinitionSchema.safeParse(reply.ui).success).toBe(true);
+    },
+    60_000,
+  );
+});
 
 it('builds explicit Room stacks without losing mount slots or Room metadata', async () => {
   const project = fixture();
