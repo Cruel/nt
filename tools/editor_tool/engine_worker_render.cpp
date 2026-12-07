@@ -237,12 +237,17 @@ bool write_private_file(const fs::path& path, std::string_view bytes)
 // Configured from the same build-time manifest used by shader staging.
 bool system_shaders_available(const fs::path& system)
 {
+#if defined(__APPLE__)
+    constexpr auto variant = "metal";
+#else
+    constexpr auto variant = "glsl-330";
+#endif
     constexpr std::string_view programs[] = {
 #include "engine_worker_shader_programs.inc"
     };
     for (const auto program : programs)
         for (const auto stage : {".vs.bin", ".fs.bin"}) {
-            const auto path = system / "shaders/bgfx/glsl-330" / (std::string(program) + stage);
+            const auto path = system / "shaders/bgfx" / variant / (std::string(program) + stage);
             std::error_code error;
             if (!safe_regular_file(path) || fs::file_size(path, error) == 0 || error)
                 return false;
@@ -299,10 +304,18 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     const auto fail = [&](int code, std::string diagnostic_code, std::string message) {
         return finish(code, {{std::move(diagnostic_code), std::move(message)}});
     };
-#if (!defined(__linux__) && !defined(_WIN32)) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if (!defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)) || defined(__ANDROID__) ||    \
+    defined(__EMSCRIPTEN__)
     return fail(6, "render.unsupported_platform",
-                "Windowless rendering is supported on Linux and Windows only.");
+                "Windowless rendering is supported on Linux, Windows and macOS only.");
 #else
+#if defined(__APPLE__)
+    if (*backend == "software")
+        return fail(6, "render.backend_unavailable", "Metal has no admitted software renderer.");
+    constexpr std::string_view expected_renderer = "metal";
+#else
+    constexpr std::string_view expected_renderer = "opengl";
+#endif
     const auto deadline = Clock::now() + std::chrono::milliseconds(*timeout);
     const auto expired = [&] { return Clock::now() >= deadline; };
     std::optional<core::editor::FocusedEditorDocumentRequest> document;
@@ -457,7 +470,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     if (!driver.initialize(*backend))
         return fail(6, "render.backend_unavailable",
                     "No admitted Windows OpenGL driver for the requested acceleration.");
-#else
+#elif defined(__linux__)
     if (setenv("EGL_PLATFORM", "surfaceless", 1) != 0 ||
         (*backend == "software" && setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) != 0))
         return fail(6, "render.environment_failed", "Cannot configure windowless EGL.");
@@ -479,17 +492,18 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             {.static_focused_preview = true, .static_sample_time_ms = time_ms.value_or(0)}))
         return fail(6, "render.graphics_init_failed", "Windowless Engine initialization failed.");
     const auto renderer = EngineTooling::renderer_identity(engine);
-    if (renderer.device.vendor.empty() || renderer.device.version.empty()
+    if (renderer.device.vendor.empty() || renderer.device.device.empty() ||
+        renderer.device.version.empty()
 #if defined(_WIN32)
         || !driver.accepts(renderer.device)
 #endif
     ) {
         engine.shutdown();
         return fail(6, "render.backend_unavailable",
-                    "Could not prove actual OpenGL driver identity.");
+                    "Could not prove actual rendering device identity.");
     }
     response["renderer"] = renderer_json(renderer);
-    if (renderer.backend != "opengl" ||
+    if (renderer.backend != expected_renderer ||
         (*backend != "auto" && renderer.device.acceleration != *backend)) {
         engine.shutdown();
         return fail(6, "render.backend_unavailable",

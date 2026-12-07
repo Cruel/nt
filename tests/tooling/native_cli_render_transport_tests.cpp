@@ -187,8 +187,8 @@ int protocol_child(const std::vector<std::string>& args)
                   {"exitCode", 0},
                   {"diagnostics", Json::array()},
                   {"renderer",
-                   {{"backend", "opengl"},
-                    {"acceleration", "software"},
+                   {{"backend", native_render_backend},
+                    {"acceleration", native_render_backend == "metal" ? "hardware" : "software"},
                     {"vendor", "test"},
                     {"device", "test"},
                     {"version", "4.6 test"}}}};
@@ -206,7 +206,9 @@ int protocol_child(const std::vector<std::string>& args)
     if (mode == "missing-gl-version")
         response["renderer"].erase("version");
     if (mode == "renderer")
-        response["renderer"]["acceleration"] = "hardware";
+        response["renderer"]["backend"] = native_render_backend == "metal" ? "opengl" : "metal";
+    if (mode == "acceleration")
+        response["renderer"]["acceleration"] = "unknown";
     if (mode == "frame")
         response["width"] = 17;
     if (mode == "fallback" && request.at("backend") == "auto") {
@@ -225,7 +227,7 @@ void protocol_tests(const fs::path& root)
 {
     for (const auto* mode :
          {"success", "malformed", "duplicate", "oversized", "absent", "identity", "version",
-          "missing-gl-version", "renderer", "frame", "status", "fallback"}) {
+          "missing-gl-version", "renderer", "acceleration", "frame", "status", "fallback"}) {
         const auto staging = root / (std::string("protocol-") + mode);
         fs::create_directory(staging);
         const Deadline deadline(15000);
@@ -233,7 +235,7 @@ void protocol_tests(const fs::path& root)
                      {"version", 1},
                      {"requestId", mode},
                      {"operation", "render-status"},
-                     {"backend", "software"}};
+                     {"backend", native_render_backend == "metal" ? "hardware" : "software"}};
         const std::string_view kind(mode);
         if (kind == "frame") {
             request.update({{"operation", "render-frame"},
@@ -249,9 +251,9 @@ void protocol_tests(const fs::path& root)
             return run_worker(executable_path(), staging, request, deadline, warnings);
         };
         if (kind == "fallback") {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
             require(invoke().at("exitCode") == 6 && warnings.empty(),
-                    "Windows must not retry with an unadmitted software driver.");
+                    "Platform must not retry with an unadmitted software driver.");
 #else
             require(invoke().at("ok") == true && warnings.size() == 2,
                     "Worker fallback warnings mismatch.");

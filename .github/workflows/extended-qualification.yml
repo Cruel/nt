@@ -1034,7 +1034,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
       VCPKG_BINARY_SOURCES: clear
     steps:
@@ -1084,6 +1084,33 @@ jobs:
             ./transport-test.exe
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+      - name: Download and authenticate exact Build macOS CLI candidate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
+          NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
+          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
+        run: |
+          gh run download "$NOVELTEA_BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name noveltea-candidate-macos-cli-arm64 --dir build/cli/macos
+          chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker build/cli/macos/tools/ffmpeg/bin/ffmpeg
+          stage=promote
+          if [[ "$PREVIEW_QUALIFICATION" == 'true' ]]; then stage=preview; fi
+          node scripts/ci/release-candidate.mjs verify --candidate macos-release-cli-arm64 --stage "$stage"
+      - name: Qualify macOS Metal subjects, media, process supervision and publication
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ulimit -c 0
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root .
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --feature-lab-only
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --room-query-only
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --media-only
+      - name: Benchmark macOS ordinary CLI and warm Project admission
+        if: runner.os == 'macOS'
+        shell: bash
+        run: node editor/scripts/certify-native-cli-performance.mjs "$PWD/build/cli/macos/noveltea"
 
   qualification:
     name: Seal exact-SHA Extended Qualification receipt

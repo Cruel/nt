@@ -80,12 +80,20 @@ inline bool valid_diagnostics(const Json& values)
     return true;
 }
 
+// The worker is the same-build native backend, not an interchangeable renderer.
+#if defined(__APPLE__)
+inline constexpr std::string_view native_render_backend = "metal";
+#else
+inline constexpr std::string_view native_render_backend = "opengl";
+#endif
+
 inline bool valid_renderer(const Json& value)
 {
     return exact_keys(value, {"backend", "acceleration", "vendor", "device", "version"}) &&
-           value["backend"] == "opengl" &&
+           value["backend"] == native_render_backend &&
            (value["acceleration"] == "hardware" || value["acceleration"] == "software" ||
             value["acceleration"] == "unknown") &&
+           (native_render_backend != "metal" || value["acceleration"] != "software") &&
            value["vendor"].is_string() && !value["vendor"].get_ref<const std::string&>().empty() &&
            value["device"].is_string() && !value["device"].get_ref<const std::string&>().empty() &&
            value["version"].is_string() && !value["version"].get_ref<const std::string&>().empty();
@@ -155,9 +163,8 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                     retryable |= item["code"] == "render.graphics_init_failed";
             }
         }
-        // Windows uses either the admitted worker-local driver or the system
-        // driver for the entire worker lifetime; retrying cannot switch DLLs.
-#if defined(_WIN32)
+        // Windows cannot switch admitted DLLs; macOS has no CPU Metal fallback.
+#if defined(_WIN32) || defined(__APPLE__)
         (void)warnings;
         (void)retryable;
 #else

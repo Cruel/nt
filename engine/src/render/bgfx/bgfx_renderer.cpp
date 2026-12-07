@@ -24,6 +24,10 @@
 #endif
 
 #include <bgfx/bgfx.h>
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
 #include <GLES2/gl2.h>
 #endif
@@ -74,6 +78,51 @@ namespace {
 } // namespace
 
 namespace {
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+RendererDeviceDiagnostics capture_metal_device()
+{
+    RendererDeviceDiagnostics result;
+    // bgfx owns this MTLDevice; querying a new default device could report a
+    // different adapter from the one that actually produced the pixels.
+    const auto* internal = bgfx::getInternalData();
+    if (!internal || !internal->context)
+        return result;
+    const auto device = reinterpret_cast<id>(internal->context);
+    const auto name =
+        reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(device, sel_registerName("name"));
+    if (!name)
+        return result;
+    const auto utf8 = reinterpret_cast<const char* (*)(id, SEL)>(objc_msgSend)(
+        name, sel_registerName("UTF8String"));
+    if (!utf8 || !*utf8)
+        return result;
+    result.device = utf8;
+    const auto* caps = bgfx::getCaps();
+    if (caps->vendorId == 0x106b || result.device.starts_with("Apple"))
+        result.vendor = "Apple";
+    else {
+        char vendor[32];
+        std::snprintf(vendor, sizeof(vendor), "PCI vendor 0x%04x", caps->vendorId);
+        result.vendor = vendor;
+    }
+    // MTLGPUFamily values from the platform SDK (NSInteger ABI). Metal
+    // exposes capabilities, not an OpenGL-style driver version string.
+    const auto supports = reinterpret_cast<BOOL (*)(id, SEL, long)>(objc_msgSend);
+    const auto family = sel_registerName("supportsFamily:");
+    if (supports(device, family, 5001))
+        result.version = "Metal GPU family Metal3";
+    else if (supports(device, family, 2002))
+        result.version = "Metal GPU family Mac2";
+    else if (supports(device, family, 1007))
+        result.version = "Metal GPU family Apple7";
+    // No CPU Metal device is admitted. This establishes a GPU-capable
+    // Metal device, not physical GPU ownership (VM devices are possible).
+    if (!result.version.empty())
+        result.acceleration = "hardware";
+    return result;
+}
+#endif
+
 RendererDeviceDiagnostics capture_device_diagnostics()
 {
     RendererDeviceDiagnostics result;
@@ -86,6 +135,10 @@ RendererDeviceDiagnostics capture_device_diagnostics()
             result.version = reinterpret_cast<const char*>(version);
     };
     const auto renderer = bgfx::getRendererType();
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+    if (renderer == bgfx::RendererType::Metal)
+        return capture_metal_device();
+#endif
     if (renderer == bgfx::RendererType::OpenGL || renderer == bgfx::RendererType::OpenGLES) {
 #if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
         capture(glGetString);

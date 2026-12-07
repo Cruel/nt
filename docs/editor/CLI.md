@@ -108,7 +108,7 @@ and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
 
-## Static rendering (Linux and Windows)
+## Static rendering (Linux, Windows and macOS)
 
 See the [Linux focused rendering qualification ledger](../architecture/certifications/cli-focused-rendering.md)
 for the installed-archive gates and current certification status.
@@ -122,7 +122,7 @@ noveltea --project . render layout effects-panel --output /tmp/layout.png --json
 noveltea --project . render room hall --output /tmp/room.png --time-ms 250 --json
 ```
 
-The status probe initializes OpenGL and performs an offscreen readback without a
+The status probe initializes OpenGL (Linux/Windows) or Metal (macOS) and performs an offscreen readback without a
 Project. Stage rendering uses saved source, the authored camera outputs and a
 fixed sample time (default 0 ms). Use `--camera <authored-node-path>` to select one
 unique viewport camera output, `--time-ms <0..86400000>` to sample motion,
@@ -178,6 +178,12 @@ requires actual llvmpipe identity and the admitted modules; Windows auto does
 not search for or switch drivers, and explicit hardware rejects software.
 NovelTea does not bundle Mesa or claim support in Windows Session 0 or
 noninteractive services. Windows native qualification is tracked in #738.
+On macOS arm64 (macOS 14 or later), the worker uses bgfx Metal without an SDL
+video window, CAMetalLayer, presentation or audio. There is no admitted CPU
+Metal renderer: software requests return code 6 and auto never retries.
+Hardware requires an identified, GPU-family-capable Metal device; a paravirtual
+device can qualify for rendering but does not prove physical GPU ownership.
+macOS native qualification is tracked in #739.
 `--timeout-ms` defaults to 120000 and applies to preparation, rendering, and
 publication. No daemon or Xvfb is required. Unsupported platforms return code 6.
 
@@ -185,8 +191,9 @@ Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.
 JSON returns `renderStatus` for the status probe and `render` only after
 successful PNG publication (absolute output path, source SHA-256 revision,
-dimensions, sample time, locale, and actual OpenGL vendor, device, version and
-acceleration). Exit codes: 2 usage,
+dimensions, sample time, locale, backend, actual vendor, device, version and
+acceleration). Metal reports its supported GPU family as the version rather than
+an OpenGL-style driver version. Exit codes: 2 usage,
 3 Workspace discovery, 4 admission, 5 source drift/publication, 6 unavailable
 or timeout, 70 invalid worker response/internal invariant, 130 interruption.
 

@@ -14,6 +14,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import zlib
@@ -22,6 +23,22 @@ import zlib
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
+
+
+def process_exists(pid):
+    if sys.platform == "linux":
+        return Path(f"/proc/{pid}").exists()
+    # macOS has no procfs. Allow bounded time for an adopted dead child
+    # to be reaped by launchd, but never treat a live process as gone.
+    deadline = time.monotonic() + 3
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.05)
 
 
 def digest(data):
@@ -336,10 +353,16 @@ def worker_witness(preparation, worker, source_root):
 
 def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
                    room_query_only=False, smoke=False):
+    metal = sys.platform == "darwin"
+    requested_backend = "hardware" if metal else "software"
+    expected_acceleration = requested_backend
+    expected_renderer = "metal" if metal else "opengl"
+    shader_variant = "metal" if metal else "glsl-330"
+    unavailable_backend = "software" if metal else "hardware"
     if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
         ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
-        base = Path(temp)
+        base = Path(temp).resolve()
         relocated = base / "relocated with spaces"
         relocated.mkdir()
         suffix = ".exe" if os.name == "nt" else ""
@@ -400,6 +423,10 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                             ("subject", "id", "output", "locale", "requestedBackend",
                              "backend", "acceleration", "vendor", "device", "version")),
                         f"Malformed public frame metadata: {render}")
+                require(render["backend"] == expected_renderer and
+                        render["acceleration"] == expected_acceleration and
+                        all(render[key] for key in ("vendor", "device", "version")),
+                        f"Unproven frame device identity: {render}")
             if "renderStatus" in response:
                 status = response["renderStatus"]
                 require(set(status) == {"available", "requestedBackend", "backend",
@@ -425,26 +452,27 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
 
         def frame_args(stage, output, family="a", *extra):
             return ["--project", str(projects[family]), "render", "stage", stage,
-                    "--output", str(output), "--backend", "software",
+                    "--output", str(output), "--backend", requested_backend,
                     "--width", "1280", "--height", "720", *extra]
 
         if smoke:
             started = time.monotonic()
             before = authored_files(projects["a"])
-            status = call(["render", "status", "--backend", "software"])["renderStatus"]
-            require(status["backend"] == "opengl" and status["acceleration"] == "software"
+            status = call(["render", "status", "--backend", requested_backend])["renderStatus"]
+            require(status["backend"] == expected_renderer and
+                    status["acceleration"] == expected_acceleration
                     and status["vendor"] and status["device"] and status["version"],
-                    f"Unproven software renderer: {status}")
+                    f"Unproven rendering device: {status}")
             if os.name == "nt":
                 require("llvmpipe" in status["device"], f"Wrong admitted Windows driver: {status}")
             print("Relocated smoke renderer:", json.dumps(status, sort_keys=True), flush=True)
-            call(["render", "status", "--backend", "hardware"], 6)
+            call(["render", "status", "--backend", unavailable_backend], 6)
             extent = (320, 180)
             images = []
             for subject, record in (("stage", "layered"), ("room", "hall")):
                 output = base / (subject + ".png")
                 response = call(["--project", str(projects["a"]), "render", subject, record,
-                                 "--output", str(output), "--backend", "software",
+                                 "--output", str(output), "--backend", requested_backend,
                                  "--width", "320", "--height", "180"])["render"]
                 require(response["subject"] == subject and response["id"] == record
                         and Path(response["output"]) == output.resolve()
@@ -456,7 +484,7 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             require(images[0] == images[1], "Room did not reproduce its single Stage")
             previous = output.read_bytes()
             call(["--project", str(projects["a"]), "render", "stage", "not-a-stage",
-                  "--output", str(output), "--backend", "software", "--width", "320"], 4)
+                  "--output", str(output), "--backend", requested_backend, "--width", "320"], 4)
             require(output.read_bytes() == previous, "Missing subject destroyed prior output")
             require(authored_files(projects["a"]) == before, "Smoke render modified authored data")
             print(f"Relocated focused render smoke passed in {time.monotonic() - started:.2f}s.")
@@ -473,7 +501,7 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
 
             def render(subject, record, *extra, expected=0):
                 args = ["--project", str(lab), "render", subject, record,
-                        "--output", str(output), "--backend", "software", *extra]
+                        "--output", str(output), "--backend", requested_backend, *extra]
                 return call(args, expected, missing)
 
             def pixel(pixels, width, x, y):
@@ -743,7 +771,7 @@ return { compose = compose, forbidden = function() error('Room lifecycle ran') e
             # The detached Animation must use the same prepared media barrier,
             # but its extent is the authored Animation canvas, not the Project.
             detached = ["--project", str(project), "render", "animation", "opaque-color-loop",
-                        "--output", str(output), "--backend", "software"]
+                        "--output", str(output), "--backend", requested_backend]
             detached_samples = []
             for t, channel in ((250, 0), (1000, 1), (1750, 2), (250, 0)):
                 response = call([*detached, "--time-ms", str(t)], overrides=missing)["render"]
@@ -820,7 +848,7 @@ while True:
             call([*args, "--timeout-ms", "3000"], 6,
                  {"NOVELTEA_FFMPEG": str(slow), "NT_RENDER_MEDIA_READY": str(ready)})
             require(ready.exists(), "Media timeout did not exercise a running FFmpeg process")
-            require(all(not Path(f"/proc/{pid}").exists()
+            require(all(not process_exists(pid)
                         for pid in map(int, ready.read_text().split())),
                     "Media timeout leaked a subprocess")
             require(not list((project / ".noveltea/build/prepared-media").glob(".focused-*")),
@@ -829,42 +857,52 @@ while True:
             print("Relocated Stage video and media cache witness passed.")
             return
 
-        status = call(["render", "status", "--backend", "software"])["renderStatus"]
-        require(status["available"] and status["backend"] == "opengl" and
-                status["acceleration"] == "software" and status["requestedBackend"] == "software",
-                f"Status did not witness software readback: {status}")
-        print("Installed software renderer:", json.dumps(status, sort_keys=True), flush=True)
+        status = call(["render", "status", "--backend", requested_backend])["renderStatus"]
+        require(status["available"] and status["backend"] == expected_renderer and
+                status["acceleration"] == expected_acceleration and
+                status["requestedBackend"] == requested_backend and
+                status["vendor"] and status["device"] and status["version"],
+                f"Status did not witness native readback: {status}")
+        print("Installed renderer:", json.dumps(status, sort_keys=True), flush=True)
         automatic = call(["render", "status", "--backend", "auto"], overrides={
             "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
         })["renderStatus"]
-        require(automatic["available"] and automatic["acceleration"] == "software",
-                f"CPU-only auto did not select software: {automatic}")
+        require(automatic["available"] and automatic["backend"] == expected_renderer and
+                automatic["acceleration"] == expected_acceleration,
+                f"Auto did not select the admitted renderer: {automatic}")
         print("Installed auto renderer:", json.dumps(automatic, sort_keys=True), flush=True)
-        status = call(["render", "status", "--backend", "hardware"], 6, overrides={
+        status = call(["render", "status", "--backend", unavailable_backend], 6, overrides={
             "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
         })["renderStatus"]
-        require(not status["available"], "Explicit hardware accepted software")
+        require(not status["available"], "Unsupported acceleration reported available")
 
         pixels = {}
+        stage_times = []
         for stage, family in (("layered", "a"), ("layered-pan", "a"),
                               ("world", "b"), ("foreground", "b")):
             output = base / (stage + ".png")
+            started = time.monotonic()
             response = call(frame_args(stage, output, family))["render"]
+            if stage == "layered":
+                stage_times.append(time.monotonic() - started)
             require(response["subject"] == "stage" and response["id"] == stage and
                     Path(response["output"]) == output.resolve() and response["width"] == 1280 and
                     response["height"] == 720 and response["timeMs"] == 0 and
                     response["sourceRevision"].startswith("sha256:") and
-                    response["locale"] == "en" and response["acceleration"] == "software",
+                    response["locale"] == "en" and response["acceleration"] == expected_acceleration,
                     f"Published metadata does not match request: {response}")
             pixels[stage] = verify_pixels(output, stage)
         output = base / "repeated.png"
+        started = time.monotonic()
         call(frame_args("layered", output, "a", "--camera", "/camera"))
+        stage_times.append(time.monotonic() - started)
         require(verify_pixels(output, "layered") == pixels["layered"], "Camera/repeat pixel mismatch")
+        print(f"Stage cold={stage_times[0]:.3f}s warm={stage_times[1]:.3f}s", flush=True)
         # A Room must retain the authored Stage outputs and mount order,
         # without the default gameplay HUD or an entrypoint transition.
         def room_args(room, family, *extra):
             return ["--project", str(projects[family]), "render", "room", room,
-                    "--output", str(output), "--backend", "software",
+                    "--output", str(output), "--backend", requested_backend,
                     "--width", "1280", "--height", "720", *extra]
 
         for room, stage in (("hall", "layered"), ("hall-pan", "layered-pan")):
@@ -991,7 +1029,7 @@ while True:
         # or integral surface. The class from the restricted onload event
         # fills the reference viewport with its declared green background.
         layout_args = ["--project", str(world_project), "render", "layout", "monitor",
-                       "--output", str(output), "--backend", "software", "--width", "320"]
+                       "--output", str(output), "--backend", requested_backend, "--width", "320"]
         response = call([*layout_args, "--locale", "fr", "--time-ms", "250"])["render"]
         require(response["subject"] == "layout" and response["id"] == "monitor" and
                 response["locale"] == "fr", "Standalone Layout response mismatch")
@@ -1026,7 +1064,7 @@ while True:
         # requested dimension preserves aspect.
         smaller = projects["a"] / "small.png"
         response = call(["render", "stage", "layered", "--output", "small.png",
-                         "--width", "320", "--backend", "software"], cwd=projects["a"])["render"]
+                         "--width", "320", "--backend", requested_backend], cwd=projects["a"])["render"]
         require(response["output"] == str(smaller) and
                 decode_png(smaller)[:2] == (320, 180), "Relative output or aspect fit failed")
 
@@ -1042,7 +1080,7 @@ while True:
         # A detached tile occupies a centered 600x600 region of the 1280x720
         # output: 180 units fitted with the specified 1.2 margin.
         composition = ["--project", str(projects["a"]), "render", "composition", "tile",
-                       "--output", str(output), "--backend", "software",
+                       "--output", str(output), "--backend", requested_backend,
                        "--width", "1280", "--height", "720"]
         response = call(composition)["render"]
         require(response["subject"] == "composition" and response["id"] == "tile",
@@ -1088,7 +1126,7 @@ while True:
             "      frames:\n        - {image: green, durationMs: 1000}\n"
             "      markers: []\n")
         animation = ["--project", str(projects["a"]), "render", "animation", "cli-raster",
-                     "--output", str(output), "--backend", "software"]
+                     "--output", str(output), "--backend", requested_backend]
         frames = []
         for t, channel in ((250, 0), (750, 1), (1250, 0), (250, 0)):
             response = call([*animation, "--time-ms", str(t)])["render"]
@@ -1127,6 +1165,20 @@ while True:
         call([*baseline, "--camera", "missing-camera"], 4)
         call([*baseline, "--locale", "unknown"], 4)
         require(output.read_bytes() == sentinel, "Admission failure destroyed previous output")
+
+        # Ordinary authoring must stay independent of the private graphics
+        # worker, even if the installed worker has actually been removed.
+        held_worker = worker.with_name(worker.name + ".held")
+        worker.rename(held_worker)
+        try:
+            require(call(["--version"])["version"], "Version required a graphics worker")
+            call(["--no-daemon", "project", "create", str(base / "headless-project"),
+                  "--name", "No graphics"])
+            call(["render", "status"], 6)
+            call(baseline, 6)
+            require(output.read_bytes() == sentinel, "Missing worker replaced prior output")
+        finally:
+            held_worker.rename(worker)
 
         sibling = projects["a"] / "records/stages/unrelated-broken.yaml"
         sibling.write_text("id: unrelated-broken\ndata: [")
@@ -1171,7 +1223,7 @@ while True:
             # The existing native cross-platform transport witness exercises
             # malformed/mismatched responses, crashes and process containment.
             # The POSIX executable-script proxy below cannot run on Windows.
-            (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
+            (relocated / f"assets/system/shaders/bgfx/{shader_variant}/quad.fs.bin").unlink()
             call(["render", "status"], 6)
             call(baseline, 6)
             require(output.read_bytes() == sentinel, "Missing shaders destroyed prior output")
@@ -1228,7 +1280,7 @@ if mode == "malformed":
     response_path.write_text(json.dumps(response))
 elif mode == "backend-mismatch":
     response = json.loads(response_path.read_text())
-    response["renderer"]["acceleration"] = "hardware"
+    response["renderer"]["backend"] = ("opengl" if response["renderer"]["backend"] == "metal" else "metal")
     response_path.write_text(json.dumps(response))
 elif mode == "png":
     frame = request_path.parent / "frame.png"
@@ -1266,7 +1318,7 @@ sys.exit(0)
         ready.unlink(missing_ok=True)
         call(["render", "status", "--timeout-ms", "1000"], 6, proxy("hang"))
         require(ready.exists(), "Worker timeout did not exercise live process supervision")
-        require(all(not Path(f"/proc/{pid}").exists()
+        require(all(not process_exists(pid)
                     for pid in map(int, ready.read_text().split())),
                 "Worker timeout leaked process descendants")
         require(output.read_bytes() == sentinel, "Worker failure destroyed previous output")
@@ -1308,7 +1360,7 @@ sys.exit(0)
             process.send_signal(signal.SIGINT)
             stdout, stderr = process.communicate(timeout=10)
             check_process(process.returncode, stdout, stderr, 130)
-            require(all(not Path(f"/proc/{pid}").exists() for pid in children),
+            require(all(not process_exists(pid) for pid in children),
                     "SIGINT leaked worker descendants")
         finally:
             if process.poll() is None:
@@ -1316,19 +1368,28 @@ sys.exit(0)
                 process.communicate()
         require(output.read_bytes() == sentinel, "SIGINT destroyed previous output")
 
-        response = call(["render", "status"], overrides=proxy("fallback"))
-        require(response["renderStatus"]["requestedBackend"] == "auto" and
-                response["renderStatus"]["acceleration"] == "software" and
-                any(d["code"] == "render.software_fallback" and d["severity"] == "warning"
-                    for d in response["diagnostics"]), "Auto retry did not preserve failure warning")
+        response = call(["render", "status"], 6 if metal else 0, overrides=proxy("fallback"))
+        if metal:
+            require(not any(d["code"] == "render.software_fallback" for d in response["diagnostics"]),
+                    "Metal incorrectly attempted a software fallback")
+        else:
+            require(response["renderStatus"]["requestedBackend"] == "auto" and
+                    response["renderStatus"]["acceleration"] == "software" and
+                    any(d["code"] == "render.software_fallback" and d["severity"] == "warning"
+                        for d in response["diagnostics"]), "Auto retry did not preserve failure warning")
         ready.unlink(missing_ok=True)
-        response = call(["render", "status"], overrides=proxy("crash-auto"))
-        require(ready.read_text().splitlines() == ["auto", "software"] and
-                response["renderStatus"]["available"] and
-                any(d["code"] == "render.worker_failed" and d["severity"] == "warning"
-                    for d in response["diagnostics"]),
-                "Pre-response fatal abort did not retry exactly once")
-        (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
+        response = call(["render", "status"], 6 if metal else 0, overrides=proxy("crash-auto"))
+        if metal:
+            require(ready.read_text().splitlines() == ["auto"] and
+                    not response["renderStatus"]["available"],
+                    "Metal retried an unavailable backend")
+        else:
+            require(ready.read_text().splitlines() == ["auto", "software"] and
+                    response["renderStatus"]["available"] and
+                    any(d["code"] == "render.worker_failed" and d["severity"] == "warning"
+                        for d in response["diagnostics"]),
+                    "Pre-response fatal abort did not retry exactly once")
+        (relocated / f"assets/system/shaders/bgfx/{shader_variant}/quad.fs.bin").unlink()
         call(["render", "status"], 6)
         call(baseline, 6)
         require(output.read_bytes() == sentinel, "Missing shaders destroyed previous output")

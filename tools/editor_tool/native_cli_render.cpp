@@ -454,6 +454,9 @@ int run_native_render_preparation(const fs::path& input)
         if (options.status || options.inputs_path || options.output != "unused.png")
             return 2;
         options.stage.request_id = path_text(staging.filename());
+#if defined(__APPLE__)
+        options.stage.shader_variant = "metal";
+#endif
         options.stage.inputs = request["inputs"];
         collect_input_owners(options);
         return request["proof"].is_null() ? prepare_body(options, root, staging)
@@ -478,9 +481,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
     (void)project_root;
     try {
         options = parse_options(command, selected_project);
-#if !defined(__linux__) && !defined(_WIN32)
+#if !defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)
         fail(6, "render.unsupported_platform",
-             "Windowless rendering is supported on Linux and Windows only.");
+             "Windowless rendering is supported on Linux, Windows and macOS only.");
 #endif
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
         Deadline deadline(options->timeout_ms);
@@ -532,8 +535,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
         if (response.at("ok") == true) {
             if (options->status) {
                 envelope["success"] = true;
-                message = "Rendering available: OpenGL (" +
-                          renderer.at("acceleration").get<std::string>() + ").";
+                message = "Rendering available: " + renderer.at("backend").get<std::string>() +
+                          " (" + renderer.at("acceleration").get<std::string>() + ").";
             } else {
                 auto png = read_bounded(staging.path / "frame.png", png_limit, 70);
                 if (Json(digest(png)) != response.at("pngSha256"))

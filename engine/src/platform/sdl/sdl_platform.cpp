@@ -202,7 +202,9 @@ bool Platform::initialize(const PlatformConfig& config)
         return false;
     }
     if (config.windowless) {
-#if (defined(SDL_PLATFORM_LINUX) || defined(SDL_PLATFORM_WINDOWS)) && !defined(__EMSCRIPTEN__)
+#if (defined(SDL_PLATFORM_LINUX) || defined(SDL_PLATFORM_WINDOWS) ||                               \
+     defined(SDL_PLATFORM_MACOS)) &&                                                               \
+    !defined(__EMSCRIPTEN__)
         if (!SDL_Init(0)) {
             std::fprintf(stderr, "[platform] windowless SDL_Init failed: %s\n", SDL_GetError());
             return false;

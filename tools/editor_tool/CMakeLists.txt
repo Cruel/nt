@@ -410,7 +410,12 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
 
 # Compile the worker's shader closure using the freshly linked CLI, never an
 # executable from PATH or a previously installed distribution.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE)
+    if(APPLE)
+        set(_worker_shader_variant metal)
+    else()
+        set(_worker_shader_variant glsl-330)
+    endif()
     include(NovelTeaShaders)
     if(NOVELTEA_PREBUILT_SHADERC_ROOT)
         set(_worker_shader_include "${NOVELTEA_PREBUILT_SHADERC_ROOT}/resources")
@@ -425,16 +430,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
         NOVELTEA "$<TARGET_FILE:noveltea-native-cli>"
         SOURCE_DIR "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx"
         OUTPUT_ROOT "${_worker_shader_root}"
-        VARIANTS glsl-330
+        VARIANTS "${_worker_shader_variant}"
         BGFX_INCLUDE_DIR "${_worker_shader_include}")
     add_custom_target(noveltea-stage-engine-worker
         COMMAND "${CMAKE_COMMAND}"
-            "-DNOVELTEA_SHADER_VARIANTS=glsl-330"
+            "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
             "-DNOVELTEA_SHADER_ASSET_SOURCE=${_worker_shader_root}"
             "-DNOVELTEA_SHADER_ASSET_DESTINATION=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
             -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
         COMMAND "${CMAKE_COMMAND}"
-            -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330
+            -DNOVELTEA_VERIFY_ONLY=ON "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
             "-DNOVELTEA_SHADER_OUTPUT_ROOT=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
             -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
         DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
