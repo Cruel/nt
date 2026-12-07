@@ -183,7 +183,7 @@ function(external_target_allowed module dependency scope out_var)
     if(module STREQUAL "noveltea_engine")
         set(allowed TRUE)
     elseif(module STREQUAL "noveltea_domain" AND scope STREQUAL "PRIVATE" AND
-           dependency MATCHES "^twink::(math|evaluation)$")
+           dependency MATCHES "^(twink::(math|evaluation)|FastFloat::fast_float)$")
         set(allowed TRUE)
     elseif(module STREQUAL "noveltea_content" AND
            dependency MATCHES "^(nlohmann_json::nlohmann_json|miniz::miniz)$")

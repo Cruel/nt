@@ -117,6 +117,21 @@ endfunction()
 
 expect_accepted(allowed-graph)
 
+set(fast_float_fixture "${temp_root}/fast-float")
+write_base_fixture("${fast_float_fixture}")
+file(APPEND "${fast_float_fixture}/engine/src/domain.cpp"
+    "#include <fast_float/fast_float.h>\n")
+file(APPEND "${fast_float_fixture}/engine/CMakeLists.txt"
+    "target_link_libraries(noveltea_domain PRIVATE FastFloat::fast_float)\n")
+run_checker("${fast_float_fixture}" fast_float_result)
+if(NOT fast_float_result EQUAL 0)
+    message(FATAL_ERROR "The module boundary checker rejected private FastFloat numeric parsing")
+endif()
+expect_rejected(fast-float-public-target cmake
+    "target_link_libraries(noveltea_domain PUBLIC FastFloat::fast_float)\n" "" "")
+expect_rejected(fast-float-other-target cmake
+    "target_link_libraries(noveltea_runtime PRIVATE FastFloat::fast_float)\n" "" "")
+
 set(pure_twink_fixture "${temp_root}/pure-twink")
 write_base_fixture("${pure_twink_fixture}")
 file(APPEND "${pure_twink_fixture}/engine/src/domain.cpp"
