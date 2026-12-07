@@ -89,6 +89,14 @@ if(EMSCRIPTEN)
         USES_TERMINAL
         VERBATIM
     )
+    add_custom_target(noveltea-web-glyph-atlas-smoke
+        COMMAND node "${CMAKE_SOURCE_DIR}/scripts/web-smoke.mjs"
+            --build-dir "${CMAKE_BINARY_DIR}"
+            --glyph-atlas-only
+        DEPENDS noveltea-sandbox
+        USES_TERMINAL
+        VERBATIM
+    )
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")

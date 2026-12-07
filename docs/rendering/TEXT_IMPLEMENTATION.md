@@ -66,6 +66,13 @@ Pages referenced during a frame are pinned. Least-recently-used unpinned pages m
 
 The GPU preparation class supports both formats. Live drawing continues to use the existing three-attribute vertex layout and alpha-sampled RGBA8 shaders. #721 is responsible for switching live draws to R8/SDF and the new vertex ABI together.
 
+The Linux texture-sampling capture and verifier and the Web glyph-atlas smoke
+exercise actual R8 grayscale/SDF texels, guard bands, four distinct grayscale
+phase uploads against CPU coverage, and the live underline/strike quads. Use
+`cmake --build --preset web-debug --target noveltea-web-glyph-atlas-smoke` for
+the dedicated browser witness; its viewport capture intentionally excludes
+unused backbuffer capacity.
+
 ## Threading
 
 The first implementation is render-thread-owned. FreeType faces and HarfBuzz fonts are mutated when setting the requested pixel size, so callers must not use one `TextEngine` concurrently from multiple threads.

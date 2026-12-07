@@ -250,10 +250,17 @@ try {
     url.searchParams.set('demo', 'texture-sampling');
     url.searchParams.set('noImgui', '1');
     await page.goto(url.toString(), { waitUntil: 'load' });
+    // The Web backbuffer can have bucketed capacity larger than the visible
+    // framebuffer. The canvas element's bounding box includes that excess
+    // capacity, whereas the scene's 1920x1080 reference maps to the viewport.
+    // Capture the visible viewport, not the entire oversized canvas element.
+    await page.waitForFunction(
+      () => document.getElementById('status')?.style.display === 'none',
+      null, { timeout: 120000 });
     const deadline = Date.now() + 120000;
     let result = null;
     while (Date.now() < deadline && errors.length === 0) {
-      const screenshot = await page.locator('canvas').screenshot({ type: 'png' });
+      const screenshot = await page.screenshot({ type: 'png' });
       result = await page.evaluate(async base64 => {
         const image = new Image();
         image.src = `data:image/png;base64,${base64}`;
