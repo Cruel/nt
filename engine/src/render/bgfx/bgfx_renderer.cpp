@@ -13,17 +13,28 @@
 #include "render/bgfx/web_video_texture.hpp"
 
 #include <SDL3/SDL.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #if defined(NOVELTEA_PLATFORM_ANDROID)
 #include <android/native_window.h>
 #endif
 
 #include <bgfx/bgfx.h>
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
 #include <GLES2/gl2.h>
 #endif
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -67,6 +78,51 @@ namespace {
 } // namespace
 
 namespace {
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+RendererDeviceDiagnostics capture_metal_device()
+{
+    RendererDeviceDiagnostics result;
+    // bgfx owns this MTLDevice; querying a new default device could report a
+    // different adapter from the one that actually produced the pixels.
+    const auto* internal = bgfx::getInternalData();
+    if (!internal || !internal->context)
+        return result;
+    const auto device = reinterpret_cast<id>(internal->context);
+    const auto name =
+        reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(device, sel_registerName("name"));
+    if (!name)
+        return result;
+    const auto utf8 = reinterpret_cast<const char* (*)(id, SEL)>(objc_msgSend)(
+        name, sel_registerName("UTF8String"));
+    if (!utf8 || !*utf8)
+        return result;
+    result.device = utf8;
+    const auto* caps = bgfx::getCaps();
+    if (caps->vendorId == 0x106b || result.device.starts_with("Apple"))
+        result.vendor = "Apple";
+    else {
+        char vendor[32];
+        std::snprintf(vendor, sizeof(vendor), "PCI vendor 0x%04x", caps->vendorId);
+        result.vendor = vendor;
+    }
+    // MTLGPUFamily values from the platform SDK (NSInteger ABI). Metal
+    // exposes capabilities, not an OpenGL-style driver version string.
+    const auto supports = reinterpret_cast<BOOL (*)(id, SEL, long)>(objc_msgSend);
+    const auto family = sel_registerName("supportsFamily:");
+    if (supports(device, family, 5001))
+        result.version = "Metal GPU family Metal3";
+    else if (supports(device, family, 2002))
+        result.version = "Metal GPU family Mac2";
+    else if (supports(device, family, 1007))
+        result.version = "Metal GPU family Apple7";
+    // No CPU Metal device is admitted. This establishes a GPU-capable
+    // Metal device, not physical GPU ownership (VM devices are possible).
+    if (!result.version.empty())
+        result.acceleration = "hardware";
+    return result;
+}
+#endif
+
 RendererDeviceDiagnostics capture_device_diagnostics()
 {
     RendererDeviceDiagnostics result;
@@ -75,19 +131,34 @@ RendererDeviceDiagnostics capture_device_diagnostics()
             result.vendor = reinterpret_cast<const char*>(vendor);
         if (const auto* device = get_string(0x1f01))
             result.device = reinterpret_cast<const char*>(device);
+        if (const auto* version = get_string(0x1f02))
+            result.version = reinterpret_cast<const char*>(version);
     };
     const auto renderer = bgfx::getRendererType();
+#if defined(__APPLE__) && defined(NOVELTEA_PLATFORM_DESKTOP)
+    if (renderer == bgfx::RendererType::Metal)
+        return capture_metal_device();
+#endif
     if (renderer == bgfx::RendererType::OpenGL || renderer == bgfx::RendererType::OpenGLES) {
 #if defined(__EMSCRIPTEN__) && NOVELTEA_ENABLE_DEVTOOLS
         capture(glGetString);
 #elif defined(__EMSCRIPTEN__)
         (void)capture;
+#elif defined(_WIN32)
+        // Query the actual WGL module/context chosen by bgfx, not a second
+        // library load that could resolve a different driver.
+        if (const auto module = GetModuleHandleW(L"opengl32.dll")) {
+            using Current = HGLRC(WINAPI*)();
+            using GetString = const unsigned char*(WINAPI*)(unsigned);
+            const auto current =
+                std::bit_cast<Current>(GetProcAddress(module, "wglGetCurrentContext"));
+            const auto get_string = std::bit_cast<GetString>(GetProcAddress(module, "glGetString"));
+            if (current && current() && get_string)
+                capture(get_string);
+        }
 #else
         // Query only bgfx's current context; never create a second context to infer its device.
-#if defined(_WIN32)
-        const std::array libraries{"opengl32.dll"};
-        constexpr const char* current_name = "wglGetCurrentContext";
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
         const std::array libraries{"libEGL.so"};
         constexpr const char* current_name = "eglGetCurrentContext";
 #else

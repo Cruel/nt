@@ -1900,8 +1900,20 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          minos="$(otool -l build/cli/macos/noveltea | awk '$1 == "cmd" && $2 == "LC_BUILD_VERSION" { seen=1; next } seen && $1 == "minos" { print $2; exit }')"
-          test "$minos" = '14.0'
+          for exe in build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker; do
+            test "$(lipo -archs "$exe")" = arm64
+            minos="$(otool -l "$exe" | awk '$1 == "cmd" && $2 == "LC_BUILD_VERSION" { seen=1; next } seen && $1 == "minos" { print $2; exit }')"
+            test "$minos" = '14.0'
+          done
+          otool -L build/cli/macos/noveltea > cli-imports.txt
+          otool -L build/cli/macos/noveltea-engine-worker > worker-imports.txt
+          cat cli-imports.txt worker-imports.txt
+          # The pinned host shader tool's bgfx-vertexlayout target already links
+          # Cocoa. It is not a renderer; reject actual rendering frameworks.
+          if grep -E '/(Metal|MetalKit|OpenGL|QuartzCore|AppKit)\.framework/' cli-imports.txt; then
+            echo 'Rendering framework imported by headless CLI'; exit 1
+          fi
+          grep -E '/Metal\.framework/' worker-imports.txt
       - name: Manifest and upload actual native host CLI
         id: cli-candidate
         uses: ./.github/actions/produce-candidate
@@ -2003,6 +2015,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm -C editor run noveltea:certify -- "${{ github.workspace }}/${{ env.CLI_EXECUTABLE }}" --cli-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke exact macOS CLI offscreen rendering
+        if: runner.os == 'macOS'
+        shell: bash
+        timeout-minutes: 2
+        run: time python3 tests/native_cli/focused_render.py --smoke --cli "$CLI_EXECUTABLE" --source-root .
       - name: Verify certified host CLI bytes remain identical
         shell: bash
         run: node scripts/ci/release-candidate.mjs verify --candidate "$CLI_CANDIDATE" --stage qualify
@@ -2541,6 +2558,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/setup-windows-software-opengl.ps1
+      - name: Smoke exact Windows CLI offscreen rendering
+        if: matrix.platform == 'windows' && matrix.variant == 'release'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $elapsed = Measure-Command {
+            python tests/native_cli/focused_render.py --smoke --cli build/cli/windows/noveltea.exe --source-root . | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Windows focused-render smoke including relocation: $($elapsed.TotalSeconds)s"
       - name: Export and launch actual Linux production player
         if: matrix.platform == 'linux'
         env:

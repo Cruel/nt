@@ -12,7 +12,8 @@
     "web-benchmark",
     "android-cooperative",
     "android-emulator",
-    "native-cli-performance"
+    "native-cli-performance",
+    "native-render-transport"
   ],
   "evidenceArtifact": "noveltea-extended-qualification",
   "qualificationTier": "extended",

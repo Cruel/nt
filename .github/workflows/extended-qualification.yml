@@ -586,6 +586,32 @@ jobs:
         shell: pwsh
         run: ./scripts/setup-windows-software-opengl.ps1
 
+      - name: Authenticate exact Build Windows GNU CLI candidate
+        if: matrix.suite == 'core'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
+          NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
+          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
+        run: |
+          gh run download "$env:NOVELTEA_BUILD_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name noveltea-candidate-windows-gnu-cli-x64 --dir build/cli/windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = if ($env:PREVIEW_QUALIFICATION -eq 'true') { 'preview' } else { 'promote' }
+          node scripts/ci/release-candidate.mjs verify --candidate windows-release-cli-x64 --stage $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Qualify Windows GNU CLI focused rendering subjects and deterministic pixels
+        if: matrix.suite == 'core'
+        shell: pwsh
+        run: |
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root . --feature-lab-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root . --room-query-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Launch exact Build Windows player template through native C++ export
         if: matrix.suite == 'core'
         shell: pwsh
@@ -1000,11 +1026,97 @@ jobs:
       - name: Benchmark native CLI Project admission and warm source revisions
         run: node editor/scripts/certify-native-cli-performance.mjs "$PWD/build/cli/linux/noveltea"
 
+  native-render-transport:
+    name: Native render transport stress (${{ matrix.os }})
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      VCPKG_BINARY_SOURCES: clear
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.source.outputs.source_sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Install only the existing pinned JSON dependency
+        shell: pwsh
+        run: |
+          node scripts/ci/pin-vcpkg.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:RUNNER_OS -eq 'Windows') {
+            & "$env:VCPKG_ROOT/bootstrap-vcpkg.bat" -disableMetrics
+            $vcpkg = "$env:VCPKG_ROOT/vcpkg.exe"
+            $triplet = 'x64-mingw-static'
+          } else {
+            & "$env:VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+            $vcpkg = "$env:VCPKG_ROOT/vcpkg"
+            $triplet = if ($env:RUNNER_OS -eq 'macOS') { 'arm64-osx' } else { 'x64-linux' }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          & $vcpkg install "nlohmann-json:$triplet" --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Add-Content -Path $env:GITHUB_ENV -Value "TRANSPORT_JSON_INCLUDE=$env:VCPKG_ROOT/installed/$triplet/include"
+      - name: Compile and repeat graphics-free transport witness (POSIX)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then test "$(uname -m)" = arm64; fi
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread -Itools/editor_tool -isystem "$TRANSPORT_JSON_INCLUDE" \
+            tests/tooling/native_cli_render_transport_tests.cpp -o transport-test
+          ulimit -c 0
+          for attempt in 1 2 3; do ./transport-test; done
+      - name: Compile and repeat graphics-free transport witness (Windows GNU)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          g++ --version
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Itools/editor_tool -isystem "$env:TRANSPORT_JSON_INCLUDE" tests/tooling/native_cli_render_transport_tests.cpp -static -ladvapi32 -lshell32 -o transport-test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($attempt in 1..3) {
+            ./transport-test.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Download and authenticate exact Build macOS CLI candidate
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
+          NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
+          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
+        run: |
+          gh run download "$NOVELTEA_BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --name noveltea-candidate-macos-cli-arm64 --dir build/cli/macos
+          chmod +x build/cli/macos/noveltea build/cli/macos/noveltea-engine-worker build/cli/macos/tools/ffmpeg/bin/ffmpeg
+          stage=promote
+          if [[ "$PREVIEW_QUALIFICATION" == 'true' ]]; then stage=preview; fi
+          node scripts/ci/release-candidate.mjs verify --candidate macos-release-cli-arm64 --stage "$stage"
+      - name: Qualify macOS Metal subjects, media, process supervision and publication
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          ulimit -c 0
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root .
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --feature-lab-only
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --room-query-only
+          python3 tests/native_cli/focused_render.py --cli build/cli/macos/noveltea --source-root . --media-only
+      - name: Benchmark macOS ordinary CLI and warm Project admission
+        if: runner.os == 'macOS'
+        shell: bash
+        run: node editor/scripts/certify-native-cli-performance.mjs "$PWD/build/cli/macos/noveltea"
+
   qualification:
     name: Seal exact-SHA Extended Qualification receipt
     # Failed source authorization has no SHA or trusted Build identity to seal.
     if: ${{ always() && needs.source.result == 'success' }}
-    needs: [source, shader-assets, linux-cooperative, linux-sanitize, windows-stress, windows-worker-stress, web-benchmark, android-cooperative, android-emulator, native-cli-performance]
+    needs: [source, shader-assets, linux-cooperative, linux-sanitize, windows-stress, windows-worker-stress, web-benchmark, android-cooperative, android-emulator, native-cli-performance, native-render-transport]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

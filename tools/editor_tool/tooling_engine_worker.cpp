@@ -22,6 +22,7 @@
 
 #include "host/host_lifecycle_contracts.hpp"
 #include "engine_worker_render.hpp"
+#include "native_cli_paths.hpp"
 #include "host/layout_realizer.hpp"
 #include "host/presentation_layout_reconciler.hpp"
 #include "text/text_engine.hpp"
@@ -1337,12 +1338,15 @@ nlohmann::json inspect_exported_license_viewer(
 
 int main(int argc, char** argv)
 {
-    const bool render = argc == 4 && std::string_view(argv[1]) == "--render";
-    if (!render && argc != 3) {
+    const auto arguments = noveltea::cli::native_process_arguments(argc, argv);
+    const bool render = arguments.size() == 4 && arguments[1] == "--render";
+    if (!render && arguments.size() != 3) {
         return 2;
     }
-    const auto request_path = std::filesystem::absolute(argv[render ? 2 : 1]);
-    const auto response_path = std::filesystem::absolute(argv[render ? 3 : 2]);
+    const auto request_path =
+        std::filesystem::absolute(noveltea::cli::native_path_from_utf8(arguments[render ? 2 : 1]));
+    const auto response_path =
+        std::filesystem::absolute(noveltea::cli::native_path_from_utf8(arguments[render ? 3 : 2]));
     if (render) {
         std::error_code error;
         if (!std::filesystem::is_regular_file(
@@ -1353,7 +1357,8 @@ int main(int argc, char** argv)
     std::ifstream input(request_path, std::ios::binary);
     if (!input)
         return 2;
-    const auto system_asset_root = resolve_system_asset_root(std::filesystem::absolute(argv[0]));
+    const auto system_asset_root = resolve_system_asset_root(
+        std::filesystem::absolute(noveltea::cli::native_path_from_utf8(arguments[0])));
     if (render) {
         const auto request_text = read_worker_request(input);
         if (!request_text)

@@ -5173,7 +5173,9 @@ ToolingRendererIdentity EngineTooling::renderer_identity(const Engine& engine)
 {
     const auto& renderer = engine.m_impl->m_renderer;
     const std::string_view name = renderer.renderer_name();
-    return {name.starts_with("OpenGL ") ? "opengl" : std::string(name),
+    return {name.starts_with("OpenGL ") ? "opengl"
+            : name == "Metal"           ? "metal"
+                                        : std::string(name),
             renderer.device_diagnostics()};
 }
 

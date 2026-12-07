@@ -171,6 +171,9 @@ target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
     RmlUi::Core
     nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(noveltea-engine-worker PRIVATE shell32)
+endif()
 if(MINGW)
     target_link_options(noveltea-engine-worker PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
@@ -387,7 +390,7 @@ if(MINGW)
     target_link_options(noveltea-native-cli PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 if(WIN32)
-    target_link_libraries(noveltea-native-cli PRIVATE winhttp)
+    target_link_libraries(noveltea-native-cli PRIVATE winhttp advapi32 shell32)
 endif()
 target_compile_definitions(noveltea-native-cli PRIVATE ${NOVELTEA_NLOHMANN_JSON_COMPILE_DEFINITIONS})
 target_compile_definitions(noveltea-native-cli PRIVATE
@@ -407,7 +410,12 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
 
 # Compile the worker's shader closure using the freshly linked CLI, never an
 # executable from PATH or a previously installed distribution.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32 OR APPLE)
+    if(APPLE)
+        set(_worker_shader_variant metal)
+    else()
+        set(_worker_shader_variant glsl-330)
+    endif()
     include(NovelTeaShaders)
     if(NOVELTEA_PREBUILT_SHADERC_ROOT)
         set(_worker_shader_include "${NOVELTEA_PREBUILT_SHADERC_ROOT}/resources")
@@ -422,20 +430,22 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         NOVELTEA "$<TARGET_FILE:noveltea-native-cli>"
         SOURCE_DIR "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx"
         OUTPUT_ROOT "${_worker_shader_root}"
-        VARIANTS glsl-330
+        VARIANTS "${_worker_shader_variant}"
         BGFX_INCLUDE_DIR "${_worker_shader_include}")
     add_custom_target(noveltea-stage-engine-worker
         COMMAND "${CMAKE_COMMAND}"
-            "-DNOVELTEA_SHADER_VARIANTS=glsl-330"
+            "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
             "-DNOVELTEA_SHADER_ASSET_SOURCE=${_worker_shader_root}"
             "-DNOVELTEA_SHADER_ASSET_DESTINATION=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
             -P "${CMAKE_SOURCE_DIR}/cmake/StageNovelTeaShaders.cmake"
         COMMAND "${CMAKE_COMMAND}"
-            -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330
+            -DNOVELTEA_VERIFY_ONLY=ON "-DNOVELTEA_SHADER_VARIANTS=${_worker_shader_variant}"
             "-DNOVELTEA_SHADER_OUTPUT_ROOT=$<TARGET_FILE_DIR:noveltea-native-cli>/assets/system"
             -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
         DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
         VERBATIM)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_dependencies(noveltea-windowless-capture-certify noveltea-stage-engine-worker)
     if(BUILD_TESTING)
         set_target_properties(noveltea-windowless-capture-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)
@@ -451,6 +461,18 @@ endif()
 if(BUILD_TESTING)
     set_target_properties(noveltea-native-cli PROPERTIES EXCLUDE_FROM_ALL FALSE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
+    add_executable(noveltea-cli-render-transport-certify
+        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_render_transport_tests.cpp")
+    target_compile_features(noveltea-cli-render-transport-certify PRIVATE cxx_std_20)
+    target_include_directories(noveltea-cli-render-transport-certify PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(noveltea-cli-render-transport-certify PRIVATE nlohmann_json::nlohmann_json)
+    if(WIN32)
+        target_link_libraries(noveltea-cli-render-transport-certify PRIVATE advapi32 shell32)
+    endif()
+    noveltea_apply_policy_warnings(noveltea-cli-render-transport-certify)
+    add_test(NAME native_cli_render_transport COMMAND noveltea-cli-render-transport-certify)
+    set_tests_properties(native_cli_render_transport PROPERTIES TIMEOUT 60)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME native_cli_focused_worker
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"

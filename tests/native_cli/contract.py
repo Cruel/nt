@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert result['diagnostics'][0]['code'] == 'CLI_USAGE' and 'render' not in result
     invalid = envelope('render', 'status', '--backend', 'invalid', code=2)
     assert invalid['diagnostics'][0]['code'] == 'CLI_USAGE'
-    if sys.platform != 'linux':
+    if sys.platform not in ('linux', 'win32', 'darwin'):
         unavailable = envelope('render', 'status', code=6)
         assert unavailable['renderStatus']['available'] is False
         assert unavailable['diagnostics'][0]['code'] == 'render.unsupported_platform'
