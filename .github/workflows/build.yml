@@ -2541,6 +2541,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/setup-windows-software-opengl.ps1
+      - name: Smoke exact Windows CLI offscreen rendering
+        if: matrix.platform == 'windows' && matrix.variant == 'release'
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $elapsed = Measure-Command {
+            python tests/native_cli/focused_render.py --smoke --cli build/cli/windows/noveltea.exe --source-root . | Out-Host
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "Windows focused-render smoke including relocation: $($elapsed.TotalSeconds)s"
       - name: Export and launch actual Linux production player
         if: matrix.platform == 'linux'
         env:

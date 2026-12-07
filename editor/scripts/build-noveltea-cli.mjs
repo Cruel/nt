@@ -150,13 +150,13 @@ if (prebuiltShadercRoot) {
 }
 
 // The private engine worker is linked separately from the headless CLI. On
-// Linux, stage the runtime shader closure with that exact newly built CLI.
+// Linux and Windows, stage the runtime shader closure with that exact newly built CLI.
 run(cmake, [
   '--build',
   '--preset',
   preset,
   '--target',
-  platform === 'linux' ? 'noveltea-stage-engine-worker' : 'noveltea-native-cli',
+  platform !== 'macos' ? 'noveltea-stage-engine-worker' : 'noveltea-native-cli',
 ]);
 for (const filename of [executableName, runnerName]) {
   if (!existsSync(path.join(sourceDirectory, filename)))
@@ -187,7 +187,7 @@ try {
     });
   }
   const cli = path.join(relocatedRoot, executableName);
-  if (platform === 'linux')
+  if (platform !== 'macos')
     run(cmake, [
       '-DNOVELTEA_VERIFY_ONLY=ON',
       '-DNOVELTEA_SHADER_VARIANTS=glsl-330',

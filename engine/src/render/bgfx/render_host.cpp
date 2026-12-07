@@ -227,7 +227,7 @@ bool RenderHost::initialize(const RendererConfig& config, IntegerSize backbuffer
         return true;
 
     if (config.windowless) {
-#if !defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if (!defined(__linux__) && !defined(_WIN32)) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         return false;
 #endif
         if (config.native_window || config.native_display)

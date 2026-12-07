@@ -121,12 +121,18 @@ SAMPLES = {
 }
 
 
-def verify_pixels(path, stage):
+def verify_pixels(path, stage, extent=(1280, 720)):
     width, height, rgba = decode_png(path)
-    require((width, height) == (1280, 720), "Incorrect PNG extent")
+    require((width, height) == extent, "Incorrect PNG extent")
     for x, y, expected in SAMPLES[stage]:
-        for row in range(y - 2, y + 3):
-            for column in range(x - 2, x + 3):
+        # At smoke resolution sample only the four broad, asymmetric solid
+        # interior regions; the small Layout/material regions use full size.
+        if extent != (1280, 720) and expected not in (RED, GREEN, BLUE, WHITE, BACKGROUND):
+            continue
+        x, y = x * width // 1280, y * height // 720
+        radius = 2 if extent == (1280, 720) else 1
+        for row in range(y - radius, y + radius + 1):
+            for column in range(x - radius, x + radius + 1):
                 index = (row * width + column) * 4
                 actual = rgba[index:index + 4]
                 require(actual[3] == 255 and
@@ -329,20 +335,22 @@ def worker_witness(preparation, worker, source_root):
 
 
 def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
-                   room_query_only=False):
+                   room_query_only=False, smoke=False):
     if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
         ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
         relocated.mkdir()
-        shutil.copy2(cli, relocated / "noveltea")
-        shutil.copy2(cli.parent / "noveltea-engine-worker", relocated / "noveltea-engine-worker")
+        suffix = ".exe" if os.name == "nt" else ""
+        worker_name = "noveltea-engine-worker" + suffix
+        shutil.copy2(cli, relocated / ("noveltea" + suffix))
+        shutil.copy2(cli.parent / worker_name, relocated / worker_name)
         shutil.copytree(cli.parent / "assets/system", relocated / "assets/system")
         if (cli.parent / "tools").is_dir():
             shutil.copytree(cli.parent / "tools", relocated / "tools")
-        cli = relocated / "noveltea"
-        worker = relocated / "noveltea-engine-worker"
+        cli = relocated / ("noveltea" + suffix)
+        worker = relocated / worker_name
         scratch = base / "scratch"
         scratch.mkdir()
         env = dict(os.environ)
@@ -350,10 +358,19 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                     "NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT", "NOVELTEA_NO_DAEMON"):
             env.pop(key, None)
         env.update(TMPDIR=str(scratch), LIBGL_ALWAYS_SOFTWARE="1")
+        if os.name == "nt":
+            env.update(TEMP=str(scratch), TMP=str(scratch))
+            driver_dir = os.environ.get("NOVELTEA_WINDOWS_SOFTWARE_OPENGL_DIR")
+            require(driver_dir, "Windows witness requires the explicitly provisioned software driver")
+            for name in ("opengl32.dll", "libgallium_wgl.dll"):
+                source = Path(driver_dir) / name
+                require(source.is_file(), f"Provisioned Windows driver is missing {name}")
+                shutil.copy2(source, relocated / name)
+            env.update(NOVELTEA_RENDER_WINDOWS_SOFTWARE="1", GALLIUM_DRIVER="llvmpipe")
         for key in ("NOVELTEA_FFMPEG", "NOVELTEA_FFMPEG_ROOT", "LD_PRELOAD", "LD_LIBRARY_PATH"):
             env.pop(key, None)
         projects = {}
-        for family in ("a", "b", "c"):
+        for family in (("a",) if smoke else ("a", "b", "c")):
             root = base / ("project-" + family)
             shutil.copytree(source_root / "tests/projects" / ("spatial-reference-" + family), root)
             projects[family] = root
@@ -376,17 +393,17 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                 render = response["render"]
                 require(set(render) == {"subject", "id", "sourceRevision", "output",
                                         "width", "height", "timeMs", "locale", "requestedBackend",
-                                        "backend", "acceleration", "vendor", "device"} and
+                                        "backend", "acceleration", "vendor", "device", "version"} and
                         re.fullmatch(r"sha256:[0-9a-f]{64}", render["sourceRevision"]) and
                         all(type(render[key]) is int for key in ("width", "height", "timeMs")) and
                         all(isinstance(render[key], str) for key in
                             ("subject", "id", "output", "locale", "requestedBackend",
-                             "backend", "acceleration", "vendor", "device")),
+                             "backend", "acceleration", "vendor", "device", "version")),
                         f"Malformed public frame metadata: {render}")
             if "renderStatus" in response:
                 status = response["renderStatus"]
                 require(set(status) == {"available", "requestedBackend", "backend",
-                                        "acceleration", "vendor", "device"} and
+                                        "acceleration", "vendor", "device", "version"} and
                         type(status["available"]) is bool and
                         status["available"] == (expected == 0),
                         f"Malformed public status metadata: {status}")
@@ -395,16 +412,55 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             return response
 
         def call(args, expected=0, overrides=None, cwd=base):
+            if smoke:
+                # Give the CLI supervisor time to tear down its worker before
+                # Python's outer failure bound terminates the CLI itself.
+                args = [*args, "--timeout-ms", "15000"]
             completed = subprocess.run([cli, "--json", *args], cwd=cwd,
                                        env={key: value for key, value in
                                             {**env, **(overrides or {})}.items() if value is not None},
-                                       stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+                                            stdin=subprocess.DEVNULL, capture_output=True,
+                                            timeout=20 if smoke else 90)
             return check_process(completed.returncode, completed.stdout, completed.stderr, expected)
 
         def frame_args(stage, output, family="a", *extra):
             return ["--project", str(projects[family]), "render", "stage", stage,
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
+
+        if smoke:
+            started = time.monotonic()
+            before = authored_files(projects["a"])
+            status = call(["render", "status", "--backend", "software"])["renderStatus"]
+            require(status["backend"] == "opengl" and status["acceleration"] == "software"
+                    and status["vendor"] and status["device"] and status["version"],
+                    f"Unproven software renderer: {status}")
+            if os.name == "nt":
+                require("llvmpipe" in status["device"], f"Wrong admitted Windows driver: {status}")
+            print("Relocated smoke renderer:", json.dumps(status, sort_keys=True), flush=True)
+            call(["render", "status", "--backend", "hardware"], 6)
+            extent = (320, 180)
+            images = []
+            for subject, record in (("stage", "layered"), ("room", "hall")):
+                output = base / (subject + ".png")
+                response = call(["--project", str(projects["a"]), "render", subject, record,
+                                 "--output", str(output), "--backend", "software",
+                                 "--width", "320", "--height", "180"])["render"]
+                require(response["subject"] == subject and response["id"] == record
+                        and Path(response["output"]) == output.resolve()
+                        and (response["width"], response["height"]) == extent
+                        and all(response[key] == status[key] for key in
+                                ("backend", "acceleration", "vendor", "device", "version")),
+                        f"Incorrect smoke metadata: {response}")
+                images.append(verify_pixels(output, "layered", extent))
+            require(images[0] == images[1], "Room did not reproduce its single Stage")
+            previous = output.read_bytes()
+            call(["--project", str(projects["a"]), "render", "stage", "not-a-stage",
+                  "--output", str(output), "--backend", "software", "--width", "320"], 4)
+            require(output.read_bytes() == previous, "Missing subject destroyed prior output")
+            require(authored_files(projects["a"]) == before, "Smoke render modified authored data")
+            print(f"Relocated focused render smoke passed in {time.monotonic() - started:.2f}s.")
+            return
 
         if feature_lab_only or room_query_only:
             # Use a fresh detached copy; no dependency on a previously
@@ -795,7 +851,7 @@ while True:
             output = base / (stage + ".png")
             response = call(frame_args(stage, output, family))["render"]
             require(response["subject"] == "stage" and response["id"] == stage and
-                    response["output"] == str(output) and response["width"] == 1280 and
+                    Path(response["output"]) == output.resolve() and response["width"] == 1280 and
                     response["height"] == 720 and response["timeMs"] == 0 and
                     response["sourceRevision"].startswith("sha256:") and
                     response["locale"] == "en" and response["acceleration"] == "software",
@@ -1091,12 +1147,38 @@ while True:
         call(frame_args("layered", hardlink), 5)
         hardlink.unlink()
         symlink = base / "symlink.png"
-        symlink.symlink_to(output)
-        call(frame_args("layered", symlink), 5)
         alias_dir = base / "linked-directory"
-        alias_dir.symlink_to(base, target_is_directory=True)
-        call(frame_args("layered", alias_dir / "x.png"), 5)
+        try:
+            symlink.symlink_to(output)
+            alias_dir.symlink_to(base, target_is_directory=True)
+        except OSError:
+            # Windows CI may lack the symlink creation privilege. The native
+            # transport witness separately requires a real directory junction.
+            if os.name != "nt":
+                raise
+        if symlink.is_symlink():
+            call(frame_args("layered", symlink), 5)
+            symlink.unlink()
+        if alias_dir.is_symlink():
+            call(frame_args("layered", alias_dir / "x.png"), 5)
+            alias_dir.unlink()
         call(frame_args("layered", base / "missing-parent/x.png"), 5)
+
+        if os.name == "nt":
+            call(baseline, 6, {"NOVELTEA_ENGINE_WORKER": str(base / "absent-worker.exe")})
+            call(baseline, 6, {"NOVELTEA_RENDER_WINDOWS_SOFTWARE": None})
+            require(output.read_bytes() == sentinel, "Unavailable Windows driver/worker replaced output")
+            # The existing native cross-platform transport witness exercises
+            # malformed/mismatched responses, crashes and process containment.
+            # The POSIX executable-script proxy below cannot run on Windows.
+            (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
+            call(["render", "status"], 6)
+            call(baseline, 6)
+            require(output.read_bytes() == sentinel, "Missing shaders destroyed prior output")
+            require(authored_files(projects["a"]) == source_snapshot,
+                    "Render modified authored sources, localization tracking or saves")
+            print("Relocated Windows focused-render subject witness passed.")
+            return
 
         # Fake workers exercise transport and supervision, not renderer
         # correctness. Real success above always uses the installed engine.
@@ -1264,12 +1346,13 @@ if __name__ == "__main__":
     parser.add_argument("--media-only", action="store_true")
     parser.add_argument("--feature-lab-only", action="store_true")
     parser.add_argument("--room-query-only", action="store_true")
+    parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
         public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
-                       args.feature_lab_only, args.room_query_only)
+                       args.feature_lab_only, args.room_query_only, args.smoke)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

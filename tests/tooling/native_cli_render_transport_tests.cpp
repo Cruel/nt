@@ -190,7 +190,8 @@ int protocol_child(const std::vector<std::string>& args)
                    {{"backend", "opengl"},
                     {"acceleration", "software"},
                     {"vendor", "test"},
-                    {"device", "test"}}}};
+                    {"device", "test"},
+                    {"version", "4.6 test"}}}};
     if (request.at("operation") == "render-frame") {
         response.update({{"sourceRevision", request.at("sourceRevision")},
                          {"width", request.at("width")},
@@ -202,6 +203,8 @@ int protocol_child(const std::vector<std::string>& args)
         response["requestId"] = "unrelated";
     if (mode == "version")
         response["version"] = 2;
+    if (mode == "missing-gl-version")
+        response["renderer"].erase("version");
     if (mode == "renderer")
         response["renderer"]["acceleration"] = "hardware";
     if (mode == "frame")
@@ -220,8 +223,9 @@ int protocol_child(const std::vector<std::string>& args)
 
 void protocol_tests(const fs::path& root)
 {
-    for (const auto* mode : {"success", "malformed", "duplicate", "oversized", "absent", "identity",
-                             "version", "renderer", "frame", "status", "fallback"}) {
+    for (const auto* mode :
+         {"success", "malformed", "duplicate", "oversized", "absent", "identity", "version",
+          "missing-gl-version", "renderer", "frame", "status", "fallback"}) {
         const auto staging = root / (std::string("protocol-") + mode);
         fs::create_directory(staging);
         const Deadline deadline(15000);
@@ -244,10 +248,17 @@ void protocol_tests(const fs::path& root)
         const auto invoke = [&] {
             return run_worker(executable_path(), staging, request, deadline, warnings);
         };
-        if (kind == "success" || kind == "fallback") {
-            require(invoke().at("ok") == true, "Valid worker response rejected.");
-            require(kind == "fallback" ? warnings.size() == 2 : warnings.empty(),
+        if (kind == "fallback") {
+#if defined(_WIN32)
+            require(invoke().at("exitCode") == 6 && warnings.empty(),
+                    "Windows must not retry with an unadmitted software driver.");
+#else
+            require(invoke().at("ok") == true && warnings.size() == 2,
                     "Worker fallback warnings mismatch.");
+#endif
+        } else if (kind == "success") {
+            require(invoke().at("ok") == true, "Valid worker response rejected.");
+            require(warnings.empty(), "Unexpected worker warnings.");
         } else
             rejected(70, invoke);
     }

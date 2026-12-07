@@ -478,8 +478,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
     (void)project_root;
     try {
         options = parse_options(command, selected_project);
-#if !defined(__linux__)
-        fail(6, "render.unsupported_platform", "Windowless rendering is supported on Linux only.");
+#if !defined(__linux__) && !defined(_WIN32)
+        fail(6, "render.unsupported_platform",
+             "Windowless rendering is supported on Linux and Windows only.");
 #endif
 #if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
         Deadline deadline(options->timeout_ms);
@@ -591,7 +592,8 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                                            : Json{{"backend", nullptr},
                                                   {"acceleration", nullptr},
                                                   {"vendor", nullptr},
-                                                  {"device", nullptr}};
+                                                  {"device", nullptr},
+                                                  {"version", nullptr}};
         status["requestedBackend"] = options->backend;
         status["available"] = envelope.at("success");
         envelope["renderStatus"] = std::move(status);

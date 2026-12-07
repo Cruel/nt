@@ -13,6 +13,12 @@
 #include "render/bgfx/web_video_texture.hpp"
 
 #include <SDL3/SDL.h>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #if defined(NOVELTEA_PLATFORM_ANDROID)
 #include <android/native_window.h>
 #endif
@@ -24,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -75,6 +82,8 @@ RendererDeviceDiagnostics capture_device_diagnostics()
             result.vendor = reinterpret_cast<const char*>(vendor);
         if (const auto* device = get_string(0x1f01))
             result.device = reinterpret_cast<const char*>(device);
+        if (const auto* version = get_string(0x1f02))
+            result.version = reinterpret_cast<const char*>(version);
     };
     const auto renderer = bgfx::getRendererType();
     if (renderer == bgfx::RendererType::OpenGL || renderer == bgfx::RendererType::OpenGLES) {
@@ -82,12 +91,21 @@ RendererDeviceDiagnostics capture_device_diagnostics()
         capture(glGetString);
 #elif defined(__EMSCRIPTEN__)
         (void)capture;
+#elif defined(_WIN32)
+        // Query the actual WGL module/context chosen by bgfx, not a second
+        // library load that could resolve a different driver.
+        if (const auto module = GetModuleHandleW(L"opengl32.dll")) {
+            using Current = HGLRC(WINAPI*)();
+            using GetString = const unsigned char*(WINAPI*)(unsigned);
+            const auto current =
+                std::bit_cast<Current>(GetProcAddress(module, "wglGetCurrentContext"));
+            const auto get_string = std::bit_cast<GetString>(GetProcAddress(module, "glGetString"));
+            if (current && current() && get_string)
+                capture(get_string);
+        }
 #else
         // Query only bgfx's current context; never create a second context to infer its device.
-#if defined(_WIN32)
-        const std::array libraries{"opengl32.dll"};
-        constexpr const char* current_name = "wglGetCurrentContext";
-#elif defined(__ANDROID__)
+#if defined(__ANDROID__)
         const std::array libraries{"libEGL.so"};
         constexpr const char* current_name = "eglGetCurrentContext";
 #else

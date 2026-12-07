@@ -208,7 +208,7 @@ by the standalone `noveltea` host CLI and no external `shaderc` executable is co
 The standalone CLI is direct C++ on Linux x64, Windows x64 and macOS arm64. Build it with
 `pnpm -C editor run noveltea:build`; the command configures the native authoring CMake
 preset and stages the installed executable and private engine worker under `build/cli/<platform>/`.
-Linux builds compile the runtime glsl-330 shader manifest with the newly linked CLI and verify
+Linux and Windows builds compile the runtime glsl-330 shader manifest with the newly linked CLI and verify
 its presence in the relocated worker system assets before publishing the build proof.
 Windows CLI builds use the MinGW GNU ABI, separate from the MSVC-built desktop player/editor.
 No ScriptC, QuickJS, Zig ScriptC target, or Node execution is required at runtime. The build

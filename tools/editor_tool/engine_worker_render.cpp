@@ -1,4 +1,5 @@
 #include "engine_worker_render.hpp"
+#include "native_cli_paths.hpp"
 
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <set>
 #include <span>
@@ -93,20 +95,107 @@ Json renderer_json(const ToolingRendererIdentity& identity)
     return {{"backend", identity.backend},
             {"acceleration", identity.device.acceleration},
             {"vendor", identity.device.vendor},
-            {"device", identity.device.device}};
+            {"device", identity.device.device},
+            {"version", identity.device.version}};
 }
 
 bool safe_regular_file(const fs::path& path)
 {
     std::error_code error;
-    return fs::is_regular_file(fs::symlink_status(path, error)) && !error;
+    return fs::is_regular_file(fs::symlink_status(path, error)) && !error &&
+           !native_path_is_link(path);
 }
 
 bool safe_directory(const fs::path& path)
 {
     std::error_code error;
-    return fs::is_directory(fs::symlink_status(path, error)) && !error;
+    return fs::is_directory(fs::symlink_status(path, error)) && !error &&
+           !native_path_is_link(path);
 }
+
+#if defined(_WIN32)
+fs::path module_path(HMODULE module)
+{
+    std::wstring path(32768, L'\0');
+    const auto count = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size()));
+    if (!count || count >= path.size())
+        return {};
+    path.resize(count);
+    return fs::path(path);
+}
+
+// The CLI never loads graphics. This disposable worker selects exactly one
+// driver before bgfx initialization; no PATH or current-directory probing.
+struct WindowsRenderDriver {
+    HMODULE module = nullptr;
+    fs::path expected;
+    bool software = false;
+
+    ~WindowsRenderDriver()
+    {
+        if (module)
+            FreeLibrary(module);
+    }
+
+    bool selected() const
+    {
+        const auto loaded = GetModuleHandleW(L"opengl32.dll");
+        std::error_code error;
+        return loaded && fs::equivalent(module_path(loaded), expected, error) && !error;
+    }
+
+    bool initialize(std::string_view backend)
+    {
+        const auto* opt_in = std::getenv("NOVELTEA_RENDER_WINDOWS_SOFTWARE");
+        software = opt_in && std::string_view(opt_in) == "1";
+        const auto executable = module_path(nullptr);
+        if (executable.empty())
+            return false;
+        const auto local = executable.parent_path() / L"opengl32.dll";
+        const auto gallium = executable.parent_path() / L"libgallium_wgl.dll";
+        DWORD flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+        if (software) {
+            if (backend == "hardware" || !safe_regular_file(local) || !safe_regular_file(gallium))
+                return false;
+            if (!SetEnvironmentVariableW(L"GALLIUM_DRIVER", L"llvmpipe") ||
+                !SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", L"1"))
+                return false;
+            expected = local;
+            flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+        } else {
+            // A local DLL without explicit admission must never be selected.
+            if (backend == "software" ||
+                GetFileAttributesW(local.c_str()) != INVALID_FILE_ATTRIBUTES ||
+                GetFileAttributesW(gallium.c_str()) != INVALID_FILE_ATTRIBUTES)
+                return false;
+            std::wstring system(32768, L'\0');
+            const auto count = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
+            if (!count || count >= system.size())
+                return false;
+            system.resize(count);
+            expected = fs::path(system) / L"opengl32.dll";
+        }
+        module = LoadLibraryExW(expected.c_str(), nullptr, flags);
+        return module && selected();
+    }
+
+    bool accepts(const RendererDeviceDiagnostics& identity) const
+    {
+        if (!selected() || identity.vendor.empty() || identity.device.empty() ||
+            identity.version.empty())
+            return false;
+        if (!software)
+            return identity.acceleration == "hardware";
+        const auto gallium = GetModuleHandleW(L"libgallium_wgl.dll");
+        std::error_code error;
+        return gallium &&
+               fs::equivalent(module_path(gallium), expected.parent_path() / L"libgallium_wgl.dll",
+                              error) &&
+               !error && identity.acceleration == "software" &&
+               identity.device.find("llvmpipe") != std::string::npos;
+    }
+};
+#endif
 
 std::optional<std::string> read_resource(const fs::path& root, std::string_view logical,
                                          std::uint64_t expected_bytes)
@@ -115,10 +204,10 @@ std::optional<std::string> read_resource(const fs::path& root, std::string_view 
         return std::nullopt;
     const auto relative = logical.substr(9);
     if (relative.empty() || relative.find_first_of("\\:") != relative.npos ||
-        relative.find('\0') != relative.npos || fs::path(relative).is_absolute())
+        relative.find('\0') != relative.npos || native_path_from_utf8(relative).is_absolute())
         return std::nullopt;
     auto path = root;
-    for (const auto& part : fs::path(relative)) {
+    for (const auto& part : native_path_from_utf8(relative)) {
         if (part.empty() || part == "." || part == ".." || !safe_directory(path))
             return std::nullopt;
         path /= part;
@@ -210,9 +299,9 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     const auto fail = [&](int code, std::string diagnostic_code, std::string message) {
         return finish(code, {{std::move(diagnostic_code), std::move(message)}});
     };
-#if !defined(__linux__) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if (!defined(__linux__) && !defined(_WIN32)) || defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     return fail(6, "render.unsupported_platform",
-                "Windowless rendering is supported on Linux only.");
+                "Windowless rendering is supported on Linux and Windows only.");
 #else
     const auto deadline = Clock::now() + std::chrono::milliseconds(*timeout);
     const auto expired = [&] { return Clock::now() >= deadline; };
@@ -234,7 +323,7 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
         if (!source_revision || !valid_digest(*source_revision) ||
             (subject != "stage" && subject != "animation" && subject != "composition" &&
              subject != "layout" && subject != "room") ||
-            !record || !locale || !root || fs::path(*root) != project_root ||
+            !record || !locale || !root || native_path_from_utf8(*root) != project_root ||
             !safe_directory(project_root) || !w || !h || *w > kScreenshotCaptureMaxDimension ||
             *h > kScreenshotCaptureMaxDimension ||
             !screenshot_rgba8_byte_size(static_cast<std::uint32_t>(*w),
@@ -344,9 +433,10 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
                             "Worker deadline expired during resource verification.");
             if (safe_directory(it->path()))
                 continue;
+            const auto relative = it->path().lexically_relative(project_root).generic_u8string();
             if (!safe_regular_file(it->path()) ||
-                !expected_paths.contains(
-                    "project:/" + it->path().lexically_relative(project_root).generic_string()))
+                !expected_paths.contains("project:/" +
+                                         std::string(relative.begin(), relative.end())))
                 return fail(4, "render.resource_unadmitted",
                             "Private resource directory contains an unadmitted file.");
         }
@@ -360,10 +450,18 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
     if (!system_root || !system_shaders_available(*system_root))
         return fail(6, "render.system_assets_unavailable",
                     "Worker system shader closure is unavailable.");
-    // Only this private render process changes its graphics environment.
+        // Only this private render process changes its graphics environment.
+#if defined(_WIN32)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    WindowsRenderDriver driver;
+    if (!driver.initialize(*backend))
+        return fail(6, "render.backend_unavailable",
+                    "No admitted Windows OpenGL driver for the requested acceleration.");
+#else
     if (setenv("EGL_PLATFORM", "surfaceless", 1) != 0 ||
         (*backend == "software" && setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) != 0))
         return fail(6, "render.environment_failed", "Cannot configure windowless EGL.");
+#endif
     if (expired())
         return fail(6, "render.timeout", "Worker deadline expired before graphics initialization.");
     Engine engine;
@@ -381,6 +479,15 @@ int run_engine_worker_render(std::string_view request_text, const fs::path& requ
             {.static_focused_preview = true, .static_sample_time_ms = time_ms.value_or(0)}))
         return fail(6, "render.graphics_init_failed", "Windowless Engine initialization failed.");
     const auto renderer = EngineTooling::renderer_identity(engine);
+    if (renderer.device.vendor.empty() || renderer.device.version.empty()
+#if defined(_WIN32)
+        || !driver.accepts(renderer.device)
+#endif
+    ) {
+        engine.shutdown();
+        return fail(6, "render.backend_unavailable",
+                    "Could not prove actual OpenGL driver identity.");
+    }
     response["renderer"] = renderer_json(renderer);
     if (renderer.backend != "opengl" ||
         (*backend != "auto" && renderer.device.acceleration != *backend)) {

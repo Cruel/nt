@@ -410,7 +410,7 @@ add_custom_command(TARGET noveltea-native-cli POST_BUILD
 
 # Compile the worker's shader closure using the freshly linked CLI, never an
 # executable from PATH or a previously installed distribution.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR WIN32)
     include(NovelTeaShaders)
     if(NOVELTEA_PREBUILT_SHADERC_ROOT)
         set(_worker_shader_include "${NOVELTEA_PREBUILT_SHADERC_ROOT}/resources")
@@ -439,6 +439,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             -P "${CMAKE_SOURCE_DIR}/cmake/CompileNovelTeaShaders.cmake"
         DEPENDS noveltea-native-cli noveltea-engine-worker-shaders
         VERBATIM)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_dependencies(noveltea-windowless-capture-certify noveltea-stage-engine-worker)
     if(BUILD_TESTING)
         set_target_properties(noveltea-windowless-capture-certify PROPERTIES EXCLUDE_FROM_ALL FALSE)

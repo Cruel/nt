@@ -586,6 +586,32 @@ jobs:
         shell: pwsh
         run: ./scripts/setup-windows-software-opengl.ps1
 
+      - name: Authenticate exact Build Windows GNU CLI candidate
+        if: matrix.suite == 'core'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ needs.source.outputs.source_sha }}
+          NOVELTEA_BUILD_RUN_ID: ${{ needs.source.outputs.build_run_id }}
+          PREVIEW_QUALIFICATION: ${{ needs.source.outputs.preview }}
+        run: |
+          gh run download "$env:NOVELTEA_BUILD_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name noveltea-candidate-windows-gnu-cli-x64 --dir build/cli/windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = if ($env:PREVIEW_QUALIFICATION -eq 'true') { 'preview' } else { 'promote' }
+          node scripts/ci/release-candidate.mjs verify --candidate windows-release-cli-x64 --stage $stage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Qualify Windows GNU CLI focused rendering subjects and deterministic pixels
+        if: matrix.suite == 'core'
+        shell: pwsh
+        run: |
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root . --feature-lab-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/native_cli/focused_render.py --cli build/cli/windows/noveltea.exe --source-root . --room-query-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Launch exact Build Windows player template through native C++ export
         if: matrix.suite == 'core'
         shell: pwsh

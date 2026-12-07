@@ -82,11 +82,13 @@ inline bool valid_diagnostics(const Json& values)
 
 inline bool valid_renderer(const Json& value)
 {
-    return exact_keys(value, {"backend", "acceleration", "vendor", "device"}) &&
+    return exact_keys(value, {"backend", "acceleration", "vendor", "device", "version"}) &&
            value["backend"] == "opengl" &&
            (value["acceleration"] == "hardware" || value["acceleration"] == "software" ||
             value["acceleration"] == "unknown") &&
-           value["vendor"].is_string() && value["device"].is_string();
+           value["vendor"].is_string() && !value["vendor"].get_ref<const std::string&>().empty() &&
+           value["device"].is_string() && !value["device"].get_ref<const std::string&>().empty() &&
+           value["version"].is_string() && !value["version"].get_ref<const std::string&>().empty();
 }
 
 inline Json run_worker(const fs::path& worker, const fs::path& staging, Json request,
@@ -153,6 +155,12 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
                     retryable |= item["code"] == "render.graphics_init_failed";
             }
         }
+        // Windows uses either the admitted worker-local driver or the system
+        // driver for the entire worker lifetime; retrying cannot switch DLLs.
+#if defined(_WIN32)
+        (void)warnings;
+        (void)retryable;
+#else
         if (attempt == 0 && request["backend"] == "auto" && retryable) {
             for (auto item : response["diagnostics"]) {
                 item["severity"] = "warning";
@@ -169,6 +177,7 @@ inline Json run_worker(const fs::path& worker, const fs::path& staging, Json req
             request["backend"] = "software";
             continue;
         }
+#endif
         return response;
     }
     fail(70, "render.invariant", "Unexpected render retry state.");

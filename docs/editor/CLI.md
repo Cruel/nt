@@ -108,7 +108,7 @@ and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
 
-## Static rendering (Linux)
+## Static rendering (Linux and Windows)
 
 See the [Linux focused rendering qualification ledger](../architecture/certifications/cli-focused-rendering.md)
 for the installed-archive gates and current certification status.
@@ -165,16 +165,28 @@ Messages in integral Layout documents, with the declared font stack.
 Video-backed Stage Animations use the native prepared VP9/alpha representation;
 cold preparation needs pinned FFmpeg, while a verified warm media cache does not.
 
-`--backend auto|hardware|software` defaults to auto, with one software retry
-on graphics initialization failure. `--timeout-ms` defaults to 120000 and
-applies to preparation, rendering, and publication. No display server, audio,
-daemon, or Xvfb is required. Unsupported platforms return code 6.
+`--backend auto|hardware|software` defaults to auto. On Linux, auto may retry
+once with software OpenGL after graphics initialization failure. On Windows,
+rendering requires a compatible installed OpenGL driver in a supported desktop
+session. WGL uses a bgfx-owned hidden dummy HWND, without initializing SDL
+video, presenting a visible window, or enabling audio. Windows software
+rendering requires an explicitly trusted compatible worker-local Mesa WGL
+driver: place its `opengl32.dll` and `libgallium_wgl.dll` beside the private
+engine worker in a disposable or user-managed installation and set
+`NOVELTEA_RENDER_WINDOWS_SOFTWARE=1` for the render invocation. The worker
+requires actual llvmpipe identity and the admitted modules; Windows auto does
+not search for or switch drivers, and explicit hardware rejects software.
+NovelTea does not bundle Mesa or claim support in Windows Session 0 or
+noninteractive services. Windows native qualification is tracked in #738.
+`--timeout-ms` defaults to 120000 and applies to preparation, rendering, and
+publication. No daemon or Xvfb is required. Unsupported platforms return code 6.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.
 JSON returns `renderStatus` for the status probe and `render` only after
 successful PNG publication (absolute output path, source SHA-256 revision,
-dimensions, sample time, locale, and renderer identity). Exit codes: 2 usage,
+dimensions, sample time, locale, and actual OpenGL vendor, device, version and
+acceleration). Exit codes: 2 usage,
 3 Workspace discovery, 4 admission, 5 source drift/publication, 6 unavailable
 or timeout, 70 invalid worker response/internal invariant, 130 interruption.
 
