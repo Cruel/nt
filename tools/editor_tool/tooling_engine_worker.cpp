@@ -45,7 +45,6 @@
 #include <memory>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1214,11 +1213,20 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
     return {{"ok", true}, {"report", std::move(report)}};
 }
 
-std::string read_all(std::istream& stream)
+std::optional<std::string> read_worker_request(std::istream& stream)
 {
-    std::ostringstream buffer;
-    buffer << stream.rdbuf();
-    return buffer.str();
+    const auto limit = FocusedEditorDocumentLimits{}.max_request_bytes;
+    std::string result;
+    char buffer[8192];
+    while (stream.read(buffer, sizeof(buffer)) || stream.gcount() > 0) {
+        const auto count = static_cast<std::size_t>(stream.gcount());
+        if (count > limit - result.size())
+            return std::nullopt;
+        result.append(buffer, count);
+    }
+    if (!stream.eof() || stream.bad())
+        return std::nullopt;
+    return result;
 }
 
 // Acceptance witness for the *actual exported* filesystem and Runtime Package. Use the
@@ -1361,27 +1369,54 @@ nlohmann::json inspect_exported_license_viewer(
 
 int main(int argc, char** argv)
 {
-    if (argc != 3) {
+    const bool render = argc == 4 && std::string_view(argv[1]) == "--render";
+    if (!render && argc != 3) {
         return 2;
     }
-    std::ifstream input(argv[1], std::ios::binary);
+    const auto request_path = std::filesystem::absolute(argv[render ? 2 : 1]);
+    const auto response_path = std::filesystem::absolute(argv[render ? 3 : 2]);
+    if (render) {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(
+                std::filesystem::symlink_status(request_path, error)) ||
+            error)
+            return 2;
+    }
+    std::ifstream input(request_path, std::ios::binary);
     if (!input)
         return 2;
-    const auto request_text = read_all(input);
-    const auto request = nlohmann::json::parse(request_text, nullptr, false);
     const auto system_asset_root = resolve_system_asset_root(std::filesystem::absolute(argv[0]));
-    if (request.is_object()) {
-        const auto schema = request.find("schema");
-        if (schema != request.end() && schema->is_string() &&
-            *schema == "noveltea.engine-render-request") {
-            if (request_text.size() >
-                noveltea::core::editor::FocusedEditorDocumentLimits{}.max_request_bytes)
-                return 2;
-            return noveltea::cli::run_engine_worker_render(
-                request_text, std::filesystem::absolute(argv[1]), std::filesystem::absolute(argv[2]),
-                system_asset_root);
-        }
+    if (render) {
+        const auto request_text = read_worker_request(input);
+        if (!request_text)
+            return 2;
+        bool duplicate = false;
+        std::vector<std::set<std::string>> objects;
+        const auto request = nlohmann::json::parse(
+            *request_text,
+            [&](int, nlohmann::json::parse_event_t event, nlohmann::json& parsed) {
+                using Event = nlohmann::json::parse_event_t;
+                if (event == Event::object_start)
+                    objects.emplace_back();
+                else if (event == Event::key) {
+                    if (!objects.back().insert(parsed.get<std::string>()).second)
+                        duplicate = true;
+                } else if (event == Event::object_end)
+                    objects.pop_back();
+                return true;
+            },
+            false);
+        if (duplicate)
+            return 2;
+        return noveltea::cli::run_engine_worker_render(request, request_path, response_path,
+                                                       system_asset_root);
     }
+    // UI Tests can carry a full compiled Project. Do not impose the focused
+    // document size limit on their existing, distinct private operation.
+    const auto request = nlohmann::json::parse(input, nullptr, false);
+    if (request.is_object() && request.contains("schema") &&
+        request["schema"] == "noveltea.engine-render-request")
+        return 2;
     const auto response = request.is_discarded() ? fail("Request JSON is malformed.")
                           : request.is_object() && request.value("operation", std::string{}) ==
                                                        "license-export-acceptance"
@@ -1389,7 +1424,7 @@ int main(int argc, char** argv)
                           : !system_asset_root
                               ? fail("Runtime UI Test system assets are unavailable.")
                               : run_ui_test(request, *system_asset_root);
-    std::ofstream output(argv[2], std::ios::binary | std::ios::trunc);
+    std::ofstream output(response_path, std::ios::binary | std::ios::trunc);
     if (!output)
         return 2;
     output << response.dump();

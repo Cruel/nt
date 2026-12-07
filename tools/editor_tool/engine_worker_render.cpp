@@ -162,13 +162,10 @@ bool system_shaders_available(const fs::path& system)
 }
 } // namespace
 
-int run_engine_worker_render(std::string_view request_text, const fs::path& request_path,
+int run_engine_worker_render(const Json& request, const fs::path& request_path,
                              const fs::path& response_path,
                              const std::optional<fs::path>& system_root)
 {
-    if (request_text.size() > limits.max_request_bytes)
-        return 2;
-    const auto request = Json::parse(request_text, nullptr, false);
     const auto schema = string_field(request, "schema");
     const auto version = uint_field(request, "version");
     const auto operation = string_field(request, "operation");

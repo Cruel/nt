@@ -538,8 +538,11 @@ struct Destination {
                 fail(5, "render.destination", "Cannot create exclusive sibling output.");
             }
             temporary = std::move(candidate);
-            write_all(file.value, png, 5);
-            if (fsync(file.value) != 0)
+            const auto staged = supervise(deadline, [&] {
+                write_all(file.value, png, 5);
+                return fsync(file.value) == 0 ? 0 : 1;
+            });
+            if (staged.status != 0)
                 fail(5, "render.destination", "Cannot flush temporary PNG.");
             if (fstat(file.value, &temporary_identity) != 0 ||
                 !S_ISREG(temporary_identity.st_mode) || temporary_identity.st_nlink != 1)
@@ -565,6 +568,8 @@ struct Destination {
             fail(5, "render.destination", "Temporary PNG changed during render.");
         deadline.check();
         if (existing) {
+            // POSIX rename is atomic but has no expected-inode predicate.
+            // The caller must exclude competing writers during publication.
             if (renameat(directory.value, temporary.c_str(), directory.value, name.c_str()) != 0)
                 fail(5, "render.destination", "Atomic PNG replacement failed.");
         } else {
@@ -776,6 +781,11 @@ void reprove(const Options& options, const fs::path& root, const fs::path& stagi
         if (!snapshot.accepted || source_proof(snapshot) != proof ||
             !verify_focused_source_revisions(snapshot, root))
             return 1;
+        try {
+            verify_composition_inputs(options);
+        } catch (const Failure&) {
+            return 1;
+        }
         write_json(staging / "fence.json", {{"verified", true}});
         return 0;
     });
@@ -792,8 +802,8 @@ Json run_worker(const fs::path& worker, const fs::path& staging, Json request,
         const auto response_path = staging / "response.json";
         write_json(request_path, request);
         const auto process = supervise(deadline, [&] {
-            execl(worker.c_str(), worker.c_str(), request_path.c_str(), response_path.c_str(),
-                  static_cast<char*>(nullptr));
+            execl(worker.c_str(), worker.c_str(), "--render", request_path.c_str(),
+                  response_path.c_str(), static_cast<char*>(nullptr));
             return 127;
         });
         const bool has_response = fs::exists(fs::symlink_status(response_path));
@@ -950,20 +960,9 @@ NativeRenderResult run_native_render(const std::vector<std::string>& command,
                 deadline.check();
                 destination->stage(png, deadline);
                 reprove(*options, root, staging.path, proof, deadline);
-                // The last source check runs in the parent immediately before
-                // the destination identity check and atomic publication.
-                authoring::ProjectSession::FocusedWorkingPreparation fence;
-                fence.accepted = true;
-                fence.graph_generation = 1;
-                fence.source_revisions =
-                    proof.at("sourceRevisions").get<decltype(fence.source_revisions)>();
-                if (!verify_focused_source_revisions(
-                        fence, root, [&] { return interrupted || Clock::now() >= deadline.end; })) {
-                    deadline.check();
-                    fail(5, "render.source_drift", "Focused source changed before publication.");
-                }
+                // The supervised reproof is the final content fence. Never
+                // reopen mutable sources in the unsupervised publication tail.
                 destination->reject_sources(root, proof.at("sourceRevisions"));
-                verify_composition_inputs(*options);
                 destination->reject_inputs(*options);
                 Json published = renderer;
                 published.update({{"subject", options->stage.subject},

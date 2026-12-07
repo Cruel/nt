@@ -129,7 +129,8 @@ unique viewport camera output, `--time-ms <0..86400000>` to sample motion,
 `--locale <declared-locale>` to select the locale, and `--width` or `--height`
 to fit the reference aspect ratio (both are maximum bounds). The default size is
 the Project reference resolution. Maximum output is 8192 per axis and 16,777,216
-pixels. Integral Layout initialization is allowed with a shared restricted Lua
+pixels; use explicit smaller bounds for larger authored reference resolutions.
+Integral Layout initialization is allowed with a shared restricted Lua
 budget; gameplay progression, simulated input, and frame callbacks are not.
 This is not a gameplay screenshot or a whole-Project validation.
 
@@ -167,11 +168,15 @@ cold preparation needs pinned FFmpeg, while a verified warm media cache does not
 
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
-applies to preparation, rendering, and publication. No display server, audio,
+applies to preparation, rendering, and publication. OS filesystem calls that
+stall in uninterruptible I/O may outlast the deadline. No display server, audio,
 daemon, or Xvfb is required. Unsupported platforms return code 6.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.
+Exclude concurrent writers to admitted sources and the output directory during
+final reproof and publication: atomic replacement is not a conditional
+filesystem transaction. See the [render contract](../rendering/plans/CLI_RENDERING_PLAN.md).
 JSON returns `renderStatus` for the status probe and `render` only after
 successful PNG publication (absolute output path, source SHA-256 revision,
 dimensions, sample time, locale, and renderer identity). Exit codes: 2 usage,

@@ -153,7 +153,7 @@ def worker_witness(preparation, worker, source_root):
 
         def run(directory, expected_process=0, expected_code=0):
             completed = subprocess.run(
-                [worker, directory / "request.json", directory / "response.json"],
+                [worker, "--render", directory / "request.json", directory / "response.json"],
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, timeout=60)
             log = (completed.stdout + completed.stderr).decode(errors="replace")
@@ -319,6 +319,16 @@ def worker_witness(preparation, worker, source_root):
         request["output"] = "/tmp/forbidden.png"
         (malformed / "request.json").write_bytes(canonical(request))
         run(malformed, 2)
+
+        duplicate = make_status("duplicate-key", "software")
+        path = duplicate / "request.json"
+        path.write_bytes(path.read_bytes().replace(b'"backend":"software"',
+                                                   b'"backend":"hardware","backend":"software"'))
+        run(duplicate, 2)
+        oversized = make_status("oversized-request", "software")
+        path = oversized / "request.json"
+        path.write_bytes(path.read_bytes() + b" " * (16 * 1024 * 1024))
+        run(oversized, 2)
 
         # Missing built-in shader closure must fail before any capture.
         (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
@@ -656,6 +666,24 @@ return { compose = compose, forbidden = function() error('Room lifecycle ran') e
                 raise SystemExit(77)
             shutil.copy2(ffmpeg, base / "pinned-ffmpeg")
             tool = {"NOVELTEA_FFMPEG": str(base / "pinned-ffmpeg")}
+            # A pinned source with a valid Asset hash but undecodable bytes
+            # is an authored media failure, not a missing preparation tool.
+            source = project / "assets/video/opaque-colors.mp4"
+            asset_record = project / "records/assets/opaque-colors.yaml"
+            original_bytes = source.read_bytes()
+            original_record = asset_record.read_text()
+            corrupt = b"not a decodable video"
+            try:
+                source.write_bytes(corrupt)
+                asset_record.write_text(re.sub(
+                    r"contentHash: sha256:[0-9a-f]+", "contentHash: " + digest(corrupt),
+                    re.sub(r"byteSize: \d+", "byteSize: " + str(len(corrupt)), original_record)))
+                call(args, 4, tool)
+                require(output.read_bytes() == sentinel, "Invalid video replaced output")
+            finally:
+                source.write_bytes(original_bytes)
+                asset_record.write_text(original_record)
+
             def sample(t, overrides):
                 response = call([*args, "--time-ms", str(t)], overrides=overrides)
                 _, _, rgba = decode_png(output)
@@ -1068,6 +1096,20 @@ while True:
         call(["render", "stage", "layered", "--output", str(output)], 3)
         call(frame_args("not-a-stage", output), 4)
         call([*frame_args("layered", output)[:-4], "--width", "8192", "--height", "8192"], 4)
+        manifest = projects["a"] / "project.yaml"
+        original_manifest = manifest.read_bytes()
+        try:
+            manifest.write_bytes(original_manifest.replace(
+                b"referenceResolution:\n      width: 1920\n      height: 1080",
+                b"referenceResolution:\n      width: 10000\n      height: 5000"))
+            require(manifest.read_bytes() != original_manifest, "Large reference fixture unchanged")
+            large = call([*baseline[:-4], "--width", "1000"])["render"]
+            require((large["width"], large["height"]) == (1000, 500),
+                    "Large authored reference was not downscaled")
+            require(decode_png(output)[:2] == (1000, 500), "Downscaled PNG extent mismatch")
+        finally:
+            manifest.write_bytes(original_manifest)
+            output.write_bytes(sentinel)
         call([*baseline, "--camera", "missing-camera"], 4)
         call([*baseline, "--locale", "unknown"], 4)
         require(output.read_bytes() == sentinel, "Admission failure destroyed previous output")
@@ -1104,7 +1146,8 @@ while True:
         wrapper.write_text(r"""#!/usr/bin/env python3
 import hashlib, json, os, pathlib, resource, signal, subprocess, sys, time
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-request_path, response_path = map(pathlib.Path, sys.argv[1:])
+assert sys.argv[1] == "--render"
+request_path, response_path = map(pathlib.Path, sys.argv[2:])
 request = json.loads(request_path.read_text())
 mode = os.environ["NT_RENDER_WITNESS_MODE"]
 real = os.environ["NT_RENDER_WITNESS_REAL"]
@@ -1133,11 +1176,11 @@ if mode == "source-restore":
     original = source.read_bytes()
     source.write_bytes(b"deliberately invalid during worker rendering")
     try:
-        completed = subprocess.run([real, str(request_path), str(response_path)])
+        completed = subprocess.run([real, "--render", str(request_path), str(response_path)])
     finally:
         source.write_bytes(original)
 else:
-    completed = subprocess.run([real, str(request_path), str(response_path)])
+    completed = subprocess.run([real, "--render", str(request_path), str(response_path)])
 if completed.returncode:
     sys.exit(completed.returncode)
 if mode == "malformed":

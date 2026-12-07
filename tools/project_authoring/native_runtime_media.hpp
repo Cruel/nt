@@ -3,8 +3,25 @@
 #include <nlohmann/json.hpp>
 #include <filesystem>
 #include <functional>
+#include <stdexcept>
+#include <string>
 
 namespace noveltea::cli {
+
+enum class MediaFailureKind {
+    InvalidContent,
+    SourceDrift,
+    Infrastructure
+};
+
+struct MediaPreparationError : std::runtime_error {
+    MediaFailureKind kind;
+    explicit MediaPreparationError(const std::string& message,
+                                   MediaFailureKind failure = MediaFailureKind::Infrastructure)
+        : std::runtime_error(message), kind(failure)
+    {
+    }
+};
 
 // The render supervisor owns this unique cache work directory's lifetime,
 // including termination before the media compiler can unwind its RAII.

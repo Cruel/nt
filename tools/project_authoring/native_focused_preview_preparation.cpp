@@ -22,6 +22,12 @@
 #include <fstream>
 #include <span>
 #include <stdexcept>
+#if defined(__linux__)
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace noveltea::cli {
 namespace {
@@ -131,6 +137,41 @@ fs::path checked_path(const fs::path& root, std::string_view relative)
 
 std::string read_bounded(const fs::path& path, std::size_t limit, int code)
 {
+#if defined(__linux__)
+    // A source can be replaced between path inspection and open. Never
+    // block on a substituted FIFO or follow a substituted terminal symlink.
+    struct SourceFile {
+        int fd;
+        ~SourceFile()
+        {
+            if (fd >= 0)
+                close(fd);
+        }
+    } file{open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)};
+    struct stat info {};
+    if (file.fd < 0 || fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0)
+        throw Failure(code, "Missing focused resource: " + path.string());
+    if (static_cast<std::uint64_t>(info.st_size) > limit)
+        throw Failure(4, "Focused resource exceeds byte limit: " + path.string());
+    std::string bytes(static_cast<std::size_t>(info.st_size), '\0');
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto count = read(file.fd, bytes.data() + offset, bytes.size() - offset);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            throw Failure(code, "Focused resource changed while reading: " + path.string());
+        offset += static_cast<std::size_t>(count);
+    }
+    char extra;
+    ssize_t count;
+    do {
+        count = read(file.fd, &extra, 1);
+    } while (count < 0 && errno == EINTR);
+    if (count != 0)
+        throw Failure(code, "Focused resource changed while reading: " + path.string());
+    return bytes;
+#else
     if (!fs::is_regular_file(path))
         throw Failure(code, "Missing focused resource: " + path.string());
     const auto size = fs::file_size(path);
@@ -142,6 +183,7 @@ std::string read_bounded(const fs::path& path, std::size_t limit, int code)
         input.peek() != std::char_traits<char>::eof() || input.bad())
         throw Failure(code, "Focused resource changed while reading: " + path.string());
     return bytes;
+#endif
 }
 
 std::string digest(std::string_view bytes)
@@ -181,7 +223,7 @@ std::pair<std::uint32_t, std::uint32_t> output_extent(const Json& reference,
 {
     const auto rw = reference.at("width").get<std::uint64_t>();
     const auto rh = reference.at("height").get<std::uint64_t>();
-    if (!rw || !rh || rw > 8192 || rh > 8192 ||
+    if (!rw || !rh || rw > 10'000 || rh > 10'000 ||
         (options.width && (!*options.width || *options.width > 8192)) ||
         (options.height && (!*options.height || *options.height > 8192)))
         throw Failure(4, "Invalid focused output extent.");
@@ -923,6 +965,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         try {
             prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
                                          cancelled, root);
+        } catch (const MediaPreparationError& error) {
+            const auto code = error.kind == MediaFailureKind::InvalidContent ? 4
+                              : error.kind == MediaFailureKind::SourceDrift  ? 5
+                                                                             : 6;
+            throw Failure(code, error.what());
         } catch (const std::exception& error) {
             throw Failure(6, error.what());
         }

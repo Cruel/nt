@@ -1,6 +1,6 @@
 # CLI single-frame rendering — accepted delivery plan
 
-Status: revised design accepted, 2026-12-05; Linux subject implementation present, production qualification pending (#716). Supersedes the original single-binary and editor-cutover gate decisions. [ADR 0006](../../adr/0006-single-executable-cli-rendering.md), [domain glossary](../../../CONTEXT.md), [spatial roadmap](SPATIAL_PRESENTATION_ROADMAP.md).
+Status: revised design accepted, 2026-12-05; Linux delivery and #716 qualification accepted, 2026-12-07 (candidate `2026edfe2`, integrated at `282d48f51`). Remaining hosted CI alignment is maintainer-owned; acceptance does not assert that every hosted platform job passed. Supersedes the original single-binary and editor-cutover gate decisions. [ADR 0006](../../adr/0006-single-executable-cli-rendering.md), [domain glossary](../../../CONTEXT.md), [spatial roadmap](SPATIAL_PRESENTATION_ROADMAP.md).
 
 ## Scope and ownership
 
@@ -32,6 +32,23 @@ Existing global option placement; status rejects --project, ID, output and subje
 
 Default size Project reference resolution (Animation authored canvas). One dimension preserves aspect, nearest integer at least 1; both are Fit bounds, not letterbox/stretch. Validate actual output against 8192 per axis and 16,777,216 pixels. Output parent exists; reject symlink components/destination, nonregular target, directory, source/input aliases and tracked authored resource/cache targets. Open parent without following symlinks; exclusive same-directory temp, validate complete PNG/digest; recheck source/target identities; atomic rename only on success. Preserve prior output on failure; no user destination passed to worker.
 
+The capture limit applies to the resolved PNG extent, not the authored reference
+extent (up to 10,000 per axis). An explicit smaller bound can render a larger
+authored reference. Source and destination checks are optimistic fences, not
+filesystem transactions: exclude concurrent writers to the admitted sources,
+output file and its parent during final reproof/publication. Existing-file
+replacement is atomic but cannot conditionally compare the incumbent inode at
+the rename itself; detectable changes before the final checks fail closed.
+An absent destination uses atomic no-replace publication. A transient source
+change restored before reproof cannot change the pinned worker pixels.
+
+The overall deadline supervises preparation, capture, final source/input reproof
+and PNG staging/flush. Remaining parent-side filesystem calls (including
+discovery, input opening, publication and cleanup) are checked at boundaries.
+An operating-system call stalled in uninterruptible I/O cannot be guaranteed to
+return by the deadline. Cancellation observed before the publication commit
+point prevents publication; an already completed rename is not rolled back.
+
 ### JSON and exit codes
 
 Existing envelope `success: boolean, exitCode: integer, diagnostics: array` (existing diagnostic schema), one compact JSON object plus LF on stdout, empty stderr under --json. Status adds `renderStatus` with required `available: boolean, requestedBackend: string, backend: "opengl"|null, acceleration: "hardware"|"software"|"unknown"|null, vendor: string|null, device: string|null`. Available only after successful offscreen init/readback satisfying backend choice. Missing worker/resources/graphics or unsupported platform => unavailable/code 6. Image success adds `render` with `subject: string, id: string, sourceRevision: string (sha256:hex), output: string (absolute path), width: integer, height: integer, timeMs: integer, locale: string, requestedBackend: string, backend: "opengl", acceleration: "hardware"|"software"|"unknown", vendor: string, device: string`. Image failure omits render. Human status prints availability/renderer; render success prints path/dimensions.
@@ -49,13 +66,14 @@ Existing envelope `success: boolean, exitCode: integer, diagnostics: array` (exi
 
 ### Private worker contract
 
-`noveltea-engine-worker REQUEST_JSON RESPONSE_JSON`; private owner-only directory created atomically. Redirect both streams to bounded log; no stdin. Existing UI/license payloads unchanged except lockstep worker/provenance naming. Render requests: `schema: "noveltea.engine-render-request", version: 1, operation: "render-status"|"render-frame", requestId: string, backend: "auto"|"hardware"|"software", timeoutMs: integer`; frame additionally `sourceRevision, subject, id, locale, timeMs, width, height, document` (FocusedEditorDocumentRequest wire fields), `resourceRoot` (absolute private pinned directory, manifest in document). Resolved dimensions before spawn. FocusedEditorDocumentLimits (16 MiB request, 128 MiB per resource, 512 MiB total). Response: `schema: "noveltea.engine-render-response", version: 1, requestId, ok: boolean, exitCode: integer, diagnostics: array, renderer: {backend, acceleration, vendor, device}` (nullable on failure); frame success additionally `sourceRevision, width, height, timeMs, pngSha256`; fixed private `frame.png`. Status no published PNG. Worker exit 0 on ok, 1 reported failure, 2 malformed transport; validate schema/identity/process status together. Parent deadline spans preparation, attempts, publication; SIGINT/timeout kill/reap process group including media children; cleanup private staging. Auto retry once only for init failure/pre-response graphics abort, not semantic failure. Preserve original diagnostic as fallback warning. Force software through per-worker environment; explicit hardware rejects software/unknown, explicit software rejects hardware/unknown. Noop never accepted. Unsupported platforms keep UI/license paths, render status unavailable.
+`noveltea-engine-worker --render REQUEST_JSON RESPONSE_JSON`; private owner-only directory created atomically. Redirect both streams to bounded log; no stdin. Existing UI/license operations retain their two-path invocation and payloads; they cannot dispatch render requests. The explicit private render selector permits bounded reading before JSON decoding without imposing a focused-document limit on full compiled-Project UI Test requests. Reject duplicate JSON keys at every nesting level and decode the request once. Render requests: `schema: "noveltea.engine-render-request", version: 1, operation: "render-status"|"render-frame", requestId: string, backend: "auto"|"hardware"|"software", timeoutMs: integer`; frame additionally `sourceRevision, subject, id, locale, timeMs, width, height, document` (FocusedEditorDocumentRequest wire fields), `resourceRoot` (absolute private pinned directory, manifest in document). Resolved dimensions before spawn. FocusedEditorDocumentLimits (16 MiB request, 128 MiB per resource, 512 MiB total). Response: `schema: "noveltea.engine-render-response", version: 1, requestId, ok: boolean, exitCode: integer, diagnostics: array, renderer: {backend, acceleration, vendor, device}` (nullable on failure); frame success additionally `sourceRevision, width, height, timeMs, pngSha256`; fixed private `frame.png`. Status no published PNG. Worker exit 0 on ok, 1 reported failure, 2 malformed transport; validate schema/identity/process status together. Parent deadline spans preparation, attempts, publication subject to the filesystem limitations above; SIGINT/timeout kill/reap process group including media children; cleanup private staging. Auto retry once only for init failure/pre-response graphics abort, not semantic failure. Preserve original diagnostic as fallback warning. Force software through per-worker environment; explicit hardware rejects software/unknown, explicit software rejects hardware/unknown. Noop never accepted. Unsupported platforms keep UI/license paths, render status unavailable.
 
 ## Delivery and qualification
 
 The [Linux qualification ledger](../../architecture/certifications/cli-focused-rendering.md)
-records #716 reproduction commands, criteria, actual evidence and outstanding
-gates. It does not authorize Phase 3 until all mandatory gates pass.
+records #716 reproduction commands and criteria; historical execution evidence
+and maintainer acceptance are in [#716](https://github.com/Cruel/nt/issues/716).
+The Linux gate is accepted and no longer blocks Phase 3.
 
 Three Linux slices (#708 Stage tracer bullet, #712 remaining subjects, #716 hardening) with green internal checkpoints; #715 independent editor cutover after Linux acceptance. See issue file boundaries and test gates. Retain Phase 1/2 certification evidence and CLI link prohibition. Mandatory clean Linux source/prebuilt/local-cache build, relocated archive, CPU-only no display/no GPU/no Xvfb, ordinary CLI and shader/texture compilation in graphics-library-absent root, fixture pixel checks and repeated fixed-time capture, cancellation/crash/atomicity/drift/FFmpeg failure, existing UI/License/CLI regressions, policy/inventory/Agent Kit/protocol gates. Compare matched-host medians and p95 (30 warm trials, <=10% regression or <=1ms absolute, whichever larger) for ordinary CLI and existing editor workloads; document comparison regions/tolerances before certification; CPU determinism exact decoded pixels. Hardware success conditional on runner, explicit hardware rejection mandatory.
 
