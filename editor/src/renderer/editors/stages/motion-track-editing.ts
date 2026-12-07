@@ -216,6 +216,8 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
       parameter = segment.parameter ?? '';
       if ((property === 'materialParameter') !== !!parameter)
         throw new Error('Material parameters require a parameter name.');
+      if (property === 'textReveal' && track.blend === 'additive')
+        throw new Error('Text reveal requires replace blend.');
       if (count) frames += segment.frames.length;
       if (frames > 256) throw new Error('Motion keyframe count exceeds 256.');
       let previous = -1;
@@ -232,13 +234,19 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
         if (
           property === 'visible'
             ? kind !== 'boolean'
-            : property === 'opacity'
+            : property === 'opacity' || property === 'textReveal'
               ? kind !== 'number'
               : property === 'materialParameter'
                 ? kind === 'boolean'
                 : kind !== 'vec3'
         )
           throw new Error('Keyframe value does not match its property.');
+        if (
+          property === 'textReveal' &&
+          typeof frame.value === 'number' &&
+          (frame.value < 0 || frame.value > 1)
+        )
+          throw new Error('Text reveal values must be in [0, 1].');
         if (
           property === 'scale' &&
           Array.isArray(frame.value) &&
@@ -270,6 +278,7 @@ export const properties = [
   'pivot',
   'visible',
   'opacity',
+  'textReveal',
   'materialParameter',
 ] as const;
 export const easingPresets = [
@@ -290,7 +299,8 @@ export const easingPresets = [
 
 export function initialFrameValue(property: KeyframeSegment['property']): Frame['value'] {
   if (property === 'visible') return true;
-  if (property === 'opacity' || property === 'materialParameter') return 1;
+  if (property === 'opacity' || property === 'materialParameter' || property === 'textReveal')
+    return 1;
   return property === 'scale' ? [1, 1, 1] : [0, 0, 0];
 }
 

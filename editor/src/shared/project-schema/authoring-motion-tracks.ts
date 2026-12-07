@@ -62,6 +62,7 @@ const keyframes = strict({
     'pivot',
     'visible',
     'opacity',
+    'textReveal',
     'materialParameter',
   ]),
   parameter: z.string().min(1).optional(),

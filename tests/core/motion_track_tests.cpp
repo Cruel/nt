@@ -72,6 +72,26 @@ TEST_CASE("Motion sequence holds completed channels and rejects overlapping writ
     CHECK_FALSE(validate_motion_track(motion));
 }
 
+TEST_CASE("Text reveal Motion Track is seekable and replace only", "[motion-track][stage-text]")
+{
+    const MotionChannel reveal{{}, MotionProperty::TextReveal, {}};
+    auto motion = track({1000, MotionKeyframes{reveal, {{0, 0.}, {1000, 1.}}}});
+    REQUIRE(validate_motion_track(motion));
+    const auto sample = evaluate_motion_track(motion, 375);
+    REQUIRE(sample);
+    CHECK(std::get<double>(sample.value().channels.at(reveal).value) == Approx(0.375));
+    const auto replace =
+        blend_motion_value(MotionProperty::TextReveal, 0.8, 0.375, MotionBlend::Replace);
+    REQUIRE(replace);
+    CHECK(std::get<double>(replace.value()) == Approx(0.375));
+    CHECK_FALSE(blend_motion_value(MotionProperty::TextReveal, 0.5, 0.2, MotionBlend::Additive));
+    motion.blend = MotionBlend::Additive;
+    CHECK_FALSE(validate_motion_track(motion));
+    motion.blend = MotionBlend::Replace;
+    std::get<MotionKeyframes>(motion.root.body).frames.back().value = 1.1;
+    CHECK_FALSE(validate_motion_track(motion));
+}
+
 TEST_CASE("Motion stagger offsets ordered targets without changing the source channel",
           "[motion-track]")
 {

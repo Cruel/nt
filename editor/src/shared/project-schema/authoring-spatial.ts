@@ -10,6 +10,7 @@ import {
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
 import { motionTrackSchema } from './authoring-motion-tracks';
+import { namedMessageKeySchema } from './authoring-localization';
 import {
   compositionSchemas,
   compositionSignalsSchema,
@@ -160,6 +161,27 @@ const layoutSurface = z
   })
   .strict();
 
+export const stageTextSchema = z
+  .object({
+    content: z
+      .object({
+        markup: z.enum(['plain', 'active-text']),
+        source: z.discriminatedUnion('kind', [
+          z.object({ kind: z.literal('inline'), text: z.string() }).strict(),
+          z.object({ kind: z.literal('localized'), key: namedMessageKeySchema }).strict(),
+        ]),
+      })
+      .strict(),
+    style: entityIdSchema.optional(),
+    bounds: rect,
+    alignment: z.enum(['start', 'center', 'end']).optional(),
+    wrap: z.enum(['none', 'word', 'character']).optional(),
+    reveal: finite.min(0).max(1).optional(),
+    revealFeatherGlyphs: positive.optional(),
+    pixelsPerMeter: positive.optional(),
+  })
+  .strict();
+
 export const spatialGridMeshSchema = z
   .object({ columns: z.number().int().min(1).max(65535), rows: z.number().int().min(1).max(65535) })
   .strict();
@@ -181,6 +203,7 @@ const nodeFields = z
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     layoutSurface: layoutSurface.optional(),
+    text: stageTextSchema.optional(),
     composition: compositionRefSchema.optional(),
     inputs: compositionSchemas.values.optional(),
     bindings: compositionBindingsSchema.optional(),

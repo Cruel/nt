@@ -497,6 +497,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "camera",
                          "inputRegion",
                          "layoutSurface",
+                         "text",
                          "composition",
                          "children",
                          "inputs",
@@ -674,6 +675,49 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     LayoutSurface{*layout, *surface, material(decoder, *item, p)});
         }
     }
+    if (const auto* item = field(value, "text")) {
+        const auto p = pointer_child(path, "text");
+        if (decoder.object(*item, p,
+                           {"content", "style", "bounds", "alignment", "wrap", "reveal",
+                            "revealFeatherGlyphs", "pixelsPerMeter"})) {
+            const auto* content = decoder.member(*item, "content", p);
+            const auto* bounds = decoder.member(*item, "bounds", p);
+            if (content && bounds) {
+                if (auto decoded = decode_text(decoder, *content, pointer_child(p, "content"))) {
+                    StageText text{std::move(*decoded)};
+                    text.bounds = rectangle(decoder, *bounds, pointer_child(p, "bounds"));
+                    if (const auto* style = field(*item, "style"))
+                        text.style = decoder.id<TextStyleId>(*style, pointer_child(p, "style"));
+                    if (const auto* alignment = field(*item, "alignment"))
+                        text.alignment = decoder
+                                             .enumeration<StageTextAlignment>(
+                                                 *alignment, pointer_child(p, "alignment"),
+                                                 {{"start", StageTextAlignment::Start},
+                                                  {"center", StageTextAlignment::Center},
+                                                  {"end", StageTextAlignment::End}})
+                                             .value_or(StageTextAlignment::Start);
+                    if (const auto* wrap = field(*item, "wrap"))
+                        text.wrap = decoder
+                                        .enumeration<StageTextWrap>(
+                                            *wrap, pointer_child(p, "wrap"),
+                                            {{"none", StageTextWrap::None},
+                                             {"word", StageTextWrap::Word},
+                                             {"character", StageTextWrap::Character}})
+                                        .value_or(StageTextWrap::Word);
+                    const auto read_number = [&](const char* key, double fallback) {
+                        const auto* entry = field(*item, key);
+                        return entry ? decoder.finite_number(*entry, pointer_child(p, key))
+                                           .value_or(fallback)
+                                     : fallback;
+                    };
+                    text.reveal = read_number("reveal", 1.0);
+                    text.reveal_feather_glyphs = read_number("revealFeatherGlyphs", 1.0);
+                    text.pixels_per_meter = read_number("pixelsPerMeter", 100.0);
+                    result.attachments.emplace_back(std::move(text));
+                }
+            }
+        }
+    }
     if (const auto* item = field(value, "children"))
         result.children = nodes(decoder, *item, pointer_child(path, "children"), depth + 1, count);
     return result;
@@ -818,6 +862,7 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
             return *v;
         return std::nullopt;
     case MotionProperty::Opacity:
+    case MotionProperty::TextReveal:
         if (auto v = decoder.finite_number(value, path))
             return *v;
         return std::nullopt;
@@ -917,6 +962,7 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"pivot", P::Pivot},
                                           {"visible", P::Visible},
                                           {"opacity", P::Opacity},
+                                          {"textReveal", P::TextReveal},
                                           {"materialParameter", P::MaterialParameter}})
                 : std::nullopt;
         if (!property || !frames_value)

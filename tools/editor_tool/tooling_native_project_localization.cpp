@@ -685,7 +685,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         const auto markup = text ? location->value("markup", std::string("plain")) : "";
         if (text) {
             Json format{{"markup", markup}};
-            if (location->contains("style"))
+            if (parent && path.ends_with("/text/content") && parent->contains("style"))
+                format["style"] = parent->at("style");
+            else if (location->contains("style"))
                 format["style"] = location->at("style");
             (*projected_usage_formats)[path] = std::move(format);
         }
@@ -747,9 +749,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         (*projected_guidance)[identity] = fnv1a(std::string("guidance\0\0", 10));
         (*projected_usages)[identity].insert(path);
     };
-    static const std::set<std::string> message_families{"characters",   "rooms",  "interactables",
-                                                        "dialogues",    "scenes", "verbs",
-                                                        "interactions", "maps"};
+    static const std::set<std::string> message_families{
+        "characters", "rooms",        "interactables", "dialogues", "scenes",
+        "verbs",      "interactions", "maps",          "stages",    "compositions"};
     const AuthoringRecordResolver resolve_record =
         [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
         const auto found = record_snapshots.find(std::string(family) + "/" + std::string(id));
@@ -799,6 +801,11 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                     const auto from_owner = path.substr(owner.size() + 1);
                     parent = semantic_value(record, from_owner.substr(0, from_owner.size() - 5));
                 }
+                if ((family == "stages" || family == "compositions") &&
+                    path.ends_with("/text/content")) {
+                    const auto from_owner = path.substr(owner.size() + 1);
+                    parent = semantic_value(record, from_owner.substr(0, from_owner.size() - 8));
+                }
                 add_structured(path, source, location, parent);
             }
         }
@@ -813,6 +820,13 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                         Json format{{"markup", location->at("markup")}};
                         if (location->contains("style"))
                             format["style"] = location->at("style");
+                        if ((family == "stages" || family == "compositions") &&
+                            relative.ends_with("/text/content/source")) {
+                            const auto* parent =
+                                semantic_value(record, relative.substr(0, relative.size() - 15));
+                            if (parent && parent->contains("style"))
+                                format["style"] = parent->at("style");
+                        }
                         owner_usage_formats[path] = std::move(format);
                     }
                 }

@@ -140,6 +140,7 @@ compose_canvas_groups(const RealizedStageOutput& output,
 struct StageMotionNodeSamples {
     core::StageEvaluationSamples eval = {};
     std::map<core::StageOccurrenceId, std::pair<core::MotionBlend, double>> opacity = {};
+    std::map<core::StageOccurrenceId, double> text_reveal = {};
     struct MaterialSample {
         core::MotionBlend blend;
         std::string parameter;

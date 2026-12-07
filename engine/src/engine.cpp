@@ -3536,6 +3536,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                     return "camera";
                                 else if constexpr (std::is_same_v<T, core::InputRegion>)
                                     return "input-region";
+                                else if constexpr (std::is_same_v<T, core::StageText>)
+                                    return "text";
                                 else
                                     return "layout-surface";
                             },

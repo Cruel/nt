@@ -125,6 +125,52 @@ TEST_CASE("Composition mount binds each occurrence independently", "[composition
     CHECK(reactive_driver_seed(nodes[1].key, 0) != reactive_driver_seed(nodes[3].key, 0));
 }
 
+TEST_CASE("Stage Text Composition bindings replace content literally and clamp reveal",
+          "[composition][stage-text]")
+{
+    const auto caption = id<CompositionId>("caption");
+    const auto stage_id = id<StageId>("stage");
+    const auto normal = id<TextStyleId>("normal");
+    const auto accent = id<TextStyleId>("accent");
+    StageNode leaf{.id = id<StageNodeId>("label")};
+    leaf.attachments.emplace_back(
+        StageText{.content = {InlineText{"[b]Authored[/b]"}, TextMarkup::ActiveText},
+                  .style = normal,
+                  .bounds = {0, 0, 320, 100}});
+    leaf.bindings = {
+        {"text.style", "style"}, {"text.content", "content"}, {"text.reveal", "reveal"}};
+    Composition composition{caption, {leaf}};
+    composition.contract.inputs.emplace(
+        "style",
+        CompositionInput{{CompositionInputKind::TextStyle, {}, {}, {normal, accent}}, normal});
+    composition.contract.inputs.emplace(
+        "content", CompositionInput{{CompositionInputKind::String},
+                                    std::string("[fx=unbundled]Literal[/fx]")});
+    composition.contract.inputs.emplace("reveal",
+                                        CompositionInput{{CompositionInputKind::Number}, 1.0});
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(caption, composition);
+    StageNode root{.id = id<StageNodeId>("instance"), .composition = caption};
+    root.inputs = {{"style", accent}, {"reveal", -0.5}};
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {root}, {}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 2);
+    const auto& text = std::get<StageText>(nodes[1].attachments.front());
+    CHECK(text.style == accent);
+    CHECK(text.content.markup == TextMarkup::Plain);
+    CHECK(std::get<InlineText>(text.content.source).value == "[fx=unbundled]Literal[/fx]");
+    CHECK(text.reveal == 0.0);
+    CHECK(validate_stage_node(leaf, StageSpace::Canvas2D));
+    CHECK(validate_stage_node(leaf, StageSpace::World3D));
+    std::get<StageText>(leaf.attachments.front()).pixels_per_meter = 0;
+    CHECK_FALSE(validate_stage_node(leaf));
+}
+
 TEST_CASE("Composition graph includes declared alternatives but mounts use effective inputs",
           "[composition]")
 {

@@ -1726,7 +1726,7 @@ Json lower_typography(const Json& typography)
     return result;
 }
 
-Json lower_spatial_authoring_project(const Json& project)
+Json lower_spatial_authoring_project(const Json& project, const NativeMessageProjection& messages)
 {
     const auto lower_composition_value = [](Json& value) {
         value = lower_spatial_composition_value(std::move(value));
@@ -1745,9 +1745,13 @@ Json lower_spatial_authoring_project(const Json& project)
     Json reactive_defaults = Json::object();
     if (!object(project, "stages").empty() || !object(project, "compositions").empty())
         (void)material_interfaces(project, &reactive_defaults);
-    const auto lower_node = [&](const auto& self, Json node) -> Json {
+    const auto lower_node = [&](const auto& self, Json node, const std::string& path) -> Json {
         if (node.contains("visual"))
             node["visual"] = visual(node.at("visual"));
+        if (node.contains("text")) {
+            auto& content = node["text"].at("content");
+            content = lower_authoring_text(project, messages, content, path + "/text/content");
+        }
         const auto lower_application = [&](Json& owner, const char* key = "materialApplication") {
             if (!owner.contains(key))
                 return;
@@ -1810,8 +1814,10 @@ Json lower_spatial_authoring_project(const Json& project)
                 lower_signal(region["signal"]);
         }
         if (node.contains("children"))
-            for (auto& child : node["children"])
-                child = self(self, std::move(child));
+            for (auto& child : node["children"]) {
+                const auto child_path = path + "/children/@" + escape(string(child, "id"));
+                child = self(self, std::move(child), child_path);
+            }
         return node;
     };
     Json result = Json::object();
@@ -1837,8 +1843,11 @@ Json lower_spatial_authoring_project(const Json& project)
             }
             if (lowered.contains("signals") && lowered["signals"].empty())
                 lowered.erase("signals");
-            for (auto& node : lowered["nodes"])
-                node = lower_node(lower_node, std::move(node));
+            for (auto& node : lowered["nodes"]) {
+                const auto path = "/" + std::string(family) + "/" + escape(id) + "/data/nodes/@" +
+                                  escape(string(node, "id"));
+                node = lower_node(lower_node, std::move(node), path);
+            }
             output.push_back(std::move(lowered));
         }
     }

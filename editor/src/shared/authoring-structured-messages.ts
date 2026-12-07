@@ -169,7 +169,15 @@ function buildIndex(project: AuthoringProject): StructuredMessageIndex {
       visit(effective.data, base, sourceBacked);
     }
   }
-  for (const collection of ['dialogues', 'scenes', 'verbs', 'interactions', 'maps'] as const) {
+  for (const collection of [
+    'dialogues',
+    'scenes',
+    'verbs',
+    'interactions',
+    'maps',
+    'stages',
+    'compositions',
+  ] as const) {
     for (const [recordId, record] of Object.entries(project[collection])) {
       const base = `/${collection}/${escapePointer(recordId)}/data`;
       registerTopLevelStrings(record.data, base);

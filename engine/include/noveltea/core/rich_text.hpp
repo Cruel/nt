@@ -107,6 +107,7 @@ struct RichTextParseOptions {
     std::function<std::optional<std::string>(std::string_view, std::string_view,
                                              const std::vector<RichTextMaterialAttribute>&)>
         validate_reference{};
+    bool static_text = false;
 };
 
 struct RichTextPage {

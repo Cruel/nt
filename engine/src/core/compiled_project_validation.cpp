@@ -565,9 +565,11 @@ private:
         }
     }
 
-    void validate_active_text(std::string_view value, const std::string& path)
+    void validate_active_text(std::string_view value, const std::string& path,
+                              bool static_text = false)
     {
         RichTextParseOptions options;
+        options.static_text = static_text;
         options.validate_reference = [&](std::string_view tag, std::string_view id,
                                          const std::vector<RichTextMaterialAttribute>& attributes)
             -> std::optional<std::string> {
@@ -607,7 +609,7 @@ private:
             error(diagnostic.code, diagnostic.message, path + diagnostic.json_pointer);
     }
 
-    void validate_text(const TextContent& text, const std::string& path)
+    void validate_text(const TextContent& text, const std::string& path, bool static_text = false)
     {
         const auto* message = std::get_if<MessageRef>(&text.source);
         if (message && !m_message_ids.contains(message->id))
@@ -618,8 +620,11 @@ private:
         if (text.markup != TextMarkup::ActiveText)
             return;
         if (const auto* literal = std::get_if<InlineText>(&text.source))
-            validate_active_text(literal->value, path + "/source/value");
-        if (!message || !m_validated_active_text_messages.insert(message->id).second)
+            validate_active_text(literal->value, path + "/source/value", static_text);
+        if (!message)
+            return;
+        const bool first = m_validated_active_text_messages.insert(message->id).second;
+        if (static_text ? !m_validated_static_text_messages.insert(message->id).second : !first)
             return;
         for (std::size_t i = 0; i < m_input.localization.catalogs.size(); ++i) {
             const auto& catalog = m_input.localization.catalogs[i];
@@ -629,13 +634,15 @@ private:
                     continue;
                 const auto entry_path =
                     "/localization/catalogs/" + std::to_string(i) + "/entries/" + std::to_string(j);
-                validate_active_text(entry.value, entry_path + "/value");
+                validate_active_text(entry.value, entry_path + "/value", static_text);
                 if (entry.pattern)
                     for (std::size_t k = 0; k < entry.pattern->nodes.size(); ++k) {
                         const auto& node = entry.pattern->nodes[k];
                         if (node.kind == MessagePatternNodeKind::Text)
-                            validate_active_text(node.text, entry_path + "/pattern/nodes/" +
-                                                                std::to_string(k) + "/text");
+                            validate_active_text(node.text,
+                                                 entry_path + "/pattern/nodes/" +
+                                                     std::to_string(k) + "/text",
+                                                 static_text);
                     }
             }
         }
@@ -1165,6 +1172,11 @@ private:
                                       "Room.",
                                       target_path + "/exit");
                         }
+                    } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                        if (text->style && !m_input.typography.styles.contains(*text->style))
+                            error("typography.unknown_style", "Unknown Stage Text Style.",
+                                  location + "/text/style");
+                        validate_text(text->content, location + "/text/content", true);
                     } else if (const auto* surface = std::get_if<LayoutSurface>(&attachment)) {
                         require(m_layouts, surface->layout, "layout",
                                 location + "/layoutSurface/layout");
@@ -5547,6 +5559,7 @@ private:
     Diagnostics m_diagnostics;
     std::unordered_set<MessageId> m_message_ids;
     std::unordered_set<MessageId> m_validated_active_text_messages;
+    std::unordered_set<MessageId> m_validated_static_text_messages;
 #define MAP(member, id_type) std::unordered_map<id_type, std::size_t> m_##member
     MAP(properties, PropertyId);
     MAP(traits, TraitId);

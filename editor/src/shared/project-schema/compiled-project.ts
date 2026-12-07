@@ -2801,6 +2801,22 @@ const stageNodeWireFields = strict({
     surface: id,
     materialApplication: spatialMaterialApplicationSchema.optional(),
   }).optional(),
+  text: strict({
+    content: strict({
+      markup: z.enum(['plain', 'active-text']),
+      source: z.discriminatedUnion('kind', [
+        strict({ kind: z.literal('inline'), text: z.string() }),
+        strict({ kind: z.literal('message'), id: z.number().int().nonnegative() }),
+      ]),
+    }),
+    style: id.optional(),
+    bounds: spatialRectSchema,
+    alignment: z.enum(['start', 'center', 'end']).optional(),
+    wrap: z.enum(['none', 'word', 'character']).optional(),
+    reveal: finiteNumber.min(0).max(1).optional(),
+    revealFeatherGlyphs: positiveFiniteNumber.optional(),
+    pixelsPerMeter: positiveFiniteNumber.optional(),
+  }).optional(),
   composition: typedReference('composition').optional(),
   inputs: compiledCompositionSchemas.values.optional(),
   bindings: compositionBindingsSchema.optional(),

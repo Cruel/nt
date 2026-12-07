@@ -41,6 +41,39 @@ it('hashes authored motion tracks and omits empty motion collections', () => {
   ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
 });
 
+it('accepts Stage Text in both spaces and rejects dynamic script sources and invalid reveal', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const text = {
+    content: { markup: 'active-text', source: { kind: 'inline', text: '[b]Title[/b]' } },
+    bounds: { x: 0, y: 0, width: 320, height: 80 },
+    reveal: 0.5,
+    revealFeatherGlyphs: 2,
+    pixelsPerMeter: 100,
+  };
+  const withText = (space: string, attachment: unknown) => ({
+    ...baseline,
+    stages: [{ id: 'stage', space, nodes: [{ id: 'title', text: attachment }] }],
+  });
+  for (const space of ['canvas-2d', 'world-3d']) {
+    expect(compiledProjectWireSchema.safeParse(withText(space, text)).success).toBe(true);
+  }
+  expect(
+    compiledProjectWireSchema.safeParse(withText('canvas-2d', { ...text, reveal: 1.1 })).success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(withText('world-3d', { ...text, pixelsPerMeter: 0 }))
+      .success,
+  ).toBe(false);
+  expect(
+    compiledProjectWireSchema.safeParse(
+      withText('canvas-2d', {
+        ...text,
+        content: { markup: 'plain', source: { kind: 'lua-expression', expression: 'return 1' } },
+      }),
+    ).success,
+  ).toBe(false);
+});
+
 it('hashes non-empty Composition contracts and omits empty contracts', () => {
   const baseline = parseCompiledProjectWire({
     ...representativeWireFixture(),

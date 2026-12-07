@@ -150,7 +150,30 @@ struct LayoutSurface {
     bool operator==(const LayoutSurface&) const = default;
 };
 
-using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface>;
+enum class StageTextAlignment {
+    Start,
+    Center,
+    End
+};
+enum class StageTextWrap {
+    None,
+    Word,
+    Character
+};
+
+struct StageText {
+    TextContent content;
+    std::optional<TextStyleId> style = std::nullopt;
+    Rect bounds{0, 0, 1, 1};
+    StageTextAlignment alignment = StageTextAlignment::Start;
+    StageTextWrap wrap = StageTextWrap::Word;
+    double reveal = 1.0;
+    double reveal_feather_glyphs = 1.0;
+    double pixels_per_meter = 100.0;
+    bool operator==(const StageText&) const = default;
+};
+
+using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText>;
 
 struct CanvasGridMesh {
     std::uint16_t columns = 1;

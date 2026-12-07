@@ -91,6 +91,17 @@ are treated as literal text rather than authored BBCode.
 
 Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. Real font faces take precedence over FreeType synthetic embolden/oblique; glyph cache entries distinguish synthetic styles. Underline and strikethrough use continuous quads over the shaped advances, positioned and sized using the resolved face's metrics (including OS/2 strike metrics when available). Plain and styled text can supply OpenType feature tags to HarfBuzz without changing UTF-8 cluster semantics.
 
+Stage Text is authored on a Stage Node as `text`, with `content` (the existing
+plain/active-text Message source), optional `style` (a Typography style ID),
+logical `bounds`, alignment, wrapping, `reveal`, `revealFeatherGlyphs`, and
+`pixelsPerMeter`. It uses the same structured Message identity and locale
+validation as other authored text. Static ActiveText permits formatting and
+Material spans but rejects dialogue pacing and object links. Composition
+bindings target `text.style`, `text.content`, and `text.reveal`; string bindings
+always produce literal plain text. The replace-only `textReveal` Motion Track
+channel supplies the occurrence's sampled reveal, separate from authored data.
+Stage rendering and preview realization are tracked by #723.
+
 Timed page breaks retain their authored delay through page extraction. The disposable presenter
 counts Gameplay clock time only after the current page has fully revealed; click and timer expiry
 are alternative triggers for one page transition, never two advances in one update. The next

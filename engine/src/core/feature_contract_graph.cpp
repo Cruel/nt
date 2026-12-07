@@ -122,6 +122,9 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                         entry.edges.insert(*feature.alpha_mask);
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
+                } else if constexpr (std::is_same_v<T, StageText>) {
+                    if (feature.style)
+                        entry.edges.insert(*feature.style);
                 } else if constexpr (std::is_same_v<T, LayoutSurface>) {
                     entry.edges.insert(feature.layout);
                     material_edges(feature.material);

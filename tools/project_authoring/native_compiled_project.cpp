@@ -362,7 +362,7 @@ Json compile_native_compiled_project(const Json& project)
         wire["typography"] = lower_typography(project.at("typography"));
     wire["schema"] = "noveltea.compiled.project";
     wire["schemaVersion"] = 1;
-    wire.update(lower_spatial_authoring_project(project));
+    wire.update(lower_spatial_authoring_project(project, messages));
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;

@@ -466,7 +466,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
-        auto spatial = lower_spatial_authoring_project(project);
+        auto spatial = lower_spatial_authoring_project(project, messages);
         Json initial_room_project;
         std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
@@ -752,18 +752,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                     {"sourceKind", "project-source"},
                                     {"kind", "lua"}});
         }
-        Json data{
-            {"schema", "noveltea.stage-preview"},
-            {"environment", environment},
-            {"stages", spatial.value("stages", Json::array())},
-            {"compositions", spatial.value("compositions", Json::array())},
-            {"motionTracks", spatial.value("motionTracks", Json::array())},
-            {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
-            {"animations", resources.at("animations")},
-            {"layouts", std::move(layout_documents)},
-            {"shaderMaterials", materials},
-            {"sampleTimeMs", options.time_ms},
-            {"localization", std::move(compiled_localization)}};
+        Json data{{"schema", "noveltea.stage-preview"},
+                  {"environment", environment},
+                  {"stages", spatial.value("stages", Json::array())},
+                  {"compositions", spatial.value("compositions", Json::array())},
+                  {"motionTracks", spatial.value("motionTracks", Json::array())},
+                  {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
+                  {"animations", resources.at("animations")},
+                  {"layouts", std::move(layout_documents)},
+                  {"shaderMaterials", materials},
+                  {"sampleTimeMs", options.time_ms},
+                  {"localization", std::move(compiled_localization)}};
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (interactive) {

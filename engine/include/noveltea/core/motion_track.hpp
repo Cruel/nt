@@ -72,7 +72,8 @@ enum class MotionProperty {
     Pivot,
     Visible,
     Opacity,
-    MaterialParameter
+    MaterialParameter,
+    TextReveal
 };
 enum class MotionSpace {
     Local,

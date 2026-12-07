@@ -689,6 +689,9 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             (path.find("/inputs/") != path.npos || path.find("/set/") != path.npos ||
              path.ends_with("/literal")))
             add_style_edge(member_string(value, "id"), path + "/id");
+        if ((collection == "stages" || collection == "compositions") && path.ends_with("/text") &&
+            value.contains("content"))
+            add_style_edge(member_string(value, "style"), path + "/style");
         if (collection == "compositions" && member_string(value, "type") == "text-style" &&
             value.contains("allowedStyles") && value.at("allowedStyles").is_array()) {
             std::size_t index = 0;

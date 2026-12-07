@@ -140,6 +140,10 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
         return std::holds_alternative<bool>(value);
     case MotionProperty::Opacity:
         return std::holds_alternative<double>(value);
+    case MotionProperty::TextReveal:
+        if (const auto* reveal = std::get_if<double>(&value))
+            return *reveal >= 0 && *reveal <= 1;
+        return false;
     case MotionProperty::MaterialParameter:
         return value.index() >= 3;
     }
@@ -174,9 +178,12 @@ struct Schedule {
     {
         if (channel.channel.target.size() > 128)
             return fail("motion.invalid_target", "Motion Track target path exceeds its limit");
-        if (blend == MotionBlend::Additive && (channel.channel.property == MotionProperty::Pivot ||
-                                               channel.channel.property == MotionProperty::Visible))
-            return fail("motion.invalid_blend", "Pivot and visibility require replace blend");
+        if (blend == MotionBlend::Additive &&
+            (channel.channel.property == MotionProperty::Pivot ||
+             channel.channel.property == MotionProperty::Visible ||
+             channel.channel.property == MotionProperty::TextReveal))
+            return fail("motion.invalid_blend",
+                        "Pivot, visibility and textReveal require replace blend");
         for (const auto& other : channels) {
             if (other.channel != channel.channel)
                 continue;
@@ -364,7 +371,8 @@ LeafSample checked_sample(MotionChannelSample sample, MotionProperty property,
                           MotionBlend blend) noexcept
 {
     auto& value = sample.value;
-    if (property == MotionProperty::Opacity && blend == MotionBlend::Replace)
+    if ((property == MotionProperty::Opacity || property == MotionProperty::TextReveal) &&
+        blend == MotionBlend::Replace)
         value = std::clamp(std::get<double>(value), 0., 1.);
     if (auto* color = std::get_if<compiled::MaterialColorValue>(&value)) {
         color->r = std::clamp(color->r, 0., 1.);
@@ -542,11 +550,11 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
         !valid_channel_value(channel, sample) || !finite_value(base) || !finite_value(sample))
         return invalid();
     if (property != MotionProperty::Opacity && property != MotionProperty::Visible &&
-        property != MotionProperty::MaterialParameter)
+        property != MotionProperty::TextReveal && property != MotionProperty::MaterialParameter)
         return invalid();
     MotionValue value = sample;
     if (blend == MotionBlend::Additive) {
-        if (property == MotionProperty::Visible ||
+        if (property == MotionProperty::Visible || property == MotionProperty::TextReveal ||
             std::holds_alternative<compiled::MaterialColorValue>(sample))
             return invalid();
         value = std::visit(
@@ -569,7 +577,7 @@ Result<MotionValue, Diagnostics> blend_motion_value(MotionProperty property,
         return invalid();
     if (!finite_value(value))
         return invalid();
-    if (property == MotionProperty::Opacity)
+    if (property == MotionProperty::Opacity || property == MotionProperty::TextReveal)
         value = std::clamp(std::get<double>(value), 0., 1.);
     if (auto* c = std::get_if<compiled::MaterialColorValue>(&value)) {
         c->r = std::clamp(c->r, 0., 1.);

@@ -332,6 +332,11 @@ export function bindingTargets(
     if (input.type === 'color') targets.push('visual.tint');
     if (image || input.type === 'animation') targets.push('visual.source');
   }
+  if (node.text) {
+    if (input.type === 'text-style') targets.push('text.style');
+    if (input.type === 'string') targets.push('text.content');
+    if (input.type === 'number') targets.push('text.reveal');
+  }
   const nested = node.composition && project.compositions[node.composition.$ref.id];
   if (nested)
     for (const [name, declaration] of Object.entries(nested.data.inputs ?? {}))

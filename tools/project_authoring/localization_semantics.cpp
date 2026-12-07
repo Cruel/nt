@@ -549,8 +549,9 @@ structured_sources(const std::filesystem::path& root,
         cache->reused = 0;
         cache->rechecked = 0;
     }
-    for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps", "variables", "archetypes"}) {
+    for (const auto* family :
+         {"characters", "rooms", "interactables", "dialogues", "scenes", "verbs", "interactions",
+          "maps", "variables", "archetypes", "stages", "compositions"}) {
         const auto normalized_path = std::string("records/") + family;
         std::set<std::string> ids;
         if (has_observed_project_sources()) {

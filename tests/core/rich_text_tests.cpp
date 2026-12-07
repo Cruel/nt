@@ -9,6 +9,17 @@
 
 using namespace noveltea::core;
 
+TEST_CASE("Static Stage Text admits formatting but not dialogue flow or interaction",
+          "[stage-text]")
+{
+    const RichTextParseOptions options{.static_text = true};
+    CHECK(parse_rich_text("[b]bold[/b] [style=title]title[/style]", options).diagnostics.empty());
+    CHECK(parse_rich_text("[[wait]]", options).plain_text == "[wait]");
+    for (const auto* content : {"[pause 1s]", "[wait]", "[page]", "[nw]", "[fast]",
+                                "[speed 10]x[/speed]", "[obj=key]x[/obj]", "[speed 10][/speed]"})
+        CHECK_FALSE(parse_rich_text(content, options).diagnostics.empty());
+}
+
 TEST_CASE("Rich text parser preserves BBCode v1 formatting semantics")
 {
     auto doc =

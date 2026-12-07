@@ -253,6 +253,25 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             const auto field = std::string_view(target).substr(flatten ? 27 : 20);
             if (!application || !bind_material(*application, field, type, value))
                 return reject("Invalid local Material Application binding");
+        } else if (target.starts_with("text.")) {
+            auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<StageText>(attachment);
+            });
+            if (it == node.attachments.end())
+                return reject("Text binding requires a local Text attachment");
+            auto& text = std::get<StageText>(*it);
+            if (target == "text.style" && type.kind == K::TextStyle)
+                text.style = std::get<TextStyleId>(value);
+            else if (target == "text.content" && type.kind == K::String)
+                text.content =
+                    TextContent{InlineText{std::get<std::string>(value)}, TextMarkup::Plain};
+            else if (target == "text.reveal" && type.kind == K::Number)
+                text.reveal = std::clamp(std::holds_alternative<double>(value)
+                                             ? std::get<double>(value)
+                                             : static_cast<double>(std::get<std::int64_t>(value)),
+                                         0.0, 1.0);
+            else
+                return reject("Invalid Text input binding");
         } else if (target == "visual.source" || target == "visual.tint") {
             auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
                 return std::holds_alternative<Visual>(attachment);
@@ -589,6 +608,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     const Mesh* panel_mesh = nullptr;
     std::size_t mesh_count = 0;
     std::size_t layout_count = 0;
+    bool text_seen = false;
     bool rectangular_regions = true;
     std::set<InputRegionId> regions;
     for (const auto& attachment : node.attachments) {
@@ -626,6 +646,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 mesh->size.z <= 0)
                 return fail<void>("spatial.invalid_mesh_size",
                                   "Mesh size must be finite and positive");
+        } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+            if (text_seen || !valid_rectangle(text->bounds) ||
+                std::holds_alternative<LuaTextExpression>(text->content.source) ||
+                !std::isfinite(text->reveal) || text->reveal < 0 || text->reveal > 1 ||
+                !std::isfinite(text->reveal_feather_glyphs) || text->reveal_feather_glyphs <= 0 ||
+                !std::isfinite(text->pixels_per_meter) || text->pixels_per_meter <= 0 ||
+                text->alignment > StageTextAlignment::End || text->wrap > StageTextWrap::Character)
+                return fail<void>("spatial.invalid_text", "Duplicate or invalid Stage Text");
+            text_seen = true;
         } else if (std::holds_alternative<LayoutSurface>(attachment)) {
             ++layout_count;
         }

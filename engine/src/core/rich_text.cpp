@@ -266,6 +266,13 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
             break;
         }
         const auto tag = input.substr(i + 1, end - i - 1);
+        if (options.static_text &&
+            (tag == "wait" || tag == "fast" || tag == "nw" || tag == "page" ||
+             tag.starts_with("page ") || tag.starts_with("pause "))) {
+            invalid(i, "Dialogue-flow tags are not permitted in static text");
+            i = end + 1;
+            continue;
+        }
         if (tag.starts_with('/')) {
             if (stack.empty() || stack.back().name != tag.substr(1)) {
                 invalid(i, "unmatched or misnested closing tag");
@@ -306,6 +313,8 @@ RichTextDocument parse_rich_text(std::string_view input, const RichTextParseOpti
             if (!span) {
                 invalid(i, std::move(error),
                         tag == "fx" || tag.starts_with("fx=") || tag.starts_with("fx "));
+            } else if (options.static_text && (span->name == "obj" || span->name == "speed")) {
+                invalid(i, "Interactive or pacing spans are not permitted in static text");
             } else if (span->name == "obj" &&
                        std::any_of(stack.begin(), stack.end(),
                                    [](const auto& active) { return active.name == "obj"; })) {

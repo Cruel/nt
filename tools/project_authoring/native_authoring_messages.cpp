@@ -685,6 +685,12 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
         const auto it = records.find(std::string(id));
         return it == records.end() ? std::nullopt : std::optional<std::string>(it->dump());
     };
+    // Detached Stage/Composition rendering uses the same localized Text sources as gameplay.
+    for (const auto* family : {"stages", "compositions"})
+        for (const auto& [id, record] : object(project, family).items())
+            register_record(object(record, "data"),
+                            "/" + std::string(family) + "/" + escape(id) + "/data", localization,
+                            messages);
     if (!focused) {
         for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
                                    "verbs", "interactions", "maps"}) {
@@ -856,7 +862,7 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
             }
         };
     for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
-                               "verbs", "interactions", "maps"})
+                               "verbs", "interactions", "maps", "stages", "compositions"})
         for (const auto& [id, record] : object(output.lowered_project, family).items())
             collect_text(object(record, "data"),
                          "/" + std::string(family) + "/" + escape(id) + "/data");

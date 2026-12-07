@@ -390,6 +390,10 @@ void accumulate_motion_track_sample(const core::MountedStage& stage,
             out.eval.visibility[occ] = std::get<bool>(ch_sample.value);
             continue;
         }
+        if (channel.property == core::MotionProperty::TextReveal) {
+            out.text_reveal[occ] = std::get<double>(ch_sample.value);
+            continue;
+        }
         if (channel.property == core::MotionProperty::Opacity) {
             const double val = std::get<double>(ch_sample.value);
             if (sample.blend == core::MotionBlend::Replace) {

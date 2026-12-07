@@ -463,6 +463,7 @@ export function lowerSpatialAuthoringProject(
       mesh,
       inputRegion,
       layoutSurface,
+      text,
       composition,
       inputs,
       motion,
@@ -471,6 +472,19 @@ export function lowerSpatialAuthoringProject(
     } = node;
     return {
       ...common,
+      ...(text
+        ? {
+            text: {
+              ...text,
+              content: (() => {
+                const content = compileMessageText(project, text.content);
+                if (content.source.kind === 'lua-expression')
+                  throw new Error('Stage Text cannot execute Lua.');
+                return { markup: content.markup, source: content.source };
+              })(),
+            },
+          }
+        : {}),
       ...(visual ? { visual: compileVisual(visual)! } : {}),
       ...(materialApplication
         ? { materialApplication: lowerApplication(materialApplication, node) }
