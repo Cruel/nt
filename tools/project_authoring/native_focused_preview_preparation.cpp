@@ -772,13 +772,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     it = catalog_animations.erase(it);
                 else
                     ++it;
-            if (media_project.contains("animations"))
+            if (media_project.contains("animations")) {
                 for (auto it = media_project["animations"].begin();
                      it != media_project["animations"].end();)
                     if (!animations.contains(it.key()))
                         it = media_project["animations"].erase(it);
                     else
                         ++it;
+            }
         }
 
         // The authored graph is validated before its video motions are
