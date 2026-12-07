@@ -462,6 +462,11 @@ if(BUILD_TESTING)
                 --cli "$<TARGET_FILE:noveltea-native-cli>"
                 --source-root "${CMAKE_SOURCE_DIR}")
         set_tests_properties(native_cli_focused_render PROPERTIES TIMEOUT 240)
+        add_test(NAME native_cli_focused_feature_lab
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/focused_render.py"
+                --cli "$<TARGET_FILE:noveltea-native-cli>"
+                --source-root "${CMAKE_SOURCE_DIR}" --feature-lab-only)
+        set_tests_properties(native_cli_focused_feature_lab PROPERTIES TIMEOUT 300)
     endif()
     add_executable(noveltea-cli-windows-pe-certify
         "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_windows_pe_tests.cpp")

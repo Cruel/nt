@@ -320,7 +320,7 @@ def worker_witness(preparation, worker, source_root):
     print("Relocated private Stage worker witness passed.")
 
 
-def public_witness(cli, source_root, media_only=False, ffmpeg=None):
+def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False):
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
@@ -366,6 +366,90 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             return ["--project", str(projects[family]), "render", "stage", stage,
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
+
+        if feature_lab_only:
+            # Use a fresh detached copy; no dependency on a previously
+            # prepared video or any modifications to the pinned fixture.
+            lab = base / "feature-lab"
+            shutil.copytree(source_root / "tests/projects/feature-lab", lab,
+                            ignore=shutil.ignore_patterns(".noveltea"))
+            output = base / "feature.png"
+            missing = {"NOVELTEA_FFMPEG": str(base / "absent-ffmpeg")}
+
+            def render(subject, record, *extra, expected=0):
+                args = ["--project", str(lab), "render", subject, record,
+                        "--output", str(output), "--backend", "software", *extra]
+                return call(args, expected, missing)
+
+            def pixel(pixels, width, x, y):
+                return tuple(pixels[(y * width + x) * 4:(y * width + x) * 4 + 3])
+
+            # The initial-world query catalog includes instances in other
+            # Rooms with video visuals, but this implicit Canvas doesn't.
+            response = render("room", "properties-and-traits", "--width", "480",
+                              "--time-ms", "250")["render"]
+            require(response["subject"] == "room", "Legacy Room response mismatch")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270), "Incorrect legacy Room extent")
+            # Background color is authored #161c2b; its corners must
+            # remain visible, including the area normally occupied by HUD.
+            for x, y in ((2, 2), (477, 2), (2, 267), (477, 267)):
+                require(pixel(pixels, width, x, y) == (22, 28, 43),
+                        "Legacy Room has unexpected background or unrelated HUD")
+            require(any(pixel(pixels, width, x, y) != (22, 28, 43)
+                        for y in range(20, 250, 4) for x in range(20, 460, 4)),
+                    "Legacy Room did not realize its authored visual occurrences")
+            require(not (lab / ".noveltea/build/prepared-media").exists(),
+                    "Unrelated video preparation escaped Room demand")
+
+            # Real authored raster motions, with exact canvas and looping.
+            alpha = []
+            for t in (250, 1750, 3250):
+                render("animation", "alpha-occupancy-loop", "--time-ms", str(t))
+                width, height, pixels = decode_png(output)
+                require((width, height) == (192, 128), "Incorrect raster canvas")
+                alpha.append(pixels)
+            require(alpha[0] != alpha[1] and alpha[0] == alpha[2],
+                    "Authored alpha-occupancy motion did not alternate/loop")
+            render("animation", "custom-board-loop")
+            default = decode_png(output)
+            render("animation", "custom-board-loop", "--motion", "rest", "--time-ms", "1250")
+            require(decode_png(output) == default and default[:2] == (192, 128),
+                    "Custom board default/explicit motion differs from its identical authored image")
+
+            render("layout", "effects-panel", "--width", "480")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270), "Incorrect document viewport")
+            outside = pixel(pixels, width, 5, 5)
+            require(any(pixel(pixels, width, x, y) != outside
+                        for y in range(42, 62) for x in range(175, 305, 4)),
+                    "Material decorator absent from authored clip region")
+            # The fragment deliberately uses absolute CSS pixels (top:
+            # 740px), so test at the Project reference viewport.
+            render("layout", "counter-fragment")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (1920, 1080), "Incorrect fragment viewport")
+            background = pixel(pixels, width, 5, 5)
+            require(any(pixel(pixels, width, x, y) != background
+                        for y in range(740, 900, 2) for x in range(32, 452, 2)),
+                    "Fragment host did not realize authored text/image at its authored position")
+
+            # The upstream fixture names a font it does not declare.
+            # Assert fail-closed behavior, then correct only the detached
+            # copy to use the admitted Project font. No silent substitution.
+            previous = output.read_bytes()
+            failure = render("layout", "notice-board", "--width", "480", expected=4)
+            require(any("Lato" in d["message"] for d in failure["diagnostics"]) and
+                    output.read_bytes() == previous, "Missing font did not fail atomically")
+            css = lab / "records/layouts/notice-board/layout.rcss"
+            css.write_text(css.read_text().replace("font-family: Lato;", "font-family: dejavusans;"))
+            render("layout", "notice-board", "--width", "480")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270) and
+                    any(pixel(pixels, width, x, y) == (52, 96, 128)
+                        for y in range(height) for x in range(width)),
+                    "Notice board authored button color absent")
+            return
 
         if media_only:
             # A real Stage containing the existing Feature Lab Animation.
@@ -946,11 +1030,13 @@ if __name__ == "__main__":
     group.add_argument("--cli", type=Path)
     parser.add_argument("--preparation", type=Path)
     parser.add_argument("--media-only", action="store_true")
+    parser.add_argument("--feature-lab-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
-        public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg)
+        public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
+                       args.feature_lab_only)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

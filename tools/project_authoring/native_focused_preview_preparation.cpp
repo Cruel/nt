@@ -34,6 +34,76 @@ struct Failure : std::runtime_error {
     }
 };
 
+// A detached Room retains the initial world for queries, but only its
+// possible visual occurrences require animation decoding. Compose may
+// change visibility, not introduce new actors or change their visuals.
+// Use compiled (effective) definitions, rather than reinterpreting authored
+// Conditions, traits or archetypes. The worker still resolves the actual
+// Room and checks every realized visual against the resulting catalog.
+std::vector<core::FeatureDependency> room_visual_roots(const Json& project,
+                                                       const std::string& room_id)
+{
+    const auto& definitions = project.at("definitions");
+    const auto& rooms = definitions.at("rooms");
+    const auto room =
+        std::ranges::find_if(rooms, [&](const auto& value) { return value.at("id") == room_id; });
+    if (room == rooms.end())
+        throw Failure(4, "Static Room is absent from the compiled initial world.");
+    std::vector<core::FeatureDependency> roots;
+    const auto append_animation_refs = [&](const auto& self, const Json& value) -> void {
+        if (value.is_object()) {
+            if (value.value("kind", Json(nullptr)) == "animation" && value.contains("id")) {
+                auto id = core::AnimationId::create(value.at("id").get<std::string>());
+                if (!id)
+                    throw Failure(4, "Invalid compiled Room Animation reference.");
+                roots.emplace_back(id.value());
+            }
+            for (const auto& [_, child] : value.items())
+                self(self, child);
+        } else if (value.is_array()) {
+            for (const auto& child : value)
+                self(self, child);
+        }
+    };
+    for (const auto& overlay : room->at("overlays")) {
+        auto id = core::LayoutId::create(overlay.at("layout").at("id").get<std::string>());
+        if (!id)
+            throw Failure(4, "Invalid compiled Room overlay Layout reference.");
+        roots.emplace_back(id.value());
+    }
+    const auto mounts = project.value("roomStageMounts", Json::object());
+    if (mounts.contains(room_id)) {
+        for (const auto& mount : mounts.at(room_id)) {
+            auto id = core::StageId::create(mount.at("stage").at("id").get<std::string>());
+            if (!id)
+                throw Failure(4, "Invalid compiled Room Stage reference.");
+            roots.emplace_back(id.value());
+        }
+        return roots;
+    }
+    append_animation_refs(append_animation_refs, room->value("environments", Json::array()));
+    const auto located_in_room = [&](const Json& location) {
+        return location.value("kind", "") == "room" && location.at("room").at("id") == room_id;
+    };
+    std::set<std::string> characters, instances, interactables;
+    for (const auto& cast : room->at("cast"))
+        characters.insert(cast.at("character").at("id").get<std::string>());
+    for (const auto& entry : room->at("interactables"))
+        instances.insert(entry.at("interactable").at("id").get<std::string>());
+    for (const auto& character : definitions.at("characters"))
+        if (characters.contains(character.at("id").get<std::string>()) ||
+            located_in_room(character.at("initialWorldState").at("location")))
+            append_animation_refs(append_animation_refs, character);
+    for (const auto& instance : project.at("interactableInstances"))
+        if (instances.contains(instance.at("id").get<std::string>()) ||
+            located_in_room(instance.at("location")))
+            interactables.insert(instance.at("definition").at("id").get<std::string>());
+    for (const auto& definition : definitions.at("interactables"))
+        if (interactables.contains(definition.at("id").get<std::string>()))
+            append_animation_refs(append_animation_refs, definition.at("presentation"));
+    return roots;
+}
+
 void check_cancelled(const std::function<bool()>& cancelled)
 {
     if (cancelled && cancelled())
@@ -682,6 +752,29 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
+        }
+        if (room) {
+            const auto roots = room_visual_roots(initial_room_project, options.id);
+            const auto closure = graph.value().runtime_demand(roots);
+            if (!closure)
+                throw Failure(4, diagnostic_message(closure.error()));
+            std::set<std::string> animations;
+            for (const auto& resource : closure.value().resources)
+                if (const auto* id = std::get_if<core::AnimationId>(&resource))
+                    animations.insert(id->text());
+            auto& catalog_animations = data["animations"];
+            for (auto it = catalog_animations.begin(); it != catalog_animations.end();)
+                if (!animations.contains(it->at("id").get<std::string>()))
+                    it = catalog_animations.erase(it);
+                else
+                    ++it;
+            if (media_project.contains("animations"))
+                for (auto it = media_project["animations"].begin();
+                     it != media_project["animations"].end();)
+                    if (!animations.contains(it.key()))
+                        it = media_project["animations"].erase(it);
+                    else
+                        ++it;
         }
 
         // The authored graph is validated before its video motions are
