@@ -90,15 +90,14 @@ body { margin: 0; width: 100%; height: 100%; background-color: #2864b4; }
 div { position: absolute; top: 0; left: 0; width: 50%; height: 50%; background-color: #e02040; }
 </style></head><body><div></div></body></rml>)";
     Engine engine;
-    require(
-        EngineTooling::initialize(
-            engine, {.width = 320, .height = 180, .vsync = false, .windowless = true},
-            {.system_asset_root = argv[1],
-             .project_asset_root = project,
-             .cache_asset_root = directory.path / "cache",
-             .enable_audio = false},
-            {.fixed_delta_seconds = 1.0 / 60.0, .runtime_ui_document = "project:/witness.rml"}),
-        "Windowless Engine initialization failed");
+    require(EngineTooling::initialize(
+                engine, {.width = 320, .height = 180, .vsync = false, .windowless = true},
+                {.system_asset_root = argv[1],
+                 .project_asset_root = project,
+                 .cache_asset_root = directory.path / "cache",
+                 .enable_audio = false},
+                {.fixed_delta_seconds = 1.0 / 60.0, .runtime_ui_document = "project:/witness.rml"}),
+            "Windowless Engine initialization failed");
     const auto identity = EngineTooling::renderer_identity(engine);
     std::cout << "Renderer: " << identity.backend << " / " << identity.device.vendor << " / "
               << identity.device.device << " / " << identity.device.acceleration << '\n';
