@@ -398,6 +398,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/bgfx_typed_asset_loader.cpp
     engine/src/render/bgfx/bgfx_typed_asset_loader.hpp
     engine/src/render/bgfx/text/bgfx_text_renderer.cpp
+    engine/src/render/bgfx/text/bgfx_glyph_atlas.cpp
+    engine/src/render/bgfx/text/bgfx_glyph_atlas.hpp
     engine/src/runtime_audio_adapter.cpp
     engine/src/runtime_presentation_bridge.cpp
     engine/src/runtime_preview_controller.cpp

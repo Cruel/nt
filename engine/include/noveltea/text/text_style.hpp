@@ -2,12 +2,22 @@
 
 #include "noveltea/math/geometry.hpp"
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 namespace noveltea {
+
+struct OpenTypeFeature {
+    std::string tag;
+    uint32_t value = 1;
+};
 
 struct TextStyle {
     float size = 24.0f;
     Color color{1.0f, 1.0f, 1.0f, 1.0f};
     float alpha = 1.0f;
+    std::vector<OpenTypeFeature> open_type_features{};
 };
 
 } // namespace noveltea

@@ -29,6 +29,10 @@ struct FontMetrics {
     float descender = 0.0f;
     float line_gap = 0.0f;
     float line_height = 0.0f;
+    float underline_position = 0.0f;
+    float underline_thickness = 0.0f;
+    float strike_position = 0.0f;
+    float strike_thickness = 0.0f;
 };
 
 struct TextCoverageGap {
@@ -49,6 +53,22 @@ struct TextCoverageDiagnostic {
     TextCoverageContext context;
 };
 
+enum class GlyphRasterMode {
+    Grayscale,
+    Sdf
+};
+
+inline constexpr uint32_t kSdfPixelSize = 48;
+inline constexpr uint32_t kSdfSpread = 8;
+inline constexpr uint16_t kSdfGuardBand = 2;
+
+struct GlyphRasterRequest {
+    float pixel_size = 24.0f;
+    uint32_t synthetic_style = TextFontRegular;
+    GlyphRasterMode mode = GlyphRasterMode::Grayscale;
+    uint8_t subpixel_phase = 0;
+};
+
 struct GlyphBitmap {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -56,6 +76,8 @@ struct GlyphBitmap {
     int32_t bearing_y = 0;
     Vec2 advance{};
     std::vector<uint8_t> coverage;
+    float sdf_px_range = 0.0f;
+    uint32_t raster_pixel_size = 0;
 };
 
 struct GlyphAtlasUpload {
@@ -64,6 +86,7 @@ struct GlyphAtlasUpload {
     uint16_t glyph_x = 0;
     uint16_t glyph_y = 0;
     std::vector<uint8_t> rgba;
+    std::vector<uint8_t> r8;
 };
 
 struct FontFaceAccess {
@@ -119,6 +142,8 @@ public:
                                                              float raster_pixel_size,
                                                              uint32_t synthetic_style) const;
     [[nodiscard]] FontMetrics metrics(FontHandle font, float pixel_size) const;
+    [[nodiscard]] std::optional<GlyphBitmap> rasterize_glyph(FontHandle font, uint32_t glyph_id,
+                                                             GlyphRasterRequest request) const;
     [[nodiscard]] uint32_t glyph_index(FontHandle font, uint32_t codepoint) const;
 
 private:
@@ -130,6 +155,8 @@ private:
 
 [[nodiscard]] uint32_t normalize_raster_pixel_size(float pixel_size);
 [[nodiscard]] uint32_t glyph_cache_pixel_size_key(float pixel_size);
+[[nodiscard]] uint8_t physical_subpixel_phase(float physical_x);
+[[nodiscard]] GlyphRasterMode select_glyph_raster_mode(float physical_size, bool requires_sdf);
 [[nodiscard]] std::optional<size_t> unibreak_marker_index_for_boundary(std::string_view value,
                                                                        size_t offset);
 [[nodiscard]] bool is_utf8_boundary(std::string_view value, size_t offset);
@@ -162,6 +189,50 @@ private:
     uint16_t m_width = 0;
     uint16_t m_height = 0;
     uint16_t m_padding = 0;
+    std::vector<Page> m_pages;
+};
+
+// Pages are stable slots: a slot can be recycled only if no draw in this frame references it.
+class GlyphAtlasPool {
+public:
+    static constexpr uint16_t page_extent = 1024;
+    static constexpr uint16_t padding = 2;
+    static constexpr size_t soft_budget = 8u * 1024u * 1024u;
+    static constexpr size_t hard_budget = 16u * 1024u * 1024u;
+
+    enum class Status {
+        Admitted,
+        Overflow,
+        Oversized,
+        Saturated
+    };
+    struct Allocation {
+        Status status = Status::Saturated;
+        std::optional<AtlasRect> rect;
+        bool recycled = false;
+    };
+
+    explicit GlyphAtlasPool(size_t bytes_per_texel = 1);
+    [[nodiscard]] Allocation allocate(uint32_t width, uint32_t height, GlyphRasterMode tier);
+    void pin(uint16_t page);
+    [[nodiscard]] std::vector<uint16_t> begin_frame();
+    [[nodiscard]] size_t resident_bytes() const;
+
+private:
+    struct Page {
+        GlyphRasterMode tier = GlyphRasterMode::Grayscale;
+        uint16_t x = 0;
+        uint16_t y = 0;
+        uint16_t row_height = 0;
+        uint64_t last_use = 0;
+        bool resident = false;
+        bool pinned = false;
+    };
+    [[nodiscard]] std::optional<AtlasRect> place(uint16_t index, uint16_t width, uint16_t height);
+    [[nodiscard]] std::optional<uint16_t>
+    eviction_candidate(std::optional<GlyphRasterMode> replacing) const;
+    size_t m_page_bytes;
+    uint64_t m_clock = 0;
     std::vector<Page> m_pages;
 };
 

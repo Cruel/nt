@@ -224,6 +224,7 @@ bool Renderer::initialize(const RendererConfig& config)
 void Renderer::begin_frame()
 {
     m_render_host->begin_frame();
+    begin_text_frame();
     m_render_host->begin_screenshot(m_presentation.ui_raster.size);
     if (!m_world_composition->configure_frame(m_bar_color_rgba))
         return;

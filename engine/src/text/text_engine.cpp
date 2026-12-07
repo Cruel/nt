@@ -11,6 +11,8 @@
 #include FT_FREETYPE_H
 #include FT_GLYPH_H
 #include FT_SYNTHESIS_H
+#include FT_MODULE_H
+#include FT_TRUETYPE_TABLES_H
 #include <hb-ft.h>
 #include <hb.h>
 #include <algorithm>
@@ -208,6 +210,18 @@ FontMetrics metrics_for(FontResource& font, float pixel_size)
     result.descender = static_cast<float>(metrics.descender) / 64.0f;
     result.line_height = static_cast<float>(metrics.height) / 64.0f;
     result.line_gap = result.line_height - (result.ascender - result.descender);
+    const auto scale_y = [&](FT_Long value) {
+        return static_cast<float>(FT_MulFix(value, metrics.y_scale)) / 64.0f;
+    };
+    result.underline_position = scale_y(font.ft_face->underline_position);
+    result.underline_thickness = std::max(1.0f, scale_y(font.ft_face->underline_thickness));
+    result.strike_position = result.ascender * 0.35f;
+    result.strike_thickness = result.underline_thickness;
+    if (const auto* os2 =
+            static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(font.ft_face.get(), ft_sfnt_os2))) {
+        result.strike_position = scale_y(os2->yStrikeoutPosition);
+        result.strike_thickness = std::max(1.0f, scale_y(os2->yStrikeoutSize));
+    }
     return result;
 }
 
@@ -261,6 +275,19 @@ uint32_t glyph_cache_pixel_size_key(float pixel_size)
     return normalize_raster_pixel_size(pixel_size);
 }
 
+uint8_t physical_subpixel_phase(float physical_x)
+{
+    if (!std::isfinite(physical_x))
+        return 0;
+    return static_cast<uint8_t>(std::floor((physical_x - std::floor(physical_x)) * 4.0f));
+}
+
+GlyphRasterMode select_glyph_raster_mode(float physical_size, bool requires_sdf)
+{
+    return requires_sdf || physical_size > 32.0f ? GlyphRasterMode::Sdf
+                                                 : GlyphRasterMode::Grayscale;
+}
+
 bool is_utf8_boundary(std::string_view value, size_t offset)
 {
     if (offset > value.size()) {
@@ -291,6 +318,7 @@ GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t pa
     upload.glyph_x = padding;
     upload.glyph_y = padding;
     upload.rgba.assign(static_cast<size_t>(upload.width) * upload.height * 4u, 0);
+    upload.r8.assign(static_cast<size_t>(upload.width) * upload.height, 0);
     for (uint32_t y = 0; y < bitmap.height; ++y) {
         for (uint32_t x = 0; x < bitmap.width; ++x) {
             const size_t src = static_cast<size_t>(y) * bitmap.width + x;
@@ -299,6 +327,7 @@ GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t pa
             upload.rgba[dst + 1u] = 255;
             upload.rgba[dst + 2u] = 255;
             upload.rgba[dst + 3u] = bitmap.coverage[src];
+            upload.r8[dst / 4u] = bitmap.coverage[src];
         }
     }
     return upload;
@@ -367,7 +396,16 @@ struct TextEngine::Impl {
             buffer,
             hb_language_from_string(text.language.c_str(), static_cast<int>(text.language.size())));
         hb_buffer_guess_segment_properties(buffer);
-        hb_shape(font->hb_font.get(), buffer, nullptr, 0);
+        std::vector<hb_feature_t> features;
+        features.reserve(text.style.open_type_features.size());
+        for (const auto& feature : text.style.open_type_features) {
+            if (feature.tag.size() == 4) {
+                features.push_back({hb_tag_from_string(feature.tag.data(), 4), feature.value,
+                                    HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END});
+            }
+        }
+        hb_shape(font->hb_font.get(), buffer, features.data(),
+                 static_cast<unsigned>(features.size()));
 
         unsigned glyph_count = 0;
         const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &glyph_count);
@@ -874,9 +912,6 @@ TextLayout TextEngine::layout_text(const Text& text, float scale) const
         } else {
             line_begin = line_end;
         }
-        if (line_begin == line_end && line_begin < text.value.size()) {
-            ++line_begin;
-        }
     }
 
     layout.metrics.line_count = checked_u32(layout.lines.size());
@@ -1049,6 +1084,7 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
         text.value = styled_text.value;
         text.font = font.face;
         text.style.size = span.span.size;
+        text.style.open_type_features = span.span.open_type_features;
         text.language = styled_text.language;
         auto shaped =
             m_impl->shape(text, begin, end, direction, span.physical_size, span.inverse_scale);
@@ -1310,9 +1346,6 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
         } else {
             line_begin = line_end;
         }
-        if (line_begin == line_end && line_begin < styled_text.value.size()) {
-            ++line_begin;
-        }
     }
 
     layout.metrics.line_count = checked_u32(layout.lines.size());
@@ -1380,41 +1413,61 @@ std::optional<GlyphBitmap> TextEngine::rasterize_glyph(FontHandle handle, uint32
                                                        float pixel_size,
                                                        uint32_t synthetic_style) const
 {
-    FontResource* font = m_impl->find(handle);
-    if (!font || !set_size(*font, pixel_size)) {
-        return std::nullopt;
-    }
-    const bool synthetic_italic = (synthetic_style & TextFontItalic) != 0;
-    if (synthetic_italic) {
-        FT_Matrix matrix;
-        matrix.xx = 0x10000L;
-        matrix.xy = 0x0366AL;
-        matrix.yx = 0;
-        matrix.yy = 0x10000L;
-        FT_Set_Transform(font->ft_face.get(), &matrix, nullptr);
-    }
+    return rasterize_glyph(handle, glyph_id, GlyphRasterRequest{pixel_size, synthetic_style});
+}
 
-    const FT_Int32 flags = ft_load_flags(font->desc.hinting);
-    if (FT_Load_Glyph(font->ft_face.get(), glyph_id, flags) != 0) {
-        if (synthetic_italic) {
-            FT_Set_Transform(font->ft_face.get(), nullptr, nullptr);
+std::optional<GlyphBitmap> TextEngine::rasterize_glyph(FontHandle handle, uint32_t glyph_id,
+                                                       GlyphRasterRequest request) const
+{
+    FontResource* font = m_impl->find(handle);
+    const bool sdf = request.mode == GlyphRasterMode::Sdf;
+    const float pixel_size = sdf ? static_cast<float>(kSdfPixelSize) : request.pixel_size;
+    if (!font || !set_size(*font, pixel_size)) {
+        if (font && sdf) {
+            m_impl->diagnose_once("sdf:" + std::to_string(handle.id),
+                                  "SDF rasterization unavailable; using grayscale");
+            request.mode = GlyphRasterMode::Grayscale;
+            return rasterize_glyph(handle, glyph_id, request);
         }
         return std::nullopt;
     }
-    if (synthetic_italic) {
-        FT_Set_Transform(font->ft_face.get(), nullptr, nullptr);
-    }
-    if ((synthetic_style & TextFontBold) != 0) {
+    const auto fallback = [&]() -> std::optional<GlyphBitmap> {
+        if (!sdf)
+            return std::nullopt;
+        m_impl->diagnose_once("sdf:" + std::to_string(handle.id),
+                              "SDF rasterization unavailable; using grayscale");
+        request.mode = GlyphRasterMode::Grayscale;
+        return rasterize_glyph(handle, glyph_id, request);
+    };
+    FT_Vector delta{
+        static_cast<FT_Pos>(sdf ? 0 : std::min<uint8_t>(request.subpixel_phase, 3) * 16), 0};
+    FT_Set_Transform(font->ft_face.get(), nullptr, &delta);
+    const FT_Int32 flags =
+        sdf ? FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING : ft_load_flags(font->desc.hinting);
+    const auto load_error = FT_Load_Glyph(font->ft_face.get(), glyph_id, flags);
+    FT_Set_Transform(font->ft_face.get(), nullptr, nullptr);
+    if (load_error != 0 || (sdf && font->ft_face->glyph->format != FT_GLYPH_FORMAT_OUTLINE))
+        return fallback();
+    if ((request.synthetic_style & TextFontItalic) != 0)
+        FT_GlyphSlot_Oblique(font->ft_face->glyph);
+    if ((request.synthetic_style & TextFontBold) != 0) {
         FT_GlyphSlot_Embolden(font->ft_face->glyph);
     }
-    if (FT_Render_Glyph(font->ft_face->glyph, FT_RENDER_MODE_NORMAL) != 0) {
-        return std::nullopt;
+    if (sdf) {
+        const FT_UInt spread = kSdfSpread;
+        if (FT_Property_Set(m_impl->library.get(), "sdf", "spread", &spread) != 0)
+            return fallback();
     }
+    if (FT_Render_Glyph(font->ft_face->glyph, sdf ? FT_RENDER_MODE_SDF : FT_RENDER_MODE_NORMAL) !=
+        0)
+        return fallback();
     const FT_GlyphSlot slot = font->ft_face->glyph;
-    if (slot->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY) {
-        return std::nullopt;
-    }
+    if (slot->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY &&
+        slot->bitmap.pixel_mode != FT_PIXEL_MODE_MONO)
+        return fallback();
     GlyphBitmap bitmap;
+    bitmap.sdf_px_range = sdf ? static_cast<float>(kSdfSpread) : 0.0f;
+    bitmap.raster_pixel_size = normalize_raster_pixel_size(pixel_size);
     bitmap.width = slot->bitmap.width;
     bitmap.height = slot->bitmap.rows;
     bitmap.bearing_x = slot->bitmap_left;
@@ -1431,8 +1484,13 @@ std::optional<GlyphBitmap> TextEngine::rasterize_glyph(FontHandle handle, uint32
     for (uint32_t y = 0; y < bitmap.height; ++y) {
         const auto* src = pitch >= 0 ? first_row + static_cast<size_t>(y) * row_stride
                                      : first_row - static_cast<size_t>(y) * row_stride;
-        std::memcpy(bitmap.coverage.data() + static_cast<size_t>(y) * bitmap.width, src,
-                    bitmap.width);
+        auto* dst = bitmap.coverage.data() + static_cast<size_t>(y) * bitmap.width;
+        if (slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO) {
+            for (uint32_t x = 0; x < bitmap.width; ++x)
+                dst[x] = (src[x / 8u] & (0x80u >> (x % 8u))) ? 255 : 0;
+        } else {
+            std::memcpy(dst, src, bitmap.width);
+        }
     }
     return bitmap;
 }
@@ -1457,11 +1515,11 @@ ShelfAtlasPacker::ShelfAtlasPacker(uint16_t width, uint16_t height, uint16_t pad
 
 AtlasRect ShelfAtlasPacker::add(uint16_t rect_width, uint16_t rect_height)
 {
-    const uint16_t padded_width = static_cast<uint16_t>(rect_width + m_padding * 2u);
-    const uint16_t padded_height = static_cast<uint16_t>(rect_height + m_padding * 2u);
-    if (padded_width > m_width || padded_height > m_height) {
+    if (rect_width + m_padding * 2u > m_width || rect_height + m_padding * 2u > m_height) {
         return {};
     }
+    const uint16_t padded_width = static_cast<uint16_t>(rect_width + m_padding * 2u);
+    const uint16_t padded_height = static_cast<uint16_t>(rect_height + m_padding * 2u);
     for (uint16_t page_index = 0; page_index < m_pages.size(); ++page_index) {
         Page& page = m_pages[page_index];
         if (page.x + padded_width > m_width) {
@@ -1483,6 +1541,120 @@ AtlasRect ShelfAtlasPacker::add(uint16_t rect_width, uint16_t rect_height)
     }
     m_pages.push_back({});
     return add(rect_width, rect_height);
+}
+
+GlyphAtlasPool::GlyphAtlasPool(size_t bytes_per_texel)
+    : m_page_bytes(static_cast<size_t>(page_extent) * page_extent * (bytes_per_texel == 4 ? 4 : 1))
+{
+}
+
+size_t GlyphAtlasPool::resident_bytes() const
+{
+    return static_cast<size_t>(std::count_if(m_pages.begin(), m_pages.end(),
+                                             [](const Page& page) { return page.resident; })) *
+           m_page_bytes;
+}
+
+void GlyphAtlasPool::pin(uint16_t index)
+{
+    if (index < m_pages.size() && m_pages[index].resident) {
+        m_pages[index].pinned = true;
+        m_pages[index].last_use = ++m_clock;
+    }
+}
+
+std::optional<AtlasRect> GlyphAtlasPool::place(uint16_t index, uint16_t width, uint16_t height)
+{
+    auto& page = m_pages[index];
+    const uint16_t padded_width = width + 2 * padding;
+    const uint16_t padded_height = height + 2 * padding;
+    uint16_t x = page.x;
+    uint16_t y = page.y;
+    uint16_t row_height = page.row_height;
+    if (x + padded_width > page_extent) {
+        x = 0;
+        y += row_height;
+        row_height = 0;
+    }
+    if (y + padded_height > page_extent)
+        return std::nullopt;
+    page.x = x + padded_width;
+    page.y = y;
+    page.row_height = std::max(row_height, padded_height);
+    pin(index);
+    return AtlasRect{index, static_cast<uint16_t>(x + padding), static_cast<uint16_t>(y + padding),
+                     width, height};
+}
+
+std::optional<uint16_t>
+GlyphAtlasPool::eviction_candidate(std::optional<GlyphRasterMode> replacing) const
+{
+    std::optional<uint16_t> victim;
+    size_t tiers[2]{};
+    for (const auto& page : m_pages)
+        if (page.resident)
+            ++tiers[static_cast<size_t>(page.tier)];
+    for (uint16_t i = 0; i < m_pages.size(); ++i) {
+        const auto& page = m_pages[i];
+        if (!page.resident || page.pinned)
+            continue;
+        if (tiers[static_cast<size_t>(page.tier)] == 1 && page.tier != replacing)
+            continue;
+        if (!victim || page.last_use < m_pages[*victim].last_use)
+            victim = i;
+    }
+    return victim;
+}
+
+std::vector<uint16_t> GlyphAtlasPool::begin_frame()
+{
+    for (auto& page : m_pages)
+        page.pinned = false;
+    std::vector<uint16_t> evicted;
+    while (resident_bytes() > soft_budget) {
+        const auto victim = eviction_candidate(std::nullopt);
+        if (!victim)
+            break;
+        m_pages[*victim] = {};
+        evicted.push_back(*victim);
+    }
+    return evicted;
+}
+
+GlyphAtlasPool::Allocation GlyphAtlasPool::allocate(uint32_t width, uint32_t height,
+                                                    GlyphRasterMode tier)
+{
+    if (width > page_extent - 2 * padding || height > page_extent - 2 * padding)
+        return {Status::Oversized, std::nullopt, false};
+    for (uint16_t i = 0; i < m_pages.size(); ++i) {
+        if (m_pages[i].resident && m_pages[i].tier == tier) {
+            if (auto rect = place(i, static_cast<uint16_t>(width), static_cast<uint16_t>(height)))
+                return {Status::Admitted, rect, false};
+        }
+    }
+
+    const auto bytes = resident_bytes();
+    auto slot = bytes >= soft_budget ? eviction_candidate(tier) : std::nullopt;
+    const bool recycled = slot.has_value();
+    if (!slot && bytes >= hard_budget)
+        return {Status::Saturated, std::nullopt, false};
+    if (!slot) {
+        for (uint16_t i = 0; i < m_pages.size(); ++i)
+            if (!m_pages[i].resident) {
+                slot = i;
+                break;
+            }
+    }
+    if (!slot) {
+        slot = static_cast<uint16_t>(m_pages.size());
+        m_pages.emplace_back();
+    }
+    auto& page = m_pages[*slot];
+    page = {};
+    page.resident = true;
+    page.tier = tier;
+    return {resident_bytes() > soft_budget && !recycled ? Status::Overflow : Status::Admitted,
+            place(*slot, static_cast<uint16_t>(width), static_cast<uint16_t>(height)), recycled};
 }
 
 } // namespace noveltea::text

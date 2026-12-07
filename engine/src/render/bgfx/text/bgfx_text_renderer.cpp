@@ -7,6 +7,7 @@
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
+#include "render/bgfx/text/bgfx_glyph_atlas.hpp"
 #include "noveltea/text/text_asset_loader.hpp"
 #include "text/text_engine.hpp"
 
@@ -34,41 +35,9 @@ struct TextVertex {
     float r, g, b, a;
 };
 
-struct GlyphCacheKey {
-    uint32_t font = 0;
-    uint32_t glyph_id = 0;
-    uint32_t pixel_size = 0;
-    uint32_t synthetic_style = TextFontRegular;
+using bgfx_backend::CachedGlyph;
 
-    [[nodiscard]] friend bool operator==(const GlyphCacheKey&, const GlyphCacheKey&) = default;
-};
-
-struct GlyphCacheKeyHash {
-    std::size_t operator()(const GlyphCacheKey& key) const
-    {
-        uint64_t value = key.font;
-        value = value * 1315423911u + key.glyph_id;
-        value = value * 1315423911u + key.pixel_size;
-        value = value * 1315423911u + key.synthetic_style;
-        return static_cast<std::size_t>(value);
-    }
-};
-
-struct CachedGlyph {
-    uint16_t page = 0;
-    float u0 = 0.0f;
-    float v0 = 0.0f;
-    float u1 = 0.0f;
-    float v1 = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-    float bearing_x = 0.0f;
-    float bearing_y = 0.0f;
-};
-
-struct AtlasPage {
-    bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
-};
+constexpr uint16_t kDecorationPage = UINT16_MAX;
 
 enum class ActiveTextBindingKind {
     Default,
@@ -143,11 +112,12 @@ Vec2 transform_point(Vec2 point, Vec2 origin, const Transform2D& transform)
 class BgfxTextRenderer {
 public:
     explicit BgfxTextRenderer(const assets::AssetManager& assets)
-        : m_assets(assets), m_text(assets), m_packer(1024, 1024, kGlyphPadding)
+        : m_assets(assets), m_text(assets), m_atlas(m_text, bgfx_backend::GlyphAtlasFormat::Rgba8)
     {
     }
     bool initialize();
     void shutdown();
+    void begin_frame();
     FontHandle load_font(const FontDesc& desc) { return m_text.load_font(desc); }
     FontFamilyHandle register_font_family(const FontFamilyDesc& desc)
     {
@@ -187,8 +157,32 @@ public:
                           bool viewport_local_target);
 
 private:
-    CachedGlyph* ensure_glyph(const PositionedGlyph& glyph);
-    bgfx::TextureHandle ensure_page(uint16_t page);
+    const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase)
+    {
+        // #721 activates R8/SDF sampling together with the shader ABI change.
+        return m_atlas.ensure(glyph.font, glyph.glyph_id,
+                              {glyph.raster_pixel_size, glyph.synthetic_font_style,
+                               text::GlyphRasterMode::Grayscale, phase});
+    }
+    struct GlyphOrigin {
+        float x = 0.0f;
+        uint8_t phase = 0;
+    };
+    GlyphOrigin glyph_origin(float x, float logical_size, bool requires_sdf,
+                             bool viewport_local_target) const
+    {
+        const float display_scale = reference_to_ui_raster_scale().x;
+        if (text::select_glyph_raster_mode(logical_size * effective_scale(), requires_sdf) !=
+                text::GlyphRasterMode::Grayscale ||
+            !std::isfinite(display_scale) || display_scale <= 0.0f)
+            return {x, 0};
+        const float physical_x =
+            reference_to_text_target_raster({x, 0.0f, 0.0f, 0.0f}, viewport_local_target).x;
+        if (!std::isfinite(physical_x))
+            return {x, 0};
+        return {x - (physical_x - std::floor(physical_x)) / display_scale,
+                text::physical_subpixel_phase(physical_x)};
+    }
     AxisScale reference_to_ui_raster_scale() const
     {
         return {
@@ -220,15 +214,13 @@ private:
     std::unique_ptr<text::TextFontAssetLoader> m_font_loader;
     PresentationMetrics m_presentation{};
     ShaderStandardInputs m_standard_inputs{};
-    text::ShelfAtlasPacker m_packer;
-    std::vector<AtlasPage> m_pages;
-    std::unordered_map<GlyphCacheKey, CachedGlyph, GlyphCacheKeyHash> m_glyphs;
+    bgfx_backend::BgfxGlyphAtlas m_atlas;
     bgfx::ProgramHandle m_program = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_sampler = BGFX_INVALID_HANDLE;
+    bgfx::TextureHandle m_decoration_texture = BGFX_INVALID_HANDLE;
     ShaderMaterialProject m_builtin_active_text_materials =
         make_builtin_active_text_material_project();
     std::unordered_set<std::string> m_active_text_diagnostics;
-    static constexpr uint16_t kGlyphPadding = 1;
 };
 
 bool BgfxTextRenderer::initialize()
@@ -244,6 +236,12 @@ bool BgfxTextRenderer::initialize()
     m_sampler = bgfx::createUniform("s_textAtlas", bgfx::UniformType::Sampler);
     if (!bgfx::isValid(m_sampler))
         return false;
+    constexpr uint32_t white = 0xffffffffu;
+    m_decoration_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8,
+                                                 BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+                                                 bgfx::copy(&white, sizeof(white)));
+    if (!bgfx::isValid(m_decoration_texture))
+        return false;
     m_font_loader = std::make_unique<text::TextFontAssetLoader>(m_assets, m_text);
     m_assets.bind_font_loader(m_font_loader.get());
     return true;
@@ -252,13 +250,10 @@ bool BgfxTextRenderer::initialize()
 void BgfxTextRenderer::shutdown()
 {
     m_font_loader.reset();
-    for (auto& page : m_pages) {
-        if (bgfx::isValid(page.texture)) {
-            bgfx::destroy(page.texture);
-        }
-    }
-    m_pages.clear();
-    m_glyphs.clear();
+    m_atlas.clear();
+    if (bgfx::isValid(m_decoration_texture))
+        bgfx::destroy(m_decoration_texture);
+    m_decoration_texture = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_sampler)) {
         bgfx::destroy(m_sampler);
     }
@@ -279,69 +274,7 @@ TextMetrics BgfxTextRenderer::measure(FontHandle font, std::string_view value, f
     return m_text.layout_text(text, effective_scale()).metrics;
 }
 
-bgfx::TextureHandle BgfxTextRenderer::ensure_page(uint16_t page_index)
-{
-    while (m_pages.size() <= page_index) {
-        AtlasPage page;
-        std::vector<uint8_t> zeroes(static_cast<size_t>(m_packer.width()) * m_packer.height() * 4u,
-                                    0);
-        page.texture = bgfx::createTexture2D(m_packer.width(), m_packer.height(), false, 1,
-                                             bgfx::TextureFormat::RGBA8,
-                                             BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, nullptr);
-        if (bgfx::isValid(page.texture)) {
-            bgfx::updateTexture2D(page.texture, 0, 0, 0, 0, m_packer.width(), m_packer.height(),
-                                  bgfx::copy(zeroes.data(), static_cast<uint32_t>(zeroes.size())));
-        }
-        m_pages.push_back(page);
-    }
-    return m_pages[page_index].texture;
-}
-
-CachedGlyph* BgfxTextRenderer::ensure_glyph(const PositionedGlyph& glyph)
-{
-    GlyphCacheKey key;
-    key.font = glyph.font.id;
-    key.glyph_id = glyph.glyph_id;
-    key.pixel_size = text::glyph_cache_pixel_size_key(glyph.raster_pixel_size);
-    key.synthetic_style = glyph.synthetic_font_style & (TextFontBold | TextFontItalic);
-    auto found = m_glyphs.find(key);
-    if (found != m_glyphs.end()) {
-        return &found->second;
-    }
-
-    auto bitmap = m_text.rasterize_glyph(glyph.font, glyph.glyph_id, glyph.raster_pixel_size,
-                                         glyph.synthetic_font_style);
-    if (!bitmap) {
-        return nullptr;
-    }
-    const auto rect =
-        m_packer.add(static_cast<uint16_t>(bitmap->width), static_cast<uint16_t>(bitmap->height));
-    bgfx::TextureHandle texture = ensure_page(rect.page);
-    if (!bgfx::isValid(texture)) {
-        return nullptr;
-    }
-
-    if (bitmap->width > 0 && bitmap->height > 0) {
-        const auto upload = text::make_padded_glyph_upload(*bitmap, kGlyphPadding);
-        bgfx::updateTexture2D(
-            texture, 0, 0, static_cast<uint16_t>(rect.x - upload.glyph_x),
-            static_cast<uint16_t>(rect.y - upload.glyph_y), upload.width, upload.height,
-            bgfx::copy(upload.rgba.data(), static_cast<uint32_t>(upload.rgba.size())));
-    }
-
-    CachedGlyph cached;
-    cached.page = rect.page;
-    cached.u0 = static_cast<float>(rect.x) / static_cast<float>(m_packer.width());
-    cached.v0 = static_cast<float>(rect.y) / static_cast<float>(m_packer.height());
-    cached.u1 = static_cast<float>(rect.x + rect.width) / static_cast<float>(m_packer.width());
-    cached.v1 = static_cast<float>(rect.y + rect.height) / static_cast<float>(m_packer.height());
-    cached.width = static_cast<float>(bitmap->width);
-    cached.height = static_cast<float>(bitmap->height);
-    cached.bearing_x = static_cast<float>(bitmap->bearing_x);
-    cached.bearing_y = static_cast<float>(bitmap->bearing_y);
-    auto inserted = m_glyphs.emplace(key, cached);
-    return &inserted.first->second;
-}
+void BgfxTextRenderer::begin_frame() { m_atlas.begin_frame(); }
 
 void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_target)
 {
@@ -352,16 +285,21 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     if (!pipeline_state)
         return;
 
-    std::vector<std::vector<TextVertex>> page_vertices(m_pages.size() + 1);
-    std::vector<std::vector<uint16_t>> page_indices(m_pages.size() + 1);
+    std::vector<std::vector<TextVertex>> page_vertices(m_atlas.slot_count() + 1);
+    std::vector<std::vector<uint16_t>> page_indices(m_atlas.slot_count() + 1);
     const Color color = layout.style.color;
     const float alpha = effective_alpha(layout.style);
     const Vec2 origin{layout.bounds.x, layout.bounds.y};
+    const bool transformed = layout.transform.scale.x != 1.0f || layout.transform.scale.y != 1.0f ||
+                             layout.transform.rotation_radians != 0.0f;
 
     for (const auto& line : layout.lines) {
         for (const auto& run : line.visual_runs) {
             for (const auto& positioned : run.glyphs) {
-                CachedGlyph* glyph = ensure_glyph(positioned);
+                const auto placement = glyph_origin(
+                    positioned.position.x + positioned.offset.x + layout.transform.position.x,
+                    positioned.logical_pixel_size, transformed, viewport_local_target);
+                const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase);
                 const float glyph_scale =
                     positioned.logical_pixel_size > 0.0f
                         ? positioned.raster_pixel_size / positioned.logical_pixel_size
@@ -384,7 +322,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
                     continue;
                 }
 
-                const float x0 = positioned.position.x + positioned.offset.x + glyph_bearing_x;
+                const float x0 = placement.x - layout.transform.position.x + glyph_bearing_x;
                 const float y0 = positioned.position.y + positioned.offset.y - glyph_bearing_y;
                 const float x1 = x0 + glyph_width;
                 const float y1 = y0 + glyph_height;
@@ -431,8 +369,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     for (size_t page_index = 0; page_index < page_vertices.size(); ++page_index) {
         const auto& vertices = page_vertices[page_index];
         const auto& indices = page_indices[page_index];
-        if (vertices.empty() || indices.empty() || page_index >= m_pages.size() ||
-            !bgfx::isValid(m_pages[page_index].texture)) {
+        if (vertices.empty() || indices.empty() || !bgfx::isValid(m_atlas.texture(page_index))) {
             continue;
         }
         bgfx::TransientVertexBuffer tvb;
@@ -452,7 +389,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
             0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
         };
         bgfx::setTransform(identity);
-        bgfx::setTexture(0, m_sampler, m_pages[page_index].texture);
+        bgfx::setTexture(0, m_sampler, m_atlas.texture(page_index));
         bgfx::setVertexBuffer(0, &tvb);
         bgfx::setIndexBuffer(&tib);
         bgfx::setState(*pipeline_state);
@@ -505,7 +442,12 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
                                              const PositionedGlyph& positioned) {
         // ActiveText shaping and rasterization use this same TextEngine, so the font handle and
         // glyph index are guaranteed to refer to the same authoritative face registry.
-        CachedGlyph* glyph = ensure_glyph(positioned);
+        const auto placement =
+            glyph_origin(positioned.position.x + positioned.offset.x + visual.offset.x,
+                         positioned.logical_pixel_size,
+                         visual.scale != 1.0f || !visual.material_id.empty() || visual.glow > 0.0f,
+                         viewport_local_target);
+        const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase);
         const float glyph_scale = positioned.logical_pixel_size > 0.0f
                                       ? positioned.raster_pixel_size / positioned.logical_pixel_size
                                       : effective_scale();
@@ -527,8 +469,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             return;
         }
 
-        const float base_x0 =
-            positioned.position.x + positioned.offset.x + glyph_bearing_x + visual.offset.x;
+        const float base_x0 = placement.x + glyph_bearing_x;
         const float base_y0 =
             positioned.position.y + positioned.offset.y - glyph_bearing_y + visual.offset.y;
         const float pivot_x = base_x0 + base_width * 0.5f;
@@ -540,56 +481,14 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         const Color color = active_text_glow_color(
             visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, visual.glow);
         const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
-        const bool synthetic_bold = has_font_style(visual.font_style, core::FontBold);
-        const bool synthetic_italic = has_font_style(visual.font_style, core::FontItalic);
-        const float italic_shear = synthetic_italic ? std::max(glyph_height * 0.18f, 1.0f) : 0.0f;
-        const float bold_offset =
-            synthetic_bold ? std::max(0.75f, visual.font_size * 0.035f) : 0.0f;
-        const int passes = synthetic_bold ? 2 : 1;
-        for (int pass = 0; pass < passes; ++pass) {
-            const float pass_offset = static_cast<float>(pass) * bold_offset;
-            if (vertices.size() > std::numeric_limits<uint16_t>::max() - 4u) {
-                return;
-            }
-            const uint16_t base = static_cast<uint16_t>(vertices.size());
-            vertices.push_back({x0 + italic_shear + pass_offset, y0, glyph->u0, glyph->v0, color.r,
-                                color.g, color.b, alpha});
-            vertices.push_back({x1 + italic_shear + pass_offset, y0, glyph->u1, glyph->v0, color.r,
-                                color.g, color.b, alpha});
-            vertices.push_back(
-                {x1 + pass_offset, y1, glyph->u1, glyph->v1, color.r, color.g, color.b, alpha});
-            vertices.push_back(
-                {x0 + pass_offset, y1, glyph->u0, glyph->v1, color.r, color.g, color.b, alpha});
-            indices.insert(indices.end(),
-                           {base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2),
-                            base, static_cast<uint16_t>(base + 2),
-                            static_cast<uint16_t>(base + 3)});
-        }
-    };
-
-    const auto append_decoration = [&](const ActiveTextGlyphVisual& visual, std::string_view value,
-                                       Rect bounds) {
-        if (bounds.width <= 0.0f || bounds.height <= 0.0f) {
-            return;
-        }
-        Text text;
-        text.value = std::string(value);
-        text.font = font;
-        text.bounds = bounds;
-        text.style.size = std::max(visual.font_size > 0 ? static_cast<float>(visual.font_size)
-                                                        : layout.metrics.line_height,
-                                   1.0f);
-        text.style.color = visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color;
-        text.style.alpha = visual.alpha;
-        text.wrap = TextWrap::NoWrap;
-        auto shaped = m_text.layout_text(text, effective_scale());
-        for (const auto& line : shaped.lines) {
-            for (const auto& run : line.visual_runs) {
-                for (const auto& positioned : run.glyphs) {
-                    append_positioned_glyph(visual, positioned);
-                }
-            }
-        }
+        const uint16_t base = static_cast<uint16_t>(vertices.size());
+        vertices.push_back({x0, y0, glyph->u0, glyph->v0, color.r, color.g, color.b, alpha});
+        vertices.push_back({x1, y0, glyph->u1, glyph->v0, color.r, color.g, color.b, alpha});
+        vertices.push_back({x1, y1, glyph->u1, glyph->v1, color.r, color.g, color.b, alpha});
+        vertices.push_back({x0, y1, glyph->u0, glyph->v1, color.r, color.g, color.b, alpha});
+        indices.insert(indices.end(),
+                       {base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2),
+                        base, static_cast<uint16_t>(base + 2), static_cast<uint16_t>(base + 3)});
     };
 
     const auto append_decorations = [&](const ActiveTextGlyphVisual& visual,
@@ -598,21 +497,44 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             !has_font_style(visual.font_style, core::FontStrikeThrough)) {
             return;
         }
-        const float advance_width = std::max(positioned.advance.x * std::max(visual.scale, 0.0001f),
-                                             std::max(visual.font_size * 0.25f, 1.0f));
+        const float scale = std::max(visual.scale, 0.0001f);
+        const float advance_width = positioned.advance.x * scale;
+        if (advance_width <= 0.0f)
+            return;
+        const auto metrics = m_text.metrics(positioned.font, positioned.raster_pixel_size);
+        const float logical_per_pixel =
+            positioned.logical_pixel_size / std::max(positioned.raster_pixel_size, 1.0f);
+        const float x0 = positioned.position.x + visual.offset.x;
+        const float baseline = positioned.position.y + visual.offset.y;
+        const auto append_decoration = [&](float position, float thickness) {
+            const float height = thickness * logical_per_pixel * scale;
+            if (height <= 0.0f)
+                return;
+            const float y0 = baseline - position * logical_per_pixel * scale - height * 0.5f;
+            const float x1 = x0 + advance_width;
+            const float y1 = y0 + height;
+            auto& batch = batch_for(visual, kDecorationPage);
+            auto& vertices = batch.vertices;
+            if (vertices.size() > std::numeric_limits<uint16_t>::max() - 4u)
+                return;
+            const Color color = active_text_glow_color(
+                visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, visual.glow);
+            const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
+            const uint16_t base = static_cast<uint16_t>(vertices.size());
+            vertices.push_back({x0, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
+            vertices.push_back({x1, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
+            vertices.push_back({x1, y1, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
+            vertices.push_back({x0, y1, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
+            batch.indices.insert(batch.indices.end(), {base, static_cast<uint16_t>(base + 1),
+                                                       static_cast<uint16_t>(base + 2), base,
+                                                       static_cast<uint16_t>(base + 2),
+                                                       static_cast<uint16_t>(base + 3)});
+        };
         if (has_font_style(visual.font_style, core::FontUnderlined)) {
-            append_decoration(visual, "_",
-                              {positioned.position.x + visual.offset.x,
-                               positioned.position.y + visual.offset.y, advance_width,
-                               std::max(static_cast<float>(visual.font_size), 1.0f)});
+            append_decoration(metrics.underline_position, metrics.underline_thickness);
         }
         if (has_font_style(visual.font_style, core::FontStrikeThrough)) {
-            append_decoration(visual, "-",
-                              {positioned.position.x + visual.offset.x,
-                               positioned.position.y + visual.offset.y -
-                                   std::max(static_cast<float>(visual.font_size) * 0.35f, 1.0f),
-                               advance_width,
-                               std::max(static_cast<float>(visual.font_size), 1.0f)});
+            append_decoration(metrics.strike_position, metrics.strike_thickness);
         }
     };
 
@@ -623,13 +545,15 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             continue;
         }
 
-        Text text;
+        StyledText text;
         text.value = glyph.text;
-        text.font = font;
         text.bounds = glyph.bounds;
-        text.style.size = std::max(glyph.bounds.height / 1.2f, 1.0f);
-        text.style.color = glyph.diff ? Color::from_rgba8(255, 214, 92) : glyph.color;
-        text.style.alpha = glyph.alpha;
+        TextSpan span;
+        span.source_byte_end = static_cast<uint32_t>(glyph.text.size());
+        span.font_alias = glyph.font_alias;
+        span.font_style = glyph.font_style;
+        span.size = std::max(glyph.bounds.height / 1.2f, 1.0f);
+        text.spans.push_back(std::move(span));
         text.wrap = TextWrap::NoWrap;
         auto shaped = m_text.layout_text(text, effective_scale());
         for (const auto& line : shaped.lines) {
@@ -743,8 +667,9 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         const auto& vertices = batch.vertices;
         const auto& indices = batch.indices;
         const size_t page_index = batch.key.page;
-        if (vertices.empty() || indices.empty() || page_index >= m_pages.size() ||
-            !bgfx::isValid(m_pages[page_index].texture)) {
+        const bgfx::TextureHandle atlas =
+            page_index == kDecorationPage ? m_decoration_texture : m_atlas.texture(page_index);
+        if (vertices.empty() || indices.empty() || !bgfx::isValid(atlas)) {
             continue;
         }
         bgfx::TransientVertexBuffer tvb;
@@ -764,7 +689,6 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
         };
         bgfx::setTransform(identity);
-        const bgfx::TextureHandle atlas = m_pages[page_index].texture;
         const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas);
         if (!bgfx::isValid(program))
             continue;
@@ -786,6 +710,7 @@ void Renderer::create_text()
     auto* text = new BgfxTextRenderer(*m_assets);
     text->resize(m_presentation);
     if (!text->initialize()) {
+        text->shutdown();
         delete text;
         m_text_renderer = nullptr;
         std::fprintf(stderr, "[text] failed to initialize bgfx text renderer\n");
@@ -825,6 +750,12 @@ void Renderer::resize_text()
     if (text) {
         text->resize(m_presentation);
     }
+}
+
+void Renderer::begin_text_frame()
+{
+    if (auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer))
+        text->begin_frame();
 }
 
 FontHandle Renderer::load_font(const FontDesc& desc)

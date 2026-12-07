@@ -14,8 +14,8 @@ Implemented:
 - HarfBuzz shaping for all engine text, including Latin.
 - SheenBidi paragraph and line run resolution using UTF-8 byte offsets.
 - libunibreak line, word, and grapheme boundary data for wrapping decisions, with a small ZWJ post-process so emoji ZWJ sequences are not split by NovelTea wrapping.
-- On-demand FreeType grayscale glyph rasterization by shaped glyph ID at the requested pixel size.
-- RGBA8 atlas pages with grayscale coverage in alpha, updated per glyph region.
+- On-demand FreeType grayscale and canonical SDF glyph rasterization by shaped glyph ID, including physical quarter-pixel X phases for small untransformed grayscale text.
+- Bounded, frame-pinned grayscale/SDF atlas preparation with R8 and compatibility RGBA8 uploads; live text still uses RGBA8 coverage in alpha until the shader ABI migration in #721.
 - bgfx coverage shader that samples alpha coverage and multiplies by vertex/style alpha.
 - CPU text tests for UTF-8 clusters, combining marks, emoji ZWJ boundary behavior, kerning, Arabic shaping, mixed bidi runs, explicit newlines, NBSP, CJK break opportunities, wrapping, alignment, overflow, stable metrics, and atlas packing.
 - Localization font-coverage validation uses `TextEngine::coverage_diagnostics` through the native tooling embedded in the `noveltea` CLI. The public `noveltea validate` command runs the check automatically, while the editor uses the private `noveltea __editor-native font-coverage` operation and caches results per locale by effective text and font content identity. Both paths shape effective locale Message text and locale display names through the Project/locale font stack plus the safe system fallback and report unresolved clusters with locale/Message/source-path/font-stack attribution.
@@ -49,7 +49,7 @@ Android uses pinned source builds for FreeType/HarfBuzz/SheenBidi/libunibreak in
 6. Choose line breaks at valid UTF-8, grapheme, and HarfBuzz cluster boundaries.
 7. Re-resolve each final line with SheenBidi and emit visual runs.
 8. Align or justify line glyph positions.
-9. Rasterize missing glyph IDs on demand with FreeType grayscale rendering.
+9. Rasterize missing glyph IDs on demand with FreeType grayscale or canonical SDF rendering (live text uses grayscale pending #721).
 10. Upload glyph coverage into bgfx atlas pages and submit one draw batch per page.
 
 ## Offset Rules
@@ -60,9 +60,11 @@ HarfBuzz cluster values are preserved as UTF-8 byte offsets.
 
 ## Atlas Strategy
 
-The first atlas implementation uses a simple shelf packer with 1024x1024 RGBA8 pages and one-pixel padding.
-Glyph cache keys include font handle, glyph ID, and requested pixel size. Hinting mode is owned by the font handle.
-Additional pages are created when a page fills. Existing pages are updated by region; atlases are not rebuilt when a glyph is added.
+The atlas preparation layer uses separate grayscale and SDF tiers of 1024x1024 pages with two-pixel guard bands. Grayscale keys include the concrete face, glyph ID, synthetic style, raster size, and one of four X phases. Small untransformed glyphs at up to 32 physical pixels use a fractional FreeType transform and floor-snapped placement. SDF keys use a canonical 48-pixel raster size and 8-pixel spread, independent of draw size. Unsupported SDF glyphs fall back to grayscale at the requested size, with a deduplicated diagnostic.
+
+Pages referenced during a frame are pinned. Least-recently-used unpinned pages may be recycled; each active tier keeps at least one page. The soft budget is 8 MiB, with up to 16 MiB temporary frame overflow and reclamation at the next frame boundary. Oversized or unadmittable glyphs are skipped without modifying pinned pages. Both budgets account for actual texture bytes per texel. R8 pages use one byte; the temporary RGBA8 compatibility path uses four. Existing pages receive region updates.
+
+The GPU preparation class supports both formats. Live drawing continues to use the existing three-attribute vertex layout and alpha-sampled RGBA8 shaders. #721 is responsible for switching live draws to R8/SDF and the new vertex ABI together.
 
 ## Threading
 
@@ -70,7 +72,7 @@ The first implementation is render-thread-owned. FreeType faces and HarfBuzz fon
 
 ## Font Styling
 
-Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. The first renderer-backed ActiveText styling checkpoint uses renderer-side synthetic styling: bold is approximated with an offset glyph pass, italic is approximated with a glyph-quad shear, and underline/strike are approximated with decoration glyphs. This makes direct ActiveText visually distinguish common styles while keeping the API path open for real font-family resolution and FreeType-backed synthetic rasterization.
+Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. Real font faces take precedence over FreeType synthetic embolden/oblique; glyph cache entries distinguish synthetic styles. Underline and strikethrough use continuous quads over the shaped advances, positioned and sized using the resolved face's metrics (including OS/2 strike metrics when available). Plain and styled text can supply OpenType feature tags to HarfBuzz without changing UTF-8 cluster semantics.
 
 ActiveText shaping and glyph rasterization use the same renderer-owned `TextEngine`. RuntimeUI owns
 playback/layout metadata and retains asynchronous typed leases for the project default font plus each
@@ -90,7 +92,7 @@ The longer-term plan is tracked in [`docs/rendering/plans/TEXT_FONT_STYLE_PLAN.m
 
 - RmlUi/NovelTea text unification
 - ICU or cpp-unicodelib
-- SDF, MSDF, MTSDF, and `msdfgen`
+- Live SDF/R8 shader activation (#721), MSDF, MTSDF, and `msdfgen`
 - Generic rich text spans and styled-span layout for non-ActiveText text
 - Generalized authored font-family policy beyond the implemented StyledText preferred-family/fallback chain and locale validation stack
 - Color emoji and SVG glyph rendering
