@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/active_text_layout.hpp"
 #include "noveltea/core/compiled_package.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
@@ -48,6 +49,8 @@ struct WorldPresentationResourceCatalog {
     std::vector<WorldPresentationImageResource> images;
     std::vector<core::compiled::AnimationResource> animations;
     std::vector<core::PreparedVideoMotion> prepared_video_motions;
+    std::shared_ptr<const core::compiled::Localization> localization;
+    std::shared_ptr<const ShaderMaterialProject> text_materials;
 };
 
 class AssetWorldPresentationResourceResolver final : public WorldPresentationResourceResolver {
@@ -63,6 +66,10 @@ public:
     void bind_package(const core::LoadedCompiledPackage& package,
                       std::string_view active_locale = {});
     void bind_catalog(WorldPresentationResourceCatalog catalog);
+    void set_stage_text_shaper(ActiveTextStyledShaper shaper) { m_text_shaper = std::move(shaper); }
+    const ActiveTextStyledShaper& stage_text_shaper() const noexcept { return m_text_shaper; }
+    [[nodiscard]] core::Result<PreparedStageText, core::Diagnostics>
+    resolve_stage_text(const core::StageText& text, std::string_view context) override;
     void clear();
     void set_fixed_preview_sample_time(std::optional<std::uint64_t> time_ms) noexcept
     {
@@ -91,6 +98,10 @@ private:
     std::unordered_map<std::string, core::compiled::AnimationResource> m_animations;
     std::unordered_map<std::string, core::PreparedVideoMotion> m_prepared_video_motions;
     std::optional<std::uint64_t> m_preview_sample_time_ms;
+    ActiveTextStyledShaper m_text_shaper;
+    std::shared_ptr<const core::compiled::Localization> m_localization;
+    std::shared_ptr<const ShaderMaterialProject> m_text_materials;
+    std::string m_text_locale;
 };
 
 struct WorldProjectedRect {

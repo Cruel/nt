@@ -112,6 +112,7 @@ class PreparedDirectCanvasBatch;
 using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
 class RetainedDirectCanvasBatch;
 using RetainedDirectCanvasBatchLease = std::shared_ptr<const RetainedDirectCanvasBatch>;
+using PreparedStageTextDraw = std::function<void(std::uint16_t, std::optional<RasterScissor>)>;
 
 class Renderer {
 public:
@@ -239,6 +240,8 @@ public:
     void draw_text(const TextLayout& layout);
     void draw_text(const TextRun& run);
     void draw_active_text(const ActiveTextLayout& layout);
+    [[nodiscard]] std::optional<PreparedStageTextDraw>
+    prepare_stage_text_draw(const StageTextPaint& paint);
     TextMetrics measure_text(FontHandle font, std::string_view text, float size) const;
 
     const char* renderer_name() const;

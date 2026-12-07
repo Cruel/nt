@@ -177,11 +177,55 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
     }
     return Result::success();
 }
-void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
-                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
-                    const StageMotionNodeSamples* motion)
+StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStageText& prepared,
+                                core::StageOccurrenceId node, const core::Mat4& transform,
+                                const Clock& clock, const StageMotionNodeSamples* motion,
+                                bool world)
+{
+    StageTextPaint paint{.layout = prepared.layout,
+                         .transform = transform,
+                         .reveal = text.reveal,
+                         .feather = text.reveal_feather_glyphs,
+                         .world_depth = world};
+    if (clock)
+        paint.time_seconds = std::chrono::duration<double>(clock->gameplay_time).count();
+    if (motion) {
+        if (const auto found = motion->text_reveal.find(node); found != motion->text_reveal.end())
+            paint.reveal = found->second;
+        if (const auto found = motion->opacity.find(node); found != motion->opacity.end()) {
+            auto blended = core::blend_motion_value(core::MotionProperty::Opacity, 1.0,
+                                                    found->second.second, found->second.first);
+            if (blended)
+                paint.opacity = static_cast<float>(std::get<double>(blended.value()));
+        }
+    }
+    for (const auto& font : prepared.fonts)
+        font.mark_used_on_owner();
+    return paint;
+}
+
+QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageText& prepared,
+                        const Clock& clock, const StageMotionNodeSamples* motion)
+{
+    QuadCommand command;
+    command.rect = draw.text->bounds;
+    command.affine_corners = draw.corners;
+    command.text =
+        stage_text_paint(*draw.text, prepared, draw.node, draw.projected, clock, motion, false);
+    return command;
+}
+
+void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,
+                    Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
+                    bool sample_media, const StageMotionNodeSamples* motion)
 {
     for (const auto& draw : output.geometry.sprites) {
+        if (draw.text) {
+            const auto found = texts.find({draw.node, draw.attachment_index});
+            if (found != texts.end())
+                output.batch.draw(canvas_text(draw, found->second, clock, motion));
+            continue;
+        }
         const auto found = sprites.find({draw.node, draw.attachment_index});
         if (found == sprites.end())
             continue;

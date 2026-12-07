@@ -12,6 +12,76 @@
 
 namespace noveltea {
 namespace {
+Color typography_color(const core::compiled::MaterialColorValue& color)
+{
+    return {static_cast<float>(color.r), static_cast<float>(color.g), static_cast<float>(color.b),
+            static_cast<float>(color.a)};
+}
+
+core::RichTextMaterialValue
+typography_parameter(const core::compiled::MaterialParameterValue& value)
+{
+    return std::visit(
+        [](const auto& item) -> core::RichTextMaterialValue {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return core::RichTextMaterialColor{
+                    static_cast<float>(item.r), static_cast<float>(item.g),
+                    static_cast<float>(item.b), static_cast<float>(item.a)};
+            else if constexpr (std::is_same_v<T, double>)
+                return static_cast<float>(item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                return static_cast<int>(item);
+            else if constexpr (std::is_same_v<T, bool>)
+                return item;
+            else {
+                std::array<float, std::tuple_size_v<T>> result{};
+                std::transform(item.begin(), item.end(), result.begin(),
+                               [](double component) { return static_cast<float>(component); });
+                return result;
+            }
+        },
+        value);
+}
+} // namespace
+
+ActiveTextSpanStyle project_span_style(const core::compiled::ResolvedTypography& style, float scale)
+{
+    ActiveTextSpanStyle result;
+    result.font_alias = style.font_family.text();
+    result.size = static_cast<float>(style.size) * scale;
+    result.line_spacing = static_cast<float>(style.line_height);
+    result.letter_spacing = static_cast<float>(style.letter_spacing) * scale;
+    for (const auto& [tag, value] : style.open_type_features)
+        result.open_type_features.push_back({tag, value});
+    result.color = typography_color(style.color);
+    if (style.outline) {
+        result.text_style.outline = typography_color(style.outline->color);
+        result.text_style.outline_size = static_cast<float>(style.outline->size);
+    }
+    if (style.shadow) {
+        result.text_style.shadow = typography_color(style.shadow->color);
+        result.text_style.shadow_offset = {static_cast<float>(style.shadow->offset.x),
+                                           static_cast<float>(style.shadow->offset.y)};
+        result.text_style.shadow_softness = static_cast<float>(style.shadow->softness);
+    }
+    if (style.glow) {
+        result.text_style.glow = typography_color(style.glow->color);
+        result.text_style.glow_radius = static_cast<float>(style.glow->radius);
+        result.text_style.glow_intensity = static_cast<float>(style.glow->intensity);
+    }
+    if (style.material) {
+        result.material_id = style.material->material.text();
+        for (const auto& parameter : style.material->parameters)
+            if (const auto* literal = std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                    &parameter.source))
+                result.material_overrides.push_back(
+                    {parameter.name, typography_parameter(literal->value)});
+    }
+    return result;
+}
+
+namespace {
 
 struct VisibleGlyphMetadata {
     uint32_t source_byte_begin = 0;
@@ -272,7 +342,7 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
     text.fallback_font_aliases = options.fallback_font_aliases;
     text.bounds = options.bounds;
     text.align = options.alignment;
-    text.wrap = TextWrap::Word;
+    text.wrap = options.wrap;
     text.language = options.language;
 
     text.spans.reserve(plan.glyphs.size());
@@ -475,8 +545,7 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
         std::isfinite(options.reveal_feather_glyphs) && options.reveal_feather_glyphs > 0.0f
             ? options.reveal_feather_glyphs
             : 1.0f;
-    const double revealed_clusters = static_cast<double>(options.reveal_progress) *
-                                     (static_cast<double>(clusters.size()) - 1.0 + feather);
+    layout.logical_cluster_count = clusters.size();
 
     std::size_t line_index = 0;
     for (const auto& line : shaped_layout.lines) {
@@ -495,13 +564,8 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                     static_cast<std::size_t>(std::lower_bound(clusters.begin(), clusters.end(),
                                                               positioned.source_byte_begin) -
                                              clusters.begin());
-                const float reveal =
-                    options.reveal_progress >= 1.0f ? 1.0f
-                    : options.reveal_progress <= 0.0f
-                        ? 0.0f
-                        : static_cast<float>(std::clamp(
-                              (revealed_clusters - static_cast<double>(cluster)) / feather, 0.0,
-                              1.0));
+                const float reveal = active_text_cluster_reveal(options.reveal_progress, feather,
+                                                                clusters.size(), cluster);
                 if (reveal <= 0.0f)
                     continue;
                 auto visual = make_visual(metadata->glyph, options);
@@ -529,6 +593,19 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
 
     apply_layout_alpha(layout, options.alpha);
     return layout;
+}
+
+float active_text_cluster_reveal(double reveal, double feather, std::size_t count,
+                                 std::size_t cluster) noexcept
+{
+    if (!count || cluster >= count || reveal <= 0.0)
+        return 0.0f;
+    if (reveal >= 1.0)
+        return 1.0f;
+    return static_cast<float>(std::clamp(
+        (reveal * (static_cast<double>(count) + feather - 1.0) - static_cast<double>(cluster)) /
+            feather,
+        0.0, 1.0));
 }
 
 ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document,

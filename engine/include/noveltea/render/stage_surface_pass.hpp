@@ -22,6 +22,7 @@ struct WorldMeshCommand {
     MaterialTextureSampler texture_sampler = MaterialTextureSampler::ClampLinear;
     bool transparent = false;
     std::optional<RenderSurface> surface_source;
+    std::optional<StageTextPaint> text = std::nullopt;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
 #endif

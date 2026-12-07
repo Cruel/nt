@@ -7,6 +7,7 @@
 namespace noveltea::stage_detail {
 
 using Sprites = decltype(RealizedStageFrame::sprites);
+using StageTexts = decltype(RealizedStageFrame::texts);
 using DormantMotions = decltype(RealizedStageFrame::dormant_motions);
 using SurfacePasses = decltype(RealizedStageFrame::layout_surfaces);
 using SurfaceAllocator = StagePresentationBackend::SurfaceAllocator;
@@ -100,9 +101,15 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                                                      std::span<const RealizedStageOutput> previous,
                                                      SpriteResourceResolver& resources,
                                                      const SurfaceAllocator& surfaces);
-void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, Size viewport,
-                    const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
-                    const StageMotionNodeSamples* motion = nullptr);
+StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStageText& prepared,
+                                core::StageOccurrenceId node, const core::Mat4& transform,
+                                const Clock& clock, const StageMotionNodeSamples* motion,
+                                bool world);
+QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageText& prepared,
+                        const Clock& clock, const StageMotionNodeSamples* motion);
+void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,
+                    Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
+                    bool sample_media, const StageMotionNodeSamples* motion = nullptr);
 void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock);
 core::Result<void, core::Diagnostics> collect_world_sprites(
     const core::WorldStageOutputFrame& world,
@@ -113,8 +120,8 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
                                                     core::WorldStageOutputFrame geometry,
                                                     const core::StageOutputSnapshot& output,
                                                     const SurfaceAllocator& depth_surfaces);
-void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
-                   SurfacePasses& materials, const Clock& clock,
+void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
+                   const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion = nullptr);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,

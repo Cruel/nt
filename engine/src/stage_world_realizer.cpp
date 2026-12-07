@@ -11,6 +11,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
 {
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& draw : world.draws) {
+        if (std::holds_alternative<core::StageText>(draw.attachment))
+            continue;
         const StageSpriteKey key{draw.node, draw.attachment_index};
         auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces);
         if (!panel)
@@ -69,14 +71,35 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
     realized.world.emplace(output, std::move(geometry), std::move(pass));
     return Result::success();
 }
-void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const SurfacePasses& panels,
-                   SurfacePasses& materials, const Clock& clock,
+void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
+                   const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
                    const StageMotionNodeSamples* motion)
 {
     auto& world = *output.world;
     auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
     commands.clear();
     for (const auto& draw : world.geometry.draws) {
+        if (const auto* text = std::get_if<core::StageText>(&draw.attachment)) {
+            const auto found = texts.find({draw.node, draw.attachment_index});
+            if (found == texts.end())
+                continue;
+            auto logical_to_world = core::identity_matrix;
+            logical_to_world[0] = static_cast<float>(1 / text->pixels_per_meter);
+            logical_to_world[5] = -logical_to_world[0];
+            WorldMeshCommand command{
+                .shape = draw.shape,
+                .world = draw.world,
+                .transparent = true,
+                .surface_source = std::nullopt,
+                .text = stage_text_paint(*text, found->second, draw.node,
+                                         core::multiply(draw.world, logical_to_world), clock,
+                                         motion, true)};
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            command.editor_occurrence = draw.node;
+#endif
+            commands.push_back(std::move(command));
+            continue;
+        }
         const auto found = sprites.find({draw.node, draw.attachment_index});
         if (found == sprites.end())
             continue;

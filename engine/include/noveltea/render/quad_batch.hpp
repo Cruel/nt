@@ -5,12 +5,27 @@
 #include "noveltea/render/render_surface.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace noveltea {
+
+struct ActiveTextLayout;
+
+// Shaped text is retained by the Stage occurrence. Camera/parent transforms
+// and reveal are sampled independently of shaping, in the same draw stream.
+struct StageTextPaint {
+    std::shared_ptr<const ActiveTextLayout> layout;
+    std::array<float, 16> transform;
+    double reveal = 1.0;
+    double feather = 1.0;
+    double time_seconds = 0.0;
+    float opacity = 1.0f;
+    bool world_depth = false;
+};
 
 enum class GameLayer : uint8_t {
     Background = 0,
@@ -67,6 +82,7 @@ struct QuadCommand {
     // be resolved through the current pass, never treated as an asset texture.
     std::optional<RenderSurface> surface_source = std::nullopt;
     std::optional<std::array<std::uint16_t, 2>> grid = std::nullopt;
+    std::optional<StageTextPaint> text = std::nullopt;
 };
 
 class QuadBatch {

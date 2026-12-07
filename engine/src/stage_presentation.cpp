@@ -304,6 +304,8 @@ void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
     };
     map(draw.corners);
     draw.projected = core::multiply(mapping, draw.projected);
+    if (command.text)
+        command.text->transform = core::multiply(mapping, command.text->transform);
     auto corners = command.affine_corners.value_or(draw.corners);
     if (command.affine_corners)
         map(corners);
@@ -510,6 +512,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     std::multimap<core::MotionTrackId, const RealizedStageFrame::AmbientMotion*> prepared_tracks;
     for (const auto& stage : candidate->snapshot->stages) {
         for (const auto& node : stage.nodes) {
+            for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                const auto* text = std::get_if<core::StageText>(&node.attachments[i]);
+                if (!text)
+                    continue;
+                auto prepared = m_resources.resolve_stage_text(*text, "stage/text");
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                candidate->texts.emplace(StageSpriteKey{node.occurrence, i},
+                                         std::move(prepared).value());
+            }
             auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
             if (!resolved)
                 return Result::failure(std::move(resolved).error());
@@ -612,8 +624,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 if (!base_eval)
                     return Result::failure(std::move(base_eval).error());
                 for (const auto& draw : base_eval.value().sprites)
-                    visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
-                                         draw.visual);
+                    if (!draw.text)
+                        visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                             draw.visual);
             }
             auto evaluated = core::evaluate_canvas_output(*stage, output, full_viewport,
                                                           candidate->snapshot->desired,
@@ -623,8 +636,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             geometry = std::move(evaluated).value();
             if (candidate->ambient_samples.eval.visibility.empty()) {
                 for (const auto& draw : geometry.sprites)
-                    visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
-                                         draw.visual);
+                    if (!draw.text)
+                        visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
+                                             draw.visual);
             }
             for (const auto& target : geometry.regions)
                 regions.push_back(&target.region);
@@ -798,11 +812,11 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
         output.batch.clear();
         output.input_transforms_sampled = false;
         if (output.world)
-            rebuild_world(output, frame.sprites, frame.layout_surfaces,
+            rebuild_world(output, frame.sprites, frame.texts, frame.layout_surfaces,
                           frame.layout_surface_materials, m_clock, motion);
         else
-            rebuild_canvas(output, frame.sprites, frame.viewport, m_clock, m_diagnostics,
-                           sample_media, motion);
+            rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
+                           m_diagnostics, sample_media, motion);
     }
 }
 
@@ -1324,7 +1338,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
         }
         for (auto& output : frame->outputs)
             sample_canvas_groups(output, clock);
-        bool changed = sprite_sample.advance(frame->sprites, clock, m_diagnostics);
+        bool changed =
+            sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
         if (!frame->ambient_motions.empty()) {
             auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
             if (!sampled) {
@@ -1547,17 +1562,28 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 if (!matrix)
                     return std::nullopt;
                 draw.world = batch.commands[i].world = *matrix;
-                const auto center = std::visit(
-                    [](const auto& shape) -> Vec3 {
-                        using S = std::decay_t<decltype(shape)>;
-                        if constexpr (std::is_same_v<S, Rect>)
-                            return {shape.x + shape.width / 2, shape.y + shape.height / 2, 0};
-                        else
-                            return {(shape.minimum.x + shape.maximum.x) / 2,
-                                    (shape.minimum.y + shape.maximum.y) / 2,
-                                    (shape.minimum.z + shape.maximum.z) / 2};
-                    },
-                    draw.shape);
+                if (auto& paint = batch.commands[i].text) {
+                    const auto& text = std::get<core::StageText>(draw.attachment);
+                    auto logical_to_world = core::identity_matrix;
+                    logical_to_world[0] = static_cast<float>(1 / text.pixels_per_meter);
+                    logical_to_world[5] = -logical_to_world[0];
+                    paint->transform = core::multiply(*matrix, logical_to_world);
+                }
+                const auto center =
+                    batch.commands[i].text
+                        ? Vec3{}
+                        : std::visit(
+                              [](const auto& shape) -> Vec3 {
+                                  using S = std::decay_t<decltype(shape)>;
+                                  if constexpr (std::is_same_v<S, Rect>)
+                                      return {shape.x + shape.width / 2, shape.y + shape.height / 2,
+                                              0};
+                                  else
+                                      return {(shape.minimum.x + shape.maximum.x) / 2,
+                                              (shape.minimum.y + shape.maximum.y) / 2,
+                                              (shape.minimum.z + shape.maximum.z) / 2};
+                              },
+                              draw.shape);
                 ordering.push_back(
                     {definition->second->canvas,
                      -core::transform_point(matrices->view, core::transform_point(*matrix, center))

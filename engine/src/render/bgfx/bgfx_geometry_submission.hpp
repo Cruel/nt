@@ -39,6 +39,11 @@ public:
     void shutdown(const assets::AssetManager* assets);
     bool ready() const noexcept;
     bool world_mesh_ready() const noexcept;
+    void set_stage_text_preparer(
+        std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&)> prepare)
+    {
+        m_prepare_text = std::move(prepare);
+    }
     void submit_layers(const QuadBatch&, QuadLayerViews, float opacity,
                        std::optional<RasterScissor>);
     void submit_ui_batch(const QuadBatch&, std::uint16_t view, float opacity,
@@ -107,6 +112,7 @@ private:
     const ShaderMaterialProject* const& m_shader_materials;
     const ShaderStandardInputs& m_shader_standard_inputs;
     const ShaderMaterialProject& m_builtin_hotspot_materials;
+    std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&)> m_prepare_text;
     std::size_t m_direct_canvas_next_budget = 0;
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_world_mesh_program = UINT16_MAX;

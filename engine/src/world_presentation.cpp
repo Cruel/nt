@@ -5,6 +5,7 @@
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/message_realization.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -352,13 +353,20 @@ void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledPr
                                   .sampler = sampler});
     }
     catalog.animations = project.animations();
+    catalog.localization =
+        std::make_shared<const core::compiled::Localization>(project.localization());
     bind_catalog(std::move(catalog));
+    m_text_locale =
+        active_locale.empty() ? project.localization().default_locale : std::string(active_locale);
 }
 
 void AssetWorldPresentationResourceResolver::bind_package(
     const core::LoadedCompiledPackage& package, std::string_view active_locale)
 {
     bind_project(package.project(), active_locale);
+    if (package.shader_materials())
+        m_text_materials =
+            std::make_shared<const ShaderMaterialProject>(*package.shader_materials());
     for (const auto& prepared : package.prepared_media().motions)
         m_prepared_video_motions.emplace(
             prepared_video_motion_key(prepared.animation, prepared.motion), prepared);
@@ -366,6 +374,9 @@ void AssetWorldPresentationResourceResolver::bind_package(
 
 void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResourceCatalog catalog)
 {
+    m_localization = std::move(catalog.localization);
+    m_text_materials = std::move(catalog.text_materials);
+    m_text_locale = m_localization ? m_localization->default_locale : std::string{};
     m_images.clear();
     for (auto& image : catalog.images)
         m_images.emplace(image.asset_id.text(), std::move(image));
@@ -380,10 +391,123 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
 
 void AssetWorldPresentationResourceResolver::clear()
 {
+    m_localization.reset();
+    m_text_materials.reset();
+    m_text_locale.clear();
     m_preview_sample_time_ms.reset();
     m_images.clear();
     m_animations.clear();
     m_prepared_video_motions.clear();
+}
+
+core::Result<PreparedStageText, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText& text,
+                                                           std::string_view context)
+{
+    using Result = core::Result<PreparedStageText, core::Diagnostics>;
+    const auto fail = [&](std::string code, std::string message) {
+        return Result::failure({diagnostic(std::move(code), std::move(message), context)});
+    };
+    if (!m_text_shaper)
+        return fail("stage.text_renderer_unavailable", "Stage Text requires a text shaper");
+    std::string value;
+    if (const auto* literal = std::get_if<core::InlineText>(&text.content.source)) {
+        value = literal->value;
+    } else if (const auto* message = std::get_if<core::MessageRef>(&text.content.source)) {
+        if (!m_localization)
+            return fail("stage.text_message_unavailable", "Stage Text has no localization catalog");
+        const auto realized = core::MessageRealizer(*m_localization)
+                                  .realize({message->id, m_text_locale, {}, text.content.markup});
+        if (!realized)
+            return fail("stage.text_message_unavailable", "Stage Text Message cannot be realized");
+        value = realized->text;
+    } else {
+        return fail("stage.text_source_invalid", "Stage Text cannot execute Lua");
+    }
+    auto document = core::parse_rich_text(text.content.markup == core::TextMarkup::Plain
+                                              ? core::escape_rich_text_literal(value)
+                                              : value,
+                                          {.static_text = true});
+    if (!document.diagnostics.empty())
+        return Result::failure(std::move(document.diagnostics));
+    if (m_text_materials) {
+        for (const auto& issue :
+             resolve_active_text_material_occurrences(*m_text_materials, document))
+            if (issue.severity == MaterialDiagnosticSeverity::Error)
+                return fail("stage.text_material_invalid", issue.message);
+    } else if (std::ranges::any_of(
+                   document.runs, [](const auto& run) { return !run.style.material_id.empty(); })) {
+        return fail("stage.text_material_invalid", "Stage Text has no Material catalog");
+    }
+    const auto& config = m_assets.font_config();
+    ActiveTextLayoutOptions options;
+    options.bounds = text.bounds;
+    options.language = m_text_locale.empty() ? config.active_locale : m_text_locale;
+    options.default_font_alias = config.default_alias;
+    options.fallback_font_aliases = m_assets.font_fallback_aliases();
+    options.alignment = static_cast<TextAlign>(text.alignment);
+    options.wrap = text.wrap == core::StageTextWrap::None        ? TextWrap::NoWrap
+                   : text.wrap == core::StageTextWrap::Character ? TextWrap::Character
+                                                                 : TextWrap::Word;
+    const core::compiled::ResolvedTypography* base = nullptr;
+    if (text.style) {
+        base = config.named_style(text.style->text());
+        if (!base)
+            return fail("stage.text_style_unknown",
+                        "Unknown Stage Text Style: " + text.style->text());
+    } else if (const auto it = config.locale_styles.find(config.active_locale);
+               it != config.locale_styles.end()) {
+        base = &it->second;
+    }
+    if (base) {
+        const auto style = project_span_style(*base);
+        options.default_font_alias = style.font_alias;
+        options.default_text_size = style.size;
+        options.line_spacing = style.line_spacing;
+        options.letter_spacing = style.letter_spacing;
+        options.open_type_features = style.open_type_features;
+        options.default_color = style.color;
+        options.text_style = style.text_style;
+        options.material_id = style.material_id;
+        options.material_overrides = style.material_overrides;
+    }
+    std::set<std::string> aliases{options.default_font_alias};
+    aliases.insert(options.fallback_font_aliases.begin(), options.fallback_font_aliases.end());
+    for (const auto& run : document.runs) {
+        if (!run.style.style_id.empty()) {
+            const auto* style = config.named_style(run.style.style_id);
+            if (!style)
+                return fail("stage.text_style_unknown",
+                            "Unknown inline Text Style: " + run.style.style_id);
+            options.named_styles.emplace(run.style.style_id, project_span_style(*style));
+            aliases.insert(style->font_family.text());
+        }
+        if (!run.style.font_alias.empty())
+            aliases.insert(run.style.font_alias);
+    }
+    PreparedStageText prepared;
+    for (const auto& alias : aliases) {
+        if (alias == kSystemFontAlias || alias.empty())
+            continue; // The renderer owns the permanent safe system face.
+        if (std::ranges::none_of(config.families,
+                                 [&](const auto& family) { return family.alias == alias; }))
+            return fail("stage.text_font_unknown", "Unknown Stage Text Font Family: " + alias);
+        const auto* lease = m_assets.leased_font_on_owner(
+            {.alias = alias, .source_path = std::nullopt}, m_lookup_scope);
+        if (!lease)
+            return fail("stage.text_font_unavailable",
+                        "Stage Text Font Family is not resident: " + alias);
+        prepared.fonts.push_back(*lease);
+    }
+    auto layout = build_active_text_layout(document, options, m_text_shaper);
+    if (!layout.used_shaped_layout && !document.plain_text.empty())
+        return fail("stage.text_shaping_failed", "Stage Text did not produce a shaped layout");
+    for (const auto& glyph : layout.glyphs)
+        if (!glyph.has_shaped_glyph || !glyph.shaped_glyph.font || glyph.shaped_glyph.glyph_id == 0)
+            return fail("stage.text_glyph_unavailable",
+                        "Stage Text contains an unshaped or missing glyph");
+    prepared.layout = std::make_shared<const ActiveTextLayout>(std::move(layout));
+    return Result::success(std::move(prepared));
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>

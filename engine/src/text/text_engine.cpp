@@ -774,7 +774,7 @@ TextLayout TextEngine::layout_text(const Text& text, float scale) const
         direction_from_level(SBParagraphGetBaseLevel(paragraph.get()));
     layout.direction = paragraph_direction;
     const float wrap_width =
-        text.wrap == TextWrap::Word && text.bounds.width > 0.0f ? text.bounds.width : 0.0f;
+        text.wrap != TextWrap::NoWrap && text.bounds.width > 0.0f ? text.bounds.width : 0.0f;
     const auto all_shaped = m_impl->shape(text, 0, checked_u32(text.value.size()),
                                           paragraph_direction, physical_size, inverse_scale);
     std::set<uint32_t> cluster_boundaries;
@@ -800,8 +800,10 @@ TextLayout TextEngine::layout_text(const Text& text, float scale) const
             uint32_t best = line_begin;
             for (uint32_t candidate = line_begin + 1; candidate <= mandatory_end; ++candidate) {
                 if (candidate < mandatory_end &&
-                    !text_legal_line_break_boundary(text.value, breaks, candidate,
-                                                    cluster_boundaries)) {
+                    !(text.wrap == TextWrap::Character
+                          ? text_valid_boundary(text.value, breaks, candidate, cluster_boundaries)
+                          : text_legal_line_break_boundary(text.value, breaks, candidate,
+                                                           cluster_boundaries))) {
                     continue;
                 }
                 const float width = m_impl->range_width(
@@ -1183,7 +1185,7 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
     const TextDirection paragraph_direction =
         direction_from_level(SBParagraphGetBaseLevel(paragraph.get()));
     layout.direction = paragraph_direction;
-    const float wrap_width = styled_text.wrap == TextWrap::Word && styled_text.bounds.width > 0.0f
+    const float wrap_width = styled_text.wrap != TextWrap::NoWrap && styled_text.bounds.width > 0.0f
                                  ? styled_text.bounds.width
                                  : 0.0f;
 
@@ -1217,8 +1219,11 @@ TextLayout TextEngine::layout_text(const StyledText& styled_text, float scale) c
             uint32_t best = line_begin;
             for (uint32_t candidate = line_begin + 1; candidate <= mandatory_end; ++candidate) {
                 if (candidate < mandatory_end &&
-                    !text_legal_line_break_boundary(styled_text.value, breaks, candidate,
-                                                    cluster_boundaries)) {
+                    !(styled_text.wrap == TextWrap::Character
+                          ? text_valid_boundary(styled_text.value, breaks, candidate,
+                                                cluster_boundaries)
+                          : text_legal_line_break_boundary(styled_text.value, breaks, candidate,
+                                                           cluster_boundaries))) {
                     continue;
                 }
                 const float width = range_width(line_begin, candidate, paragraph_direction);

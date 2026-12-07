@@ -494,6 +494,11 @@ Engine::Impl::Impl()
       }),
       m_runtime_preview(m_preview_host)
 {
+    const auto shape = [this](const StyledText& text) {
+        return m_renderer.layout_text(text, 1.0f);
+    };
+    m_world_presentation_resources.set_stage_text_shaper(shape);
+    m_focused_stage_resources.set_stage_text_shaper(shape);
 }
 namespace {
 
@@ -5172,6 +5177,13 @@ bool EngineTooling::configure_static_stage_localization(
         if (!style)
             return false;
         fonts.locale_styles.emplace(localization.default_locale, style.value());
+        for (const auto& [id, _] : typography.styles) {
+            const auto named = core::compiled::resolve_typography(typography, localization,
+                                                                  localization.default_locale, id);
+            if (!named)
+                return false;
+            fonts.named_styles[localization.default_locale].emplace(id.text(), named.value());
+        }
         fonts.select_locale(localization.default_locale);
         const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
             if (!id)

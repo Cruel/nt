@@ -1,6 +1,7 @@
 #pragma once
 
 #include <noveltea/active_text.hpp>
+#include <noveltea/core/typography.hpp>
 #include <noveltea/math/geometry.hpp>
 #include <noveltea/text/text.hpp>
 #include <noveltea/text/text_layout.hpp>
@@ -39,6 +40,9 @@ struct ActiveTextSpanStyle {
     std::vector<core::RichTextMaterialOverride> material_overrides;
 };
 
+[[nodiscard]] ActiveTextSpanStyle
+project_span_style(const core::compiled::ResolvedTypography& style, float scale = 1.0f);
+
 struct ActiveTextLayoutOptions {
     Rect bounds{};
     std::string default_font_alias;
@@ -61,6 +65,7 @@ struct ActiveTextLayoutOptions {
     std::vector<core::RichTextMaterialOverride> material_overrides;
     std::map<std::string, ActiveTextSpanStyle> named_styles{};
     float reveal_feather_glyphs = 1.0f;
+    TextWrap wrap = TextWrap::Word;
 };
 
 struct ActiveTextGlyphVisual {
@@ -116,9 +121,13 @@ struct ActiveTextLayout {
     bool awaiting_continue = false;
     bool used_shaped_layout = false;
     double time_seconds = 0.0;
+    std::size_t logical_cluster_count = 0;
 
     [[nodiscard]] std::optional<std::string> object_at(Vec2 logical_point) const;
 };
+
+[[nodiscard]] float active_text_cluster_reveal(double reveal, double feather, std::size_t count,
+                                               std::size_t cluster) noexcept;
 
 [[nodiscard]] std::size_t active_text_page_count(const core::RichTextDocument& document);
 

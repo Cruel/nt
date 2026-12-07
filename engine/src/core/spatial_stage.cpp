@@ -1452,6 +1452,24 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                       point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
                      node.canvas,
                      projected});
+            } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                const auto& b = text->bounds;
+                const auto point = [&](float x, float y) {
+                    const auto p = transform_point(projected, {x, y, 0});
+                    return Vec2{p.x, p.y};
+                };
+                frame.sprites.push_back(
+                    {node.occurrence,
+                     i,
+                     Visual{.source = std::nullopt,
+                            .material = std::nullopt,
+                            .color = std::nullopt,
+                            .bounds = b},
+                     {point(b.x, b.y), point(b.x + b.width, b.y),
+                      point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
+                     node.canvas,
+                     projected,
+                     *text});
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && region->admits_input && admits_input) {
                 regions.push_back({node.occurrence, *region, world, *view});
@@ -1618,6 +1636,13 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
                 if (panel && std::holds_alternative<Rect>(shape))
                     frame.draws.back().layout_surface = *layout_surface;
+            } else if (const auto* text = std::get_if<StageText>(&attachment)) {
+                const auto scale = static_cast<float>(1.0 / text->pixels_per_meter);
+                const auto& b = text->bounds;
+                const Rect shape{b.x * scale, -(b.y + b.height) * scale, b.width * scale,
+                                 b.height * scale};
+                // Text sorts by node origin, independent of bounds or shader displacement.
+                append_draw(i, *text, shape, true, {});
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && region->admits_input) {
                 regions.push_back({node.occurrence, *region, *world, panel});

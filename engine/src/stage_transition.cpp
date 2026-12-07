@@ -199,6 +199,16 @@ std::vector<Draw> draws(const RealizedStageOutput& output)
 
 void set_corners(Draw& draw, const std::array<Vec2, 4>& corners)
 {
+    if (draw.command.text && draw.sprite.text) {
+        const auto& b = draw.sprite.text->bounds;
+        auto& matrix = draw.command.text->transform;
+        matrix[0] = (corners[1].x - corners[0].x) / b.width;
+        matrix[1] = (corners[1].y - corners[0].y) / b.width;
+        matrix[4] = (corners[3].x - corners[0].x) / b.height;
+        matrix[5] = (corners[3].y - corners[0].y) / b.height;
+        matrix[12] = corners[0].x - matrix[0] * b.x - matrix[4] * b.y;
+        matrix[13] = corners[0].y - matrix[1] * b.x - matrix[5] * b.y;
+    }
     draw.sprite.corners = corners;
     draw.command.affine_corners = corners;
     draw.command.rect = {corners[0].x, corners[0].y,
@@ -427,6 +437,14 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
     result.reserve(geometry.sprites.size());
     core::Diagnostics ignored;
     for (const auto& draw : geometry.sprites) {
+        if (draw.text) {
+            const auto found = frame.texts.find({draw.node, draw.attachment_index});
+            if (found != frame.texts.end())
+                result.push_back({draw,
+                                  stage_detail::canvas_text(draw, found->second, clock, &samples),
+                                  result.size()});
+            continue;
+        }
         const auto found = frame.sprites.find({draw.node, draw.attachment_index});
         if (found == frame.sprites.end())
             continue;
@@ -1291,8 +1309,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     output.world->geometry.matrices;
                 output.batch.clear();
                 auto materials = current->layout_surface_materials;
-                stage_detail::rebuild_world(output, current->sprites, current->layout_surfaces,
-                                            materials, m_stages.m_clock, &merged_samples);
+                stage_detail::rebuild_world(output, current->sprites, current->texts,
+                                            current->layout_surfaces, materials, m_stages.m_clock,
+                                            &merged_samples);
                 for (const auto& draw : output.world->geometry.draws) {
                     const auto material = materials.find(draw.node);
                     if (material != materials.end())

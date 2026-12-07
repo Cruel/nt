@@ -1513,6 +1513,26 @@ FocusedPreviewPresenter::build_asset_requests(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
     }
+    // Stage Text resolves family aliases (including their configured faces),
+    // rather than the individual font asset IDs in the resource manifest.
+    if (request.static_only && room && room->snapshot && room->snapshot->stages) {
+        for (const auto& family : m_dependencies.assets.font_config().families) {
+            const auto admitted = [&](const FontDesc& face) {
+                return std::ranges::any_of(request.resources, [&](const auto& resource) {
+                    return resource.kind == "font" && resource.source_kind == "authoring-asset" &&
+                           std::filesystem::path(resource.logical_path) == face.asset_path;
+                });
+            };
+            if (!admitted(family.regular) || (family.bold && !admitted(*family.bold)) ||
+                (family.italic && !admitted(*family.italic)) ||
+                (family.bold_italic && !admitted(*family.bold_italic)))
+                continue;
+            const assets::FontAssetRequest typed{.alias = family.alias,
+                                                 .source_path = std::nullopt};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
+        }
+    }
     // Static subjects using only built-in shader programs do not carry a
     // project-compiled shader resource from which to infer the variant.
     if (request.static_only && !active_shader_variant && m_dependencies.active_shader_variant) {
@@ -2414,6 +2434,11 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
     state.static_only = request.static_only;
+    if (document.localization)
+        state.world_catalog.localization =
+            std::make_shared<const core::compiled::Localization>(*document.localization);
+    state.world_catalog.text_materials =
+        std::make_shared<const ShaderMaterialProject>(document.shader_materials);
     std::set<core::AssetId> images;
     std::set<core::AssetId> alpha_images;
     std::set<std::string> paths;
@@ -3169,6 +3194,8 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     }
     candidate.prepared_world_resources = std::make_unique<AssetWorldPresentationResourceResolver>(
         m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview);
+    candidate.prepared_world_resources->set_stage_text_shaper(
+        m_dependencies.world_resources.stage_text_shaper());
     candidate.prepared_world_resources->bind_catalog(candidate.state.world_catalog);
     candidate.prepared_world_resources->set_fixed_preview_sample_time(
         candidate.state.sample_time_ms);

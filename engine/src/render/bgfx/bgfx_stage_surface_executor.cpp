@@ -5,6 +5,7 @@
 #include "bgfx_renderer_internal.hpp"
 #include "render_host.hpp"
 #include "bgfx_shader_program_cache.hpp"
+#include "noveltea/active_text_layout.hpp"
 
 #include <SDL3/SDL_log.h>
 #include <algorithm>
@@ -293,6 +294,14 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     // larger vertex stride and a conservative per-command alignment allowance.
     std::uint64_t vertices = 64 + 5 * RenderSurfacePool::capacity,
                   indices = 96 + 6 * RenderSurfacePool::capacity;
+    const auto account_text = [&](const StageTextPaint& paint) {
+        if (paint.layout) {
+            // Four potential quads (fill, shadow, underline, strike), with
+            // allowance for the larger text vertex stride and alignment.
+            vertices += 64 * paint.layout->glyphs.size();
+            indices += 24 * paint.layout->glyphs.size();
+        }
+    };
     std::uint16_t needed_slots = 0;
     for (const auto& pass : passes) {
         if (std::holds_alternative<LayoutSurfaceBatch>(pass.content))
@@ -308,6 +317,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         indices += 6;
         if (const auto* mesh = std::get_if<WorldMeshBatch>(&pass.content)) {
             for (const auto& command : mesh->commands) {
+                if (command.text) {
+                    account_text(*command.text);
+                    continue;
+                }
                 const bool box = std::holds_alternative<core::InputBox>(command.shape);
                 vertices += box ? 25 : 5;
                 indices += box ? 36 : 6;
@@ -316,7 +329,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
             const auto& batch = material ? material->batch : std::get<QuadBatch>(pass.content);
             for (const auto& command : batch.commands()) {
-                if (command.grid) {
+                if (command.text) {
+                    account_text(*command.text);
+                } else if (command.grid) {
                     const auto [columns, rows] = *command.grid;
                     vertices += (std::uint64_t(columns) + 1) * (std::uint64_t(rows) + 1) + 1;
                     indices += std::uint64_t(columns) * rows * 6;

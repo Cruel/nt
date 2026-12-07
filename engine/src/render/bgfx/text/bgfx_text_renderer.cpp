@@ -198,10 +198,11 @@ public:
         draw_text(m_text.layout_text(text, effective_scale()), viewport_local_target);
     }
     void draw_text(const TextLayout& layout, bool viewport_local_target);
-    void draw_active_text(const ActiveTextLayout& layout, FontHandle font,
-                          const ShaderMaterialProject* materials,
-                          bgfx_backend::BgfxMaterialBinder* material_binder,
-                          bool viewport_local_target);
+    std::optional<PreparedStageTextDraw>
+    prepare_active_text(const ActiveTextLayout& layout, FontHandle font,
+                        const ShaderMaterialProject* materials,
+                        bgfx_backend::BgfxMaterialBinder* material_binder,
+                        bool viewport_local_target, const StageTextPaint* stage = nullptr);
 
 private:
     const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase, bool requires_sdf)
@@ -462,20 +463,22 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
     }
 }
 
-void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHandle font,
-                                        const ShaderMaterialProject* materials,
-                                        bgfx_backend::BgfxMaterialBinder* material_binder,
-                                        bool viewport_local_target)
+std::optional<PreparedStageTextDraw>
+BgfxTextRenderer::prepare_active_text(const ActiveTextLayout& layout, FontHandle font,
+                                      const ShaderMaterialProject* materials,
+                                      bgfx_backend::BgfxMaterialBinder* material_binder,
+                                      bool viewport_local_target, const StageTextPaint* stage)
 {
-    if (!bgfx::isValid(m_program) || layout.glyphs.empty() || material_binder == nullptr) {
-        return;
+    if (!bgfx::isValid(m_program) || material_binder == nullptr) {
+        return std::nullopt;
     }
     const auto pipeline_state = bgfx_backend::material_pipeline_state(ShaderRole::ActiveText);
     if (!pipeline_state)
-        return;
+        return std::nullopt;
 
     std::vector<ActiveTextDrawBatch> batches;
     std::vector<ActiveTextDrawBatch> shadow_batches;
+    bool missing_glyph = false;
 
     const auto binding_key_for = [&](const ActiveTextGlyphVisual& glyph, uint16_t page,
                                      bool shadow) {
@@ -516,12 +519,21 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
                                              const PositionedGlyph& positioned) {
         // ActiveText shaping and rasterization use this same TextEngine, so the font handle and
         // glyph index are guaranteed to refer to the same authoritative face registry.
-        const bool requires_sdf =
-            visual.scale != 1.0f || !visual.material_id.empty() || has_sdf_style(visual.text_style);
+        const bool requires_sdf = stage || visual.scale != 1.0f || !visual.material_id.empty() ||
+                                  has_sdf_style(visual.text_style);
         const auto placement =
             glyph_origin(positioned.position.x + positioned.offset.x, positioned.logical_pixel_size,
                          requires_sdf, viewport_local_target);
         const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase, requires_sdf);
+        if (!glyph && stage) {
+            // Empty glyphs (spaces) need no atlas allocation. A visible glyph
+            // that could not acquire coverage must reject candidate admission.
+            const auto bitmap = m_text.rasterize_glyph(positioned.font, positioned.glyph_id,
+                                                       {positioned.raster_pixel_size,
+                                                        positioned.synthetic_font_style,
+                                                        text::GlyphRasterMode::Sdf, 0});
+            missing_glyph |= !bitmap || (bitmap->width > 0 && bitmap->height > 0);
+        }
         const float glyph_scale = glyph && positioned.logical_pixel_size > 0.0f
                                       ? glyph->raster_pixel_size / positioned.logical_pixel_size
                                       : effective_scale();
@@ -632,7 +644,13 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         }
     };
 
-    for (const auto& glyph : layout.glyphs) {
+    for (const auto& original : layout.glyphs) {
+        auto glyph = original;
+        if (stage) {
+            glyph.glyph_reveal_progress = active_text_cluster_reveal(
+                stage->reveal, stage->feather, layout.logical_cluster_count, glyph.cluster_index);
+            glyph.alpha *= stage->opacity;
+        }
         if (glyph.glyph_reveal_progress <= 0.0f)
             continue;
         if (glyph.has_shaped_glyph) {
@@ -641,6 +659,8 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             continue;
         }
 
+        if (stage)
+            return std::nullopt;
         StyledText text;
         text.value = glyph.text;
         text.bounds = glyph.bounds;
@@ -662,7 +682,9 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         }
     }
 
-    if (layout.prompt.visible && layout.prompt.alpha > 0.0f) {
+    if (missing_glyph)
+        return std::nullopt;
+    if (!stage && layout.prompt.visible && layout.prompt.alpha > 0.0f) {
         ActiveTextGlyphVisual prompt_visual;
         prompt_visual.text = std::string(1, layout.prompt.page_break ? 'v' : '>');
         prompt_visual.bounds = layout.prompt.bounds;
@@ -704,12 +726,9 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
     const RasterScissor raster_scissor = RasterizationPolicy::clip_scissor(
         RasterizationPolicy::contain_transformed_scissor(physical_bounds), target_size.width,
         target_size.height);
-    const uint16_t scissor = (layout.bounds.width > 0.0f && layout.bounds.height > 0.0f)
-                                 ? bgfx::setScissor(static_cast<uint16_t>(raster_scissor.x),
-                                                    static_cast<uint16_t>(raster_scissor.y),
-                                                    static_cast<uint16_t>(raster_scissor.width),
-                                                    static_cast<uint16_t>(raster_scissor.height))
-                                 : UINT16_MAX;
+    const auto default_clip = !stage && layout.bounds.width > 0.0f && layout.bounds.height > 0.0f
+                                  ? std::optional{raster_scissor}
+                                  : std::nullopt;
 
     const auto log_diagnostics = [&](const std::string& key_prefix,
                                      const std::vector<ShaderProgramDiagnostic>& diagnostics) {
@@ -726,7 +745,8 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
     };
 
     const auto resolve_batch_program = [&](const ActiveTextDrawBatch& batch,
-                                           bgfx::TextureHandle atlas) {
+                                           bgfx::TextureHandle atlas,
+                                           bgfx_backend::PreparedMaterialBindings& prepared) {
         const auto bind_inputs = bgfx_backend::BgfxMaterialBindInputs{
             .role = ShaderRole::ActiveText,
             .quad_command = nullptr,
@@ -734,6 +754,7 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             .glyph_atlas = atlas,
             .standard_inputs = m_standard_inputs,
             .first_texture_stage = 0,
+            .prepared = &prepared,
             .text_style_uniforms = pack_text_style(batch.key),
         };
         if (batch.key.kind == ActiveTextBindingKind::Material && materials) {
@@ -753,6 +774,10 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             }
         }
 
+        if (stage && batch.key.kind == ActiveTextBindingKind::Material)
+            return bgfx::ProgramHandle{bgfx::kInvalidHandle};
+        prepared = {};
+
         std::vector<ShaderProgramDiagnostic> diagnostics;
         const auto fallback = material_binder->bind_system_material(
             m_builtin_active_text_materials,
@@ -762,14 +787,26 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
         return fallback.ok ? fallback.program : bgfx::ProgramHandle{bgfx::kInvalidHandle};
     };
 
-    const auto submit_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
+    struct Draw {
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+        bgfx::ProgramHandle program;
+        bgfx_backend::PreparedMaterialBindings bindings;
+    };
+    std::vector<Draw> draws;
+    const auto prepare_batches = [&](const std::vector<ActiveTextDrawBatch>& ordered_batches) {
         for (const auto& batch : ordered_batches) {
             const auto& vertices = batch.vertices;
             const auto& indices = batch.indices;
             const size_t page_index = batch.key.page;
             const bgfx::TextureHandle atlas =
                 page_index == kDecorationPage ? m_decoration_texture : m_atlas.texture(page_index);
-            if (vertices.empty() || indices.empty() || !bgfx::isValid(atlas)) {
+            if (vertices.empty() || indices.empty()) {
+                continue;
+            }
+            if (!bgfx::isValid(atlas)) {
+                if (stage)
+                    return false;
                 continue;
             }
             bgfx::TransientVertexBuffer tvb;
@@ -777,29 +814,47 @@ void BgfxTextRenderer::draw_active_text(const ActiveTextLayout& layout, FontHand
             if (!bgfx::allocTransientBuffers(&tvb, vertex_layout,
                                              static_cast<uint32_t>(vertices.size()), &tib,
                                              static_cast<uint32_t>(indices.size()))) {
+                if (stage)
+                    return false;
                 continue;
             }
             std::memcpy(tvb.data, vertices.data(), vertices.size() * sizeof(TextVertex));
             std::memcpy(tib.data, indices.data(), indices.size() * sizeof(uint16_t));
-            if (scissor != UINT16_MAX) {
-                bgfx::setScissor(scissor);
-            }
-            const float identity[16] = {
-                1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-                0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
-            };
-            bgfx::setTransform(identity);
-            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas);
-            if (!bgfx::isValid(program))
+            bgfx_backend::PreparedMaterialBindings bindings;
+            const bgfx::ProgramHandle program = resolve_batch_program(batch, atlas, bindings);
+            if (!bgfx::isValid(program)) {
+                if (stage)
+                    return false;
                 continue;
-            bgfx::setVertexBuffer(0, &tvb);
-            bgfx::setIndexBuffer(&tib);
-            bgfx::setState(*pipeline_state);
-            bgfx::submit(bgfx_backend::ViewActiveText, program);
+            }
+            draws.push_back({tvb, tib, program, std::move(bindings)});
         }
+        return true;
     };
-    submit_batches(shadow_batches);
-    submit_batches(batches);
+    if (!prepare_batches(shadow_batches) || !prepare_batches(batches))
+        return std::nullopt;
+    const auto transform = stage ? stage->transform : core::identity_matrix;
+    const auto state =
+        *pipeline_state | (stage && stage->world_depth ? BGFX_STATE_DEPTH_TEST_LEQUAL : 0);
+    return PreparedStageTextDraw{[draws = std::move(draws), transform, state, default_clip](
+                                     std::uint16_t view, std::optional<RasterScissor> clip) {
+        if (!clip)
+            clip = default_clip;
+        for (const auto& draw : draws) {
+            if (clip)
+                bgfx::setScissor(static_cast<uint16_t>(clip->x), static_cast<uint16_t>(clip->y),
+                                 static_cast<uint16_t>(clip->width),
+                                 static_cast<uint16_t>(clip->height));
+            else
+                bgfx::setScissor(UINT16_MAX);
+            bgfx::setTransform(transform.data());
+            draw.bindings.bind();
+            bgfx::setVertexBuffer(0, &draw.vertices);
+            bgfx::setIndexBuffer(&draw.indices);
+            bgfx::setState(state);
+            bgfx::submit(view, draw.program);
+        }
+    }};
 }
 
 } // namespace
@@ -923,10 +978,27 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
         inputs.paint_dimensions = {layout.bounds.width, layout.bounds.height};
         inputs.time_seconds = static_cast<float>(layout.time_seconds);
         text->set_standard_inputs(inputs);
-        text->draw_active_text(layout, FontHandle{m_default_text_font}, m_shader_materials,
-                               m_render_host->material_binder.get(),
-                               active_postprocess_scope() == PostprocessScope::FullGameViewport);
+        auto prepared = text->prepare_active_text(
+            layout, FontHandle{m_default_text_font}, m_shader_materials,
+            m_render_host->material_binder.get(),
+            active_postprocess_scope() == PostprocessScope::FullGameViewport);
+        if (prepared)
+            (*prepared)(bgfx_backend::ViewActiveText, std::nullopt);
     }
+}
+
+std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const StageTextPaint& paint)
+{
+    auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
+    if (!text || !paint.layout)
+        return std::nullopt;
+    auto inputs = m_shader_standard_inputs;
+    inputs.paint_dimensions = {paint.layout->bounds.width, paint.layout->bounds.height};
+    inputs.time_seconds = static_cast<float>(paint.time_seconds);
+    text->set_standard_inputs(inputs);
+    return text->prepare_active_text(*paint.layout, FontHandle{m_default_text_font},
+                                     m_shader_materials, m_render_host->material_binder.get(),
+                                     false, &paint);
 }
 
 } // namespace noveltea

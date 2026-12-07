@@ -439,6 +439,9 @@ struct CanvasSpriteDraw {
     std::array<Vec2, 4> corners;
     CanvasPlacement canvas;
     Mat4 projected = identity_matrix;
+    // Text participates in the same ordered geometry stream as Visuals. The
+    // neutral Visual carries authored bounds only, never a raster source.
+    std::optional<StageText> text = std::nullopt;
 };
 
 struct CanvasInputTarget {
@@ -505,7 +508,7 @@ using WorldPrimitive = std::variant<Rect, InputBox>;
 struct WorldDraw {
     StageOccurrenceId node;
     std::size_t attachment_index;
-    std::variant<Visual, Mesh> attachment;
+    std::variant<Visual, Mesh, StageText> attachment;
     Mat4 world;
     WorldPrimitive shape;
     bool transparent;

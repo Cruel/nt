@@ -33,6 +33,7 @@ public:
         MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
         bgfx::TextureHandle mask = BGFX_INVALID_HANDLE;
         std::optional<PreparedMaterialBindings> material;
+        bool text = false;
     };
     QuadBatch commands;
     std::vector<Draw> draws;
@@ -43,6 +44,7 @@ public:
     struct Draw {
         const RetainedDirectCanvasBatch::Draw* binding = nullptr;
         DirectCanvasArena::Slice geometry{};
+        std::optional<PreparedStageTextDraw> text = std::nullopt;
     };
     RetainedDirectCanvasBatchLease retained;
     std::uint32_t frame = 0;
@@ -222,8 +224,8 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
     std::size_t i = 0;
     while (i < commands.size()) {
         const auto& command = commands[i];
-        if (command.material.valid() || command.video_alpha_mask || command.video_alpha_required ||
-            command.surface_source || command.grid) {
+        if (command.text || command.material.valid() || command.video_alpha_mask ||
+            command.video_alpha_required || command.surface_source || command.grid) {
             if (!submit_single(command, get_view(command)) && require_complete)
                 return false;
             ++i;
@@ -238,8 +240,8 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         std::size_t end = i + 1;
         while (end < commands.size() && end - i < max_quads) {
             const auto& next = commands[end];
-            if (next.material.valid() || next.video_alpha_mask || next.video_alpha_required ||
-                next.surface_source || next.grid)
+            if (next.text || next.material.valid() || next.video_alpha_mask ||
+                next.video_alpha_required || next.surface_source || next.grid)
                 break;
             const auto next_handle = bgfx::TextureHandle{next.texture.handle};
             const bool next_textured = next.texture.valid() && bgfx::isValid(next_handle);
@@ -341,6 +343,13 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
 {
+    if (command.text) {
+        auto prepared = m_prepare_text ? m_prepare_text(*command.text) : std::nullopt;
+        if (!prepared)
+            return false;
+        (*prepared)(view, std::nullopt);
+        return true;
+    }
     return submit_indexed_world_mesh(*m_render_host, view, command, m_world_mesh_program,
                                      m_world_surface_program, m_white_texture, m_sampler);
 }
@@ -555,6 +564,14 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                               "Direct Canvas video alpha binding unavailable");
             RetainedDirectCanvasBatch::Draw draw;
             draw.first = i;
+            if (command.text) {
+                if (!m_prepare_text || !command.text->layout)
+                    return reject("stage.text_renderer_unavailable",
+                                  "Stage Text draw is unavailable");
+                draw.text = true;
+                packet->draws.push_back(std::move(draw));
+                continue;
+            }
             if (command.video_alpha_mask) {
                 draw.mask = bgfx::TextureHandle{command.video_alpha_mask->handle};
                 if (!bgfx::isValid(draw.mask))
@@ -582,7 +599,7 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                                   "Direct Canvas built-in binding unavailable");
                 if (!masked && !packet->draws.empty()) {
                     auto& last = packet->draws.back();
-                    if (!last.material && !bgfx::isValid(last.mask) &&
+                    if (!last.text && !last.material && !bgfx::isValid(last.mask) &&
                         last.program.idx == draw.program.idx &&
                         last.texture.idx == draw.texture.idx && last.sampler == draw.sampler &&
                         last.count < 2048) {
@@ -621,6 +638,16 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
         packet->frame = m_render_host->last_submitted_bgfx_frame();
         const auto& commands = retained->commands.commands();
         for (const auto& draw : retained->draws) {
+            if (draw.text) {
+                auto paint = *commands[draw.first].text;
+                paint.opacity *= commands[draw.first].color.a;
+                auto prepared = m_prepare_text(paint);
+                if (!prepared)
+                    return reject("stage.text_submission_failed",
+                                  "Stage Text geometry or Material binding unavailable");
+                packet->draws.push_back({&draw, {}, std::move(prepared)});
+                continue;
+            }
             auto first = draw.first;
             auto remaining = draw.count;
             while (remaining) {
@@ -656,6 +683,18 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     auto prepared = retain_direct_canvas(batches);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
+    // Validate glyph residency and custom Material bindings at admission,
+    // including text which the reveal track initially hides.
+    for (const auto* batch : batches)
+        for (const auto& command : batch->commands())
+            if (command.text) {
+                auto paint = *command.text;
+                paint.reveal = 1;
+                if (!m_prepare_text(paint))
+                    return Result::failure(
+                        {{.code = "stage.text_submission_failed",
+                          .message = "Stage Text candidate cannot prepare all glyphs"}});
+            }
     if (binding_samples && !binding_samples->empty()) {
         const QuadBatch* samples[] = {binding_samples};
         auto bindings = retain_direct_canvas(samples);
@@ -696,6 +735,10 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
         return;
     }
     for (const auto& submission : batch.draws) {
+        if (submission.text) {
+            (*submission.text)(view, clip);
+            continue;
+        }
         const auto& draw = *submission.binding;
         const auto& slice = submission.geometry;
         bgfx::setVertexBuffer(0, &slice.vertices, slice.first_quad * 4, slice.quads * 4);
@@ -869,6 +912,15 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
                                      std::optional<RasterScissor> raster_clip,
                                      bool require_complete, bool explicit_clip)
 {
+    if (command.text) {
+        auto paint = *command.text;
+        paint.opacity *= opacity * command.color.a;
+        auto prepared = m_prepare_text ? m_prepare_text(paint) : std::nullopt;
+        if (!prepared)
+            return false;
+        (*prepared)(view, raster_clip);
+        return true;
+    }
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
     if (adjusted.surface_source) {

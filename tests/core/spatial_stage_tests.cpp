@@ -310,6 +310,75 @@ TEST_CASE("World output evaluates camera, billboards, draw order and occluded ra
         pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
+          "[spatial][stage-text]")
+{
+    const StageText text{.content = {InlineText{"Label"}, TextMarkup::Plain},
+                         .bounds = {0, 0, 20, 20},
+                         .pixels_per_meter = 20};
+    SpatialDefinitions source;
+    const auto canvas_id = id<StageId>("canvas");
+    auto camera = node("camera");
+    camera.transform.position = {20, 0, 0};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    auto parent = node("parent");
+    parent.transform.position = {30, 10, 0};
+    auto label = node("label");
+    label.canvas.zpos = 100;
+    label.canvas.zzoom = false;
+    label.attachments.emplace_back(text);
+    parent.children.push_back(label);
+    source.stages.emplace(canvas_id, Stage{canvas_id,
+                                           StageSpace::Canvas2D,
+                                           {camera, parent},
+                                           {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "canvas")}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto canvas = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                               {0, 0, 100, 100}, {});
+    REQUIRE(canvas);
+    REQUIRE(canvas.value().sprites.size() == 1);
+    const auto& draw = canvas.value().sprites.front();
+    REQUIRE(draw.text == text);
+    CHECK(draw.corners[0].x == Approx(35));
+    CHECK(draw.corners[0].y == Approx(30));
+    CHECK(draw.corners[2].x == Approx(45));
+    CHECK(draw.corners[2].y == Approx(40));
+
+    const auto world_id = id<StageId>("world");
+    camera.transform.position = {};
+    camera.attachments = {Camera{Perspective3D{60, 1, 20}}};
+    auto near = label;
+    near.transform.position = {0, 0, -4};
+    near.transform.billboard = Billboard::Full;
+    auto far = node("far");
+    far.transform.position = {0, 0, -8};
+    far.transform.billboard = Billboard::YAxis;
+    far.attachments.emplace_back(text);
+    near.canvas = {};
+    source.stages.emplace(world_id, Stage{world_id,
+                                          StageSpace::World3D,
+                                          {camera, near, far},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    const auto mounted = mount(shell(), "world", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto& world_snapshot = occurrences.snapshot();
+    const auto world = evaluate_world_output(world_snapshot.stages.front(),
+                                             world_snapshot.outputs.front(), {0, 0, 100, 100}, {});
+    REQUIRE(world);
+    REQUIRE(world.value().draws.size() == 2);
+    CHECK(world.value().draws[0].node ==
+          occurrences.resolve({mounted.key, address({"far"})})->occurrence);
+    CHECK(world.value().draws[1].node ==
+          occurrences.resolve({mounted.key, address({"label"})})->occurrence);
+    for (const auto& item : world.value().draws) {
+        CHECK(item.transparent);
+        CHECK(std::get<StageText>(item.attachment) == text);
+        CHECK(std::get<Rect>(item.shape) == Rect{0, -1, 1, 1});
+    }
+}
+
 TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[spatial]")
 {
     auto panel = node("monitor");

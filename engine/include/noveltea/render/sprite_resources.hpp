@@ -14,6 +14,15 @@
 
 namespace noveltea {
 
+namespace core {
+struct StageText;
+}
+
+struct PreparedStageText {
+    std::shared_ptr<const ActiveTextLayout> layout;
+    std::vector<assets::AssetLease<assets::FontAsset>> fonts;
+};
+
 // The GPU alpha page and its CPU hit mask must remain paired for a retained
 // direct Canvas sample, even after the stream decodes a newer frame.
 class SpriteVideoAlphaSample {
@@ -86,6 +95,14 @@ struct PreparedHotspotResources {
 class SpriteResourceResolver {
 public:
     virtual ~SpriteResourceResolver() = default;
+    [[nodiscard]] virtual core::Result<PreparedStageText, core::Diagnostics>
+    resolve_stage_text(const core::StageText&, std::string_view context)
+    {
+        return core::Result<PreparedStageText, core::Diagnostics>::failure(
+            {{.code = "stage.text_renderer_unavailable",
+              .message = "Stage Text resolver unavailable",
+              .source_path = std::string(context)}});
+    }
 
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
     resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
