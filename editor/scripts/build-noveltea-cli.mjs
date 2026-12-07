@@ -176,7 +176,7 @@ await stagePrivateMediaTools(outputDirectory, { archivePath: process.env.NOVELTE
 
 // Certify from a relocated tree, with no Node modules, source files, or
 // dynamic island available. The packaged path is the same path users execute.
-const relocatedRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea-native-relocation-'));
+const relocatedRoot = await mkdtemp(path.join(os.tmpdir(), 'noveltea native relocation '));
 try {
   for (const filename of [executableName, runnerName]) {
     await cp(path.join(outputDirectory, filename), path.join(relocatedRoot, filename));

@@ -134,6 +134,7 @@ struct EngineToolingConfig {
     RmlUiRasterSnapMode rmlui_raster_snap = RmlUiRasterSnapMode::All;
     bool show_fps_counter = false;
     bool static_focused_preview = false;
+    std::uint64_t static_sample_time_ms = 0;
 };
 
 // Owner-thread, non-additive Diagnostic stage durations for one completed Engine tick.

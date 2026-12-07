@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""#708 Stage tracer bullet: private worker and installed CLI witnesses.
+"""Focused rendering: private worker and installed CLI witnesses.
 
 No display server, GPU, Pillow, or auxiliary renderer is needed. The host
 certification executable emits the real typed request for the worker witness.
@@ -31,6 +31,14 @@ def digest(data):
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False).encode()
+
+
+def authored_files(root):
+    """Snapshot authored bytes and non-cache local tracking/save state."""
+    return {path.relative_to(root).as_posix(): digest(path.read_bytes())
+            for path in root.rglob("*") if path.is_file()
+            and not (path.relative_to(root).parts[:2] in
+                     ((".noveltea", "cache"), (".noveltea", "build")))}
 
 
 def decode_png(path):
@@ -320,7 +328,10 @@ def worker_witness(preparation, worker, source_root):
     print("Relocated private Stage worker witness passed.")
 
 
-def public_witness(cli, source_root, media_only=False, ffmpeg=None):
+def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
+                   room_query_only=False):
+    if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
+        ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
         base = Path(temp)
         relocated = base / "relocated with spaces"
@@ -328,6 +339,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
         shutil.copy2(cli, relocated / "noveltea")
         shutil.copy2(cli.parent / "noveltea-engine-worker", relocated / "noveltea-engine-worker")
         shutil.copytree(cli.parent / "assets/system", relocated / "assets/system")
+        if (cli.parent / "tools").is_dir():
+            shutil.copytree(cli.parent / "tools", relocated / "tools")
         cli = relocated / "noveltea"
         worker = relocated / "noveltea-engine-worker"
         scratch = base / "scratch"
@@ -337,6 +350,8 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
                     "NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT", "NOVELTEA_NO_DAEMON"):
             env.pop(key, None)
         env.update(TMPDIR=str(scratch), LIBGL_ALWAYS_SOFTWARE="1")
+        for key in ("NOVELTEA_FFMPEG", "NOVELTEA_FFMPEG_ROOT", "LD_PRELOAD", "LD_LIBRARY_PATH"):
+            env.pop(key, None)
         projects = {}
         for family in ("a", "b", "c"):
             root = base / ("project-" + family)
@@ -352,13 +367,37 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
                     isinstance(response["diagnostics"], list),
                     f"Invalid CLI envelope: {response}")
             require(expected == 0 or "render" not in response, "Failure published render metadata")
+            for diagnostic in response["diagnostics"]:
+                require(isinstance(diagnostic, dict) and
+                        all(isinstance(diagnostic.get(key), str)
+                            for key in ("code", "severity", "path", "message")),
+                        f"Malformed public diagnostic: {diagnostic}")
+            if "render" in response:
+                render = response["render"]
+                require(set(render) == {"subject", "id", "sourceRevision", "output",
+                                        "width", "height", "timeMs", "locale", "requestedBackend",
+                                        "backend", "acceleration", "vendor", "device"} and
+                        re.fullmatch(r"sha256:[0-9a-f]{64}", render["sourceRevision"]) and
+                        all(type(render[key]) is int for key in ("width", "height", "timeMs")) and
+                        all(isinstance(render[key], str) for key in
+                            ("subject", "id", "output", "locale", "requestedBackend",
+                             "backend", "acceleration", "vendor", "device")),
+                        f"Malformed public frame metadata: {render}")
+            if "renderStatus" in response:
+                status = response["renderStatus"]
+                require(set(status) == {"available", "requestedBackend", "backend",
+                                        "acceleration", "vendor", "device"} and
+                        type(status["available"]) is bool and
+                        status["available"] == (expected == 0),
+                        f"Malformed public status metadata: {status}")
             require(not any(scratch.iterdir()), "Private render staging leaked")
             require(not list(base.glob(".noveltea-render-*")), "Sibling output temporary leaked")
             return response
 
         def call(args, expected=0, overrides=None, cwd=base):
             completed = subprocess.run([cli, "--json", *args], cwd=cwd,
-                                       env={**env, **(overrides or {})},
+                                       env={key: value for key, value in
+                                            {**env, **(overrides or {})}.items() if value is not None},
                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
             return check_process(completed.returncode, completed.stdout, completed.stderr, expected)
 
@@ -366,6 +405,222 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             return ["--project", str(projects[family]), "render", "stage", stage,
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
+
+        if feature_lab_only or room_query_only:
+            # Use a fresh detached copy; no dependency on a previously
+            # prepared video or any modifications to the pinned fixture.
+            lab = base / "feature-lab"
+            shutil.copytree(source_root / "tests/projects/feature-lab", lab,
+                            ignore=shutil.ignore_patterns(".noveltea"))
+            output = base / "feature.png"
+            missing = {"NOVELTEA_FFMPEG": str(base / "absent-ffmpeg")}
+
+            def render(subject, record, *extra, expected=0):
+                args = ["--project", str(lab), "render", subject, record,
+                        "--output", str(output), "--backend", "software", *extra]
+                return call(args, expected, missing)
+
+            def pixel(pixels, width, x, y):
+                return tuple(pixels[(y * width + x) * 4:(y * width + x) * 4 + 3])
+
+            # The initial-world query catalog includes instances in other
+            # Rooms with video visuals, but this implicit Canvas doesn't.
+            response = render("room", "properties-and-traits", "--width", "480",
+                              "--time-ms", "250")["render"]
+            require(response["subject"] == "room", "Legacy Room response mismatch")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270), "Incorrect legacy Room extent")
+            # Background color is authored #161c2b; its corners must
+            # remain visible, including the area normally occupied by HUD.
+            for x, y in ((2, 2), (477, 2), (2, 267), (477, 267)):
+                require(pixel(pixels, width, x, y) == (22, 28, 43),
+                        "Legacy Room has unexpected background or unrelated HUD")
+            require(any(pixel(pixels, width, x, y) != (22, 28, 43)
+                        for y in range(20, 250, 4) for x in range(20, 460, 4)),
+                    "Legacy Room did not realize its authored visual occurrences")
+            require(not (lab / ".noveltea/build/prepared-media").exists(),
+                    "Unrelated video preparation escaped Room demand")
+
+            if room_query_only:
+                # A query-only Room must retain its real declared properties,
+                # but its unrelated broken background must not be admitted.
+                other = lab / "records/rooms/feature-lab-home.yaml"
+                other.write_text(other.read_text().replace(
+                    "localProperties: []", """localProperties:
+  - id: static-query-witness
+    label: Static query witness
+    type: integer
+    nullable: false
+    value: 23""").replace(
+                    '    color: "#071018"', '    color: "#071018"\n    asset: missing-query-only-image'))
+                room = lab / "records/rooms/properties-and-traits.yaml"
+                room.write_text(room.read_text().replace("  exits:\n", """  scriptHooks:
+    - hook: compose
+      handler:
+        module: static-render-compose
+        export: compose
+    - hook: after-enter
+      handler:
+        module: static-render-compose
+        export: forbidden
+  props:
+    - id: static-conditional-marker
+      placementId: static-conditional-marker
+      asset: pilot-button-sprite
+      order: 100
+      condition:
+        kind: all
+        conditions:
+          - kind: variable-comparison
+            variable: world-composition-enabled
+            operator: truthy
+          - kind: property-comparison
+            owner:
+              kind: room
+              room: feature-lab-home
+            propertyId: static-query-witness
+            operator: equal
+            value: 23
+          - kind: trait-presence
+            owner:
+              kind: interactable
+              interactable:
+                $ref:
+                  registry: interactableInstances
+                  id: state-specimen-instance
+            trait: lab-layered
+            present: true
+          - kind: location-comparison
+            subject:
+              kind: character
+              character: state-witness
+            operator: equal
+            location:
+              kind: room
+              room:
+                kind: room
+                room: properties-and-traits
+          - kind: inventory-quantity-comparison
+            inventory:
+              kind: owner-inventory
+              owner:
+                kind: interactable
+                interactable:
+                  $ref:
+                    registry: interactableInstances
+                    id: workbench-aggregate-bin
+              inventoryId: pocket
+            matcher:
+              definition: lab-supply
+              traits: []
+              properties: []
+            operator: equal
+            quantity: 3
+          - kind: lua-predicate
+            source: noveltea.project.character('state-witness'):prop('shared-state') == 7
+            additionalDependencies:
+              targets: []
+  exits:
+""").replace("  placements:\n", """  placements:
+    - id: static-conditional-marker
+      bounds:
+        x: 0.02
+        "y": 0.82
+        width: 0.1
+        height: 0.12
+      presentation:
+        label: null
+        layout: null
+"""))
+                (lab / "records/scripts/static-render-compose.yaml").write_text(
+                    "id: static-render-compose\nlabel: Static render compose\ndata:\n"
+                    "  source:\n    kind: project-file\n    path: scripts/static-render-compose.lua\n")
+                (lab / "scripts/static-render-compose.lua").write_text("""
+local function compose(_, presentation)
+  local other = assert(noveltea.project.room('feature-lab-home'))
+  local value, present, err = other:prop('static-query-witness')
+  assert(value == 23 and present and err == nil)
+  local witness = assert(noveltea.project.character('state-witness'))
+  local shared, has_shared, shared_err = witness:prop('shared-state')
+  assert(shared == 7 and has_shared and shared_err == nil)
+  local enabled, found, problem = Game.prop('world-composition-enabled')
+  assert(found and problem == nil)
+  assert(presentation.set_character_visible('state-witness', enabled))
+end
+return { compose = compose, forbidden = function() error('Room lifecycle ran') end }
+""")
+                # The false condition and compose hook both hide a distinct
+                # occurrence. Toggle only the authored initial property:
+                # no gameplay entry, state override or simulation.
+                render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
+                _, _, hidden = decode_png(output)
+                variable = lab / "records/variables/world-composition-enabled.yaml"
+                variable.write_text(variable.read_text().replace("value: false", "value: true"))
+                render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
+                _, _, shown = decode_png(output)
+                for name, bounds in (("conditional prop", (10, 222, 57, 253)),
+                                     ("composed character", (337, 82, 431, 228))):
+                    x0, y0, x1, y1 = bounds
+                    require(any(pixel(hidden, width, x, y) != pixel(shown, width, x, y)
+                                for y in range(y0, y1) for x in range(x0, x1)),
+                            f"Initial-world query did not change {name} pixels")
+                previous = output.read_bytes()
+                render("room", "feature-lab-home", "--width", "480", expected=4)
+                require(output.read_bytes() == previous,
+                        "Missing selected Room dependency replaced existing output")
+                return
+
+            # Real authored raster motions, with exact canvas and looping.
+            alpha = []
+            for t in (250, 1750, 3250):
+                render("animation", "alpha-occupancy-loop", "--time-ms", str(t))
+                width, height, pixels = decode_png(output)
+                require((width, height) == (192, 128), "Incorrect raster canvas")
+                alpha.append(pixels)
+            require(alpha[0] != alpha[1] and alpha[0] == alpha[2],
+                    "Authored alpha-occupancy motion did not alternate/loop")
+            render("animation", "custom-board-loop")
+            default = decode_png(output)
+            render("animation", "custom-board-loop", "--motion", "rest", "--time-ms", "1250")
+            require(decode_png(output) == default and default[:2] == (192, 128),
+                    "Custom board default/explicit motion differs from its identical authored image")
+
+            render("layout", "effects-panel", "--width", "480")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270), "Incorrect document viewport")
+            outside = pixel(pixels, width, 5, 5)
+            require(any(pixel(pixels, width, x, y) != outside
+                        for y in range(42, 62) for x in range(175, 305, 4)),
+                    "Material decorator absent from authored clip region")
+            # The fragment deliberately uses absolute CSS pixels (top:
+            # 740px), so test at the Project reference viewport.
+            render("layout", "counter-fragment")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (1920, 1080), "Incorrect fragment viewport")
+            background = pixel(pixels, width, 5, 5)
+            require(any(pixel(pixels, width, x, y) != background
+                        for y in range(740, 900, 2) for x in range(32, 452, 2)),
+                    "Fragment host did not realize authored text/image at its authored position")
+
+            # The authored notice board declares its font. Verify the
+            # real fixture first, then inject an unavailable face into a
+            # detached copy to protect fail-closed initialization.
+            render("layout", "notice-board", "--width", "480")
+            width, height, pixels = decode_png(output)
+            require((width, height) == (480, 270) and
+                    any(pixel(pixels, width, x, y) == (52, 96, 128)
+                        for y in range(height) for x in range(width)),
+                    "Notice board authored button color absent")
+            previous = output.read_bytes()
+            css = lab / "records/layouts/notice-board/layout.rcss"
+            authored_css = css.read_text()
+            css.write_text(authored_css.replace("font-family: dejavusans;",
+                                                "font-family: unavailable-test-font;"))
+            failure = render("layout", "notice-board", "--width", "480", expected=4)
+            require(any("unavailable-test-font" in d["message"] for d in failure["diagnostics"]) and
+                    output.read_bytes() == previous, "Missing font did not fail atomically")
+            css.write_text(authored_css)
+            return
 
         if media_only:
             # A real Stage containing the existing Feature Lab Animation.
@@ -428,6 +683,23 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None):
             require(output.read_bytes() == previous, "Corrupt media cache replaced output")
             _, repaired = sample(250, tool)
             require(red == repaired, "Rebuilt prepared stream changed decoded pixels")
+
+            # The detached Animation must use the same prepared media barrier,
+            # but its extent is the authored Animation canvas, not the Project.
+            detached = ["--project", str(project), "render", "animation", "opaque-color-loop",
+                        "--output", str(output), "--backend", "software"]
+            detached_samples = []
+            for t, channel in ((250, 0), (1000, 1), (1750, 2), (250, 0)):
+                response = call([*detached, "--time-ms", str(t)], overrides=missing)["render"]
+                require(response["subject"] == "animation", "Video Animation identity mismatch")
+                width, height, rgba = decode_png(output)
+                require((width, height) == (96, 64), "Detached video canvas extent mismatch")
+                rgb = rgba[(32 * width + 48) * 4:(32 * width + 48) * 4 + 3]
+                require(rgb[channel] > 220 and all(v < 35 for i, v in enumerate(rgb) if i != channel),
+                        f"Incorrect detached video sample: {tuple(rgb)}")
+                detached_samples.append(rgba)
+            require(detached_samples[0] == detached_samples[3],
+                    "Repeated detached video sample differed")
 
             # Transparent VP9 color + lossless WebP alpha sidecar through
             # the same authored Stage and the same static sample clock.
@@ -505,7 +777,16 @@ while True:
         require(status["available"] and status["backend"] == "opengl" and
                 status["acceleration"] == "software" and status["requestedBackend"] == "software",
                 f"Status did not witness software readback: {status}")
-        status = call(["render", "status", "--backend", "hardware"], 6)["renderStatus"]
+        print("Installed software renderer:", json.dumps(status, sort_keys=True), flush=True)
+        automatic = call(["render", "status", "--backend", "auto"], overrides={
+            "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
+        })["renderStatus"]
+        require(automatic["available"] and automatic["acceleration"] == "software",
+                f"CPU-only auto did not select software: {automatic}")
+        print("Installed auto renderer:", json.dumps(automatic, sort_keys=True), flush=True)
+        status = call(["render", "status", "--backend", "hardware"], 6, overrides={
+            "LIBGL_ALWAYS_SOFTWARE": None if os.environ.get("NT_RENDER_CPU_NAMESPACE") else "1"
+        })["renderStatus"]
         require(not status["available"], "Explicit hardware accepted software")
 
         pixels = {}
@@ -523,6 +804,37 @@ while True:
         output = base / "repeated.png"
         call(frame_args("layered", output, "a", "--camera", "/camera"))
         require(verify_pixels(output, "layered") == pixels["layered"], "Camera/repeat pixel mismatch")
+        # A Room must retain the authored Stage outputs and mount order,
+        # without the default gameplay HUD or an entrypoint transition.
+        def room_args(room, family, *extra):
+            return ["--project", str(projects[family]), "render", "room", room,
+                    "--output", str(output), "--backend", "software",
+                    "--width", "1280", "--height", "720", *extra]
+
+        for room, stage in (("hall", "layered"), ("hall-pan", "layered-pan")):
+            response = call(room_args(room, "a"))["render"]
+            require(response["subject"] == "room" and response["id"] == room,
+                    "Room response identity mismatch")
+            require(verify_pixels(output, stage) == pixels[stage],
+                    "Single-mount Room differs from its authored Stage")
+        call(room_args("hall", "b"))
+        width, height, stacked = decode_png(output)
+        for x, y, expected in [(100, 100, WHITE), (490, 360, RED), (840, 360, GREEN)]:
+            require(tuple(stacked[(y * width + x) * 4:(y * width + x) * 4 + 3]) == expected,
+                    f"Ordered Room stack failed at {x}, {y}")
+        room_samples = []
+        for t in (1250, 250, 750, 250):
+            call(room_args("motion-hall", "c", "--time-ms", str(t)))
+            room_sample = decode_png(output)[2]
+            call(frame_args("motion-witness", output, "c", "--time-ms", str(t)))
+            require(decode_png(output)[2] == room_sample,
+                    "Room Motion Track differs from the same fixed-time Stage")
+            room_samples.append(room_sample)
+        require(room_samples[1] == room_samples[3] and room_samples[1] != room_samples[2],
+                "Room sample phase was not deterministic")
+        for flag, value in (("--camera", "camera"), ("--space", "canvas-2d"),
+                            ("--motion", "rest"), ("--inputs", "inputs.json")):
+            call(room_args("hall", "a", flag, value), 2)
         # Locale fallback is resolved from authored Asset identity, not by
         # changing Stage references or passing a second mutable asset root.
         project = projects["a"]
@@ -619,6 +931,34 @@ while True:
         call(frame_args("world", output, "b", "--locale", "fr"))
         require(decode_png(output)[2] == world_text["fr"],
                 "Named RML and Lua Message realization differs from literal reference")
+        # Standalone uses the same localized source, but not the world camera
+        # or integral surface. The class from the restricted onload event
+        # fills the reference viewport with its declared green background.
+        layout_args = ["--project", str(world_project), "render", "layout", "monitor",
+                       "--output", str(output), "--backend", "software", "--width", "320"]
+        response = call([*layout_args, "--locale", "fr", "--time-ms", "250"])["render"]
+        require(response["subject"] == "layout" and response["id"] == "monitor" and
+                response["locale"] == "fr", "Standalone Layout response mismatch")
+        width, height, rgba = decode_png(output)
+        require((width, height) == (320, 180), "Standalone Layout reference extent mismatch")
+        rgb = rgba[(150 * width + 280) * 4:(150 * width + 280) * 4 + 3]
+        require(tuple(rgb) == GREEN, f"Standalone localized Layout init failed: {tuple(rgb)}")
+        repeated = rgba
+        for t in (1250, 250, 750, 250):
+            call([*layout_args, "--locale", "fr", "--time-ms", str(t)])
+            require(decode_png(output)[2] == repeated,
+                    "Static Layout with no time-dependent material changed pixels")
+        previous = output.read_bytes()
+        for denied in ('Game.set_prop("count", 7)',
+                       'pcall(function() Game.set_prop("count", 7) end)',
+                       'pcall(function() while true do end end)'):
+            (monitor / "layout.lua").write_text(denied)
+            call(layout_args, 4)
+            require(output.read_bytes() == previous,
+                    "Denied standalone Layout initialization replaced output")
+        call([*layout_args, "--motion", "rest"], 2)
+        call([*layout_args, "--camera", "camera"], 2)
+        call([*layout_args, "--inputs", "inputs.json"], 2)
         for name, contents in saved_monitor.items():
             (monitor / name).write_bytes(contents)
         localization_policy.write_bytes(saved_policy)
@@ -643,9 +983,77 @@ while True:
         require(samples[0] == samples[2] and samples[0] != samples[1],
                 "Fixture C static motion sampling is not deterministic or not time-dependent")
 
+        # A detached tile occupies a centered 600x600 region of the 1280x720
+        # output: 180 units fitted with the specified 1.2 margin.
+        composition = ["--project", str(projects["a"]), "render", "composition", "tile",
+                       "--output", str(output), "--backend", "software",
+                       "--width", "1280", "--height", "720"]
+        response = call(composition)["render"]
+        require(response["subject"] == "composition" and response["id"] == "tile",
+                "Composition response identity mismatch")
+        width, height, rgba = decode_png(output)
+        require((width, height) == (1280, 720), "Composition reference aspect mismatch")
+        center = rgba[(360 * width + 640) * 4: (360 * width + 640) * 4 + 4]
+        outside = rgba[(20 * width + 640) * 4: (20 * width + 640) * 4 + 4]
+        require(center[1] > 220 and center[0] < 35 and center[2] < 35 and center != outside,
+                "Composition tile did not fit its detached reference canvas")
+        previous = output.read_bytes()
+        inputs = base / "composition-inputs.json"
+        for invalid in ('{"unknown":true}', '{"unknown":true,"unknown":false}', '[]'):
+            inputs.write_text(invalid)
+            call([*composition, "--inputs", str(inputs)], 4)
+            require(output.read_bytes() == previous, "Invalid Composition input replaced output")
+        call([*composition, "--motion", "rest"], 2)
+        call([*composition, "--camera", "preview-camera"], 2)
+        typed_composition = ["--project", str(projects["c"]), *composition[2:]]
+        inputs.write_text('{"offset":[300,200],"image":{"$ref":{"collection":"assets","id":"red"}}}')
+        typed_frames = []
+        for t in (1250, 250, 750, 250):
+            call([*typed_composition, "--inputs", str(inputs), "--time-ms", str(t)])
+            typed_frames.append(decode_png(output)[2])
+        require(typed_frames[1] == typed_frames[3],
+                "Typed Composition repeated sample differed")
+        previous = output.read_bytes()
+        inputs.write_text('{"offset":"not-a-vector"}')
+        call([*typed_composition, "--inputs", str(inputs)], 4)
+        require(output.read_bytes() == previous, "Incorrect Composition input type replaced output")
+
+        # Use a detached raster Animation with independently authored colors.
+        animations = projects["a"] / "records/animations"
+        animations.mkdir(exist_ok=True)
+        (animations / "cli-raster.yaml").write_text(
+            "id: cli-raster\nlabel: CLI raster witness\ndata:\n"
+            "  canvas: {width: 96, height: 64}\n  defaultMotionId: sweep\n"
+            "  motions:\n    - id: sweep\n      kind: sprite-sequence\n"
+            "      frames:\n        - {image: red, durationMs: 500}\n"
+            "        - {image: green, durationMs: 500}\n"
+            "      markers: []\n"
+            "    - id: rest\n      kind: sprite-sequence\n"
+            "      frames:\n        - {image: green, durationMs: 1000}\n"
+            "      markers: []\n")
+        animation = ["--project", str(projects["a"]), "render", "animation", "cli-raster",
+                     "--output", str(output), "--backend", "software"]
+        frames = []
+        for t, channel in ((250, 0), (750, 1), (1250, 0), (250, 0)):
+            response = call([*animation, "--time-ms", str(t)])["render"]
+            require(response["subject"] == "animation", "Animation response identity mismatch")
+            width, height, rgba = decode_png(output)
+            require((width, height) == (96, 64), "Animation canvas extent mismatch")
+            rgb = rgba[(32 * width + 48) * 4: (32 * width + 48) * 4 + 3]
+            require(rgb[channel] > 220 and all(v < 35 for i, v in enumerate(rgb) if i != channel),
+                    f"Unexpected raster Animation color at {t} ms: {tuple(rgb)}")
+            frames.append(rgba)
+        require(frames[0] == frames[2] == frames[3], "Raster Animation loop is not deterministic")
+        call([*animation, "--motion", "rest"])
+        require(decode_png(output)[2] == frames[1], "Explicit Animation motion was not selected")
+        previous = output.read_bytes()
+        call([*animation, "--motion", "absent"], 4)
+        require(output.read_bytes() == previous, "Invalid Animation motion replaced output")
+
         sentinel = b"existing output must survive"
         output.write_bytes(sentinel)
         baseline = frame_args("layered", output)
+        source_snapshot = authored_files(projects["a"])
         for args in (["render"], ["render", "composition", "tile"],
                      ["render", "status", "--output", "x.png"],
                      ["--project", str(projects["a"]), "render", "status"],
@@ -653,11 +1061,13 @@ while True:
                      ["render", "status", "--timeout-ms", "0"],
                      ["render", "status", "--backend", "auto", "--backend", "auto"],
                      [*baseline, "--width", "2"],
+                     [*frame_args("layered", output)[:-4], "--width", "8193"],
                      [*baseline, "--time-ms", "-1"], [*baseline, "--camera"],
                      ["render", "stage", "layered", "--output", "bad.jpg"]):
             call(args, 2)
         call(["render", "stage", "layered", "--output", str(output)], 3)
         call(frame_args("not-a-stage", output), 4)
+        call([*frame_args("layered", output)[:-4], "--width", "8192", "--height", "8192"], 4)
         call([*baseline, "--camera", "missing-camera"], 4)
         call([*baseline, "--locale", "unknown"], 4)
         require(output.read_bytes() == sentinel, "Admission failure destroyed previous output")
@@ -692,13 +1102,19 @@ while True:
         # correctness. Real success above always uses the installed engine.
         wrapper = base / "worker-proxy"
         wrapper.write_text(r"""#!/usr/bin/env python3
-import hashlib, json, os, pathlib, signal, subprocess, sys, time
+import hashlib, json, os, pathlib, resource, signal, subprocess, sys, time
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 request_path, response_path = map(pathlib.Path, sys.argv[1:])
 request = json.loads(request_path.read_text())
 mode = os.environ["NT_RENDER_WITNESS_MODE"]
 real = os.environ["NT_RENDER_WITNESS_REAL"]
 if mode == "crash":
     os.kill(os.getpid(), signal.SIGKILL)
+if mode == "crash-auto":
+    with pathlib.Path(os.environ["NT_RENDER_WITNESS_READY"]).open("a") as log:
+        log.write(request["backend"] + "\n")
+    if request["backend"] == "auto":
+        os.kill(os.getpid(), signal.SIGABRT)
 if mode == "hang":
     child = subprocess.Popen(["sleep", "60"])
     pathlib.Path(os.environ["NT_RENDER_WITNESS_READY"]).write_text(
@@ -712,12 +1128,25 @@ if mode == "fallback" and request["backend"] == "auto":
         "renderer": None, "diagnostics": [{"severity": "error",
         "code": "render.graphics_init_failed", "path": "/", "message": "Synthetic init failure"}]}))
     sys.exit(1)
-completed = subprocess.run([real, str(request_path), str(response_path)])
+if mode == "source-restore":
+    source = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
+    original = source.read_bytes()
+    source.write_bytes(b"deliberately invalid during worker rendering")
+    try:
+        completed = subprocess.run([real, str(request_path), str(response_path)])
+    finally:
+        source.write_bytes(original)
+else:
+    completed = subprocess.run([real, str(request_path), str(response_path)])
 if completed.returncode:
     sys.exit(completed.returncode)
 if mode == "malformed":
     response = json.loads(response_path.read_text())
     response["unexpected"] = True
+    response_path.write_text(json.dumps(response))
+elif mode == "backend-mismatch":
+    response = json.loads(response_path.read_text())
+    response["renderer"]["acceleration"] = "hardware"
     response_path.write_text(json.dumps(response))
 elif mode == "png":
     frame = request_path.parent / "frame.png"
@@ -731,6 +1160,10 @@ elif mode == "png-structure":
 elif mode in ("source-drift", "destination-drift"):
     path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
     path.write_bytes(path.read_bytes() + b"\n")
+elif mode == "destination-symlink":
+    path = pathlib.Path(os.environ["NT_RENDER_WITNESS_DRIFT"])
+    path.rename(path.with_suffix(".incumbent"))
+    path.symlink_to(os.environ["NT_RENDER_WITNESS_TARGET"])
 sys.exit(0)
 """)
         wrapper.chmod(0o700)
@@ -743,6 +1176,7 @@ sys.exit(0)
 
         call(baseline, 6, proxy("crash"))
         call(baseline, 70, proxy("malformed"))
+        call(baseline, 70, proxy("backend-mismatch"))
         call(baseline, 70, proxy("png"))
         call(baseline, 70, proxy("png-structure"))
         call(baseline, 6, {"NOVELTEA_ENGINE_WORKER": str(base / "absent-worker")})
@@ -759,9 +1193,25 @@ sys.exit(0)
         call(baseline, 5, proxy("source-drift", NT_RENDER_WITNESS_DRIFT=str(stage_source)))
         stage_source.write_bytes(original_source)
         require(output.read_bytes() == sentinel, "Source drift published stale PNG")
+        # A transient change is not a mixed-revision render: the real worker
+        # reads the private pinned bytes, and the final proof sees the restored
+        # exact source. Its decoded pixels must still match the original.
+        call(baseline, overrides=proxy("source-restore", NT_RENDER_WITNESS_DRIFT=str(asset)))
+        require(verify_pixels(output, "layered") == pixels["layered"],
+                "Worker used live source rather than pinned bytes")
+        output.write_bytes(sentinel)
         call(baseline, 5, proxy("destination-drift", NT_RENDER_WITNESS_DRIFT=str(output)))
         require(output.read_bytes() == sentinel + b"\n", "Destination drift was overwritten")
         output.write_bytes(sentinel)
+        victim = base / "untouched.png"
+        victim.write_bytes(b"must not be replaced")
+        call(baseline, 5, proxy("destination-symlink", NT_RENDER_WITNESS_DRIFT=str(output),
+                                NT_RENDER_WITNESS_TARGET=str(victim)))
+        require(output.is_symlink() and victim.read_bytes() == b"must not be replaced" and
+                output.with_suffix(".incumbent").read_bytes() == sentinel,
+                "Destination symlink race modified incumbent or link target")
+        output.unlink()
+        output.with_suffix(".incumbent").rename(output)
 
         ready.unlink(missing_ok=True)
         process = subprocess.Popen([cli, "--json", *baseline], cwd=base,
@@ -789,11 +1239,20 @@ sys.exit(0)
                 response["renderStatus"]["acceleration"] == "software" and
                 any(d["code"] == "render.software_fallback" and d["severity"] == "warning"
                     for d in response["diagnostics"]), "Auto retry did not preserve failure warning")
+        ready.unlink(missing_ok=True)
+        response = call(["render", "status"], overrides=proxy("crash-auto"))
+        require(ready.read_text().splitlines() == ["auto", "software"] and
+                response["renderStatus"]["available"] and
+                any(d["code"] == "render.worker_failed" and d["severity"] == "warning"
+                    for d in response["diagnostics"]),
+                "Pre-response fatal abort did not retry exactly once")
         (relocated / "assets/system/shaders/bgfx/glsl-330/quad.fs.bin").unlink()
         call(["render", "status"], 6)
         call(baseline, 6)
         require(output.read_bytes() == sentinel, "Missing shaders destroyed previous output")
-    print("Relocated public Stage CLI witness passed.")
+        require(authored_files(projects["a"]) == source_snapshot,
+                "Render modified authored sources, localization tracking or saves")
+    print("Relocated public focused-render CLI witness passed.")
 
 
 if __name__ == "__main__":
@@ -803,11 +1262,14 @@ if __name__ == "__main__":
     group.add_argument("--cli", type=Path)
     parser.add_argument("--preparation", type=Path)
     parser.add_argument("--media-only", action="store_true")
+    parser.add_argument("--feature-lab-only", action="store_true")
+    parser.add_argument("--room-query-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
-        public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg)
+        public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
+                       args.feature_lab_only, args.room_query_only)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

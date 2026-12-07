@@ -302,6 +302,7 @@ add_executable(noveltea_host_tests
     host/layout_realizer_tests.cpp
     host/miniaudio_build_mode_tests.cpp
     host/screenshot_capture_tests.cpp
+    host/static_focused_render_tests.cpp
     script/compiled_runtime_tests.cpp
     script/runtime_audio_adapter_tests.cpp
 )

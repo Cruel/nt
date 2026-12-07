@@ -49,3 +49,14 @@ and should not be removed simply because the CLI migration is complete.
 Keep browser/Electron-specific tests in their existing Node/Vitest suites;
 keep native C++ unit tests in their existing CTest targets. Add future native
 CLI black-box drivers here rather than at the root of `tests/`.
+
+## Installed Linux focused rendering (#716)
+
+The production gate is deliberately separate from Debug CTest. Run
+`focused_render_isolation.py --cpu-only` against the installed distribution
+to witness all five subjects in a separate mount/PID namespace with DRM
+masked and no display server. Run it again without `--cpu-only` for the
+physical graphics-library-absent chroot. Both require a real production
+installation (including its private FFmpeg and worker); neither is an
+optional skip. See [the qualification record](../../docs/architecture/certifications/cli-focused-rendering.md)
+for commands and acceptance limits.

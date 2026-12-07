@@ -140,6 +140,8 @@ private:
         script::ScriptEnvironmentHandle script_environment;
         std::shared_ptr<runtime::RuntimeQueryProvider> query_provider;
         std::shared_ptr<runtime::RuntimeCursorCommandProvider> cursor_commands;
+        // Borrowed from the owning aliasing query_provider in static Room state.
+        runtime::RuntimeCommandGateway* static_room_gateway = nullptr;
     };
 
     struct Candidate {
@@ -201,7 +203,8 @@ private:
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorStagePreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
-        std::optional<core::RoomId> room = std::nullopt);
+        std::optional<core::RoomId> room = std::nullopt,
+        std::optional<core::StageOccurrences> projected = std::nullopt);
     void release_state(FocusedState& state) noexcept;
     void
     supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);

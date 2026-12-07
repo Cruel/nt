@@ -2783,7 +2783,7 @@ int run(const std::vector<std::string>& argv)
     }
     if (args.command.front() == "render") {
         const auto result = run_native_render(args.command, args.project,
-                                              args.command.size() > 1 && args.command[1] == "stage"
+                                              args.command.size() > 1 && args.command[1] != "status"
                                                   ? project_root(args.project)
                                                   : std::filesystem::path{});
         return emit(Json::parse(result.envelope), args.json, result.message);

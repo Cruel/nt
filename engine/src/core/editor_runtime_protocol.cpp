@@ -1,6 +1,7 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
 #include "compiled_project_codec/internal.hpp"
+#include "noveltea/core/compiled_project_codec.hpp"
 
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -1982,12 +1983,32 @@ decode_editor_preview_document_text(std::string_view kind, std::string_view data
     Diagnostics diagnostics;
     if (kind == "layout-preview") {
         TypedEditorLayoutPreviewDocument result;
-        exact_fields(document,
-                     {"schema", "contentMode", "layoutId", "layoutKind", "templateId", "sourceUrl",
-                      "defaultParent", "scopedStyles", "script", "rml", "rcss", "lua",
-                      "scalePolicy", "contract", "sampleState", "environment", "cursors",
-                      "shaderMaterials"},
-                     diagnostics, "/");
+        exact_fields(
+            document,
+            {"schema",      "contentMode",   "layoutId",        "layoutKind",   "templateId",
+             "sourceUrl",   "defaultParent", "scopedStyles",    "script",       "rml",
+             "rcss",        "lua",           "scalePolicy",     "contract",     "sampleState",
+             "environment", "cursors",       "shaderMaterials", "localization", "defaultFont",
+             "sampleTimeMs"},
+            diagnostics, "/");
+        namespace wire = compiled::wire::detail;
+        wire::Decoder static_decoder("focused-layout");
+        if (const auto* localization = json_access::member(document, "localization"))
+            result.localization =
+                wire::decode_localization(static_decoder, *localization, "/localization");
+        if (const auto* font = json_access::member(document, "defaultFont");
+            font && !font->is_null())
+            result.default_font = static_decoder.id<AssetId>(*font, "/defaultFont");
+        if (const auto* sample = json_access::member(document, "sampleTimeMs")) {
+            if (!sample->is_number_unsigned() || sample->get<std::uint64_t>() > 86'400'000)
+                diagnostics.push_back(error("editor_preview.invalid_sample_time",
+                                            "sampleTimeMs must be between 0 and 86400000."));
+            else
+                result.sample_time_ms = sample->get<std::uint64_t>();
+        }
+        auto static_diagnostics = static_decoder.take_diagnostics();
+        diagnostics.insert(diagnostics.end(), std::make_move_iterator(static_diagnostics.begin()),
+                           std::make_move_iterator(static_diagnostics.end()));
         const auto schema = string_field(document, "schema", diagnostics, "/", limits);
         if (schema && *schema != "noveltea.layout-preview")
             diagnostics.push_back(error("editor_preview.invalid_schema",
@@ -2604,11 +2625,12 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                                           ? entry.logical_path.substr(project_prefix.size())
                                           : std::string{};
                 if (entry.asset_id || entry.shader_id || entry.shader_stage ||
-                    entry.shader_variant || entry.kind != "lua" || entry.sampling ||
-                    relative.empty() || entry.resource_id != "source:" + relative)
+                    entry.shader_variant || (entry.kind != "lua" && entry.kind != "rcss") ||
+                    entry.sampling || relative.empty() || entry.resource_id != "source:" + relative)
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
-                        "Project source resources require a canonical Lua path identity.", path));
+                        "Project source resources require a canonical Lua or RCSS path identity.",
+                        path));
             } else if (entry.source_kind == "shader-compiled-output") {
                 if (!entry.shader_id || !entry.shader_stage || !entry.shader_variant ||
                     entry.asset_id || entry.kind != "shader-binary" || entry.sampling ||
@@ -2813,7 +2835,8 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (composition_preview)
         exact_fields(document,
                      {"schema", "environment", "compositionContext", "compositions", "animations",
-                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks"},
+                      "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
+                      "defaultFont"},
                      diagnostics, "/");
     else
         exact_fields(document,
@@ -3046,6 +3069,43 @@ decode_editor_room_preview_document_text(std::string_view data_text,
     if (document.is_discarded() || !document.is_object())
         return Result<TypedEditorRoomPreviewDocument, Diagnostics>::failure(
             {error("editor_preview.malformed_json", "Malformed Room preview JSON.")});
+
+    if (const auto* initial = json_access::member(document, "staticProject")) {
+        using ResultType = Result<TypedEditorRoomPreviewDocument, Diagnostics>;
+        Diagnostics diagnostics;
+        exact_fields(document, {"schema", "room", "staticProject", "spatial"}, diagnostics, "/");
+        const auto* room = json_access::member(document, "room");
+        const auto* spatial = json_access::member(document, "spatial");
+        if (!room || !room->is_object() || !spatial ||
+            json_access::member_as<std::string>(document, "schema") != "noveltea.room-preview")
+            return ResultType::failure(
+                {error("editor_preview.static_room_shape", "Invalid static Room context.")});
+        exact_fields(*room, {"id"}, diagnostics, "/room");
+        const auto id = json_access::member_as<std::string>(*room, "id");
+        auto project = decode_compiled_project(*initial, "static-room");
+        auto stages = decode_editor_stage_preview_document_json(*spatial, limits, false, true);
+        if (!project)
+            return ResultType::failure(std::move(project).error());
+        if (!stages)
+            return ResultType::failure(std::move(stages).error());
+        const auto room_id = id ? RoomId::create(*id) : RoomId::create("");
+        if (!room_id || !project.value().find_room(room_id.value()) ||
+            !stages.value().sample_time_ms || !stages.value().localization ||
+            project.value().localization().default_locale !=
+                stages.value().localization->default_locale)
+            diagnostics.push_back(
+                error("editor_preview.static_room_context",
+                      "Static Room requires a declared Room, fixed time and locale."));
+        if (!diagnostics.empty())
+            return ResultType::failure(std::move(diagnostics));
+        TypedEditorRoomPreviewDocument result;
+        result.room_id = *id;
+        result.static_project = std::make_shared<const CompiledProject>(std::move(project).value());
+        result.spatial =
+            std::make_shared<const TypedEditorStagePreviewDocument>(std::move(stages).value());
+        result.shader_materials = result.spatial->shader_materials;
+        return ResultType::success(std::move(result));
+    }
 
     Diagnostics diagnostics;
     exact_fields(document,

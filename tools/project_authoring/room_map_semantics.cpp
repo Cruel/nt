@@ -159,6 +159,19 @@ private:
             return in_project;
         if (!lookup_)
             return nullptr;
+        // Traits are a single registry owner, not individual record files.
+        // Per-owner spatial validation must resolve them through the same
+        // registry used by whole-Project validation.
+        if (collection == "traits") {
+            auto cached = referenced_records_.find("traits");
+            if (cached == referenced_records_.end()) {
+                const auto normalized = lookup_("traits");
+                if (normalized.empty())
+                    return nullptr;
+                cached = referenced_records_.emplace("traits", Json::parse(normalized)).first;
+            }
+            return field(&cached->second, id);
+        }
         const auto owner = std::string(collection) + "/" + std::string(id);
         if (const auto cached = referenced_records_.find(owner);
             cached != referenced_records_.end())

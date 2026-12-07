@@ -1590,7 +1590,10 @@ Json lower_shared_authoring_project(const Json& admitted_project,
                 project_inventory = true;
                 player_operand = true;
             }
-            if (optional(value, "inventoryId") == "player" &&
+            // Authored project-owned references are normalized to the
+            // canonical player Inventory by inventory(), regardless of the
+            // authored inventoryId spelling.
+            if (!optional(value, "inventoryId").is_null() &&
                 string(object(value, "owner"), "kind") == "project")
                 project_inventory = true;
             for (const auto& [key, item] : value.items())
@@ -1631,19 +1634,24 @@ Json lower_focused_layout_resources(const Json& project, const NativeMessageProj
     return layouts(project, messages);
 }
 
-Json lower_spatial_authoring_project(const Json& project)
+Json lower_spatial_composition_value(Json value)
 {
-    const auto lower_composition_value = [](Json& value) {
-        if (!value.is_object() || !value.contains("$ref"))
-            return;
+    if (value.is_object() && value.contains("$ref")) {
         const auto& collection = value.at("$ref").at("collection");
         for (const auto& [family, kind] :
              {std::pair{"assets", "asset"}, std::pair{"animations", "animation"},
               std::pair{"materials", "material"}, std::pair{"motion-tracks", "motion-track"}})
             if (collection == family) {
-                value = reference(value, kind);
-                return;
+                return reference(value, kind);
             }
+    }
+    return value;
+}
+
+Json lower_spatial_authoring_project(const Json& project)
+{
+    const auto lower_composition_value = [](Json& value) {
+        value = lower_spatial_composition_value(std::move(value));
     };
     const auto lower_signal = [&](Json& signal) {
         for (auto& source : signal.at("payload"))

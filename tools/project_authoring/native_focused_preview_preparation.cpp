@@ -34,6 +34,76 @@ struct Failure : std::runtime_error {
     }
 };
 
+// A detached Room retains the initial world for queries, but only its
+// possible visual occurrences require animation decoding. Compose may
+// change visibility, not introduce new actors or change their visuals.
+// Use compiled (effective) definitions, rather than reinterpreting authored
+// Conditions, traits or archetypes. The worker still resolves the actual
+// Room and checks every realized visual against the resulting catalog.
+std::vector<core::FeatureDependency> room_visual_roots(const Json& project,
+                                                       const std::string& room_id)
+{
+    const auto& definitions = project.at("definitions");
+    const auto& rooms = definitions.at("rooms");
+    const auto room =
+        std::ranges::find_if(rooms, [&](const auto& value) { return value.at("id") == room_id; });
+    if (room == rooms.end())
+        throw Failure(4, "Static Room is absent from the compiled initial world.");
+    std::vector<core::FeatureDependency> roots;
+    const auto append_animation_refs = [&](const auto& self, const Json& value) -> void {
+        if (value.is_object()) {
+            if (value.value("kind", Json(nullptr)) == "animation" && value.contains("id")) {
+                auto id = core::AnimationId::create(value.at("id").get<std::string>());
+                if (!id)
+                    throw Failure(4, "Invalid compiled Room Animation reference.");
+                roots.emplace_back(id.value());
+            }
+            for (const auto& [_, child] : value.items())
+                self(self, child);
+        } else if (value.is_array()) {
+            for (const auto& child : value)
+                self(self, child);
+        }
+    };
+    for (const auto& overlay : room->at("overlays")) {
+        auto id = core::LayoutId::create(overlay.at("layout").at("id").get<std::string>());
+        if (!id)
+            throw Failure(4, "Invalid compiled Room overlay Layout reference.");
+        roots.emplace_back(id.value());
+    }
+    const auto mounts = project.value("roomStageMounts", Json::object());
+    if (mounts.contains(room_id)) {
+        for (const auto& mount : mounts.at(room_id)) {
+            auto id = core::StageId::create(mount.at("stage").at("id").get<std::string>());
+            if (!id)
+                throw Failure(4, "Invalid compiled Room Stage reference.");
+            roots.emplace_back(id.value());
+        }
+        return roots;
+    }
+    append_animation_refs(append_animation_refs, room->value("environments", Json::array()));
+    const auto located_in_room = [&](const Json& location) {
+        return location.value("kind", "") == "room" && location.at("room").at("id") == room_id;
+    };
+    std::set<std::string> characters, instances, interactables;
+    for (const auto& cast : room->at("cast"))
+        characters.insert(cast.at("character").at("id").get<std::string>());
+    for (const auto& entry : room->at("interactables"))
+        instances.insert(entry.at("interactable").at("id").get<std::string>());
+    for (const auto& character : definitions.at("characters"))
+        if (characters.contains(character.at("id").get<std::string>()) ||
+            located_in_room(character.at("initialWorldState").at("location")))
+            append_animation_refs(append_animation_refs, character);
+    for (const auto& instance : project.at("interactableInstances"))
+        if (instances.contains(instance.at("id").get<std::string>()) ||
+            located_in_room(instance.at("location")))
+            interactables.insert(instance.at("definition").at("id").get<std::string>());
+    for (const auto& definition : definitions.at("interactables"))
+        if (interactables.contains(definition.at("id").get<std::string>()))
+            append_animation_refs(append_animation_refs, definition.at("presentation"));
+    return roots;
+}
+
 void check_cancelled(const std::function<bool()>& cancelled)
 {
     if (cancelled && cancelled())
@@ -228,9 +298,22 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!owns_sources || !owns_resources)
             throw Failure(6, "Cannot establish private focused resource directories.");
         auto project = Json::parse(snapshot.project_json);
-        if (!project.contains("stages") || project.at("stages").size() != 1 ||
-            !project.at("stages").contains(options.id))
-            throw Failure(4, "Focused source snapshot does not match the requested Stage.");
+        const bool animation = options.subject == "animation";
+        const bool composition = options.subject == "composition";
+        const bool standalone_layout = options.subject == "layout";
+        const bool room = options.subject == "room";
+        const auto* collection = animation           ? "animations"
+                                 : composition       ? "compositions"
+                                 : standalone_layout ? "layouts"
+                                 : room              ? "rooms"
+                                                     : "stages";
+        if ((!animation && !composition && !standalone_layout && !room &&
+             options.subject != "stage") ||
+            !project.contains(collection) ||
+            (!composition && !standalone_layout && !room && project.at(collection).size() != 1) ||
+            !project.at(collection).contains(options.id) ||
+            (options.subject != "stage" && options.camera) || (!animation && options.motion))
+            throw Failure(4, "Focused source snapshot does not match the requested subject.");
         const auto& localization = project.at("localization");
         const auto locale = options.locale.empty()
                                 ? localization.at("defaultLocale").get<std::string>()
@@ -265,12 +348,35 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             digest(Json{{"project", project}, {"sources", staging.source_digests}}.dump());
         const auto& settings = project.at("settings");
         const auto& display = settings.at("display");
-        const auto& reference = display.at("referenceResolution");
+        const auto& reference =
+            animation ? project.at("animations").at(options.id).at("data").at("canvas")
+                      : display.at("referenceResolution");
         const auto [width, height] = output_extent(reference, options);
-        const auto resources = lower_static_authoring_resources(project);
-        const auto messages = lower_authoring_messages(project, true);
-        const auto layouts = lower_focused_layout_resources(project, messages);
-        auto compiled_localization = lower_compiled_localization(project, messages);
+        auto presentation_project = project;
+        if (room) {
+            // The pinned manifest already resolves localized assets to the
+            // selected locale's bytes at their original logical paths.
+            // Do not introduce dependencies on unselected locale variants.
+            presentation_project["localization"]["assets"] = Json::object();
+            presentation_project["localization"]["defaultLocale"] = locale;
+            for (auto& [id, definition] : presentation_project["localization"]["locales"].items())
+                if (id != locale)
+                    definition["fontStack"] = Json::array();
+            // The synthetic entrypoint satisfies the compiled Project shape
+            // but is never executed by the detached worker.
+            presentation_project["entrypoint"] = {{"kind", "room"}, {"id", options.id}};
+            presentation_project["settings"]["titleScreen"]["titleImage"] = nullptr;
+            presentation_project["settings"]["inventory"]["defaultLayout"] = nullptr;
+            presentation_project["settings"]["interaction"]["defaultVerbMenuLayout"] = nullptr;
+            for (auto& [_, layout] :
+                 presentation_project["settings"]["ui"]["systemLayouts"].items())
+                layout = nullptr;
+            presentation_project["prefetchHints"] = Json::object();
+        }
+        const auto resources = lower_static_authoring_resources(presentation_project);
+        const auto messages = lower_authoring_messages(presentation_project, !room);
+        const auto layouts = lower_focused_layout_resources(presentation_project, messages);
+        auto compiled_localization = lower_compiled_localization(presentation_project, messages);
         // The worker is a detached one-shot locale, not a running game.
         // Keep all locale definitions for MessageRealizer fallback, but
         // retain only the admitted active font stack.
@@ -282,7 +388,40 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
-        const auto spatial = lower_spatial_authoring_project(project);
+        auto spatial = lower_spatial_authoring_project(project);
+        Json initial_room_project;
+        if (room)
+            initial_room_project = compile_native_compiled_project(presentation_project);
+        if (animation) {
+            const auto& authored = project.at("animations").at(options.id).at("data");
+            const auto motion =
+                options.motion.value_or(authored.at("defaultMotionId").get<std::string>());
+            if (std::ranges::none_of(authored.at("motions"),
+                                     [&](const auto& item) { return item.at("id") == motion; }))
+                throw Failure(4, "Unknown Animation motion: " + motion);
+            // A detached Animation is a single ordinary Sprite on its authored canvas.
+            spatial["stages"] = Json::array(
+                {{{"id", options.id},
+                  {"space", "canvas-2d"},
+                  {"nodes",
+                   Json::array({{{"id", "preview-camera"},
+                                 {"camera",
+                                  {{"projection", "canvas-2d"},
+                                   {"referenceSize",
+                                    Json::array({reference.at("width"), reference.at("height")})},
+                                   {"parallaxReferenceDistance", 1000}}}},
+                                {{"id", "preview-sprite"},
+                                 {"bounds",
+                                  {{"x", 0},
+                                   {"y", 0},
+                                   {"width", reference.at("width")},
+                                   {"height", reference.at("height")}}},
+                                 {"visual",
+                                  {{"kind", "animation"},
+                                   {"animation", {{"kind", "animation"}, {"id", options.id}}},
+                                   {"motionId", motion},
+                                   {"playback", nullptr}}}}})}}});
+        }
         Json effective_materials = Json::object();
         const authoring::AuthoringRecordResolver resolve =
             [&](std::string_view family, std::string_view id) -> std::optional<std::string> {
@@ -395,8 +534,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                       (character >= '0' && character <= '9') || character == '_' ||
                       character == '-'))
                     character = '_';
-            const auto source_url =
+            auto source_url =
                 rml.value("logicalPath", "project:/__noveltea_inline_layout_" + inline_id + ".rml");
+            const auto companion_base = "records/layouts/" + id + "/layout.";
+            if (!rml.contains("logicalPath") && staging.revisions.contains(companion_base + "rml"))
+                source_url = "project:/" + companion_base + "rml";
+            // The compiled Layout carries inline companion text, but authored RML
+            // can also link to its admitted sibling stylesheet. Preserve the
+            // canonical relative URL and pin that file in the private mount.
+            const auto companion_rcss = companion_base + "rcss";
+            if (staging.revisions.contains(companion_rcss) &&
+                !staging.resource_paths.contains(companion_rcss)) {
+                const auto bytes = read_bounded(checked_path(staging.sources, companion_rcss),
+                                                Limits{}.max_source_bytes, 4);
+                staging.stage_resource(companion_rcss, bytes,
+                                       {{"resourceId", "source:" + companion_rcss},
+                                        {"sourceKind", "project-source"},
+                                        {"kind", "rcss"}});
+            }
             auto layout_environment = environment;
             layout_environment["profile"]["scalePolicy"] = layout.at("scalePolicy");
             const auto& mount = layout.at("mount");
@@ -455,7 +610,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         Json data{
             {"schema", "noveltea.stage-preview"},
             {"environment", environment},
-            {"stages", spatial.at("stages")},
+            {"stages", spatial.value("stages", Json::array())},
             {"compositions", spatial.value("compositions", Json::array())},
             {"motionTracks", spatial.value("motionTracks", Json::array())},
             {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
@@ -467,7 +622,26 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             {"defaultFont", settings.at("text").at("defaultFont").is_null()
                                 ? Json(nullptr)
                                 : Json(settings.at("text").at("defaultFont").at("$ref").at("id"))}};
-        auto typed = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        if (composition) {
+            data["schema"] = "noveltea.composition-preview";
+            data.erase("stages");
+            data.erase("mounts");
+            auto inputs = Json::object();
+            for (const auto& [name, value] : options.inputs.items())
+                inputs[name] = lower_spatial_composition_value(value);
+            data["compositionContext"] = {{"compositionId", options.id},
+                                          {"space", options.space},
+                                          {"inputs", std::move(inputs)}};
+        }
+        if (standalone_layout || room)
+            data["mounts"] = Json::array();
+        if (room && spatial.contains("roomStageMounts") &&
+            spatial.at("roomStageMounts").contains(options.id))
+            for (const auto& mount : spatial.at("roomStageMounts").at(options.id))
+                data["mounts"].push_back(
+                    {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
+        auto typed = core::editor::decode_editor_stage_preview_document_text(
+            data.dump(), {}, composition, standalone_layout || room);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
         if (options.camera) {
@@ -565,14 +739,48 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 dependencies.emplace_back(image->second);
             }
         }
+        std::vector<core::CompositionOverrideRoot> override_roots;
+        if (composition) {
+            const auto& context = *typed.value().composition_context;
+            for (const auto& [name, value] : context.inputs)
+                override_roots.push_back({context.composition, name, value});
+        }
         const auto graph = core::FeatureContractGraph::compile(*typed.value().definitions, catalog,
-                                                               {}, {}, &kinds);
+                                                               {}, override_roots, &kinds);
         if (!graph)
             throw Failure(4, diagnostic_message(graph.error()));
-        const std::array<core::FeatureDependency, 1> roots{checked_id<core::StageId>(options.id)};
-        const auto closure = graph.value().runtime_demand(roots);
-        if (!closure)
-            throw Failure(4, diagnostic_message(closure.error()));
+        if (!standalone_layout && !room) {
+            const std::array<core::FeatureDependency, 1> roots{
+                composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
+                            : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
+            const auto closure = graph.value().runtime_demand(roots);
+            if (!closure)
+                throw Failure(4, diagnostic_message(closure.error()));
+        }
+        if (room) {
+            const auto roots = room_visual_roots(initial_room_project, options.id);
+            const auto closure = graph.value().runtime_demand(roots);
+            if (!closure)
+                throw Failure(4, diagnostic_message(closure.error()));
+            std::set<std::string> animations;
+            for (const auto& resource : closure.value().resources)
+                if (const auto* id = std::get_if<core::AnimationId>(&resource))
+                    animations.insert(id->text());
+            auto& catalog_animations = data["animations"];
+            for (auto it = catalog_animations.begin(); it != catalog_animations.end();)
+                if (!animations.contains(it->at("id").get<std::string>()))
+                    it = catalog_animations.erase(it);
+                else
+                    ++it;
+            if (media_project.contains("animations")) {
+                for (auto it = media_project["animations"].begin();
+                     it != media_project["animations"].end();)
+                    if (!animations.contains(it.key()))
+                        it = media_project["animations"].erase(it);
+                    else
+                        ++it;
+            }
+        }
 
         // The authored graph is validated before its video motions are
         // projected onto the existing focused preview's private stream
@@ -652,10 +860,32 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 (*target)["frames"] = std::move(frames);
             }
         }
-        auto projected = core::editor::decode_editor_stage_preview_document_text(data.dump());
+        auto projected = core::editor::decode_editor_stage_preview_document_text(
+            data.dump(), {}, composition, standalone_layout || room);
         if (!projected)
             throw Failure(4, diagnostic_message(projected.error()));
 
+        if (standalone_layout) {
+            const auto& documents = data.at("layouts");
+            const auto selected = std::ranges::find_if(
+                documents, [&](const auto& item) { return item.at("layoutId") == options.id; });
+            if (selected == documents.end())
+                throw Failure(4, "Focused Layout is absent from the typed document.");
+            auto layout = *selected;
+            layout["localization"] = data.at("localization");
+            layout["defaultFont"] = data.at("defaultFont");
+            layout["sampleTimeMs"] = options.time_ms;
+            auto decoded =
+                core::editor::decode_editor_preview_document_text("layout-preview", layout.dump());
+            if (!decoded)
+                throw Failure(4, diagnostic_message(decoded.error()));
+            data = std::move(layout);
+        }
+        if (room)
+            data = Json{{"schema", "noveltea.room-preview"},
+                        {"room", {{"id", options.id}}},
+                        {"staticProject", std::move(initial_room_project)},
+                        {"spatial", std::move(data)}};
         const auto resource_revision = digest(staging.manifest.dump());
         const auto document_revision = digest(Json{
             {"sourceRevision", source_revision},
@@ -667,7 +897,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"applySequence", 1},
                   {"projectInstanceId", source_revision},
                   {"resourceStageGeneration", 1},
-                  {"kind", "stage-preview"},
+                  {"kind", room                ? "room-preview"
+                           : standalone_layout ? "layout-preview"
+                           : composition       ? "composition-preview"
+                                               : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},
                   {"resourceRevision", resource_revision},

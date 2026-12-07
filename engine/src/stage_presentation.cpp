@@ -317,6 +317,33 @@ void reproject_canvas_draw(core::CanvasSpriteDraw& draw, QuadCommand& command,
 
 namespace stage_detail {
 
+core::Result<StageMotionNodeSamples, core::Diagnostics>
+sample_static_stage_motion(const core::StageSnapshot& snapshot, const core::MountedStage& stage,
+                           double elapsed_ms)
+{
+    using Result = core::Result<StageMotionNodeSamples, core::Diagnostics>;
+    StageMotionNodeSamples samples;
+    std::map<core::StageOccurrenceId, const core::MountedStageNode*> ordered;
+    for (const auto& node : stage.nodes)
+        ordered.emplace(node.occurrence, &node);
+    for (const auto& [occurrence, node] : ordered) {
+        auto resolved = resolve_node_ambient_motion(snapshot, stage, *node);
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        if (!resolved.value())
+            continue;
+        const auto& [track, kind] = *resolved.value();
+        auto prepared = core::prepare_motion_track(track);
+        if (!prepared)
+            return Result::failure(std::move(prepared).error());
+        auto sampled = prepared.value().sample_at(elapsed_ms);
+        if (!sampled)
+            return Result::failure(std::move(sampled).error());
+        accumulate_motion_track_sample(stage, occurrence, kind, sampled.value(), false, samples);
+    }
+    return Result::success(std::move(samples));
+}
+
 std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
     const core::MountedStage& stage, core::StageOccurrenceId binding_node,
     core::MotionTrackRefKind track_kind, const core::StageNodePath& target)

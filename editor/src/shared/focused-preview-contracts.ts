@@ -318,7 +318,7 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
     ...nativeBase,
     resourceId: z.string().startsWith('source:'),
     sourceKind: z.literal('project-source'),
-    kind: z.literal('lua'),
+    kind: z.enum(['lua', 'rcss']),
   }),
   strict({
     ...nativeBase,

@@ -44,6 +44,21 @@ test('viewport-enabled native CI builds receive the separate editor shader tree'
   }
 });
 
+test('both downloaded Linux CLI candidates require focused rendering qualification', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/build.yml', import.meta.url), 'utf8');
+  for (const name of ['linux-cli-certify', 'production-desktop-launch-linux']) {
+    const source = workflow.match(new RegExp(`^  ${name}:\\n[\\s\\S]*?(?=^  [\\w-]+:|$(?![\\s\\S]))`, 'm'))?.[0];
+    assert.ok(source, `Missing ${name}`);
+    const verified = source.indexOf('release-candidate.mjs verify');
+    const cpu = source.indexOf('focused_render_isolation.py --sudo --cpu-only');
+    const isolated = source.indexOf('focused_render_isolation.py --sudo \\');
+    assert.ok(verified >= 0 && verified < cpu && cpu < isolated, `${name} must qualify verified downloaded bytes`);
+    assert.match(source, /path: build\/reports\/cli-focused-rendering/);
+    assert.match(source, /if-no-files-found: error/);
+    assert.doesNotMatch(source.slice(cpu, isolated), /continue-on-error/);
+  }
+});
+
 test('Extended Build authorization polls only pending states and rejects all terminal failures', () => {
   const source = extendedSourceJob();
   const first = source.indexOf('for poll in $(seq 1 190); do');

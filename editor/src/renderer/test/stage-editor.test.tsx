@@ -1196,6 +1196,31 @@ describe('Stage editor viewport command boundary', () => {
     expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
   });
 
+  it('admits the next gesture immediately after the preview retires the last acknowledged overlay', async () => {
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const config = await editConfiguration();
+    host.deferApply = true;
+    await act(async () => {
+      emit(config, 'one', { phase: 'begin' });
+      emit(config, 'one', { phase: 'release', position: [10, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(host.prepareRetirement?.(1)?.ids).toEqual(['one']);
+    // Deliver the new native proof and the following gesture in one React
+    // batch: a state-only proof is still stale when the begin event arrives.
+    await act(async () => {
+      host.publish?.();
+      expect(host.prepareRetirement?.(1)?.ids).toEqual([]);
+      emit(config, 'two', { phase: 'begin' });
+      emit(config, 'two', { phase: 'release', position: [20, 0, 0] });
+      await flushSpeculativeGestures();
+    });
+    expect(window.noveltea.nativeProjectPatch).toHaveBeenCalledTimes(2);
+    expect(getJsonAtPointer(useProjectStore.getState().document, pointer)).toEqual([20, 0, 0]);
+  });
+
   it('drops dependent releases and cancels active input when the first command fails', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));

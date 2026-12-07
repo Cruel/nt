@@ -91,6 +91,9 @@ void accumulate_motion_track_sample(const core::MountedStage& stage,
                                     core::MotionTrackRefKind track_kind,
                                     const core::MotionTrackSampleView& sample, bool as_finite,
                                     StageMotionNodeSamples& out);
+core::Result<StageMotionNodeSamples, core::Diagnostics>
+sample_static_stage_motion(const core::StageSnapshot& snapshot, const core::MountedStage& stage,
+                           double elapsed_ms);
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
                                                      const core::MountedStage& stage,
                                                      const core::StageOutputSnapshot& output,

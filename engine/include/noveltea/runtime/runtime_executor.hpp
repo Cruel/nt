@@ -310,6 +310,11 @@ public:
     runtime_ui_view(std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     refresh_room_presentation(std::string_view runtime_locale);
+    // Detached static tooling supplies a synthetic visit against a freshly
+    // created executor. Resolve through the same query and compose authority
+    // as gameplay, without committing a visit or advancing any Flow frame.
+    [[nodiscard]] core::Result<core::RoomPresentationResolution, core::Diagnostics>
+    resolve_room_snapshot(const core::RoomVisitContext& visit, std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     refresh_scene_stage_presentations(std::string_view runtime_locale);
     [[nodiscard]] const core::RoomPresentationResolution* room_presentation() const noexcept

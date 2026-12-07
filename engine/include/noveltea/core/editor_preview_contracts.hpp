@@ -505,6 +505,9 @@ struct TypedEditorRoomPreviewDocument {
     std::optional<TypedFocusedRoomCompositionDefinition> composition;
     // Presence (even with no mounts) replaces the implicit Room Canvas.
     std::shared_ptr<const TypedEditorStagePreviewDocument> spatial;
+    // One-shot Room authority: a bounded compiled initial world. Interactive
+    // Room Edit still uses the ordinary authored preview projection above.
+    std::shared_ptr<const CompiledProject> static_project;
 };
 
 enum class EditorPreviewLayoutKind : std::uint8_t {
@@ -538,6 +541,10 @@ struct TypedEditorLayoutPreviewDocument {
     std::optional<ShaderMaterialProject> shader_materials;
     TypedEditorPreviewCursorSettings cursors;
     TypedEditorAuthoredPreviewEnvironment environment;
+    // Native one-shot preview metadata; interactive documents omit it.
+    std::optional<compiled::Localization> localization;
+    std::optional<AssetId> default_font;
+    std::optional<std::uint64_t> sample_time_ms;
 };
 
 struct TypedEditorShaderPreviewDocument {

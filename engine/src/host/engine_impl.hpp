@@ -282,6 +282,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     bool m_audio_enabled = true;
     bool m_preview_widget = false;
     bool m_static_focused_preview = false;
+    std::uint64_t m_static_sample_time_ms = 0;
     std::optional<core::compiled::Localization> m_static_localization;
     bool m_show_fps_counter = false;
     uint32_t m_fps_sample_frames = 0;

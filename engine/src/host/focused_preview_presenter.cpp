@@ -6,10 +6,14 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/presentation/runtime_presentation_model.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/runtime/runtime_executor.hpp"
 #include "noveltea/runtime/runtime_query_provider.hpp"
 #include "noveltea/render/shader_manifest.hpp"
+#include "noveltea/text/font.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
+#include "stage_realizers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +26,12 @@
 
 namespace noveltea::host {
 namespace {
+
+struct StaticRoomExecution {
+    std::shared_ptr<const core::CompiledProject> project;
+    presentation::RuntimePresentationModel model;
+    std::unique_ptr<runtime::RuntimeExecutor> executor;
+};
 
 core::Diagnostic error(std::string code, std::string message, std::string pointer = {})
 {
@@ -94,6 +104,18 @@ void replace_all(std::string& value, std::string_view needle, std::string_view r
         value.replace(position, needle.size(), replacement);
         position += replacement.size();
     }
+}
+
+std::string static_layout_default_style(const assets::AssetManager& assets, std::string prefix = {})
+{
+    const auto& alias = assets.font_config().default_alias;
+    std::string family = alias == kSystemFontAlias ? std::string(kSystemFontDisplayName) : alias;
+    replace_all(family, "\\", "\\\\");
+    replace_all(family, "'", "\\'");
+    // A one-shot document has no shell stylesheet to inherit from. Use
+    // the same Project default/system font, before authored CSS overrides.
+    prefix += "\nbody { font-family: '" + family + "'; }\n";
+    return prefix;
 }
 
 core::editor::TypedFocusedRoomLayoutDefinition
@@ -1491,6 +1513,13 @@ FocusedPreviewPresenter::build_asset_requests(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
     }
+    // Static subjects using only built-in shader programs do not carry a
+    // project-compiled shader resource from which to infer the variant.
+    if (request.static_only && !active_shader_variant && m_dependencies.active_shader_variant) {
+        const auto variant = m_dependencies.active_shader_variant();
+        if (!variant.empty())
+            active_shader_variant = std::string(variant);
+    }
     if (room && room->snapshot) {
         const auto add_visual = [&](const std::optional<core::compiled::Visual>& visual) {
             if (!visual)
@@ -1659,6 +1688,125 @@ FocusedPreviewPresenter::prepare_room_state(
     const core::editor::TypedEditorRoomPreviewDocument& document,
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
 {
+    using Result = core::Result<FocusedState, core::Diagnostics>;
+    if (document.static_project) {
+        if (!request.static_only || !document.spatial || document.room_id != request.record_id)
+            return Result::failure({error("editor_preview.static_room_context",
+                                          "Static Room authority requires an isolated worker.")});
+        const auto room = decoded_id<core::RoomId>(document.room_id);
+        const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
+        if (!generation)
+            return Result::failure({error("editor_preview.focused_generation_invalid",
+                                          "Invalid static Room generation.")});
+        auto execution = std::make_shared<StaticRoomExecution>();
+        execution->project = document.static_project;
+        const auto& project = *execution->project;
+        auto modules = m_dependencies.scripts.prepare_project_modules(project);
+        if (!modules)
+            return Result::failure(script_error(modules.error()));
+        auto bootstrap = m_dependencies.scripts.run_project_bootstrap();
+        if (!bootstrap)
+            return Result::failure(script_error(bootstrap.error()));
+        auto hooks = m_dependencies.scripts.freeze_project_hooks();
+        if (!hooks)
+            return Result::failure(script_error(hooks.error()));
+        auto created = runtime::RuntimeExecutor::create(project, m_dependencies.scripts,
+                                                        execution->model, *generation);
+        if (!created)
+            return Result::failure(std::move(created).error());
+        execution->executor = std::move(created).value();
+        auto& executor = *execution->executor;
+        const core::RoomVisitContext visit{
+            room, std::nullopt, std::nullopt, core::RoomEntryCause::DirectedRoomChange, 1, 1};
+        auto resolved =
+            executor.resolve_room_snapshot(visit, project.localization().default_locale);
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        auto draft = core::RoomLoweringDraftBuilder::prepare(
+            project, resolved.value(),
+            core::build_room_presentation_visual_catalog(project, executor.world(),
+                                                         resolved.value()));
+        if (!draft)
+            return Result::failure(std::move(draft).error());
+        const auto* definition = executor.world().resolved_configuration(room);
+        const core::SpatialDefinitions empty;
+        const auto& authored = project.spatial() ? *project.spatial() : empty;
+        const core::RoomStageSource source{
+            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)}, room,
+            definition, draft.value(), resolved.value().presentation.overlays};
+        auto projected = core::RoomStageProjection::prepare(m_committed.occurrences, project,
+                                                            executor.world(), {source}, authored);
+        if (!projected)
+            return Result::failure(std::move(projected).error());
+        auto prepared = prepare_stage_state(request, *document.spatial, mounted_layouts, room,
+                                            std::move(projected).value());
+        if (!prepared)
+            return prepared;
+        auto& state = prepared.value();
+        state.owner.room_adapter = true;
+        state.room_resolution = std::move(resolved).value();
+        state.static_gameplay_values.mode = "room";
+        state.static_gameplay_values.room = state.room_resolution->view;
+        const auto append_layout =
+            [&](const core::LayoutId& id, std::string instance,
+                core::editor::TypedFocusedRoomLayoutDefinition::MountKind kind,
+                std::string semantic_id, std::int32_t order, bool visible) {
+                const auto found =
+                    std::ranges::find(document.spatial->layouts, id.text(),
+                                      &core::editor::TypedEditorLayoutPreviewDocument::layout_id);
+                if (found == document.spatial->layouts.end())
+                    return false;
+                auto layout = standalone_layout_definition(
+                    *found, static_layout_default_style(m_dependencies.assets));
+                layout.instance_id = std::move(instance);
+                layout.mount_kind = kind;
+                layout.standalone_fragment_host = false;
+                layout.visible = visible;
+                layout.order = order;
+                using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+                if (kind == Kind::RoomOverlay)
+                    layout.overlay_id = std::move(semantic_id);
+                else
+                    layout.placement_id = std::move(semantic_id);
+                mounted_layouts.push_back(std::move(layout));
+                return true;
+            };
+        using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+        for (const auto& overlay : state.room_resolution->presentation.overlays) {
+            const auto authored_overlay = std::ranges::find(definition->overlays, overlay.overlay,
+                                                            &core::compiled::RoomOverlay::id);
+            const auto order =
+                authored_overlay == definition->overlays.end() ? 0 : authored_overlay->order;
+            if (!append_layout(overlay.layout, "overlay-" + overlay.overlay.text(),
+                               Kind::RoomOverlay, overlay.overlay.text(), order, overlay.visible))
+                return Result::failure(
+                    {error("editor_preview.layout_missing",
+                           "Resolved Room overlay is outside the Layout catalog.")});
+        }
+        if (!authored.room_mounts.contains(room))
+            for (const auto& placement : state.room_resolution->view.placements)
+                if (placement.layout &&
+                    !append_layout(*placement.layout, "placement-" + placement.placement.text(),
+                                   Kind::RoomPlacement, placement.placement.text(),
+                                   placement.layout_order.value_or(0), true))
+                    return Result::failure(
+                        {error("editor_preview.layout_missing",
+                               "Resolved Room placement is outside the Layout catalog.")});
+        if (!m_dependencies.scripts.static_initialization_failure().empty())
+            return Result::failure(
+                {error("editor_preview.static_room_initialization",
+                       std::string(m_dependencies.scripts.static_initialization_failure()))});
+        auto environment = m_dependencies.scripts.create_environment(data_asset_bindings(request));
+        if (!environment)
+            return Result::failure(script_error(environment.error()));
+        state.script_environment = environment.value();
+        state.static_room_gateway = &executor.gateway();
+        state.query_provider =
+            std::shared_ptr<runtime::RuntimeQueryProvider>(execution, &executor.gateway());
+        state.cursor_commands =
+            std::shared_ptr<runtime::RuntimeCursorCommandProvider>(execution, &executor.gateway());
+        return prepared;
+    }
     FocusedState state;
     state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
@@ -2095,7 +2243,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     const core::editor::FocusedEditorDocumentRequest& request,
     const core::editor::TypedEditorStagePreviewDocument& document,
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
-    std::optional<core::RoomId> room)
+    std::optional<core::RoomId> room, std::optional<core::StageOccurrences> projected)
 {
     using Result = core::Result<FocusedState, core::Diagnostics>;
     if (document.composition_context) {
@@ -2134,7 +2282,7 @@ FocusedPreviewPresenter::prepare_stage_state(
             return Result::failure(
                 {error("editor_preview.composition_context",
                        "Composition preview cannot contain a conflicting transient Stage.")});
-        if (context.space == core::StageSpace::World3D) {
+        if (context.space == core::StageSpace::World3D || request.static_only) {
             // Frame the effective, bound geometry, not the authored defaults.
             // This temporary expansion has no resource or presentation leases.
             core::StageOccurrences framing;
@@ -2146,51 +2294,97 @@ FocusedPreviewPresenter::prepare_stage_state(
             if (!mounted)
                 return Result::failure(std::move(mounted).error());
             const auto& snapshot = framing.snapshot();
-            auto geometry = core::evaluate_world_output(
-                snapshot.stages.front(), snapshot.outputs.front(),
-                {0, 0, static_cast<float>(reference.width), static_cast<float>(reference.height)},
-                snapshot.desired);
-            if (!geometry)
-                return Result::failure(std::move(geometry).error());
-            if (!geometry.value().draws.empty()) {
-                const float inf = std::numeric_limits<float>::infinity();
-                Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
-                for (const auto& draw : geometry.value().draws) {
-                    core::InputBox bounds;
-                    if (const auto* rect = std::get_if<Rect>(&draw.shape))
-                        bounds = {{rect->x, rect->y, 0},
-                                  {rect->x + rect->width, rect->y + rect->height, 0}};
-                    else
-                        bounds = std::get<core::InputBox>(draw.shape);
-                    for (const float x : {bounds.minimum.x, bounds.maximum.x})
-                        for (const float y : {bounds.minimum.y, bounds.maximum.y})
-                            for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
-                                const auto p = core::transform_point(draw.world, {x, y, z});
-                                minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
-                                           std::min(minimum.z, p.z)};
-                                maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
-                                           std::max(maximum.z, p.z)};
-                            }
+            if (context.space == core::StageSpace::Canvas2D) {
+                auto samples = stage_detail::sample_static_stage_motion(
+                    snapshot, snapshot.stages.front(), document.sample_time_ms.value_or(0));
+                if (!samples)
+                    return Result::failure(std::move(samples).error());
+                auto geometry =
+                    core::evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                 {0, 0, static_cast<float>(reference.width),
+                                                  static_cast<float>(reference.height)},
+                                                 snapshot.desired, samples.value().eval);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().sprites.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec2 minimum{inf, inf}, maximum{-inf, -inf};
+                    for (const auto& sprite : geometry.value().sprites)
+                        for (const auto& point : sprite.corners) {
+                            if (!std::isfinite(point.x) || !std::isfinite(point.y))
+                                return Result::failure(
+                                    {error("editor_preview.composition_framing",
+                                           "Composition bounds are not finite.")});
+                            minimum = {std::min(minimum.x, point.x), std::min(minimum.y, point.y)};
+                            maximum = {std::max(maximum.x, point.x), std::max(maximum.y, point.y)};
+                        }
+                    const float width = static_cast<float>(reference.width);
+                    const float height = static_cast<float>(reference.height);
+                    const float fit = 1.2f * std::max((maximum.x - minimum.x) / width,
+                                                      (maximum.y - minimum.y) / height);
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Canvas2D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    lens.zoom = fit > 0 ? 1 / fit : 1;
+                    framed.transform.position = {minimum.x + (maximum.x - minimum.x - width) / 2,
+                                                 minimum.y + (maximum.y - minimum.y - height) / 2,
+                                                 0};
+                    if (!std::isfinite(lens.zoom) || lens.zoom <= 0 ||
+                        !std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
                 }
-                auto& framed = preview_stage->second.nodes.front();
-                auto& lens = std::get<core::Perspective3D>(
-                    std::get<core::Camera>(framed.attachments.front()).projection);
-                const float aspect = static_cast<float>(reference.width) / reference.height;
-                const float half_x = (maximum.x - minimum.x) / 2;
-                const float half_y = (maximum.y - minimum.y) / 2;
-                const float tangent =
-                    std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
-                const float distance =
-                    std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
-                framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
-                                             maximum.z + distance};
-                lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
-                if (!std::isfinite(framed.transform.position.x) ||
-                    !std::isfinite(framed.transform.position.y) ||
-                    !std::isfinite(framed.transform.position.z) || !std::isfinite(lens.far_clip))
-                    return Result::failure(
-                        {error("editor_preview.composition_framing",
-                               "Composition bounds exceed the preview camera range.")});
+            } else {
+                auto geometry =
+                    core::evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                                {0, 0, static_cast<float>(reference.width),
+                                                 static_cast<float>(reference.height)},
+                                                snapshot.desired);
+                if (!geometry)
+                    return Result::failure(std::move(geometry).error());
+                if (!geometry.value().draws.empty()) {
+                    const float inf = std::numeric_limits<float>::infinity();
+                    Vec3 minimum{inf, inf, inf}, maximum{-inf, -inf, -inf};
+                    for (const auto& draw : geometry.value().draws) {
+                        core::InputBox bounds;
+                        if (const auto* rect = std::get_if<Rect>(&draw.shape))
+                            bounds = {{rect->x, rect->y, 0},
+                                      {rect->x + rect->width, rect->y + rect->height, 0}};
+                        else
+                            bounds = std::get<core::InputBox>(draw.shape);
+                        for (const float x : {bounds.minimum.x, bounds.maximum.x})
+                            for (const float y : {bounds.minimum.y, bounds.maximum.y})
+                                for (const float z : {bounds.minimum.z, bounds.maximum.z}) {
+                                    const auto p = core::transform_point(draw.world, {x, y, z});
+                                    minimum = {std::min(minimum.x, p.x), std::min(minimum.y, p.y),
+                                               std::min(minimum.z, p.z)};
+                                    maximum = {std::max(maximum.x, p.x), std::max(maximum.y, p.y),
+                                               std::max(maximum.z, p.z)};
+                                }
+                    }
+                    auto& framed = preview_stage->second.nodes.front();
+                    auto& lens = std::get<core::Perspective3D>(
+                        std::get<core::Camera>(framed.attachments.front()).projection);
+                    const float aspect = static_cast<float>(reference.width) / reference.height;
+                    const float half_x = (maximum.x - minimum.x) / 2;
+                    const float half_y = (maximum.y - minimum.y) / 2;
+                    const float tangent =
+                        std::tan(lens.vertical_fov_degrees * std::numbers::pi_v<float> / 360);
+                    const float distance =
+                        std::max(1.0f, 1.2f * std::max(half_y, half_x / aspect) / tangent);
+                    framed.transform.position = {minimum.x + half_x, minimum.y + half_y,
+                                                 maximum.z + distance};
+                    lens.far_clip = std::max(lens.far_clip, maximum.z - minimum.z + distance + 1);
+                    if (!std::isfinite(framed.transform.position.x) ||
+                        !std::isfinite(framed.transform.position.y) ||
+                        !std::isfinite(framed.transform.position.z) ||
+                        !std::isfinite(lens.far_clip))
+                        return Result::failure(
+                            {error("editor_preview.composition_framing",
+                                   "Composition bounds exceed the preview camera range.")});
+                }
             }
         }
         auto wrapped = document;
@@ -2320,10 +2514,14 @@ FocusedPreviewPresenter::prepare_stage_state(
     std::vector<core::StageMount> mounts;
     for (const auto& mount : document.mounts)
         mounts.push_back({{mount_owner, mount.slot}, mount.stage});
-    auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
-    if (!occurrences)
-        return Result::failure(std::move(occurrences).error());
-    state.occurrences = std::move(occurrences).value();
+    if (projected)
+        state.occurrences = std::move(*projected);
+    else {
+        auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
+        if (!occurrences)
+            return Result::failure(std::move(occurrences).error());
+        state.occurrences = std::move(occurrences).value();
+    }
     for (const auto& stage : state.occurrences.snapshot().stages) {
         for (const auto& node : stage.nodes) {
             require_material(node.flatten_material);
@@ -2361,10 +2559,12 @@ FocusedPreviewPresenter::prepare_stage_state(
                             diagnostics.push_back(
                                 error("editor_preview.manifest_path_missing",
                                       "Stage Layout source is outside the manifest."));
-                    auto definition = standalone_layout_definition(
-                        *layout, m_dependencies.standalone_layout_style_prefix(
-                                     layout->layout_kind ==
-                                     core::editor::EditorPreviewLayoutKind::Fragment));
+                    auto prefix = m_dependencies.standalone_layout_style_prefix(
+                        layout->layout_kind == core::editor::EditorPreviewLayoutKind::Fragment);
+                    if (request.static_only)
+                        prefix =
+                            static_layout_default_style(m_dependencies.assets, std::move(prefix));
+                    auto definition = standalone_layout_definition(*layout, std::move(prefix));
                     definition.instance_id = "surface-" + std::to_string(node.occurrence.number());
                     definition.surface_node = node.occurrence;
                     mounted_layouts.push_back(std::move(definition));
@@ -2460,10 +2660,13 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_dependencies.complete(request, "failed", diagnostics);
         return false;
     };
-    if (request.static_only && (request.kind != core::editor::FocusedEditorDocumentKind::Stage ||
-                                request.room_adapter || request.composition_adapter))
-        return reject({error("editor_preview.static_subject_unsupported",
-                             "Static native rendering currently supports only Stage documents.")});
+    if (request.static_only && request.kind == core::editor::FocusedEditorDocumentKind::Shader)
+        return reject(
+            {error("editor_preview.static_subject_unsupported",
+                   "Static native rendering requires a supported spatial or Layout document.")});
+    if (request.static_only && !m_dependencies.scripts.static_initialization_active())
+        return reject({error("editor_preview.static_initialization_context",
+                             "Static native rendering requires restricted Lua initialization.")});
     if (request.project_instance_id != m_project_instance_id) {
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();
@@ -2507,6 +2710,13 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         auto decoded = core::editor::decode_editor_preview_document_text(kind, request.data_json);
         if (!decoded) {
             return reject(std::move(decoded).error());
+        }
+        if (request.static_only) {
+            const auto* layout =
+                std::get_if<core::editor::TypedEditorLayoutPreviewDocument>(decoded.value_if());
+            if (!layout || !layout->sample_time_ms || !layout->localization)
+                return reject({error("editor_preview.static_layout_context",
+                                     "Static Layout requires a fixed time and locale.")});
         }
         ShaderMaterialProject materials;
         std::visit(
@@ -2575,10 +2785,16 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         if (!decoded)
             return core::Result<FocusedState, core::Diagnostics>::failure(
                 std::move(decoded).error());
-        auto closure = validate_room_manifest_closure(request, decoded.value());
-        if (!closure)
+        if (request.static_only != bool(decoded.value().static_project))
             return core::Result<FocusedState, core::Diagnostics>::failure(
-                std::move(closure).error());
+                {error("editor_preview.static_room_context",
+                       "Static and interactive Room authority cannot be interchanged.")});
+        if (!request.static_only) {
+            auto closure = validate_room_manifest_closure(request, decoded.value());
+            if (!closure)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    std::move(closure).error());
+        }
         room_document = std::move(decoded).value();
         return prepare_room_state(request, *room_document, mounted_layouts);
     }();
@@ -2654,6 +2870,7 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                             .revision = candidate.request.revision,
                             .apply_sequence = candidate.request.apply_sequence};
     prepared_state.materials = candidate.materials;
+    prepared_state.static_only = candidate.request.static_only;
 
     const auto fail = [&](core::Diagnostics diagnostics) {
         m_dependencies.layouts.rollback_focused_preview();
@@ -2717,7 +2934,9 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                 runtime::RuntimeCapabilityIssuer issuer(
                     *prepared_state.query_provider, *prepared_state.cursor_commands, *generation);
                 const auto capabilities =
-                    issuer.issue(runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
+                    issuer.issue(candidate.request.static_only
+                                     ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
+                                     : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent);
                 if (!capabilities) {
                     preparation_diagnostics = {
                         error("editor_preview.focused_layout_capabilities_failed",
@@ -2725,11 +2944,12 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
                     return false;
                 }
                 m_dependencies.bind_candidate_materials(&candidate.materials);
+                auto prefix = m_dependencies.standalone_layout_style_prefix(
+                    document.layout_kind == core::editor::EditorPreviewLayoutKind::Fragment);
+                if (candidate.request.static_only)
+                    prefix = static_layout_default_style(m_dependencies.assets, std::move(prefix));
                 auto staged = m_dependencies.layouts.stage_focused_preview(
-                    {standalone_layout_definition(
-                        document, m_dependencies.standalone_layout_style_prefix(
-                                      document.layout_kind ==
-                                      core::editor::EditorPreviewLayoutKind::Fragment))},
+                    {standalone_layout_definition(document, std::move(prefix))},
                     m_dependencies.scripts, prepared_state.script_environment, *capabilities);
                 m_dependencies.bind_candidate_materials(nullptr);
                 if (!staged) {
@@ -2786,6 +3006,12 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
         fail(std::move(preparation_diagnostics));
         return;
     }
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty()) {
+        fail({error("editor_preview.static_layout_initialization",
+                    std::string(m_dependencies.scripts.static_initialization_failure()))});
+        return;
+    }
 
     auto committed = transaction.commit_on_owner(false);
     if (!committed) {
@@ -2803,12 +3029,40 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     release_state(m_rollback);
     m_rollback = std::move(m_committed);
     m_committed = std::move(prepared_state);
-    m_dependencies.layouts.commit_focused_preview();
+    if (candidate.request.static_only) {
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(candidate.request.apply_sequence);
+        runtime::RuntimeCapabilityIssuer issuer(*m_committed.query_provider,
+                                                *m_committed.cursor_commands, *generation);
+        const auto capabilities =
+            issuer.issue(runtime::RuntimeCapabilityProfile::StaticLayoutInitialization);
+        if (!capabilities) {
+            m_dependencies.complete(candidate.request, "failed",
+                                    {error("editor_preview.focused_layout_capabilities_failed",
+                                           "Static Layout capabilities could not be issued")});
+            return;
+        }
+        auto activation =
+            m_dependencies.scripts.activate_environment(m_committed.script_environment);
+        m_dependencies.scripts.replace_runtime_capabilities(*capabilities);
+        m_dependencies.layouts.commit_focused_preview();
+        m_dependencies.scripts.clear_runtime_capabilities();
+        m_dependencies.scripts.seal_static_initialization();
+    } else {
+        m_dependencies.layouts.commit_focused_preview();
+    }
     m_dependencies.stage.reset();
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     m_dependencies.world_resources.clear();
-    m_dependencies.complete(candidate.request, "applied", {});
+    if (candidate.request.static_only &&
+        !m_dependencies.scripts.static_initialization_failure().empty())
+        m_dependencies.complete(
+            candidate.request, "failed",
+            {error("editor_preview.static_layout_initialization",
+                   std::string(m_dependencies.scripts.static_initialization_failure()))});
+    else
+        m_dependencies.complete(candidate.request, "applied", {});
 }
 
 void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet leases)
@@ -2842,8 +3096,11 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         release_state(candidate.state);
         return;
     }
-    runtime::RuntimeCapabilityIssuer layout_issuer(*candidate.state.query_provider,
-                                                   *candidate.state.cursor_commands, *generation);
+    auto layout_issuer =
+        candidate.state.static_room_gateway
+            ? runtime::RuntimeCapabilityIssuer(*candidate.state.static_room_gateway, *generation)
+            : runtime::RuntimeCapabilityIssuer(*candidate.state.query_provider,
+                                               *candidate.state.cursor_commands, *generation);
     const auto layout_capabilities =
         layout_issuer.issue(candidate.request.static_only
                                 ? runtime::RuntimeCapabilityProfile::StaticLayoutInitialization
@@ -2856,7 +3113,17 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         return;
     }
     std::unordered_map<std::string, core::PresentationLayoutRoomGeometry> room_layout_geometries;
-    if (candidate.room_document) {
+    if (candidate.room_document && candidate.room_document->static_project) {
+        const auto room = decoded_id<core::RoomId>(candidate.room_document->room_id);
+        const auto* definition = candidate.room_document->static_project->find_room(room);
+        const auto& space = definition->presentation_space;
+        const core::PresentationCamera camera{space, space.default_view};
+        for (const auto& placement : definition->placements)
+            if (placement.presentation.layout)
+                room_layout_geometries.insert_or_assign(
+                    placement.id.text(),
+                    core::PresentationLayoutRoomGeometry{placement.bounds, camera});
+    } else if (candidate.room_document) {
         const auto& space = candidate.room_document->world.presentation_space;
         const core::PresentationCamera camera{{.size = space.size,
                                                .bounds = space.bounds,

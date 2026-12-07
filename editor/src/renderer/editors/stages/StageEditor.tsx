@@ -122,7 +122,6 @@ export function StageEditor({
   const configSequence = useRef(0);
   const configuredSelectionEpoch = useRef(-1);
   const proofRef = useRef(proof);
-  proofRef.current = proof;
   const prepareOverlayRetirement = useCallback((nextWorkingRevision: number) => {
     const queue = queueRef.current;
     if (!queue) return;
@@ -136,15 +135,21 @@ export function StageEditor({
   const handleApplied = useCallback(
     (result: AppliedPreviewDocumentResult) => {
       if (result.disposition === 'superseded') return;
-      setProof((previous) =>
+      const previous = proofRef.current;
+      if (
         previous?.projectRevision === projectRevision &&
         previous.inputs === inputs &&
         previous.result.revision === result.revision &&
         previous.result.sampleGeneration === result.sampleGeneration &&
         previous.result.projectInstanceId === result.projectInstanceId
-          ? previous
-          : { result, projectRevision, inputs },
-      );
+      )
+        return;
+      // The native host can deliver the next pointer-down immediately after
+      // retiring the acknowledged overlay, before React commits this render.
+      // Publish the exact admitted proof synchronously for event admission.
+      const next = { result, projectRevision, inputs };
+      proofRef.current = next;
+      setProof(next);
     },
     [projectRevision, inputs],
   );

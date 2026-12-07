@@ -737,7 +737,7 @@ jobs:
     name: Linux native production CLI certification
     runs-on: ubuntu-24.04
     needs: linux-cli
-    timeout-minutes: 45
+    timeout-minutes: 65
 
     steps:
       - name: Checkout
@@ -756,6 +756,8 @@ jobs:
 
       - name: Set up Linux native dependencies
         uses: ./.github/actions/setup-linux-native
+        with:
+          graphics: "true"
 
       - name: Download CLI certification shader headers
         uses: actions/download-artifact@v7
@@ -774,6 +776,28 @@ jobs:
 
       - name: Verify exact Build-produced Linux CLI candidate
         run: node scripts/ci/release-candidate.mjs verify --candidate linux-host-cli-x64 --stage qualify
+
+      - name: Qualify installed Linux focused rendering without display, GPU or graphics libraries
+        run: |
+          node editor/scripts/check-native-cli-closure.mjs
+          cmake -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330 \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="$PWD/build/cli/linux/assets/system" \
+            -P cmake/CompileNovelTeaShaders.cmake
+          mkdir -p build/reports/cli-focused-rendering
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo --cpu-only \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/cpu-render.log"
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/no-graphics.json"
+
+      - name: Upload Linux focused rendering qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-linux-focused-rendering-evidence
+          path: build/reports/cli-focused-rendering
+          if-no-files-found: error
 
       - name: Build native editor production bundles
         run: pnpm -C editor exec vp pack
@@ -2429,7 +2453,7 @@ jobs:
     name: Actual production player launch (${{ matrix.platform }}-${{ matrix.variant }})
     runs-on: ${{ matrix.runner }}
     needs: [production-desktop-player-linux, production-linux-release-cli]
-    timeout-minutes: 35
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -2492,6 +2516,27 @@ jobs:
         run: |
           node scripts/ci/release-candidate.mjs verify --candidate ${{ matrix.cli_candidate }} --stage qualify
           node scripts/ci/materialize-candidate-template.mjs ${{ matrix.candidate }}
+      - name: Qualify downloaded release Linux CLI focused rendering
+        if: matrix.platform == 'linux' && matrix.variant == 'release'
+        run: |
+          node editor/scripts/check-native-cli-closure.mjs
+          cmake -DNOVELTEA_VERIFY_ONLY=ON -DNOVELTEA_SHADER_VARIANTS=glsl-330 \
+            -DNOVELTEA_SHADER_OUTPUT_ROOT="$PWD/build/cli/linux/assets/system" \
+            -P cmake/CompileNovelTeaShaders.cmake
+          mkdir -p build/reports/cli-focused-rendering
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo --cpu-only \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/cpu-render.log"
+          sudo -n python3 tests/native_cli/focused_render_isolation.py --sudo \
+            --cli "$PWD/build/cli/linux/noveltea" --source-root "$PWD" \
+            --report "$PWD/build/reports/cli-focused-rendering/no-graphics.json"
+      - name: Upload release Linux focused rendering qualification evidence
+        if: always() && matrix.platform == 'linux' && matrix.variant == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: noveltea-release-linux-focused-rendering-evidence
+          path: build/reports/cli-focused-rendering
+          if-no-files-found: error
       - name: Provision pinned software OpenGL to test real Windows launch
         if: runner.os == 'Windows'
         shell: pwsh

@@ -44,7 +44,7 @@ is a development-only forwarder to an installed, authenticated C++ binary.
 Neither the public CLI nor resident workers require Node at runtime.
 Editor-only native tooling calls use the same installed executable through
 the private `__editor-native <operation>` entry point: bounded JSON stdin,
-native operation dispatch and JSON stdout. This is not part of the 45-path
+native operation dispatch and JSON stdout. This is not part of the 51-path
 public CLI inventory and does not start a ScriptC host or JavaScript runtime.
 
 ## Completed migration history
@@ -53,7 +53,7 @@ The pre-#551 direct-C++ candidate, partial compiler parity, native mutation tria
 ScriptC/QuickJS cutover gates, and dated certification notes are preserved in the
 [Native CLI cutover archive](../archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md).
 Those candidate-only switches and historical acceptance states are not supported
-production operation. The current 45-path public command contract is verified by
+production operation. The current 51-path public command contract is verified by
 `node editor/scripts/certify-native-cli-inventory.mjs`, sourcing the canonical C++ help
 contract at `tools/editor_tool/native_cli_help.txt`. The obsolete `editor/src/cli`
 TypeScript command engine and its differential CI oracle are retired; Electron
@@ -108,11 +108,18 @@ and Interaction rules. These author-only references persist in YAML and portable
 exports, but have no runtime effect and do not require a Story root. See
 [Project narrative traceability](../engine/PROJECT.md#optional-narrative-traceability-529).
 
-## Static Stage rendering (Linux)
+## Static rendering (Linux)
+
+See the [Linux focused rendering qualification ledger](../architecture/certifications/cli-focused-rendering.md)
+for the installed-archive gates and current certification status.
 
 ```sh
 noveltea render status --backend software --json
 noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json
+noveltea --project . render composition tile --output /tmp/composition.png --json
+noveltea --project . render animation custom-board-loop --output /tmp/animation.png --motion rest --json
+noveltea --project . render layout effects-panel --output /tmp/layout.png --json
+noveltea --project . render room hall --output /tmp/room.png --time-ms 250 --json
 ```
 
 The status probe initializes OpenGL and performs an offscreen readback without a
@@ -126,6 +133,33 @@ pixels. Integral Layout initialization is allowed with a shared restricted Lua
 budget; gameplay progression, simulated input, and frame callbacks are not.
 This is not a gameplay screenshot or a whole-Project validation.
 
+Composition rendering uses the existing Composition Contract and a detached
+synthetic Stage. The default space is Canvas2D; select World3D with
+`--space world-3d`. Supply optional typed overrides in a UTF-8 JSON object
+with `--inputs <file.json>`; omitted inputs retain their authored defaults.
+Resource-valued overrides use the authored reference form, for example
+`{"image":{"$ref":{"collection":"assets","id":"green"}}}`. Canvas2D
+framing fits sampled visual bounds with a 1.2 margin. Empty geometry uses
+the reference canvas. Animation rendering instead fits the authored Animation
+canvas and selects the authored default motion unless `--motion <id>` is
+specified. These subjects accept the common options but not `--camera`.
+
+Layout rendering uses the Project reference viewport and the existing document
+or fragment host, with declared Layout Contract defaults. Dedicated Lua,
+embedded RML Lua and initial load events are admitted only under the restricted
+initialization profile. There is no gameplay, input simulation or frame-event
+execution; shader and UI clocks use the requested fixed sample time.
+
+Room rendering resolves the isolated initial declared world using the native
+Room resolver, including pure Conditions and Room compose hooks. It renders
+the authored ordered Stage mounts or the implicit Room Canvas, and admits
+authored Layouts without the unrelated built-in gameplay HUD. It never enters
+a gameplay Room or runs lifecycle programs. The query world retains declared
+properties, traits, inventories, features and locations independently of the
+visual resources needed by the selected Room. Unrelated Room and entity
+presentation is not a mandatory resource dependency. Room accepts the common
+render options, not state overrides or camera selection.
+
 The selected locale applies to localized Asset realizations and managed
 Messages in integral Layout documents, with the declared font stack.
 Video-backed Stage Animations use the native prepared VP9/alpha representation;
@@ -134,8 +168,7 @@ cold preparation needs pinned FFmpeg, while a verified warm media cache does not
 `--backend auto|hardware|software` defaults to auto, with one software retry
 on graphics initialization failure. `--timeout-ms` defaults to 120000 and
 applies to preparation, rendering, and publication. No display server, audio,
-daemon, or Xvfb is required. Unsupported platforms return code 6. Only Stage
-and status are exposed at this implementation boundary.
+daemon, or Xvfb is required. Unsupported platforms return code 6.
 
 Output must be a .png path in an existing non-symlink directory, outside
 authored source/cache paths. A prior output is preserved on failure.
