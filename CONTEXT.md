@@ -40,7 +40,7 @@ A Project-defined immutable reusable gameplay blueprint that may seed a declared
 A Room, Character, or Interactable with its own stable semantic identity and authoritative state, whether declared in the Project or created during a Runtime Session. Runtime-created Gameplay Instances participate in checkpoints until explicitly destroyed.
 
 **Room**:
-A gameplay location that owns its local semantic structure, lifecycle behavior, navigation, and presentation defaults. Character and Interactable presence derives from Location rather than Room-owned membership lists.
+A semantic gameplay location that owns its local Features, Properties, lifecycle behavior, Exits, Reachability policy, and ordered Stage mount declarations (inline or standalone). A Room acts as the narrative context and interaction lens over its mounted Stages rather than owning a separate non-Stage visual hierarchy.
 _See_: `docs/engine/ROOM.md`
 
 **Current Room**:
@@ -86,7 +86,7 @@ _Avoid_: Object, Item, Item Stack
 _See_: `docs/engine/INTERACTABLE.md`
 
 **Location**:
-The single authoritative semantic destination of a Character or Interactable Instance. Room and Inventory presence derive from Location; visual presentation occurrences do not change it.
+The single authoritative semantic destination (Room, Inventory, or Unplaced) of an Interactable Instance, and an optional tracked semantic destination for a Character. Interactable presence derives from Location, whereas Character visual appearances on a Stage may be declared conditionally without changing Location.
 
 **Unplaced**:
 A Location state in which a Character or Interactable Instance still exists but belongs to no Room or Inventory.
@@ -100,6 +100,12 @@ Runtime UI presentation of one exact owner-qualified Inventory. Rows project exa
 
 **Containment**:
 The ancestry formed when an Interactable Instance is located in an owner-local Inventory. Its direct Location remains that Inventory while its ultimate world context follows the Inventory owner chain.
+
+**Reachability**:
+The Current Room's three-state Exploration policy (`full`, `distant`, or `visual-only`) determining how visible gameplay entities and mounted Stage Input Regions respond to player interaction from that Room, independent of visual presence on a shared Stage.
+
+**Drop Surface**:
+A spatial surface or slot pool on a Stage (such as a 2D mask with optional depth/scale ramp, a 3D surface plane/mask, or named drop slots) claimed by a Room to resolve deterministic placement for dropped Interactable Instances.
 
 **Hotspot**:
 A VN-semantic specialization of an Input Region that normally maps pointer input to a semantic interaction subject or Exit navigation target. A Hotspot may instead have the explicit `none` target while its geometry is being authored or intentionally kept inert; such a Hotspot is not hit-tested at runtime. A Hotspot is not itself a gameplay object or behavior.
@@ -117,7 +123,7 @@ A lightweight Room-owned presentation occurrence with a stable Room-local presen
 The derived description of how a Room is presented in a particular presentation context, assembled from Room declarations, semantic state, and desired presentation intent. Current-Room and Scene-staged presentations are distinct contexts; a Scene may stage a Room Presentation without changing the Current Room or running Room lifecycle. A Room Presentation is not an independently authoritative or saved copy of the Room.
 
 **Room Resolution**:
-The deterministic derivation of Room Presentation from Room declarations, semantic state, and scoped presentation intent. An optional resolution hook may modify only a temporary presentation draft and cannot perform gameplay side effects.
+The deterministic derivation of Room Presentation from mounted Stages, Room declarations, semantic state, and scoped presentation intent. Optional pure Stage and Room resolution hooks may modify only a temporary presentation draft and cannot perform gameplay side effects.
 _Avoid_: Room Composition
 
 **Exit**:
@@ -282,7 +288,7 @@ Typed reconstructible intent describing what should currently exist in a present
 Ordered finite or one-shot presentation or audio work with an explicit semantic lifecycle, skip behavior, replacement target, and checkpoint policy. Operation progress is not Desired Presentation State.
 
 **Stage**:
-A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, and presentation ownership. Multiple Stage outputs may compose together into a final viewport across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
+A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, presentation ownership, and a continuity policy (`room-local` reset by default, or `continuous` across Rooms that mount it). Stages may be authored inline inside a Room or as standalone reusable records, and multiple Stage outputs may compose together across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
 A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, or world-projected layouts.
@@ -305,7 +311,7 @@ _Avoid_: Stage Animation
 A non-seekable, disposable continuous presentation filter (such as pointer parallax, spring, smooth-damp, or noise drift) applied strictly as post-track visual realization on a Stage Node. Its filter state is never saved, resets cleanly on load or rollback, snaps neutrally during static timeline scrubbing, does not shift gameplay Input Region picking geometry, and cannot mutate authoritative gameplay state.
 
 **Input Region**:
-A spatial pointer hit-test attachment on a Stage Node that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
+A spatial hit-test and optional shader-highlight geometry attachment on a Stage Node—using 2D shapes or configurable masks (with hit tolerance), 3D primitive meshes, or 3D volumes—that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
 
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.

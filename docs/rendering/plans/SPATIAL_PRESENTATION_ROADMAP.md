@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Next complete the Linux CLI rendering initiative (#707/#716) before Phase 3 implementation; comprehensive legacy Room parity remains deferred under the revised Room authoring scope.
-**Last updated:** 2026-12-06 (#684 scope amendment and deferred Room–Stage design; Phase 1 acceptance remains at `4d2d4596f`).
+**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Next complete the Linux CLI rendering initiative (`#707`/`#716`), then Phase 3 (`#718`, `#719`–`#725`), then the Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials milestone (`#727`, `#728`–`#736`, ADR `0008` proposed) before Phase 4 (`StageController`).
+**Last updated:** 2026-12-06 (Room–Stage milestone specified in `#727` / `#728`–`#736` and ADR `0008` proposed; Phase 1 acceptance remains at `4d2d4596f`, Phase 2 at `0facd771e`/`37ce91373`).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
 
@@ -81,13 +81,15 @@ flowchart LR
 
     P3["<b>Phase 3 — SPECIFIED (#718)</b><br/>Hybrid R8 SDF/Grayscale · typography.yaml<br/>Per-Glyph Shaders · Modern BBCode v1<br/>Stage Text Attachment & Text Style"]:::next
 
+    RS["<b>Room–Stage — SPECIFIED (#727)</b><br/>Inline Stages · Continuity · Reachability<br/>Unified Masks · Drop Surfaces<br/>Transition Materials &amp; Legacy Retirement"]:::next
+
     P4["<b>Phase 4 — PLANNED</b><br/>Public Lua StageController API<br/>Minigame Contracts<br/>Headless Mock-Outcome Tests"]:::next
 
-    T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>Spine / Live2D Modules"]:::next
+    T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>3D AudioSource · Spine / Live2D Modules"]:::next
 
     P5["<b>Phase 5 — PLANNED</b><br/>PlayerProfileState · Rollback UI<br/>Auto/Skip/Hide · Audio DSP<br/>Ergonomic YAML Shorthands"]:::next
 
-    P1 --> CLEANUP --> P2 --> P3 --> P4 --> P5
+    P1 --> CLEANUP --> P2 --> P3 --> RS --> P4 --> P5
     CLEANUP -.-> T3D
     T3D -.-> P5
 ```
@@ -98,9 +100,10 @@ flowchart LR
 | **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 certified on the integration branch and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
 | **Phase 2** | `#677` (`#678`–`#687`), accepted | Phase 1 (`#652`); cleanup `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), native Room Edit cutover & deletion of Room WebGL2 mirror. | [Certification passed](../../architecture/certifications/spatial-phase2-certification.md): A/B/C fixtures, six-axis invariance, native Room cutover, matched-host performance and editor/platform regression. |
 | **Phase 3** | `Cruel/nt#718` (`#719`–`#725`) | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`. |
-| **Phase 4** | TBD *(grill after Phase 2/3)* | Phase 1 (recommended after Phase 2) | Public mount-owned Lua `StageController` authoring API, typed minigame contracts with `CheckpointBoundary` rules, headless mock-outcome injection for `noveltea test`. | Authored interactive minigame fixture running in player + passing headless `noveltea test` via mock-outcome injection + Save/Rollback/stale-handle safety. |
-| **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, bgfx particles, 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
-| **Phase 5** | TBD *(grill after Phases 2–4)* | Phases 2–4 | Cross-save `PlayerProfileState`, Rollback ring-buffer UI, Auto-Advance / Skip Seen / Hide UI, `miniaudio` DSP filters, ergonomic Dialogue/Scene YAML shorthands, optional retirement of legacy Room `props`/`environments` YAML. | Full VN player loop fixture covering Rollback UI, Skip Seen across saves, audio DSP load/rollback reconstruction, and shorthand YAML compilation. |
+| **Room–Stage Milestone** | `Cruel/nt#727` (`#728`–`#736`) | Phase 3 certification (`#725`, which includes `#715` & `#716`) | Inline Room Stage shortcut & atomic legacy Room spatial retirement, Stage `continuity: room-local \| continuous` + `ContinuousStagePresentationOwner`, Stage-wide presence + three-state `Reachability`, decoupled Character appearances, layered pure `resolve` hooks, `ShaderRole::Transition` + `CameraBlend`/`CameraTrack`, unified 2D/3D `Input Region` masks (`hitTolerance` + `HotspotOverlay`), unified 2D/3D `Drop Surface`s, `RoomEditor`/`StageEditor`/`Hotspot Focus` cutover. | Rendered-pixel Reference Fixture E across inline 2D & continuous multi-Room 2.5D/3D sets, migrated `feature-lab` 100% green, `#653` 2D perf parity, `#684` legacy parity backlog retired, ADR `0008` accepted. |
+| **Phase 4** | TBD *(grill after `#727`)* | `#727` / `#736` (Room–Stage continuity & ownership) | Public mount-owned Lua `StageController` authoring API, typed minigame contracts with `CheckpointBoundary` rules, headless mock-outcome injection for `noveltea test`, optional planar walkable-mask collision helpers. | Authored interactive minigame fixture running in player + passing headless `noveltea test` via mock-outcome injection + Save/Rollback/stale-handle safety. |
+| **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, 3D positional `AudioSource` attachment, bgfx particles, additive `Stage Node` primitives (`BlendMode`, `AlphaMask`/clipping, `ColorMatrix`/blur), 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
+| **Phase 5** | TBD *(grill after Phases 2–4)* | Phases 2–4 & `#727` | Cross-save `PlayerProfileState`, Rollback ring-buffer UI, Auto-Advance / Skip Seen / Hide UI, `miniaudio` DSP filters & seek/intro-loop markers, Inventory drag-and-drop onto `Drop Surface`s, ergonomic Dialogue/Scene YAML shorthands, VN accessibility/locale/bubble polish. | Full VN player loop fixture covering Rollback UI, Skip Seen across saves, audio DSP load/rollback reconstruction, and shorthand YAML compilation. |
 
 ---
 
@@ -212,40 +215,31 @@ flowchart LR
 
 ---
 
-### Deferred Room–Stage Ownership & Authoring Design (grill during #707; before Phase 4)
+### Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`Cruel/nt#727`)
 
-Maintainer direction (2026-12-06): Rooms remain semantic gameplay locations; Stages should
-be the canonical spatial authoring surface. A Room can declare an ordered stack of Stages,
-and transitions between Rooms should be able to retain explicitly shared mounted Stage
-instances while removing or adding other instances. Different Rooms may use different
-cameras or entry points within the same continuous spatial environment. This is design
-direction, not an implemented lifecycle contract or ratified schema.
+**Status:** Specified (`#727`, `#728`–`#736`) and documented in `docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md` (proposed) and `CONTEXT.md`. Implementation starts after Phase 3 certification (`#725`, which transitively includes `#715` and `#716`) and precedes Phase 4 (`StageController`). Do not block `#707`/`#716` or `#718` on this milestone.
 
-Resume a separate grilling session during #707 implementation. Do not block Phase 2
-closure, #707 or #718 on that design or its implementation; target resolution before
-the public Phase 4 StageController API. #707 static focused Room rendering continues
-using canonical shared native preparation and initial Room Resolution, without simulating
-Room transitions. No legacy schema or runtime correctness requirements are removed now.
+**Primary Goals:**
+1. Establish `Stage` as the sole spatial presentation primitive and `Room` as the narrative context and interaction lens over an ordered `stages:` stack—retiring legacy parallel Room spatial fields and `#684`'s deferred legacy Room Edit parity backlog atomically while keeping single-file 2D VN authoring effortless via an Inline Stage shortcut.
+2. Enable continuous multi-Room 2.5D/3D environments with retained live Stage occurrences, smooth camera handoff/blending/tracks, live dual-surface `Transition Material`s, unified 2D/3D configurable `Input Region` masks and highlights, and deterministic 2D/3D `Drop Surface`s.
 
-Open decisions:
-- Identity and lifetime authority for shared mounted instances vs. independent uses of a
-  Stage definition; ordered-stack reconciliation, repeated mounts, atomic admission,
-  camera changes, asset retention, and controller/animation continuity.
-- Current Room changes through scripted exits or spatial boundaries; semantic gameplay
-  bindings, anchors/entry points, Interactables, Cast, Hotspots and Composition signals.
-- Save/Load, Rollback, Replay, Scene ownership and checkpoint semantics for retained Stages.
-- Retire or retain legacy Room spatial fields as authoring shorthand; simplify the Room
-  editor to gameplay, mount management, camera/entry selection, bindings and preview
-  rather than duplicating Stage/Composition spatial editors.
-- Decide the fate of interim #684 tools and outstanding legacy selection visualization:
-  full per-target visual parity, explicit mount and Overlay bounds highlighting, hover,
-  selection labels, marquee breadth and full pixel certification. The actual-editor
-  missing-outline report remains unverified; do not claim visual parity.
-
-Starting context: `CONTEXT.md`, ADRs 0003/0004, current Room/Stage schemas and
-`RoomStageProjection`, native preview/CommandBus seams, and #684 review/closure evidence.
-Update the roadmap and publish a focused spec after grilling; no new lifecycle schema is
-introduced by this deferral.
+**Planned Scope (`#728`–`#736`):**
+- **Stage Continuity, Normalized Mount Identity, Reconciliation, Layered `resolve` & `Scene Stage` Isolation (`#728`):**
+  - Stage-declared `continuity: room-local | continuous` (default `room-local`; inline Stages always `room-local`), per-mount `camera: <node> | inherit` (falling back to the Stage's primary authored Camera on first entry or restore without a saved pose), and normalized `ContinuousStagePresentationOwner { StageId }` paired with a fixed canonical slot (1:1 with `StageId` in v1, independent of list order and Room-local mount aliases, rejecting duplicate mounts per Room, persisted in V1 `save-file` `stageNodes` and cleared cleanly on unmount).
+  - Atomic `FlowExecutor` candidate admission and stack reconciliation for **all** navigation modes including `Cut` (rolling back pre-commit hook writes cleanly on asset-admission failure, retaining compatible continuous mounts and reordering without remounting, resetting `room-local` mounts on every entry, retaining `continuous` mounts on same-Room re-entry unless `resetContinuous: true`), pure Stage-level Lua `resolve` hooks running on fresh drafts ahead of Room resolution, and strict `Scene Stage` isolation (`staged-room` always mounts under `ScenePresentationOwner`).
+- **Additive 2D/3D `Input Region`s, Configurable Masks & `HotspotOverlay` Highlights (`#729`, `#733`):**
+  - Add unified `Input Region` shapes and mask/highlight machinery across `2D Canvas` and `3D World` (analytic rects/polygons with Animation tracks, `visual-alpha`, per-region masks, indexed multi-region `Nearest`-sampled masks with background `0`, and `World3D` primitive `Box`/`Plane` meshes, `InputBox` volumes, and UV-mapped 2D masks on textured 3D planes—leaving `.glb` sub-meshes to the 3D Track) while keeping existing canonical V1 Room/Interactable boundaries intact until `#735`'s atomic cutover.
+  - Decouple logical-pixel CPU coverage `hitTolerance` (exact hits always outranking tolerance-only hits, pre-`Reactive Driver` neutral) from the exact un-dilated mask fed into configurable `HotspotOverlay` Materials, with `#733` upgrading the shared `Hotspot Focus` workspace to persist polygons/masks/`hitTolerance`/`HotspotOverlay` on standalone Stage Visuals immediately (keeping legacy Room background & Interactable Focus shapes unchanged until `#735` cuts over inline Room Stage Visuals and unified Interactable Presentations atomically).
+- **Unified 2D/3D `Drop Surface`s (`#730`):**
+  - `Stage Node` `Drop Surface` attachment covering `Canvas2D` drop regions with optional 2D depth/scale luminance masks and `World3D` masked surface planes or Drop Slot pools, claimed as an ordered list by Rooms and committed via the existing atomic world move into `SessionState`'s upgraded `DynamicRoomOccurrence` in **Stage-root coordinate space** keyed by `#728`'s normalized `StageMountKey` (preserving Inventory/Location/placement/RNG on failed drop and restoring committed Stage-root transforms without mask resampling on admitted save restore; seam-ready for future Inventory drag-and-drop).
+- **Stage-Wide Visual Presence, Three-State `Reachability` & `Location` Split (`#731`):**
+  - Keep Stages Room-agnostic while projecting visible Interactable Instances across all Rooms bound to a continuous mount key; enforce Current Room three-state `Reachability` (`full`, `distant` [Verb-filtered or `approachExit` through Current Room Exit guards], `visual-only`) both at `Verb Offer` discovery and at final Exploration command admission across all bound Verb slots; model shared stateful scenery as Interactable Instances; keep Interactables strictly single-`Location` while decoupling conditional Character cast appearances from optional tracked `Location`; expose atomic Room+slot relocation bound to the same authoritative revision as a deterministic canonical-camera frustum visibility query.
+- **Live Dual-Surface `Transition Material`s & Retained-Stage Camera Transitions (`#732`):**
+  - Add `ShaderRole::Transition` (renderer-owned premultiplied `s_source` stage 0 and `s_target` stage 1, `u_progress`, author textures, premultiplied-alpha replacement output, plus built-in presets) while keeping `Fade` single-surface (`native_scene_target_count = 1`) and scoping dual live-surface revision retention to `Dissolve` and `Transition Material`. Add retained-Stage `CameraBlend` (quaternion SLERP + position/zoom/FOV without double-rendering retained Stages) and `CameraTrack` (pure authored `Motion Track` camera paths taking precedence over ambient camera tracks and settling to destination Camera on completion or `Skip`) under one `RoomNavigationTransitionOperation` `CausalBarrier`.
+- **Additive Preparation → Single Atomic Cutover & Certification (`#734`–`#736`):**
+  - `#734` (*Additive Preparation*): internal inline-Stage lowering engine, `StageEditor` `continuity` / reverse-usage / exposed `Input Region` declarations / `Drop Surface` UI, and CLI focused-render groundwork—preserving the current canonical V1 Room format until `#735`.
+  - `#735` (*Single Atomic Cutover*): public Room inline-Stage + unified Hotspot + Room `compose` → `resolve` schema cutover across native C++, TypeScript, compiled-project, preview protocol, `contracts.tsv`, and migrated `feature-lab` (zero dual-schema window; fail-closed legacy-only and mixed-shape rejection tests), inline-origin `Hotspot Focus` integration, `RoomEditor` native `ViewportEditOverlay` inline editing, classified structural multi-owner **"Extract to Standalone Stage"** (`STRUCTURAL_AUTO_COMMIT_RULES`), and atomic retirement of legacy parallel Room spatial fields and `#684`'s deferred legacy parity backlog.
+  - `#736` (*Certification Gate*): permanent **Reference Fixture E**, exact platform/build/command matrix, 6-axis invariance table, current-schema candidate workload preparation for matched-host `#653` 2D performance parity, `feature-lab` behavioral coverage map, certification ledger (`docs/architecture/certifications/room-stage-certification.md`), policy & CLI link-closure verification, and ADR `0008` acceptance.
 
 ---
 
@@ -267,7 +261,8 @@ introduced by this deferral.
 - **Headless Mock-Outcome Test Injection (`noveltea test`):**
   - Native CLI / runtime test hook allowing authored flow tests and automated narrative/route verification to supply deterministic mock outcomes for interactive minigames headlessly without a GPU or human player input.
 
-**Phase 1–3 Seams & Existing Docs to Read Before Grilling:**
+**Phase 1–3 & Room–Stage Seams to Read Before Grilling:**
+- `docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md` and `#727` (`ContinuousStagePresentationOwner`, `continuity: room-local | continuous`, `camera: inherit`, and `RoomNavigationTransitionOperation` boundaries).
 - `#660` internal test-only Lua ergonomics probe (`tests/script/stage_lua_probe.hpp`, `tests/script/typed_runtime_session_tests.cpp`, and `engine/include/noveltea/runtime/runtime_command_gateway.hpp` — actual handle ergonomics, failure modes, and queued mutation seams).
 - `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md`, `docs/runtime/LUA_RUNTIME.md`, and `engine/include/noveltea/runtime/runtime_capabilities.hpp`.
 
@@ -277,6 +272,7 @@ introduced by this deferral.
 3. **Save/Rollback & Replay boundary during an active minigame:** Does entering an interactive minigame prohibit mid-game saving (checkpointing strictly at entry/exit boundaries), or allow explicit serializable minigame state? How does Replay record minigame completion?
 4. **Transient node budget & error containment:** Per-controller caps on spawned transient nodes and structured runtime recovery if a controller Lua script throws/errors mid-frame.
 5. **Headless `noveltea test` mock-outcome syntax:** Exact test-script syntax for stubbing minigame outcomes and asserting minigame inputs before returning mocked outcomes.
+6. **Planar walkable-mask / 2D-XZ collision helpers (optional Phase 4 / 3D Track slice):** Deterministic geometric slide/walkability queries over a Stage's walkable mask or 2D/XZ blocking shapes to support *Danganronpa* / *Hotel Dusk* free-roam controllers without a physics engine or navmesh.
 
 ---
 
@@ -296,6 +292,10 @@ Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly t
   - Stylized VN-appropriate lighting (cel/toon, rim light, simple Lambert/Blinn-Phong or minimal glTF shading) plus optional shadow-map `Render Surface` passes scheduled through `RenderHost`'s acyclic pass DAG.
 - **Particle Feature Module (bgfx):**
   - Declarative particle emitter attachment on `Stage Node` (2D and 3D rain, snow, petals, dust motes, embers) using transient GPU buffers and strictly `Disposable` simulation state (resetting cleanly on Load/Rollback, snapping neutrally on scrub).
+- **3D Positional `AudioSource` Attachment & Spatial Audio Binding:**
+  - `AudioSource` attachment on `Stage Node` (deriving 3D world position from the owning node's transform, using the active `Camera` node as the default `miniaudio` right-handed Y-up listener with optional explicit listener override, and degrading cleanly to stereo pan on `2D Canvas` Stages), plus generalizing `AudioPanSource` on one-shot/Voice audio operations into an optional snapshot-or-tracking spatial source binding.
+- **Additive `Stage Node` Visual Primitives:**
+  - Per-node `BlendMode` (`Normal`, `Add`, `Multiply`, `Screen`), subtree clipping (`clip_children`) and declarative `AlphaMask`, built-in `ColorMatrix` color-grading and `flatten` subtree `blur`, and optional live proxy/mirror projections via `Render Surface`s.
 - **3D Authoring & Editor Ergonomics:**
   - Optional 3D group `flatten` (if real authoring demand emerges), 3D camera framing shortcuts, light/frustum debug gizmos in `ViewportEditOverlay`, and `.glb` drag-and-drop asset placement.
 
@@ -323,18 +323,19 @@ Complete the end-to-end commercial visual-novel player experience and smooth out
 - **Player VN QoL Runtime & UI Primitives:**
   - **Rollback ring-buffer UI:** Bounded in-memory checkpoint ring buffer allowing players to step backward smoothly through recent dialogue lines and presentation states (reconstructing all `Stage`, `MotionTrack`, Stage `Text`, and audio state cleanly from desired state without mutating persistent `PlayerProfileState`).
   - **Auto-Advance, Skip (Seen / All), and Hide UI** runtime controls integrated with `ActiveText` reveal, voice-over completion, finite presentation operations, and RmlUi overlays.
-- **Audio DSP Filters (`miniaudio`):**
+- **Audio DSP Filters, Seeking & Voice Reactivity (`miniaudio`):**
   - Authorable, owner-scoped audio filters (low-pass muffled behind-a-door effect, simple reverb/room send, dialogue ducking) whose desired filter parameters live in authoritative desired audio state while DSP filter delay lines remain strictly `Disposable` and reconstruct cleanly on Load/Rollback.
-- **Ergonomic Dialogue/Scene YAML Shorthands & Optional Legacy Cleanup:**
-  - High-leverage YAML shorthands discovered from real AI-agent and human authoring across Phases 1–4 (reducing verbosity in Dialogue/Scene cues and common Stage moves without breaking canonical lowering).
-  - Legacy Room spatial YAML disposition is moved to the separate Room–Stage design frontier before Phase 4.
+  - Seamless intro-to-loop music markers (`loop_start`/`loop_end`), audio position `seek`, and optional live `AudioPurpose::Voice` amplitude (RMS envelope) as a `Reactive Driver` input for voice-driven lip-sync.
+- **VN Ergonomics, Accessibility & Deferred Interaction Seams:**
+  - High-leverage Dialogue/Scene YAML shorthands discovered across Phases 1–4 without breaking canonical lowering. *(Legacy Room spatial YAML retirement is settled in `#727` / ADR `0008` ahead of Phase 4.)*
+  - Inventory drag-and-drop onto Room-claimed `Drop Surface`s (reusing `#727`'s explicit target point/slot Drop contract), separate text vs. voice locale selection, retained multi-bubble dialogue metadata, native screen-reader event hooks + image alt text, and optional inline `[icon]` placeholders in `ActiveText`.
 
 **Pre-Grilling Decision Frontier for Phase 5:**
 1. **`PlayerProfileState` storage & persistence boundaries:** File format, save-slot isolation, corruption recovery, and Web (`IndexedDB`/OPFS) + Android storage semantics.
 2. **Seen-dialogue identity stability:** How seen-line hashes/IDs survive minor typo/localization edits without falsely invalidating a player's read history.
 3. **Rollback ring-buffer policy:** Buffer capacity, memory ceiling, whether rolling back across a choice or minigame boundary is allowed or gated by project settings, and interaction with Rollback-unsafe Lua side effects.
-4. **Audio DSP scope:** Exact filter primitives supported across Desktop, Web, and Android without heavy CPU overhead or extra third-party DSP libraries.
-5. **Legacy Room YAML disposition:** Resolve in the separate Room–Stage design frontier before Phase 4, rather than waiting for Phase 5.
+4. **Audio DSP & seek scope:** Exact filter primitives supported across Desktop, Web, and Android without heavy CPU overhead or extra third-party DSP libraries, plus intro/loop marker and `seek` checkpoint semantics.
+5. **Accessibility, locale split & inline `[icon]` scope:** Screen-reader backend boundaries, independent text/voice locale fallback rules, and whether inline `[icon]` and Inventory drag-and-drop land in Phase 5 or dedicated follow-up slices.
 
 ---
 
