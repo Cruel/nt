@@ -1,0 +1,60 @@
+# Disposable branch-only workflow. Do not merge.
+name: Probe 717 windowless bgfx
+on:
+  push:
+    branches: [probe/717-windowless-rendering]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Windowless readback (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - name: Configure Windows GNU probe
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          gcc --version
+          g++ --version
+          cmake -S tools/editor_tool/prototypes/windowless-717 -B build/probe-717 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+      - name: Configure macOS arm64 probe
+        if: runner.os == 'macOS'
+        run: |
+          uname -m
+          xcrun clang++ --version
+          cmake -S tools/editor_tool/prototypes/windowless-717 -B build/probe-717 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+      - name: Build pinned bgfx and probe only
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "3"
+        run: cmake --build build/probe-717 --target windowless-717
+      - name: Windows stock WGL (diagnostic, may fail)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -c 'import subprocess; subprocess.run(["build/probe-717/windowless-717.exe"], timeout=45, check=True)'
+      - name: Provision existing pinned software OpenGL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/setup-windows-software-opengl.ps1
+      - name: Windows WGL with verified llvmpipe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item "$env:NOVELTEA_WINDOWS_SOFTWARE_OPENGL_DIR/opengl32.dll" build/probe-717/
+          Copy-Item "$env:NOVELTEA_WINDOWS_SOFTWARE_OPENGL_DIR/libgallium_wgl.dll" build/probe-717/
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          $env:LIBGL_ALWAYS_SOFTWARE = '1'
+          python -c 'import subprocess; subprocess.run(["build/probe-717/windowless-717.exe", "--require-llvmpipe"], timeout=45, check=True)'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: macOS headless Metal
+        if: runner.os == 'macOS'
+        run: |
+          otool -L build/probe-717/windowless-717
+          python3 -c 'import subprocess; subprocess.run(["build/probe-717/windowless-717"], timeout=45, check=True)'
