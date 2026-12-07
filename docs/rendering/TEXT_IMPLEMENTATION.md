@@ -81,6 +81,11 @@ The first implementation is render-thread-owned. FreeType faces and HarfBuzz fon
 
 Rich text style metadata for bold, italic, underline, strike, font alias, and font size is preserved through `ActiveTextFrame` and `ActiveTextLayout`. Real font faces take precedence over FreeType synthetic embolden/oblique; glyph cache entries distinguish synthetic styles. Underline and strikethrough use continuous quads over the shaped advances, positioned and sized using the resolved face's metrics (including OS/2 strike metrics when available). Plain and styled text can supply OpenType feature tags to HarfBuzz without changing UTF-8 cluster semantics.
 
+Timed page breaks retain their authored delay through page extraction. The disposable presenter
+counts Gameplay clock time only after the current page has fully revealed; click and timer expiry
+are alternative triggers for one page transition, never two advances in one update. The next
+page starts unrevealed. No timer is added to committed Dialogue state.
+
 ActiveText shaping and glyph rasterization use the same renderer-owned `TextEngine`. RuntimeUI owns
 playback/layout metadata and retains asynchronous typed leases for the project default font plus each
 explicit rich-text font alias used by the current document, but delegates styled shaping to the

@@ -79,6 +79,8 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
         next.can_continue = false;
         next.page_break = false;
         next.wait_for_click = false;
+        next.page_delay_elapsed_seconds = 0.0f;
+        next.page_timer_expired = false;
         return next;
     }
 
@@ -94,15 +96,31 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
         next.prompt_visible = false;
         next.can_skip_reveal = false;
         next.can_continue = false;
+        next.page_delay_elapsed_seconds = 0.0f;
+        next.page_timer_expired = false;
     }
 
     const float delta = std::max(input.delta_seconds, 0.0f);
     next.elapsed_seconds += delta;
     next.alpha = std::clamp(next.alpha + alpha_delta(delta, config.show_seconds), 0.0f, 1.0f);
+    const float before_reveal = next.reveal_progress;
     next.reveal_progress =
         std::clamp(next.reveal_progress + reveal_delta(input, config), 0.0f, 1.0f);
 
     const bool reveal_complete = next.reveal_progress >= 1.0f;
+    if (input.page_break && input.page_delay_seconds > 0.0f && reveal_complete) {
+        // Only time spent after reaching the page boundary belongs to its timer.
+        const float reveal_seconds = config.reveal_glyphs_per_second > 0.0f
+                                         ? (1.0f - before_reveal) *
+                                               static_cast<float>(input.glyph_count) /
+                                               config.reveal_glyphs_per_second
+                                         : 0.0f;
+        next.page_delay_elapsed_seconds += std::max(delta - reveal_seconds, 0.0f);
+        next.page_timer_expired = next.page_delay_elapsed_seconds >= input.page_delay_seconds;
+    } else {
+        next.page_delay_elapsed_seconds = 0.0f;
+        next.page_timer_expired = false;
+    }
     const bool waiting = input.awaiting_continue || input.page_break;
     next.can_skip_reveal = !reveal_complete;
     next.can_continue = reveal_complete && waiting;

@@ -148,6 +148,40 @@ TEST_CASE("ActiveTextPresenter remaps page-local reveal from normalized progress
     CHECK(presenter.render_snapshot().visible_text == "BB");
 }
 
+TEST_CASE("ActiveTextPresenter consumes a timed page advance exactly once")
+{
+    noveltea::core::Diagnostics diagnostics;
+    noveltea::ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    auto view = make_room_view("First[p=1]Second[p]Third");
+
+    (void)presenter.advance(&view, 0.25f);
+    presenter.refresh_layout(&view, surface());
+    REQUIRE(presenter.render_snapshot().visible_text == "First");
+
+    SECTION("Timer expiry alone starts the next page unrevealed")
+    {
+        (void)presenter.advance(&view, 1.0f);
+    }
+    SECTION("Click alone starts the next page unrevealed")
+    {
+        REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+    }
+    SECTION("Click before expiry in the same update")
+    {
+        REQUIRE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+        (void)presenter.advance(&view, 1.0f);
+    }
+    SECTION("Click after expiry in the same update")
+    {
+        (void)presenter.advance(&view, 1.0f);
+        CHECK_FALSE(presenter.activate(&view, 0.0f, 0.0f).local_state_changed);
+    }
+
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().page_index == 1u);
+    CHECK(presenter.render_snapshot().visible_text.empty());
+}
+
 TEST_CASE(
     "ActiveTextPresenter remaps normalized progress when markup changes but plain text does not")
 {

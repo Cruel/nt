@@ -27,6 +27,7 @@ struct ActiveTextPlaybackInput {
     float delta_seconds = 0.0f;
     bool awaiting_continue = false;
     bool page_break = false;
+    float page_delay_seconds = 0.0f;
 };
 
 struct ActiveTextPlaybackState {
@@ -42,6 +43,8 @@ struct ActiveTextPlaybackState {
     bool can_continue = false;
     bool page_break = false;
     bool wait_for_click = false;
+    float page_delay_elapsed_seconds = 0.0f;
+    bool page_timer_expired = false;
 };
 
 [[nodiscard]] ActiveTextPlaybackState

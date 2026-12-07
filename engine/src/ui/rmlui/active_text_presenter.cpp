@@ -76,8 +76,12 @@ ActiveTextPlaybackInput playback_input(const core::TypedRuntimeUIViewState& stat
                                    .glyph_count = text::utf8_grapheme_count(page.plain_text),
                                    .delta_seconds = delta_seconds,
                                    .awaiting_continue = state.can_continue,
-                                   .page_break =
-                                       page_index + 1u < active_text_page_count(document)};
+                                   .page_break = page_index + 1u < active_text_page_count(document),
+                                   .page_delay_seconds =
+                                       page.page_breaks.empty()
+                                           ? 0.0f
+                                           : static_cast<float>(page.page_breaks.front().delay_ms) /
+                                                 1000.0f};
 }
 
 std::uint64_t utf8_codepoint_count(std::string_view value) noexcept
@@ -290,12 +294,18 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     if (!content_key.empty() && content_key != m_content_key) {
         m_page_index = 0;
         m_overall_reveal_progress = 0.0;
+        m_timed_page_click_pending = false;
     } else if (realization_changed) {
         remap_active_text_progress(document, preserved_progress, m_page_index,
                                    m_playback.reveal_progress);
+        m_playback.page_delay_elapsed_seconds = 0.0f;
+        m_playback.page_timer_expired = false;
+        m_timed_page_click_pending = false;
     }
     m_content_key = content_key;
     m_realization_key = realization_key;
+    m_page_count = active_text_page_count(document);
+    m_timed_page_expired_this_tick = false;
 
     const auto previous_instance = m_playback.instance_id;
     ActiveTextPlaybackInput input;
@@ -303,14 +313,22 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         input = playback_input(*view, m_page_index, delta_seconds, m_shader_materials);
     else
         input.delta_seconds = delta_seconds;
+    if (std::exchange(m_timed_page_click_pending, false))
+        input.delta_seconds = 0.0f;
     m_playback = update_active_text_playback(m_playback, input, m_playback_config);
     if (realization_changed && previous_instance == 0)
         remap_active_text_progress(document, preserved_progress, m_page_index,
                                    m_playback.reveal_progress);
-    if (m_playback.instance_id != previous_instance) {
+    if (m_playback.page_timer_expired && m_page_index + 1u < m_page_count) {
+        ++m_page_index;
+        m_playback = update_active_text_playback(
+            {}, playback_input(*view, m_page_index, 0.0f, m_shader_materials), m_playback_config);
         m_time_seconds = 0.0;
-    } else if (delta_seconds > 0.0f) {
-        m_time_seconds += static_cast<double>(delta_seconds);
+        m_timed_page_expired_this_tick = true;
+    } else if (m_playback.instance_id != previous_instance) {
+        m_time_seconds = 0.0;
+    } else if (input.delta_seconds > 0.0f) {
+        m_time_seconds += static_cast<double>(input.delta_seconds);
     }
     if (view)
         m_overall_reveal_progress =
@@ -428,6 +446,9 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
 {
     ActiveTextPresenterActivation activation;
     activation.consumed = true;
+    // A click in the expiry update belongs to the page that just completed.
+    if (m_timed_page_expired_this_tick || m_timed_page_click_pending)
+        return activation;
     if (const auto object_id = m_layout.object_at({x, y})) {
         auto interactable = core::InteractableInstanceId::create(*object_id);
         if (!interactable) {
@@ -458,8 +479,13 @@ ActiveTextPresenter::activate(const core::TypedRuntimeUIViewState* view, float x
     }
     if (m_playback.can_continue) {
         if (m_page_index + 1u < m_page_count) {
+            if (view) {
+                const auto input = playback_input(*view, m_page_index, 0.0f, m_shader_materials);
+                m_timed_page_click_pending = input.page_delay_seconds > 0.0f;
+            }
             ++m_page_index;
             m_playback = {};
+            m_playback.reveal_progress = 0.0f;
             if (view)
                 m_overall_reveal_progress = active_text_overall_progress(
                     active_text_document(*view, m_shader_materials), m_page_index, 0.0f);

@@ -38,7 +38,7 @@ std::vector<std::size_t> active_text_page_boundaries(const core::RichTextDocumen
     std::vector<std::size_t> boundaries{0};
     auto add_boundary = [&](std::size_t run_index) {
         run_index = std::min(run_index, document.runs.size());
-        if (run_index > boundaries.back()) {
+        if (run_index > 0) {
             boundaries.push_back(run_index);
         }
     };
@@ -52,6 +52,8 @@ std::vector<std::size_t> active_text_page_boundaries(const core::RichTextDocumen
         }
     }
     add_boundary(document.runs.size());
+    std::sort(boundaries.begin(), boundaries.end());
+    boundaries.erase(std::unique(boundaries.begin(), boundaries.end()), boundaries.end());
 
     if (boundaries.size() == 1) {
         boundaries.push_back(document.runs.size());
@@ -347,7 +349,11 @@ core::RichTextDocument active_text_document_page(const core::RichTextDocument& d
         page.plain_text += document.runs[index].text;
     }
     if (end < document.runs.size()) {
-        page.page_breaks.push_back(core::RichTextPageBreak{page.runs.size(), 0});
+        const auto authored =
+            std::find_if(document.page_breaks.begin(), document.page_breaks.end(),
+                         [end](const auto& page_break) { return page_break.run_index == end; });
+        page.page_breaks.push_back(core::RichTextPageBreak{
+            page.runs.size(), authored == document.page_breaks.end() ? 0 : authored->delay_ms});
     }
     return page;
 }

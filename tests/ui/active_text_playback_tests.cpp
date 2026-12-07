@@ -147,3 +147,32 @@ TEST_CASE("ActiveTextPlayback skip enables continue for waiting text")
     CHECK(state.prompt_visible);
     CHECK(state.phase == ActiveTextPlaybackPhase::AwaitingContinue);
 }
+
+TEST_CASE("ActiveTextPlayback page timer counts only owning-clock time after reveal")
+{
+    ActiveTextPlaybackConfig config;
+    config.reveal_glyphs_per_second = 10.0f;
+    ActiveTextPlaybackInput input{.body_key = "timed",
+                                  .glyph_count = 10,
+                                  .delta_seconds = 0.75f,
+                                  .page_break = true,
+                                  .page_delay_seconds = 0.5f};
+    auto state = update_active_text_playback({}, input, config);
+    CHECK(state.page_delay_elapsed_seconds == 0.0f);
+    CHECK_FALSE(state.page_timer_expired);
+
+    input.delta_seconds = 0.5f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.reveal_progress == Catch::Approx(1.0f));
+    CHECK(state.page_delay_elapsed_seconds == Catch::Approx(0.25f));
+    CHECK_FALSE(state.page_timer_expired);
+
+    input.delta_seconds = 0.0f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.page_delay_elapsed_seconds == Catch::Approx(0.25f));
+    CHECK_FALSE(state.page_timer_expired);
+
+    input.delta_seconds = 0.25f;
+    state = update_active_text_playback(state, input, config);
+    CHECK(state.page_timer_expired);
+}
