@@ -2708,7 +2708,9 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
     try {
-        const std::string collection = subject == "stage"         ? "stages"
+        const bool text_style = subject == "text-style";
+        const std::string collection = text_style                 ? "typography"
+                                       : subject == "stage"       ? "stages"
                                        : subject == "animation"   ? "animations"
                                        : subject == "composition" ? "compositions"
                                        : subject == "layout"      ? "layouts"
@@ -2787,14 +2789,16 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                 throw std::runtime_error("Cannot resolve focused " + family + " Archetype.");
             return Json::parse(effective.effective_json);
         };
-        const auto root_key = record_key(collection, id).to_string();
+        const auto root_key =
+            text_style ? project_key("/typography/styles/" + escape_pointer(id)).to_string()
+                       : record_key(collection, id).to_string();
         if (!graph.nodes.contains(root_key))
             throw std::runtime_error("Focused " + std::string(subject) +
                                      " does not exist: " + std::string(id));
         // Traverse existing semantic edges by owner, including nested nodes.
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
-        result.owners.insert(collection + "/" + std::string(id));
+        result.owners.insert(text_style ? "typography" : collection + "/" + std::string(id));
         if (!deleted_records_.contains("typography") &&
             (records_.contains("typography") || validation_records_.contains("typography")))
             result.owners.insert("typography");

@@ -76,8 +76,10 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
     const auto usage = [](std::string message) { fail(2, "CLI_USAGE", std::move(message)); };
     Options result;
     if (args.size() < 2 || (args[1] != "status" && args[1] != "stage" && args[1] != "animation" &&
-                            args[1] != "composition" && args[1] != "layout" && args[1] != "room"))
-        usage("Expected render status or render stage|composition|animation|layout|room <id> "
+                            args[1] != "composition" && args[1] != "layout" && args[1] != "room" &&
+                            args[1] != "text-style"))
+        usage("Expected render status or render stage|composition|animation|layout|room|text-style "
+              "<id> "
               "--output "
               "<path>.");
     result.status = args[1] == "status";
@@ -124,6 +126,8 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.height = static_cast<std::uint32_t>(number(value, 1, 8192));
         else if (flag == "--locale")
             result.stage.locale = value;
+        else if (flag == "--sample-text" && result.stage.subject == "text-style")
+            result.stage.sample_text = value;
         else if (flag == "--camera" && result.stage.subject == "stage")
             result.stage.camera = value;
         else if (flag == "--motion" && result.stage.subject == "animation")

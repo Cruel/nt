@@ -75,6 +75,7 @@ struct FocusedEditorDocumentRequest {
     bool composition_adapter = false;
     // Native worker policy, never accepted from the editor wire protocol.
     bool static_only = false;
+    bool text_style_adapter = false;
 };
 
 enum class FocusedApplyState : std::uint8_t {

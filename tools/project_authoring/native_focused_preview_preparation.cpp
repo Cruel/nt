@@ -15,6 +15,7 @@
 #include <noveltea/core/editor_runtime_protocol.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/rich_text.hpp>
 
 #include <algorithm>
 #include <array>
@@ -350,6 +351,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool composition = options.subject == "composition";
         const bool standalone_layout = options.subject == "layout";
         const bool room = options.subject == "room";
+        const bool text_style = options.subject == "text-style";
         if (interactive &&
             (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
@@ -358,12 +360,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                  : standalone_layout ? "layouts"
                                  : room              ? "rooms"
                                                      : "stages";
-        if ((!animation && !composition && !standalone_layout && !room &&
-             options.subject != "stage") ||
-            !project.contains(collection) ||
-            (!composition && !standalone_layout && !room && project.at(collection).size() != 1) ||
-            !project.at(collection).contains(options.id) ||
-            (options.subject != "stage" && options.camera) || (!animation && options.motion))
+        if (text_style ? (!project.contains("typography") ||
+                          !project.at("typography").at("styles").contains(options.id) ||
+                          options.camera || options.motion)
+                       : ((!animation && !composition && !standalone_layout && !room &&
+                           options.subject != "stage") ||
+                          !project.contains(collection) ||
+                          (!composition && !standalone_layout && !room &&
+                           project.at(collection).size() != 1) ||
+                          !project.at(collection).contains(options.id) ||
+                          (options.subject != "stage" && options.camera) ||
+                          (!animation && options.motion)))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
         const auto& localization = project.at("localization");
         const auto locale = options.locale.empty()
@@ -519,6 +526,39 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                    {"animation", {{"kind", "animation"}, {"id", options.id}}},
                                    {"motionId", motion},
                                    {"playback", nullptr}}}}})}}});
+        }
+        if (text_style) {
+            // A sample card is an ordinary Stage Text attachment. The selected
+            // style and sample are not executable layout or dialogue content.
+            const auto sample = options.sample_text.value_or(
+                "The quick brown fox jumps over the lazy dog.\n0123456789");
+            if (sample.size() > core::editor::FocusedEditorDocumentLimits{}.max_string_bytes)
+                throw Failure(4, "Text Style sample exceeds the focused string limit.");
+            const auto parsed = core::parse_rich_text(sample, {.static_text = true});
+            if (!parsed.diagnostics.empty())
+                throw Failure(4, diagnostic_message(parsed.diagnostics));
+            const double w = reference.at("width").get<double>();
+            const double h = reference.at("height").get<double>();
+            spatial["stages"] = Json::array(
+                {{{"id", options.id},
+                  {"space", "canvas-2d"},
+                  {"nodes", Json::array({{{"id", "preview-camera"},
+                                          {"camera",
+                                           {{"projection", "canvas-2d"},
+                                            {"referenceSize", Json::array({w, h})},
+                                            {"parallaxReferenceDistance", 1000}}}},
+                                         {{"id", "preview-text"},
+                                          {"text",
+                                           {{"style", options.id},
+                                            {"content",
+                                             {{"markup", "active-text"},
+                                              {"source", {{"kind", "inline"}, {"text", sample}}}}},
+                                            {"bounds",
+                                             {{"x", w * 0.1},
+                                              {"y", h * 0.25},
+                                              {"width", w * 0.8},
+                                              {"height", h * 0.5}}},
+                                            {"alignment", "center"}}}}})}}});
         }
         Json effective_materials = Json::object();
         const authoring::AuthoringRecordResolver resolve =
@@ -841,9 +881,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!typed)
                 throw Failure(4, diagnostic_message(typed.error()));
         }
-        auto catalog =
-            core::compiled_feature_resources(typed_catalog.value().assets, typed.value().animations,
-                                             typed_catalog.value().layouts, {});
+        auto catalog = core::compiled_feature_resources(
+            typed_catalog.value().assets, typed.value().animations, typed_catalog.value().layouts,
+            {}, typed.value().typography.value_or(core::compiled::Typography{}));
         // Preserve the authored Asset identity and logical path (including
         // RML/CSS literal references), but read the selected locale's pinned
         // physical bytes and image sampling policy.
@@ -1132,6 +1172,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"kind", room                ? "room-preview"
                            : standalone_layout ? "layout-preview"
                            : composition       ? "composition-preview"
+                           : text_style        ? "text-style-preview"
                                                : "stage-preview"},
                   {"recordId", options.id},
                   {"revision", document_revision},

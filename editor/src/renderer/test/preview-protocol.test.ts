@@ -14,6 +14,33 @@ import {
 } from '../../shared/preview-protocol';
 
 describe('preview protocol validation', () => {
+  it('admits the version-1 Text Style focused envelope using the Stage sample-card schema', () => {
+    const revision = `sha256:${'a'.repeat(64)}`;
+    const document = {
+      kind: 'text-style-preview',
+      recordId: 'sample',
+      revision,
+      projectInstanceId: 'project',
+      projectRevision: 1,
+      inputRevision: revision,
+      resourceRevision: revision,
+      resources: [],
+      data: { schema: 'noveltea.stage-preview' },
+    };
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'apply-focused-editor-document',
+        requestId: 'request',
+        applySequence: 1,
+        document,
+      }),
+    ).toBe(true);
+    expect(isPreviewDocument(document)).toBe(true);
+    expect(isPreviewDocument({ ...document, data: { schema: 'noveltea.layout-preview' } })).toBe(
+      false,
+    );
+  });
   it('admits only read-only Room viewport configurations and exact slot selections', () => {
     const revision = `sha256:${'a'.repeat(64)}`;
     const configuration = {

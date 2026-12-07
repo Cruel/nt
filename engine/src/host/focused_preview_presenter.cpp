@@ -2791,6 +2791,35 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             if (!decoded)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     std::move(decoded).error());
+            if (request.text_style_adapter) {
+                const auto& data = decoded.value();
+                const auto stage_id = core::StageId::create(request.record_id);
+                const auto style_id = core::TextStyleId::create(request.record_id);
+                if (!stage_id || !style_id || !data.typography ||
+                    !data.typography->styles.contains(style_id.value()) ||
+                    data.definitions->stages.size() != 1 ||
+                    !data.definitions->stages.contains(stage_id.value()) ||
+                    !data.definitions->compositions.empty() || !data.layouts.empty() ||
+                    data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
+                    return core::Result<FocusedState, core::Diagnostics>::failure({error(
+                        "editor_preview.text_style_invalid", "Invalid focused Text Style card")});
+                const auto& stage = data.definitions->stages.at(stage_id.value());
+                if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2 ||
+                    stage.nodes[0].attachments.size() != 1 ||
+                    !std::holds_alternative<core::Camera>(stage.nodes[0].attachments.front()) ||
+                    stage.nodes[1].attachments.size() != 1 || !stage.nodes[0].children.empty() ||
+                    !stage.nodes[1].children.empty())
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.text_style_invalid",
+                               "Text Style preview requires one camera and one text attachment")});
+                const auto* text =
+                    std::get_if<core::StageText>(&stage.nodes[1].attachments.front());
+                if (!text || text->style != style_id.value() ||
+                    !std::holds_alternative<core::InlineText>(text->content.source))
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.text_style_invalid",
+                               "Text Style preview does not match its selected style")});
+            }
             if (request.static_only && !decoded.value().sample_time_ms)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_sample_required",

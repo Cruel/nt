@@ -339,7 +339,7 @@ def worker_witness(preparation, worker, source_root):
 
 
 def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_only=False,
-                   room_query_only=False):
+                   room_query_only=False, stage_text_only=False):
     if media_only and ffmpeg is None and os.environ.get("NOVELTEA_FFMPEG"):
         ffmpeg = Path(os.environ["NOVELTEA_FFMPEG"])
     with tempfile.TemporaryDirectory(prefix="nt-public-render-") as temp:
@@ -415,6 +415,66 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             return ["--project", str(projects[family]), "render", "stage", stage,
                     "--output", str(output), "--backend", "software",
                     "--width", "1280", "--height", "720", *extra]
+
+        if stage_text_only:
+            output = base / "text.png"
+            (projects["a"] / "typography.yaml").write_text(
+                "styles:\n  sample:\n    fontFamily: sys\n    size: 96\n")
+            for family, space, camera, transform in (
+                ("a", "canvas-2d", "{projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000}", "{position: [550, 350, 0]}"),
+                ("b", "world-3d", "{projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}", "{position: [-2, 0.5, 0], billboard: full}"),
+            ):
+                camera_transform = "      transform: {position: [0, 0, 6]}\n" if family == "b" else ""
+                bounds = '{x: 0, "y": 0, width: 500, height: 150}' if family == "b" else '{x: 0, "y": 0, width: 900, height: 300}'
+                fixture = (projects[family] / "records/stages/text-stage.yaml")
+                fixture.write_text(f'''id: text-stage
+label: Stage Text witness
+data:
+  space: {space}
+  nodes:
+    - id: camera
+{camera_transform}      camera: {camera}
+    - id: title
+      transform: {transform}
+      text:
+        content: {{markup: active-text, source: {{kind: inline, text: "[size=60]Stage Text[/size]"}}}}
+        bounds: {bounds}
+        reveal: 1
+''')
+                args = frame_args("text-stage", output, family)
+                call(args)
+                width, height, pixels = decode_png(output)
+                require((width, height) == (1280, 720), "Stage Text capture extent")
+                require(sum(1 for i in range(0, len(pixels), 4) if pixels[i] > 200) > 100,
+                        "Stage Text glyphs are missing")
+                first = output.read_bytes()
+                call(args)
+                require(output.read_bytes() == first, "Stage Text capture is not deterministic")
+                fixture.write_text(fixture.read_text().replace("reveal: 1", "reveal: 0"))
+                call(args)
+                _, _, pixels = decode_png(output)
+                require(not any(pixels[i] > 200 for i in range(0, len(pixels), 4)),
+                        "Unrevealed Stage Text emitted visible glyphs")
+            style = ["--project", str(projects["a"]), "render", "text-style", "sample",
+                     "--output", str(output), "--backend", "software", "--width", "640",
+                     "--sample-text", "[b]Sample[/b]", "--time-ms", "250"]
+            call(style)
+            _, _, pixels = decode_png(output)
+            require(sum(1 for i in range(0, len(pixels), 4) if pixels[i] > 200) > 100,
+                    "Text Style sample did not render")
+            first = output.read_bytes()
+            call(style)
+            require(output.read_bytes() == first, "Text Style sample is not deterministic")
+            invalid = list(style)
+            invalid[invalid.index("[b]Sample[/b]")] = "[wait]Forbidden"
+            call(invalid, 4)
+            require(output.read_bytes() == first, "Invalid sample replaced the published frame")
+            invalid = list(style)
+            invalid[invalid.index("sample")] = "missing-style"
+            call(invalid, 4)
+            require(output.read_bytes() == first, "Invalid style replaced the published frame")
+            print("Stage Text and Text Style focused-render witness passed.")
+            return
 
         if feature_lab_only or room_query_only:
             # Use a fresh detached copy; no dependency on a previously
@@ -1313,12 +1373,13 @@ if __name__ == "__main__":
     parser.add_argument("--media-only", action="store_true")
     parser.add_argument("--feature-lab-only", action="store_true")
     parser.add_argument("--room-query-only", action="store_true")
+    parser.add_argument("--stage-text-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     if args.cli:
         public_witness(args.cli.resolve(), args.source_root.resolve(), args.media_only, args.ffmpeg,
-                       args.feature_lab_only, args.room_query_only)
+                       args.feature_lab_only, args.room_query_only, args.stage_text_only)
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")

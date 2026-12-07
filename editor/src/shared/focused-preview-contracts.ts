@@ -44,6 +44,7 @@ export const focusedPreviewDocumentKindValues = [
   'room-preview',
   'stage-preview',
   'composition-preview',
+  'text-style-preview',
 ] as const;
 export const focusedPreviewDocumentKindSchema = z.enum(focusedPreviewDocumentKindValues);
 export type FocusedPreviewDocumentKind = (typeof focusedPreviewDocumentKindValues)[number];

@@ -2443,10 +2443,12 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             result.kind = FocusedEditorDocumentKind::Shader;
         else if (*kind == "room-preview")
             result.kind = FocusedEditorDocumentKind::Stage;
-        else if (*kind == "stage-preview" || *kind == "composition-preview") {
+        else if (*kind == "stage-preview" || *kind == "composition-preview" ||
+                 *kind == "text-style-preview") {
             result.kind = FocusedEditorDocumentKind::Stage;
             result.room_adapter = false;
             result.composition_adapter = *kind == "composition-preview";
+            result.text_style_adapter = *kind == "text-style-preview";
         } else
             diagnostics.push_back(error("editor_preview.invalid_kind",
                                         "Focused preview document kind is unsupported.", "/kind"));
