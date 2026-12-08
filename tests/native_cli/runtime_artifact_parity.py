@@ -145,6 +145,11 @@ def main():
         assert_artifact_matches(name, expected, native)
         assert native["artifact"]["gameplayJson"] == json.dumps(
             native["artifact"]["compiledProject"], separators=(",", ":"), ensure_ascii=False)
+        # Custom shaders have not been reflected at this logical seam. Their
+        # admitted ActiveText declarations must survive into gameplay wire.
+        material = next(item for item in native["artifact"]["compiledProject"]["resources"]
+                        ["materialInterfaces"] if item["id"] == "lab-text")
+        assert {parameter["name"] for parameter in material["parameters"]} >= {"u_amount", "u_tint"}, material
         physical = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
             "project": native["project"], "compiledProject": compiled,
             "referencedAssetIds": native["referencedAssetIds"],
@@ -158,7 +163,7 @@ def main():
         assert physical["artifact"]["sourceFingerprint"] == native["artifact"]["sourceFingerprint"]
         decoded = invoke([str(binary), "--verify-compiled-stdin"],
                          native["artifact"]["gameplayJson"])
-        assert decoded["verified"], "Prepared gameplay JSON fails native runtime codec"
+        assert decoded["verified"], decoded.get("diagnostics", [])
         exercised = invoke([str(binary), "--exercise-compiled-stdin"],
                            native["artifact"]["gameplayJson"])
         assert exercised["dialogueExecuted"] and exercised["interactionExecuted"], (

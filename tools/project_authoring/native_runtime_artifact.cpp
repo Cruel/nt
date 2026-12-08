@@ -841,18 +841,13 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         const bool has_materials = !metadata.at("materials").empty();
         if (has_materials || !typography_projection.discarded_materials.empty()) {
             Json interfaces = Json::array();
-            for (const auto& [id, material] : metadata.at("materials").items()) {
-                const auto& shader =
-                    metadata.at("shaders").at(material.at("shader").get<std::string>());
-                Json parameters = Json::array();
-                for (const auto& [name, uniform] : shader.at("uniforms").items())
-                    parameters.push_back(
-                        {{"name", name},
-                         {"type", uniform.at("type")},
-                         {"rendererBinding", uniform.value("binding", Json(nullptr))}});
-                interfaces.push_back(
-                    {{"id", id}, {"role", material.at("role")}, {"parameters", parameters}});
-            }
+            // Logical assembly has no shader reflection yet. Keep the
+            // compiler-admitted declarations (including custom ActiveText
+            // parameters and transition texture dependencies) until physical
+            // preparation can replace the parameter list with reflection.
+            for (const auto& interface : wire.at("resources").at("materialInterfaces"))
+                if (metadata.at("materials").contains(interface.at("id").get<std::string>()))
+                    interfaces.push_back(interface);
             wire["resources"]["materialInterfaces"] = std::move(interfaces);
         }
         if (!profile.value("stripShaderSources", true)) {

@@ -1055,7 +1055,7 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
             if (!room)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
             std::optional<core::DropSelection> drop;
-            if (options && options->valid() && options->get_type() != sol::type::nil) {
+            if (options && options->valid() && options->get_type() != sol::type::lua_nil) {
                 const auto reject = [&](std::string message) {
                     return mutation(view, core::Result<void, core::Diagnostics>::failure(
                                               location_error(std::move(message))));
@@ -1083,7 +1083,7 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                     return reject("Drop requires a zero-based claimIndex");
                 drop = core::DropSelection{*claim};
                 const sol::object target = selection["target"];
-                if (target.valid() && target.get_type() != sol::type::nil) {
+                if (target.valid() && target.get_type() != sol::type::lua_nil) {
                     if (!target.is<sol::table>())
                         return reject("Drop target requires a table");
                     const auto table = target.as<sol::table>();

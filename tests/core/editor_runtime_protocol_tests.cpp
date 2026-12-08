@@ -1130,7 +1130,7 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     focus["stages"][0]["nodes"].push_back(
         {{"id", "visual"},
          {"bounds", {{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}},
-         {"visual", {{"kind", "image"}, {"image", "image"}}},
+         {"visual", {{"kind", "image"}, {"image", {{"kind", "asset"}, {"id", "image"}}}}},
          {"inputRegions", nlohmann::json::array({{{"id", "hit"}, {"shape", "bounds"}}})}});
     focus["hotspotFocus"] = {{"nodePath", {"visual"}}, {"regionId", "hit"}};
     const auto focused = decode_editor_stage_preview_document_text(focus.dump());

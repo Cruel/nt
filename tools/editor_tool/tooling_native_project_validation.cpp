@@ -381,6 +381,13 @@ Json stage_ledger(const OwnerValidation& state)
             {"assets", *state.material_assets},
             {"materialSources", state.material_sources},
             {"stageTextProjectionSources", state.stage_text_projection_sources},
+            {"spatialCompiler",
+             state.spatial_diagnostics && state.spatial_mask_inputs
+                 ? Json{{"sources", state.spatial_sources},
+                        {"diagnostics", *state.spatial_diagnostics},
+                        {"maskInputs", *state.spatial_mask_inputs},
+                        {"labelIndependentRecords", state.spatial_label_independent_records}}
+                 : Json(nullptr)},
             {"fonts", Json::parse(noveltea::tooling::font_coverage_ledger())},
             {"shaders", state.shader_cache.ledger()}};
 }
@@ -463,9 +470,10 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
             return false;
         try {
             const auto ledger = Json::parse(serialized);
-            if (!ledger.is_object() || ledger.size() != 9 || !ledger.at("projection").is_object() ||
-                ledger.at("projection").size() != 3 || !ledger.at("materials").is_object() ||
-                !ledger.at("assets").is_object() || !ledger.at("materialSources").is_object())
+            if (!ledger.is_object() || ledger.size() != 10 ||
+                !ledger.at("projection").is_object() || ledger.at("projection").size() != 3 ||
+                !ledger.at("materials").is_object() || !ledger.at("assets").is_object() ||
+                !ledger.at("materialSources").is_object())
                 throw std::runtime_error("Malformed external validation ledger.");
             const auto& projection = ledger.at("projection");
             if (!projection.at("fontCoverageInputs").is_array() ||
@@ -522,6 +530,30 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
             state.material_effective = projection.at("materialEffectiveInputs");
             state.font_inputs = projection.at("fontCoverageInputs");
             state.stage_text_projection_sources = text_sources;
+            // Import semantic compiler evidence only for its exact verified
+            // source set. Never stamp stale diagnostics with a new generation.
+            // Mask bytes are independently inspected and fenced below.
+            const auto& spatial = ledger.at("spatialCompiler");
+            if (spatial.is_object() && spatial.size() == 4 && spatial.at("sources").is_object() &&
+                spatial.at("diagnostics").is_array() && spatial.at("maskInputs").is_object() &&
+                spatial.at("labelIndependentRecords").is_object()) {
+                const auto compiler_sources =
+                    spatial.at("sources").get<std::map<std::string, std::string>>();
+                if (compiler_sources == compiled_semantic_source_revisions(revisions) &&
+                    std::ranges::all_of(spatial.at("diagnostics"), [](const Json& item) {
+                        return item.is_object() && item.contains("code") &&
+                               item.at("code").is_string() && item.contains("path") &&
+                               item.at("path").is_string() && item.contains("message") &&
+                               item.at("message").is_string() &&
+                               item.value("severity", "") == "error";
+                    })) {
+                    state.spatial_sources = compiler_sources;
+                    state.spatial_diagnostics = spatial.at("diagnostics");
+                    state.spatial_mask_inputs = spatial.at("maskInputs");
+                    state.spatial_label_independent_records =
+                        spatial.at("labelIndependentRecords").get<std::map<std::string, Json>>();
+                }
+            }
             // A cold ledger hit can restore independent stage evidence without ever
             // constructing the complete Project. Pin that evidence to the entire
             // verified YAML/localization generation for later resident reuse.
@@ -565,7 +597,8 @@ void restore_independent_stage_evidence(OwnerValidation& state, std::string_view
     // Never import the old portable, notice or Material projection here.
     try {
         const auto ledger = Json::parse(serialized);
-        if (!ledger.is_object() || (ledger.size() != 8 && ledger.size() != 9))
+        if (!ledger.is_object() ||
+            (ledger.size() != 8 && ledger.size() != 9 && ledger.size() != 10))
             return;
         state.shader_cache.restore_ledger(state.root, ledger.at("shaders"));
         noveltea::tooling::restore_font_coverage_ledger(ledger.at("fonts").dump());
@@ -2312,7 +2345,8 @@ Json validate(std::string_view request_text)
         const auto* mask_project =
             result.contains("spatialDiagnostics") && state.spatial_mask_inputs
                 ? &*state.spatial_mask_inputs
-                : state.complete_project ? &*state.complete_project : nullptr;
+            : state.complete_project ? &*state.complete_project
+                                     : nullptr;
         if (mask_project) {
             const auto masks = native_project_drop_mask_diagnostics(
                 *mask_project, root, post_revisions, &state.drop_mask_inspections);

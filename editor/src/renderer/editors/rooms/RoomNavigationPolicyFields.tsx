@@ -47,12 +47,36 @@ export function RoomNavigationPolicyFields({
   const { t } = useTranslation('workspace');
   const camera = transition.kind === 'camera-blend' || transition.kind === 'camera-track';
   const selectClass = 'h-8 w-full min-w-0 text-xs';
+  const materialItems = [
+    { value: '', label: t('roomNavigation.selectMaterial') },
+    ...Object.entries(project.materials)
+      .filter(([id]) => resolveMaterialData(project, id).data?.role === 'transition')
+      .map(([value, record]) => ({ value, label: record.label || value })),
+  ];
+  const stageItems = [
+    { value: '', label: t('roomNavigation.automaticStage') },
+    ...Object.entries(project.stages ?? {})
+      .filter(([, record]) => record.data.continuity === 'continuous')
+      .map(([value, record]) => ({ value, label: record.label || value })),
+  ];
+  const trackItems = [
+    { value: '', label: t('roomNavigation.selectTrack') },
+    ...Object.entries(project['motion-tracks'] ?? {}).map(([value, record]) => ({
+      value,
+      label: record.label || value,
+    })),
+  ];
+  const easingItems = roomNavigationTransitionEasingValues.map((value) => ({
+    value,
+    label: t(`roomNavigation.${value}`),
+  }));
   return (
     <>
       {transition.kind === 'material' && (
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.material')}
           <Select
+            items={materialItems}
             value={transition.material?.$ref.id ?? ''}
             onValueChange={(id) =>
               onChange({
@@ -65,14 +89,11 @@ export function RoomNavigationPolicyFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t('roomNavigation.selectMaterial')}</SelectItem>
-              {Object.entries(project.materials)
-                .filter(([id]) => resolveMaterialData(project, id).data?.role === 'transition')
-                .map(([id, record]) => (
-                  <SelectItem key={id} value={id}>
-                    {record.label || id}
-                  </SelectItem>
-                ))}
+              {materialItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </Label>
@@ -81,6 +102,7 @@ export function RoomNavigationPolicyFields({
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.stage')}
           <Select
+            items={stageItems}
             value={transition.stage?.$ref.id ?? ''}
             onValueChange={(id) =>
               onChange({
@@ -93,14 +115,11 @@ export function RoomNavigationPolicyFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t('roomNavigation.automaticStage')}</SelectItem>
-              {Object.entries(project.stages ?? {})
-                .filter(([, record]) => record.data.continuity === 'continuous')
-                .map(([id, record]) => (
-                  <SelectItem key={id} value={id}>
-                    {record.label || id}
-                  </SelectItem>
-                ))}
+              {stageItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </Label>
@@ -109,6 +128,7 @@ export function RoomNavigationPolicyFields({
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.track')}
           <Select
+            items={trackItems}
             value={transition.track?.$ref.id ?? ''}
             onValueChange={(id) =>
               onChange({
@@ -121,10 +141,9 @@ export function RoomNavigationPolicyFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t('roomNavigation.selectTrack')}</SelectItem>
-              {Object.entries(project['motion-tracks'] ?? {}).map(([id, record]) => (
-                <SelectItem key={id} value={id}>
-                  {record.label || id}
+              {trackItems.map(({ value, label }) => (
+                <SelectItem key={value} value={value}>
+                  {label}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -135,6 +154,7 @@ export function RoomNavigationPolicyFields({
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.easing')}
           <Select
+            items={easingItems}
             value={transition.easing ?? 'linear'}
             onValueChange={(value) =>
               value !== null &&
@@ -148,9 +168,9 @@ export function RoomNavigationPolicyFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {roomNavigationTransitionEasingValues.map((value) => (
+              {easingItems.map(({ value, label }) => (
                 <SelectItem key={value} value={value}>
-                  {t(`roomNavigation.${value}`)}
+                  {label}
                 </SelectItem>
               ))}
             </SelectContent>

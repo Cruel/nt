@@ -457,7 +457,7 @@
       "onPointerDown": 1
     },
     "rooms/RoomNavigationPolicyFields.tsx": {
-      "onChange": 4
+      "onValueChange": 4
     },
     "rooms/RoomSemanticInputs.tsx": {
       "onBlur": 2,

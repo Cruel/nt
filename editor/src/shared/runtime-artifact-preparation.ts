@@ -714,22 +714,32 @@ async function assembleRuntimeArtifact(
   }
   let materialParameterDiagnostics: ProjectValidationDiagnostic[] = [];
   if (compiledProject) {
-    const materialInterfaces = Object.entries(shaderBuild.project.materials)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([id, material]) => {
-        const shader = shaderBuild.project.shaders[material.shader];
-        return {
-          id,
-          role: material.role,
-          parameters: Object.entries(shader?.uniforms ?? {})
+    // Logical preflight has admitted declarations, not reflected custom
+    // uniforms. Keep the declarations until physical shader output exists.
+    const admittedInterfaces = compiledProject.resources.materialInterfaces;
+    const materialInterfaces =
+      options.shaderOutputs === undefined
+        ? admittedInterfaces.filter((item) => Object.hasOwn(shaderBuild.project.materials, item.id))
+        : Object.entries(shaderBuild.project.materials)
             .sort(([left], [right]) => left.localeCompare(right))
-            .map(([name, uniform]) => ({
-              name,
-              type: uniform.type,
-              rendererBinding: uniform.binding ?? null,
-            })),
-        };
-      });
+            .map(([id, material]) => {
+              const shader = shaderBuild.project.shaders[material.shader];
+              const admitted = admittedInterfaces.find((item) => item.id === id);
+              return {
+                ...(admitted?.textureAssets !== undefined
+                  ? { textureAssets: admitted.textureAssets }
+                  : {}),
+                id,
+                role: material.role,
+                parameters: Object.entries(shader?.uniforms ?? {})
+                  .sort(([left], [right]) => left.localeCompare(right))
+                  .map(([name, uniform]) => ({
+                    name,
+                    type: uniform.type,
+                    rendererBinding: uniform.binding ?? null,
+                  })),
+              };
+            });
     compiledProject = {
       ...compiledProject,
       resources: { ...compiledProject.resources, materialInterfaces },

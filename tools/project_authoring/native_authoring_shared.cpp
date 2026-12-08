@@ -1929,8 +1929,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (lowered.contains("signals") && lowered["signals"].empty())
                 lowered.erase("signals");
             for (auto& node : lowered["nodes"]) {
-                const auto path = "/" + std::string(family) + "/" + escape(id) + "/data/nodes/@" +
-                                  escape(string(node, "id"));
+                const auto path = std::string("/").append(family) + "/" + escape(id) +
+                                  "/data/nodes/@" + escape(string(node, "id"));
                 node = lower_node(lower_node, std::move(node), path);
             }
             output.push_back(std::move(lowered));

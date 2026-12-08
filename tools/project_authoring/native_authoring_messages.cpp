@@ -438,7 +438,7 @@ void add_managed_sources(const Json& original, const Json& localization,
         for (const auto& [id, record] : object(original, family).items()) {
             const auto owner = "record:" + std::string(family) + ":" + id;
             scan_strings(scan_strings, object(record, "data"),
-                         "/" + std::string(family) + "/" + escape(id) + "/data", owner);
+                         std::string("/").append(family) + "/" + escape(id) + "/data", owner);
         }
     }
     for (const auto& [id, record] : object(original, "layouts").items()) {
@@ -689,8 +689,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
     for (const auto* family : {"stages", "compositions"})
         for (const auto& [id, record] : object(project, family).items())
             register_record(object(record, "data"),
-                            "/" + std::string(family) + "/" + escape(id) + "/data", localization,
-                            messages);
+                            std::string("/").append(family) + "/" + escape(id) + "/data",
+                            localization, messages);
     if (!focused) {
         for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
                                    "verbs", "interactions", "maps"}) {
@@ -707,7 +707,7 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                 }
                 const auto& data =
                     resolved.is_object() ? object(resolved, "data") : object(record, "data");
-                const auto base = "/" + std::string(family) + "/" + escape(id) + "/data";
+                const auto base = std::string("/").append(family) + "/" + escape(id) + "/data";
                 register_record(data, base, localization, messages);
             }
         }
@@ -873,7 +873,7 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                                "verbs", "interactions", "maps", "stages", "compositions"})
         for (const auto& [id, record] : object(output.lowered_project, family).items())
             collect_text(object(record, "data"),
-                         "/" + std::string(family) + "/" + escape(id) + "/data");
+                         std::string("/").append(family) + "/" + escape(id) + "/data");
     collect_text(output.lowered_project.at("undefinedInteractionProgram"),
                  "/undefinedInteractionProgram");
     return output;

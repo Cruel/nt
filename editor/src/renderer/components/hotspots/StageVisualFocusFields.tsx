@@ -42,6 +42,22 @@ export function StageVisualFocusFields({
     ([, record]) => record.data.kind === 'image',
   );
   const maskId = region?.alphaMask?.$ref.id ?? '';
+  const maskItems = [
+    { value: '', label: t('hotspots.highlight.none') },
+    { value: '@visual', label: t('hotspots.mode.alpha') },
+    ...(maskId && !images.some(([id]) => id === maskId) ? [{ value: maskId, label: maskId }] : []),
+    ...images.map(([value, record]) => ({ value, label: record.label })),
+  ];
+  const modeItems = [
+    { value: 'alpha', label: t('hotspots.mode.alpha') },
+    { value: 'alpha-or-luminance', label: t('hotspots.focus.alphaOrLuminance') },
+    { value: 'indexed', label: t('hotspots.focus.indexed') },
+  ];
+  const highlightItems = [
+    { value: 'default', label: t('hotspots.highlight.default') },
+    { value: 'none', label: t('hotspots.highlight.none') },
+    { value: 'material', label: t('hotspots.highlight.material') },
+  ];
   return (
     <aside
       className="min-w-0 space-y-3 bg-background p-3 text-sm"
@@ -67,6 +83,7 @@ export function StageVisualFocusFields({
           <label className="block space-y-1">
             <span>{t('hotspots.focus.maskAsset')}</span>
             <Select
+              items={maskItems}
               value={maskId || (region.sampleVisualAlpha ? '@visual' : '')}
               onValueChange={(id) => {
                 const {
@@ -94,14 +111,9 @@ export function StageVisualFocusFields({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="">{t('hotspots.highlight.none')}</SelectItem>
-                <SelectItem value="@visual">{t('hotspots.mode.alpha')}</SelectItem>
-                {maskId && !images.some(([id]) => id === maskId) && (
-                  <SelectItem value={maskId}>{maskId}</SelectItem>
-                )}
-                {images.map(([id, record]) => (
-                  <SelectItem key={id} value={id}>
-                    {record.label}
+                {maskItems.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -111,6 +123,7 @@ export function StageVisualFocusFields({
             <label className="block space-y-1">
               <span>{t('hotspots.focus.maskMode')}</span>
               <Select
+                items={modeItems}
                 value={region.maskMode ?? 'alpha'}
                 onValueChange={(value) => {
                   if (value === null) return;
@@ -127,11 +140,11 @@ export function StageVisualFocusFields({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="alpha">{t('hotspots.mode.alpha')}</SelectItem>
-                  <SelectItem value="alpha-or-luminance">
-                    {t('hotspots.focus.alphaOrLuminance')}
-                  </SelectItem>
-                  <SelectItem value="indexed">{t('hotspots.focus.indexed')}</SelectItem>
+                  {modeItems.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </label>
@@ -194,6 +207,7 @@ export function StageVisualFocusFields({
           <label className="block space-y-1">
             <span>{t('hotspots.fields.highlight')}</span>
             <Select
+              items={highlightItems}
               value={region.highlight?.kind ?? 'none'}
               onValueChange={(kind) => {
                 if (kind === null) return;
@@ -212,11 +226,15 @@ export function StageVisualFocusFields({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="default">{t('hotspots.highlight.default')}</SelectItem>
-                <SelectItem value="none">{t('hotspots.highlight.none')}</SelectItem>
-                <SelectItem value="material" disabled={!materials.length}>
-                  {t('hotspots.highlight.material')}
-                </SelectItem>
+                {highlightItems.map(({ value, label }) => (
+                  <SelectItem
+                    key={value}
+                    value={value}
+                    disabled={value === 'material' && !materials.length}
+                  >
+                    {label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </label>

@@ -187,7 +187,8 @@ std::optional<std::string> rml_key(std::string_view tag)
     std::match_results<std::string_view::const_iterator> match;
     if (!std::regex_search(tag.begin(), tag.end(), match, pattern))
         return std::nullopt;
-    const auto key = trim(std::string_view(match[2].first, match[2].length()));
+    const auto key = trim(tag.substr(static_cast<std::size_t>(match.position(2)),
+                                     static_cast<std::size_t>(match.length(2))));
     return key.empty() ? std::nullopt : std::optional(std::string(key));
 }
 } // namespace

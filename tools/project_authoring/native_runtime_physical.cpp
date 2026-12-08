@@ -576,8 +576,16 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
             parameters.push_back({{"name", name},
                                   {"type", uniform.at("type")},
                                   {"rendererBinding", uniform.value("binding", Json(nullptr))}});
-        material_interfaces.push_back(
-            {{"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}});
+        Json interface{
+            {"id", id}, {"role", material.at("role")}, {"parameters", std::move(parameters)}};
+        const auto& admitted_interfaces =
+            artifact.at("compiledProject").at("resources").at("materialInterfaces");
+        const auto admitted =
+            std::find_if(admitted_interfaces.begin(), admitted_interfaces.end(),
+                         [&](const Json& candidate) { return candidate.at("id") == id; });
+        if (admitted != admitted_interfaces.end() && admitted->contains("textureAssets"))
+            interface["textureAssets"] = admitted->at("textureAssets");
+        material_interfaces.push_back(std::move(interface));
     }
     artifact["compiledProject"]["resources"]["materialInterfaces"] = std::move(material_interfaces);
     artifact["gameplayJson"] = artifact["compiledProject"].dump();
