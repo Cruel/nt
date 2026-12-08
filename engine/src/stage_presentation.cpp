@@ -82,8 +82,10 @@ void map_sampled_transform(core::CanvasInputTarget& target, Rect bounds,
 void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect shape, Rect owner,
                        Rect uv)
 {
-    const auto left = std::max(static_cast<float>(shape.x), uv.x);
-    const auto top = std::max(static_cast<float>(shape.y), uv.y);
+    const auto shape_left = static_cast<float>(shape.x);
+    const auto shape_top = static_cast<float>(shape.y);
+    const auto left = std::max(shape_left, uv.x);
+    const auto top = std::max(shape_top, uv.y);
     const auto source_right = static_cast<float>(shape.x + shape.width);
     const auto source_bottom = static_cast<float>(shape.y + shape.height);
     const auto right = std::min(source_right, uv.x + uv.width);
@@ -92,6 +94,12 @@ void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect
     if (!region.admits_input)
         return;
     region.source_uv = {left, top, right - left, bottom - top};
+    // Use the same realized float endpoints for both remaps: mixing rounded
+    // endpoints with authored doubles can produce a tiny negative crop origin.
+    region.polygon_uv = {(left - shape_left) / (source_right - shape_left),
+                         (top - shape_top) / (source_bottom - shape_top),
+                         (right - left) / (source_right - shape_left),
+                         (bottom - top) / (source_bottom - shape_top)};
     region.shape =
         Rect{owner.x + (left - uv.x) * owner.width / uv.width,
              owner.y + (top - uv.y) * owner.height / uv.height,

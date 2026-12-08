@@ -3300,6 +3300,70 @@ TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inact
     CHECK_FALSE(hit(90));
 }
 
+TEST_CASE("Motion-keyed polygons preserve authored coverage through a cropped Visual",
+          "[spatial][input-region]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 31, 64, 32);
+    resources.add_texture("rain-b", 32, 32, 64);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto draft = room_draft();
+    const auto instance = id<InteractableInstanceId>("rain");
+    draft.interactables.push_back({instance,
+                                   {id<RoomId>("room"), id<RoomPlacementId>("place")},
+                                   {0, 0, 1, 1},
+                                   compiled::AnimationVisual{id<AnimationId>("rain-animation"),
+                                                             id<AnimationMotionId>("fall")}});
+    draft.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
+    using Interpolation = compiled::RectHotspotShape::Interpolation;
+    compiled::RectHotspotShape envelope{{0, 0, 1, 1},
+                                        {{id<AnimationMotionId>("fall"),
+                                          {{0, Interpolation::Hold, true, {0, 0, 1, 1}},
+                                           {50, Interpolation::Hold, true, {.25, 0, .5, 1}},
+                                           {100, Interpolation::Hold, false, {.25, 0, .5, 1}}}}}};
+    draft.publication.hotspots.push_back(
+        {compiled::InteractableHotspotRef{instance, id<HotspotId>("tracked")}, "Tracked", true,
+         true, semantic_target("rain"), envelope, 0, compiled::NoHotspotHighlight{}, std::nullopt,
+         64, 32});
+    draft.publication.hotspots.front().interactable_occurrence =
+        draft.interactables.front().occurrence;
+    draft.publication.hotspots.front().interactable_placement =
+        draft.interactables.front().placement;
+    auto publication = lower_room_test(resources, occurrences, draft, {100, 100});
+    auto stage_snapshot = std::make_shared<StageSnapshot>(*publication.stages);
+    // Exercise the realized UV crop on the same semantic owner/motion track.
+    // Legacy Room lowering currently emits a full-raster Interactable Visual.
+    bool configured = false;
+    for (auto& stage : stage_snapshot->stages)
+        for (auto& node : stage.nodes) {
+            for (auto& attachment : node.attachments)
+                if (auto* region = std::get_if<InputRegion>(&attachment);
+                    region && region->id.text() == "tracked") {
+                    region->polygon = {{0, 0}, {1, 0}, {0, 1}};
+                    region->legacy_owner_order = false;
+                    configured = true;
+                    for (auto& item : node.attachments)
+                        if (auto* visual = std::get_if<core::Visual>(&item))
+                            visual->source_uv = {.25f, 0, .5f, 1};
+                }
+        }
+    REQUIRE(configured);
+    publication.stages = stage_snapshot;
+    REQUIRE(backend.reconcile(publication, {100, 100}));
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    CHECK(backend.pick({90, 20}));
+    CHECK_FALSE(backend.pick({10, 80}));
+    clock.gameplay_time = std::chrono::milliseconds{75};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({90, 20}));
+    CHECK(backend.pick({10, 80}));
+    clock.gameplay_time = std::chrono::milliseconds{125};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({10, 80}));
+}
+
 TEST_CASE(
     "visual-alpha fails explicitly without retained coverage while custom geometry stays usable")
 {

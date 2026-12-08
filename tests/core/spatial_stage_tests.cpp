@@ -908,6 +908,30 @@ TEST_CASE("Raster tolerance measures covered cropped UV cells rather than whole 
     CHECK_FALSE(pick_canvas_output(canvas, {40, 40}, raster));
     CHECK(pick_canvas_output(canvas, {28, 40}, raster));
 
+    // Cropping the authored triangle to its right half must not stretch it
+    // back across the visible rectangle. The raster still samples source UV.
+    auto& cropped = canvas.regions[0].region;
+    cropped.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    cropped.polygon_uv = {.5f, 0, .5f, 1};
+    CHECK(pick_canvas_output(canvas, {10, 20}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 75}, raster));
+    CHECK(pick_canvas_output(canvas, {10, 47}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 52}, raster));
+    cropped.alpha_mask.reset();
+    cropped.mask_mode = InputMaskMode::Alpha;
+    cropped.mask_index.reset();
+    CHECK(pick_canvas_output(canvas, {10, 47}));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 52}));
+    // A concave U cropped above its bridge has two disconnected islands.
+    cropped.polygon = {{0, 0},    {.25f, 0}, {.25f, .75f}, {.75f, .75f},
+                       {.75f, 0}, {1, 0},    {1, 1},       {0, 1}};
+    cropped.polygon_uv = {0, 0, 1, .5f};
+    CHECK(pick_canvas_output(canvas, {10, 50}));
+    CHECK(pick_canvas_output(canvas, {90, 50}));
+    CHECK(pick_canvas_output(canvas, {28, 50}));
+    CHECK(pick_canvas_output(canvas, {72, 50}));
+    CHECK_FALSE(pick_canvas_output(canvas, {50, 50}));
+
     const CameraProjection projection = Orthographic3D{10, .1f, 20};
     const auto matrices = camera_matrices(projection, identity_matrix, viewport);
     REQUIRE(matrices);

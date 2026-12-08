@@ -117,6 +117,10 @@ both the pointer and the closest exact point. Volumes and Layout panels do not
 support tolerance. Raster tolerance tests exact covered source cells inside the
 logical-pixel search neighborhood, intersected with the analytic shape and crop.
 Static, animated and retained video-alpha samples supply their source raster extent.
+Animation-keyed polygon envelopes keep their authored UV coordinates when clipped
+to the displayed source UV rectangle. Exact coverage and tolerance intersect
+the original polygon with that crop, including disconnected concave portions;
+neither stretches the surviving geometry to fill the visible rectangle.
 
 Standalone Stage and Composition nodes may use the existing singular `inputRegion`
 or a collection `inputRegions` (at most 128 uniquely named regions, not both).

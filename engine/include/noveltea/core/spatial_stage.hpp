@@ -150,6 +150,9 @@ struct InputRegion {
     InputMaskMode mask_mode = InputMaskMode::Alpha;
     std::optional<std::uint8_t> mask_index = std::nullopt;
     compiled::HotspotHighlight highlight = compiled::NoHotspotHighlight{};
+    // Realized crop in the authored polygon's normalized envelope. Keeping
+    // the original vertices avoids joining disconnected concave components.
+    Rect polygon_uv{0, 0, 1, 1};
     [[nodiscard]] std::optional<InputRegionMaskDependency> highlight_mask() const
     {
         if (!alpha_mask || sample_visual_alpha ||

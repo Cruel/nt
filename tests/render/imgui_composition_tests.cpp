@@ -448,11 +448,13 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
                                    std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
     auto images = std::make_shared<assets::MemoryAssetSource>();
     // Two 4x1 RGBA PNGs: opaque white owner and discrete keys 2,3,transparent,0.
-    images->add("owner.png",
-                {137, 80,  78,  71, 13,  10, 26, 10,  0,   0,  0,   13,  73,  72,  68,  82,  0,
-                 0,   0,   4,   0,  0,   0,  1,  8,   6,   0,  0,   0,   249, 60,  15,  205, 0,
-                 0,   0,   11,  73, 68,  65, 84, 120, 156, 99, 248, 143, 6,   0,   135, 137, 15,
-                 241, 193, 112, 94, 195, 0,  0,  0,   0,   73, 69,  78,  68,  174, 66,  96,  130});
+    const std::vector<std::uint8_t> owner_bytes{
+        137, 80,  78,  71, 13,  10, 26, 10,  0,   0,  0,   13,  73,  72,  68,  82,  0,
+        0,   0,   4,   0,  0,   0,  1,  8,   6,   0,  0,   0,   249, 60,  15,  205, 0,
+        0,   0,   11,  73, 68,  65, 84, 120, 156, 99, 248, 143, 6,   0,   135, 137, 15,
+        241, 193, 112, 94, 195, 0,  0,  0,   0,   73, 69,  78,  68,  174, 66,  96,  130};
+    images->add("owner.png", owner_bytes);
+    images->add("owner-b.png", owner_bytes);
     images->add("mask.png",
                 {137, 80,  78,  71,  13, 10, 26, 10, 0,   0,   0,   13,  73,  72,  68, 82,
                  0,   0,   0,   4,   0,  0,  0,  1,  8,   6,   0,   0,   0,   249, 60, 15,
@@ -496,6 +498,7 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
             {.request = request, .cache_key = assets::make_texture_cache_key(request, generation)});
     };
     add({.path = "project:/owner.png", .sampler = sampler});
+    add({.path = "project:/owner-b.png", .sampler = sampler});
     add({.path = "project:/mask.png", .sampler = sampler, .retain_region_mask_coverage = true});
     for (const auto index : {std::uint8_t{2}, std::uint8_t{3}})
         add({.path = "project:/mask.png",
@@ -532,17 +535,26 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     REQUIRE(leases);
     fixture.assets.set_supplemental_leases_on_owner(std::move(*leases));
     const auto owner = AssetId::create("owner").value(), mask = AssetId::create("mask").value();
+    const auto owner_b = AssetId::create("owner-b").value();
+    const auto animation = AnimationId::create("owner-animation").value();
+    const auto motion = AnimationMotionId::create("idle").value();
     AssetWorldPresentationResourceResolver resources(fixture.assets);
     WorldPresentationResourceCatalog catalog;
-    catalog.images = {{owner, "project:/owner.png", sampler}, {mask, "project:/mask.png", sampler}};
+    catalog.images = {{owner, "project:/owner.png", sampler},
+                      {mask, "project:/mask.png", sampler},
+                      {owner_b, "project:/owner-b.png", sampler}};
+    catalog.animations = {{animation, {4, 1}, motion, {{motion, {{owner, 50}, {owner_b, 100}}}}}};
     catalog.text_materials = materials;
     resources.bind_catalog(std::move(catalog));
     StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
         return fixture.renderer.allocate_stage_surface(viewport, true);
     });
     bool world = false;
+    bool animated_crop = false;
     SECTION("Canvas") {}
     SECTION("World") { world = true; }
+    SECTION("Animated cropped Canvas") { animated_crop = true; }
+    const Rect uv = animated_crop ? Rect{.125f, 0, .75f, 1} : Rect{0, 0, 1, 1};
     const auto stage_id = StageId::create("stage").value();
     StageNode camera{.id = StageNodeId::create("camera").value()};
     camera.attachments.emplace_back(Camera{world
@@ -555,8 +567,11 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
         visual.attachments.emplace_back(
             Mesh{.primitive = MeshPrimitive::Plane, .texture = owner, .size = {10, 10, 1}});
     } else {
+        const compiled::Visual source =
+            animated_crop ? compiled::Visual{compiled::AnimationVisual{animation, motion}}
+                          : compiled::Visual{compiled::ImageVisual{owner}};
         visual.attachments.emplace_back(
-            core::Visual{.source = compiled::ImageVisual{owner}, .bounds = bounds});
+            core::Visual{.source = source, .bounds = bounds, .source_uv = uv});
     }
     const auto first = InputRegionId::create("first").value();
     const auto second = InputRegionId::create("second").value();
@@ -564,6 +579,7 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
                                                 .shape = bounds,
                                                 .alpha_mask = mask,
                                                 .input_order = 10,
+                                                .source_uv = uv,
                                                 .hit_tolerance_px = 4,
                                                 .mask_mode = InputMaskMode::Indexed,
                                                 .mask_index = 2,
@@ -572,6 +588,7 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
         InputRegion{.id = second,
                     .shape = bounds,
                     .alpha_mask = mask,
+                    .source_uv = uv,
                     .hit_tolerance_px = 4,
                     .mask_mode = InputMaskMode::Indexed,
                     .mask_index = 3,
@@ -597,6 +614,18 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     REQUIRE(occurrences.recompose(definitions, {mount}));
     REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
                               PresentationSnapshotRevision::from_number(1), {size, size}));
+    if (animated_crop) {
+        RuntimeClockUpdate clock;
+        backend.realize(clock);
+        const auto first_texture =
+            backend.frame()->outputs.front().batch.commands().front().texture.handle;
+        clock.gameplay_time = std::chrono::milliseconds{75};
+        backend.realize(clock);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle !=
+              first_texture);
+        REQUIRE(backend.pick({25, 64}));
+        CHECK(backend.pick({25, 64})->region == second);
+    }
     REQUIRE(backend.pick({34, 8}));
     CHECK(backend.pick({34, 8})->region == second); // Exact beats higher-priority tolerance.
     const auto selected = backend.pick({66, 64});
@@ -630,6 +659,8 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
     const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
     CHECK(pixel(16, 64) == white);
+    if (animated_crop)
+        CHECK(pixel(25, 64)[2] > pixel(25, 64)[0]);
     CHECK(pixel(56, 64) != white);
     CHECK(pixel(56, 64)[2] > pixel(56, 64)[0]);
     CHECK(pixel(66, 64) == white); // No dilation of rendered coverage.

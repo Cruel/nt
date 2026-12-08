@@ -203,7 +203,7 @@ bool valid_region(const InputRegion& region)
              ? (!region.mask_index || *region.mask_index == 0)
              : region.mask_index.has_value()) ||
         !(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
-        !valid_source_uv(region.source_uv) ||
+        !valid_source_uv(region.source_uv) || !valid_source_uv(region.polygon_uv) ||
         !(region.hit_tolerance_px >= 0 &&
           region.hit_tolerance_px <= max_input_region_hit_tolerance_px))
         return false;
@@ -1071,7 +1071,7 @@ std::optional<SpatialHitResult> pick_input_region(StageOccurrenceId node, const 
         return std::nullopt;
     if (hit->uv &&
         ((!region.include_max_x && hit->uv->x >= 1) || (!region.include_max_y && hit->uv->y >= 1) ||
-         !polygon_contains(region.polygon, *hit->uv)))
+         !polygon_contains(region.polygon, remap_uv(region.polygon_uv, *hit->uv))))
         return std::nullopt;
     return SpatialHitResult{node,
                             region.id,
@@ -1104,7 +1104,7 @@ std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
         (!region.include_max_y && local.y >= rect->y + rect->height))
         return std::nullopt;
     const Vec2 uv{(local.x - rect->x) / rect->width, (local.y - rect->y) / rect->height};
-    if (!polygon_contains(region.polygon, uv))
+    if (!polygon_contains(region.polygon, remap_uv(region.polygon_uv, uv)))
         return std::nullopt;
     return SpatialHitResult{node,         region.id,
                             local,        transform_point(world, local),
@@ -1752,14 +1752,6 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
 
 namespace {
 
-constexpr std::array<Vec2, 4> unit_region_rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
-
-std::span<const Vec2> region_vertices(const InputRegion& region)
-{
-    return region.polygon.empty() ? std::span<const Vec2>{unit_region_rectangle}
-                                  : std::span<const Vec2>{region.polygon};
-}
-
 Vec2 lerp_uv(Vec2 a, Vec2 b, double t)
 {
     return {static_cast<float>(std::lerp(double{a.x}, double{b.x}, t)),
@@ -1826,10 +1818,29 @@ void visit_region_edges(const InputRegion& region,
                         const std::optional<InputRegionRasterCoverage>& raster, Rect window,
                         const Emit& emit)
 {
+    const auto visit_cell = [&](Rect cell) {
+        const auto& crop = region.polygon_uv;
+        if (region.polygon.empty() || crop == Rect{0, 0, 1, 1}) {
+            visit_clipped_region_edges(region.polygon, cell, emit);
+            return;
+        }
+        const auto start = remap_uv(crop, {cell.x, cell.y});
+        visit_clipped_region_edges(
+            region.polygon, {start.x, start.y, cell.width * crop.width, cell.height * crop.height},
+            [&](Vec2 a, Vec2 b) {
+                const auto inverse = [&](Vec2 p) {
+                    return Vec2{(p.x - crop.x) / crop.width, (p.y - crop.y) / crop.height};
+                };
+                emit(inverse(a), inverse(b));
+            });
+    };
     if (!region.alpha_mask && !region.sample_visual_alpha) {
-        const auto vertices = region_vertices(region);
-        for (std::size_t i = 0; i < vertices.size(); ++i)
-            emit(vertices[i], vertices[(i + 1) % vertices.size()]);
+        if (!region.polygon.empty() && region.polygon_uv == Rect{0, 0, 1, 1}) {
+            for (std::size_t i = 0; i < region.polygon.size(); ++i)
+                emit(region.polygon[i], region.polygon[(i + 1) % region.polygon.size()]);
+            return;
+        }
+        visit_cell({0, 0, 1, 1});
         return;
     }
     if (!raster || !raster->sample || !raster->width || !raster->height ||
@@ -1880,10 +1891,8 @@ void visit_region_edges(const InputRegion& region,
                 std::min(1.0, ((static_cast<double>(y) + 1) / raster->height - uv.y) / uv.height);
             if (u0 >= u1 || v0 >= v1)
                 continue;
-            visit_clipped_region_edges(region.polygon,
-                                       {static_cast<float>(u0), static_cast<float>(v0),
-                                        static_cast<float>(u1 - u0), static_cast<float>(v1 - v0)},
-                                       emit);
+            visit_cell({static_cast<float>(u0), static_cast<float>(v0), static_cast<float>(u1 - u0),
+                        static_cast<float>(v1 - v0)});
         }
     }
 }
