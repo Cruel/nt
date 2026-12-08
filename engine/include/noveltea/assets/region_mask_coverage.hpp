@@ -1,0 +1,115 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace noveltea::assets {
+
+// A decoded explicit Input Region mask, independent of ordinary Visual alpha
+// coverage. Both CPU picking and the eventual highlight upload consume these
+// same unfiltered source texels.
+struct RegionMaskCoverage {
+    std::uint16_t width = 0;
+    std::uint16_t height = 0;
+    // Use alpha when any source pixel is non-opaque; otherwise use luminance.
+    std::vector<std::uint8_t> coverage;
+    // The red channel is the discrete index. Transparent pixels are index 0.
+    std::vector<std::uint8_t> indices;
+    std::array<bool, 256> present_indices{};
+
+    [[nodiscard]] std::size_t retained_bytes() const noexcept
+    {
+        return coverage.capacity() + indices.capacity() + sizeof(present_indices);
+    }
+
+    [[nodiscard]] bool valid() const noexcept
+    {
+        const auto pixels = static_cast<std::size_t>(width) * height;
+        return pixels != 0 && coverage.size() == pixels && indices.size() == pixels;
+    }
+
+    [[nodiscard]] bool has_index(std::uint8_t key) const noexcept
+    {
+        return key != 0 && valid() && present_indices[key];
+    }
+};
+
+[[nodiscard]] inline std::optional<RegionMaskCoverage>
+decode_region_mask_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t width,
+                            std::uint16_t height)
+{
+    const auto count = static_cast<std::size_t>(width) * height;
+    if (count == 0 || count > std::numeric_limits<std::size_t>::max() / 4 ||
+        rgba8.size() != count * 4)
+        return std::nullopt;
+    bool opaque = true;
+    for (std::size_t i = 0; i < count; ++i)
+        if (rgba8[i * 4 + 3] != 255) {
+            opaque = false;
+            break;
+        }
+    RegionMaskCoverage result;
+    result.width = width;
+    result.height = height;
+    result.coverage.resize(count);
+    result.indices.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto r = rgba8[i * 4], g = rgba8[i * 4 + 1], b = rgba8[i * 4 + 2],
+                   a = rgba8[i * 4 + 3];
+        // Integer Rec.709 luma approximation in authored (not linearized)
+        // channel space; white maps exactly to 255 and black to zero.
+        result.coverage[i] =
+            opaque ? static_cast<std::uint8_t>((54u * r + 183u * g + 19u * b + 128u) / 256u) : a;
+        const auto key = a == 0 ? std::uint8_t{0} : r;
+        result.indices[i] = key;
+        result.present_indices[key] = true;
+    }
+    return result;
+}
+
+[[nodiscard]] inline bool region_mask_texel_covered(const RegionMaskCoverage& mask,
+                                                    std::size_t texel, float threshold,
+                                                    std::optional<std::uint8_t> key = {})
+{
+    if (!mask.valid() || texel >= mask.coverage.size() || !(threshold >= 0 && threshold <= 1))
+        return false;
+    if (key)
+        return *key != 0 && mask.indices[texel] == *key;
+    return mask.coverage[texel] != 0 && mask.coverage[texel] / 255.f >= threshold;
+}
+
+[[nodiscard]] inline bool sample_region_mask_coverage(const RegionMaskCoverage& mask, float u,
+                                                      float v, float threshold,
+                                                      std::optional<std::uint8_t> key = {})
+{
+    if (!mask.valid() || !(u >= 0 && u <= 1 && v >= 0 && v <= 1))
+        return false;
+    const auto x = std::min<std::uint32_t>(mask.width - 1u,
+                                           static_cast<std::uint32_t>(std::floor(u * mask.width)));
+    const auto y = std::min<std::uint32_t>(mask.height - 1u,
+                                           static_cast<std::uint32_t>(std::floor(v * mask.height)));
+    return region_mask_texel_covered(mask, static_cast<std::size_t>(y) * mask.width + x, threshold,
+                                     key);
+}
+
+// Binary, exact coverage for the highlight texture. Never apply hit tolerance
+// to this data: dilation belongs exclusively to CPU pointer admission.
+[[nodiscard]] inline std::vector<std::uint8_t>
+region_mask_highlight_bytes(const RegionMaskCoverage& mask, float threshold,
+                            std::optional<std::uint8_t> key = {})
+{
+    if (!mask.valid() || !(threshold >= 0 && threshold <= 1) || (key && !mask.has_index(*key)))
+        return {};
+    std::vector<std::uint8_t> result(mask.coverage.size());
+    for (std::size_t i = 0; i < result.size(); ++i)
+        result[i] = region_mask_texel_covered(mask, i, threshold, key) ? 255 : 0;
+    return result;
+}
+
+} // namespace noveltea::assets
