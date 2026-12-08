@@ -45,6 +45,7 @@ list(APPEND approved_header_paths
     "tools/editor_tool/native_cli_platform_stage.hpp"
     # Private same-build render request/response IPC; host CLI only.
     "tools/editor_tool/native_cli_render_protocol.hpp"
+    "tools/editor_tool/engine_worker_render.hpp"
     "tools/editor_tool/native_cli_test_catalog.hpp"
     # validate --working decodes the editor's external publication manifest and
     # recovery checkpoint into a disposable CLI-only validation view. This is
@@ -73,6 +74,7 @@ set(approved_source_paths
     "engine/src/core/compiled_project_codec/scene_decoder.cpp"
     "engine/src/core/compiled_project_codec/shared_values.cpp"
     "engine/src/core/compiled_project_codec/spatial_decoder.cpp"
+    "engine/src/core/compiled_project_codec/typography_decoder.cpp"
     "engine/src/core/editor_asset_profiler_json.cpp"
     "engine/src/core/editor_protocol.cpp"
     "engine/src/core/editor_runtime_protocol.cpp"
