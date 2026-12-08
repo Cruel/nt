@@ -58,7 +58,11 @@ import type {
   MaterialApplicationParameterOverride,
 } from './project-schema/authoring-material-applications';
 import { normalizedShaderColorValue } from './project-schema/authoring-shaders';
-import { compileRoomNavigationTransition, parseRoomData } from './project-schema/authoring-rooms';
+import {
+  compileRoomNavigationTransition,
+  parseRoomData,
+  type RoomData,
+} from './project-schema/authoring-rooms';
 import { parseSceneData } from './project-schema/authoring-scenes';
 import { parseDialogueData } from './project-schema/authoring-dialogues';
 import { parseInteractionData } from './project-schema/authoring-interactions';
@@ -231,6 +235,25 @@ export function compileSubjectSelector(selector: SubjectSelector) {
       pattern: selector.pattern,
     };
   return { kind: 'exact' as const, subject: compileInteractionSubject(selector.subject) };
+}
+
+function compileReachability(rules: NonNullable<RoomData['reachability']>) {
+  return rules.map((rule) => {
+    const match =
+      'subject' in rule.match
+        ? { subject: compileInteractionSubject(rule.match.subject) }
+        : 'room' in rule.match
+          ? { room: { kind: 'room' as const, id: rule.match.room.$ref.id } }
+          : { slotGroup: rule.match.slotGroup };
+    if ('verbs' in rule)
+      return {
+        match,
+        mode: rule.mode,
+        verbs: rule.verbs.map((verb) => ({ kind: 'verb' as const, id: verb.$ref.id })),
+      };
+    if ('approachExit' in rule) return { match, mode: rule.mode, approachExit: rule.approachExit };
+    return { match, mode: rule.mode };
+  });
 }
 
 function compileRoomHotspotTarget(target: RoomHotspotTarget) {
@@ -567,11 +590,20 @@ export function lowerSpatialAuthoringProject(
     };
   };
   const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => {
-    const { kind: _kind, nodes, motionTracks, ...rest } = data;
+    const { kind: _kind, nodes, motionTracks, cast, ...rest } = data;
     return {
       id,
       ...rest,
       nodes: nodes.map(lowerNode),
+      ...(cast
+        ? {
+            cast: cast.map((entry) => ({
+              ...entry,
+              character: { kind: 'character' as const, id: entry.character.$ref.id },
+              condition: compileCondition(entry.condition),
+            })),
+          }
+        : {}),
       ...(motionTracks?.length ? { motionTracks: motionTracks.map(lowerTrack) } : {}),
     };
   });
@@ -603,6 +635,7 @@ export function lowerSpatialAuthoringProject(
         slotId: mount.slotId,
         stage: { kind: 'stage', id: mount.stage.$ref.id },
         ...(mount.camera !== undefined ? { camera: mount.camera } : {}),
+        ...(mount.slotClaims !== undefined ? { slotClaims: mount.slotClaims } : {}),
         ...(mount.signalBindings?.length ? { signalBindings: mount.signalBindings } : {}),
       }));
   }
@@ -1312,6 +1345,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         order: entry.order,
       })),
       fallbackInteractablePlacementId: data.fallbackInteractablePlacementId,
+      ...(data.reachability !== undefined
+        ? { reachability: compileReachability(data.reachability) }
+        : {}),
       ...(data.environments.length > 0
         ? {
             environments: data.environments.map((entry) => ({
@@ -1732,6 +1768,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
           order: entry.order,
         })),
         fallbackInteractablePlacementId: data.fallbackInteractablePlacementId,
+        ...(data.reachability !== undefined
+          ? { reachability: compileReachability(data.reachability) }
+          : {}),
         environments: data.environments.map((entry) => ({
           id: entry.id,
           condition: compileCondition(entry.condition),

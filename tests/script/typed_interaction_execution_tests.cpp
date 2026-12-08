@@ -564,6 +564,56 @@ TEST_CASE("named Verb slots allow the same live subject to bind more than once")
                                                        {id<core::VerbSlotId>("target"), subject}});
 }
 
+TEST_CASE("Reachability admits every named Verb slot and preserves scripted authority",
+          "[reachability]")
+{
+    auto document = load_document();
+    auto& room = definition(document, "rooms", "start");
+    room["reachability"] = nlohmann::json::parse(R"json([
+        {"match":{"subject":{"kind":"interactable","interactable":{"kind":"interactable","id":"key"}}},
+         "mode":"distant","verbs":[{"kind":"verb","id":"inspect"}]}
+    ])json");
+    bool restricted = true;
+    SECTION("distant") {}
+    SECTION("visual-only")
+    {
+        room["reachability"][0].erase("verbs");
+        room["reachability"][0]["mode"] = "visual-only";
+    }
+    SECTION("full")
+    {
+        room["reachability"][0].erase("verbs");
+        room["reachability"][0]["mode"] = "full";
+        restricted = false;
+    }
+
+    RuntimeFixture fixture;
+    auto project = decode(std::move(document));
+    auto created = test_support::create_execution_kernel(project, fixture.runtime);
+    REQUIRE(created);
+    auto kernel = std::move(created).value();
+    drive_to_room(*kernel);
+    const core::compiled::InteractionSubject key =
+        core::compiled::InteractableInteractionSubject{id<core::InteractableInstanceId>("key")};
+    const core::compiled::InteractionSubject wallet =
+        core::compiled::InteractableInteractionSubject{id<core::InteractableInstanceId>("wallet")};
+    const auto offers = kernel->verb_offers(key, "en");
+    REQUIRE(offers);
+    if (restricted)
+        CHECK(std::ranges::none_of(offers.value(), [](const auto& offer) {
+            return offer.verb != id<core::VerbId>("inspect");
+        }));
+    const std::vector<core::InteractionSubjectBinding> bindings{
+        {id<core::VerbSlotId>("first"), wallet}, {id<core::VerbSlotId>("second"), key}};
+    const auto verb = id<core::VerbId>("combine");
+    if (restricted) {
+        CHECK_FALSE(kernel->interact(verb, bindings));
+        REQUIRE(kernel->interact_scripted(verb, bindings));
+    } else {
+        REQUIRE(kernel->interact(verb, bindings));
+    }
+}
+
 TEST_CASE("typed Interaction selector unions cannot overwrite an earlier mismatch")
 {
     auto document = load_document();

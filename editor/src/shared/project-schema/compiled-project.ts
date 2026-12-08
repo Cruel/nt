@@ -1348,9 +1348,24 @@ const roomScriptHookMappingSchema = strict({
     export: z.string().check(z.trim(), z.minLength(1)),
   }),
 });
+const compiledReachabilityMatchSchema = z.union([
+  strict({ subject: compiledInteractionSubjectSchema }),
+  strict({ slotGroup: id }),
+  strict({ room: roomReferenceSchema }),
+]);
+const compiledReachabilityRuleSchema = z.union([
+  strict({ match: compiledReachabilityMatchSchema, mode: z.enum(['full', 'visual-only']) }),
+  strict({
+    match: compiledReachabilityMatchSchema,
+    mode: z.literal('distant'),
+    verbs: z.array(verbReferenceSchema).min(1),
+  }),
+  strict({ match: compiledReachabilityMatchSchema, mode: z.literal('distant'), approachExit: id }),
+]);
 const roomDefinitionSchema = strict({
   ...propertyBearingDefinition,
   properties: z.array(ownerPropertyContractSchema),
+  reachability: z.array(compiledReachabilityRuleSchema).optional(),
   background: strict({
     asset: assetReferenceSchema.nullable(),
     color: z.string().nullable(),
@@ -2904,6 +2919,17 @@ export const compiledProjectWireSchema = strict({
         id,
         space: z.enum(['canvas-2d', 'world-3d']),
         continuity: z.enum(['room-local', 'continuous']).optional(),
+        cast: z
+          .array(
+            strict({
+              id,
+              node: z.array(id).min(1).max(128),
+              character: typedReference('character'),
+              condition: compiledConditionSchema,
+              visible: z.boolean().optional(),
+            }),
+          )
+          .optional(),
         nodes: z.array(stageNodeWireSchema),
         outputs: z.array(spatialOutputSchema).optional(),
         motionTracks: z.array(compiledMotionTrackSchema).optional(),
@@ -2930,6 +2956,15 @@ export const compiledProjectWireSchema = strict({
           slotId: id,
           stage: typedReference('stage'),
           camera: id.optional(),
+          slotClaims: z
+            .array(
+              strict({
+                node: z.array(id).min(1).max(128),
+                placementId: id,
+                group: id.optional(),
+              }),
+            )
+            .optional(),
           signalBindings: z
             .array(
               strict({

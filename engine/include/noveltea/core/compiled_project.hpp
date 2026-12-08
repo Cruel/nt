@@ -953,6 +953,42 @@ struct FeatureInteractionSubject {
 using InteractionSubject = std::variant<CharacterInteractionSubject, InteractableInteractionSubject,
                                         FeatureInteractionSubject>;
 
+struct FullReachability {
+    bool operator==(const FullReachability&) const = default;
+};
+struct VisualOnlyReachability {
+    bool operator==(const VisualOnlyReachability&) const = default;
+};
+struct DistantVerbReachability {
+    std::vector<VerbId> verbs;
+    bool operator==(const DistantVerbReachability&) const = default;
+};
+struct ApproachExitReachability {
+    RoomExitId exit;
+    bool operator==(const ApproachExitReachability&) const = default;
+};
+using Reachability = std::variant<FullReachability, VisualOnlyReachability, DistantVerbReachability,
+                                  ApproachExitReachability>;
+struct SlotGroupReachabilityMatch {
+    std::string group;
+    bool operator==(const SlotGroupReachabilityMatch&) const = default;
+};
+using ReachabilityMatch = std::variant<InteractionSubject, SlotGroupReachabilityMatch, RoomId>;
+struct ReachabilityRule {
+    ReachabilityMatch match;
+    Reachability policy;
+    bool operator==(const ReachabilityRule&) const = default;
+};
+
+// Only projected/otherwise eligible subjects reach this resolver. First matching rule
+// within a specificity tier wins, independent of the ordering of other tiers.
+[[nodiscard]] Reachability resolve_reachability(const std::vector<ReachabilityRule>& rules,
+                                                const InteractionSubject& subject,
+                                                const RoomId& current_room,
+                                                const std::optional<RoomId>& presence_room,
+                                                const std::vector<std::string>& slot_groups = {});
+[[nodiscard]] bool reachability_allows(const Reachability& policy, const VerbId& verb);
+
 struct RoomExitRef {
     RoomId room;
     RoomExitId exit_id;
@@ -1258,6 +1294,7 @@ struct RoomDefinition {
     std::vector<RoomExit> exits;
     std::vector<FeatureDefinition> features;
     std::vector<RoomHotspot> hotspots;
+    std::vector<ReachabilityRule> reachability = {};
 };
 
 using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;

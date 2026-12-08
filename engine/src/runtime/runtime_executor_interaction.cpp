@@ -114,13 +114,18 @@ next_instruction(const core::compiled::InteractionProgram& program,
 
 } // namespace
 
-bool RuntimeExecutor::interaction_subject_available(
-    const core::compiled::InteractionSubject& subject) const
+std::optional<core::compiled::Reachability>
+RuntimeExecutor::exploration_reachability(const core::compiled::InteractionSubject& subject) const
 {
-    if (m_room_presentation && std::find(m_room_presentation->eligible_subjects.begin(),
-                                         m_room_presentation->eligible_subjects.end(),
-                                         subject) != m_room_presentation->eligible_subjects.end())
-        return true;
+    const auto* current = std::get_if<core::RoomMode>(&m_state.mode());
+    if (!current || !m_state.flow_stack().empty() || !m_room_presentation ||
+        m_room_presentation_dirty || m_room_presentation->presentation.visit.room != current->room)
+        return std::nullopt;
+    const auto& presentation = m_room_presentation->presentation;
+    const auto found = std::ranges::find(presentation.subject_reachability, subject,
+                                         &core::ResolvedSubjectReachability::subject);
+    if (found != presentation.subject_reachability.end())
+        return found->policy;
 
     const auto inventory_interactable_available = [&](core::InteractableInstanceId interactable) {
         const auto* definition = m_world.resolved_configuration(interactable);
@@ -130,7 +135,7 @@ bool RuntimeExecutor::interaction_subject_available(
         return definition != nullptr && state != nullptr && state->enabled && state->visible &&
                location != nullptr && m_world.has_inventory(location->inventory);
     };
-    return std::visit(
+    const bool in_inventory = std::visit(
         [&](const auto& typed) {
             using T = std::decay_t<decltype(typed)>;
             if constexpr (std::is_same_v<T, core::compiled::InteractableInteractionSubject>) {
@@ -155,6 +160,57 @@ bool RuntimeExecutor::interaction_subject_available(
                     typed.feature);
             }
             return false;
+        },
+        subject);
+    if (!in_inventory)
+        return std::nullopt;
+    const auto* room = m_world.resolved_configuration(presentation.visit.room);
+    if (!room)
+        return std::nullopt;
+    return core::compiled::resolve_reachability(room->reachability, subject,
+                                                presentation.visit.room, std::nullopt);
+}
+
+bool RuntimeExecutor::interaction_subject_available(
+    const core::compiled::InteractionSubject& subject, const core::VerbId* verb) const
+{
+    const auto policy = exploration_reachability(subject);
+    if (!policy)
+        return false;
+    if (verb)
+        return core::compiled::reachability_allows(*policy, *verb);
+    return std::holds_alternative<core::compiled::FullReachability>(*policy) ||
+           std::holds_alternative<core::compiled::DistantVerbReachability>(*policy);
+}
+
+bool RuntimeExecutor::interaction_subject_exists(
+    const core::compiled::InteractionSubject& subject) const
+{
+    return std::visit(
+        [&](const auto& typed) {
+            using T = std::decay_t<decltype(typed)>;
+            if constexpr (std::is_same_v<T, core::compiled::CharacterInteractionSubject>)
+                return m_world.character_state(typed.character) &&
+                       m_world.resolved_configuration(typed.character);
+            else if constexpr (std::is_same_v<T, core::compiled::InteractableInteractionSubject>)
+                return m_world.interactable_state(typed.interactable) &&
+                       m_world.resolved_configuration(typed.interactable);
+            else
+                return std::visit(
+                    [&](const auto& feature) {
+                        const auto* owner = m_world.resolved_configuration([&]() {
+                            if constexpr (std::is_same_v<std::decay_t<decltype(feature)>,
+                                                         core::RoomFeatureRef>)
+                                return feature.room;
+                            else
+                                return feature.interactable;
+                        }());
+                        return owner &&
+                               std::ranges::any_of(owner->features, [&](const auto& entry) {
+                                   return entry.identity.id == feature.feature_id;
+                               });
+                    },
+                    typed.feature);
         },
         subject);
 }
@@ -337,6 +393,8 @@ RuntimeExecutor::verb_offers(const core::compiled::InteractionSubject& subject,
     };
     std::vector<core::VerbOfferView> resolved;
     for (const auto& verb : m_project.verbs()) {
+        if (!interaction_subject_available(subject, &verb.identity.id))
+            continue;
         auto available = evaluate(verb.availability);
         const auto* availability_value = available.value_if();
         if (availability_value == nullptr)
@@ -761,9 +819,15 @@ RuntimeExecutor::interact(core::VerbId verb_id,
 }
 
 core::Result<void, RuntimeExecutionError>
-RuntimeExecutor::interact_in_context(core::VerbId verb_id,
-                                     std::vector<core::InteractionSubjectBinding> bindings,
-                                     std::optional<core::SceneFramePosition> scene_next_position)
+RuntimeExecutor::interact_scripted(core::VerbId verb_id,
+                                   std::vector<core::InteractionSubjectBinding> bindings)
+{
+    return interact_in_context(std::move(verb_id), std::move(bindings), std::nullopt, true);
+}
+
+core::Result<void, RuntimeExecutionError> RuntimeExecutor::interact_in_context(
+    core::VerbId verb_id, std::vector<core::InteractionSubjectBinding> bindings,
+    std::optional<core::SceneFramePosition> scene_next_position, bool scripted)
 {
     const auto* room_mode = std::get_if<core::RoomMode>(&m_state.mode());
     const auto* verb = m_project.find_verb(verb_id);
@@ -922,10 +986,13 @@ RuntimeExecutor::interact_in_context(core::VerbId verb_id,
                 interaction_error("execution.invalid_interaction_bindings",
                                   "Interaction binding does not satisfy the named Verb slot"));
         seen_slots.push_back(binding.slot_id);
-        if (!interaction_subject_available(binding.subject))
+        const bool admitted = scripted || scene_next_position
+                                  ? interaction_subject_exists(binding.subject)
+                                  : interaction_subject_available(binding.subject, &verb_id);
+        if (!admitted)
             return core::Result<void, RuntimeExecutionError>::failure(interaction_error(
                 "execution.interaction_subject_unavailable",
-                "Interaction subject is not eligible in the active Room or Inventory context"));
+                "Interaction subject is not admitted for this Verb and authority"));
     }
 
     auto available = evaluate(verb->availability);

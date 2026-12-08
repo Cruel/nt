@@ -75,24 +75,31 @@ bool outside_canvas(const std::array<Vec2, 4>& corners, Rect viewport)
            all([&](Vec2 p) { return p.y > viewport.y + viewport.height; });
 }
 
-bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
+bool outside_world_box(InputBox shape, const Mat4& world, const CameraMatrices& camera)
 {
     const auto clip = multiply(camera.projection, multiply(camera.view, world));
-    // Test all four corners against each canonical homogeneous clip plane.
-    // Do not divide by W: a quad crossing the near plane must remain visible.
+    // Test the bounds' corners against each canonical homogeneous clip plane.
+    // Do not divide by W: bounds crossing the near plane must remain visible.
     std::array<bool, 6> outside{true, true, true, true, true, true};
-    for (float x : {shape.x, shape.x + shape.width})
-        for (float y : {shape.y, shape.y + shape.height}) {
-            const float w = clip[3] * x + clip[7] * y + clip[15];
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                const float p = clip[axis] * x + clip[axis + 4] * y + clip[axis + 12];
-                outside[2 * axis] &= p < -w;
-                outside[2 * axis + 1] &= p > w;
+    for (float x : {shape.minimum.x, shape.maximum.x})
+        for (float y : {shape.minimum.y, shape.maximum.y})
+            for (float z : {shape.minimum.z, shape.maximum.z}) {
+                const float w = clip[3] * x + clip[7] * y + clip[11] * z + clip[15];
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const float p =
+                        clip[axis] * x + clip[axis + 4] * y + clip[axis + 8] * z + clip[axis + 12];
+                    outside[2 * axis] &= p < -w;
+                    outside[2 * axis + 1] &= p > w;
+                }
             }
-        }
     return std::ranges::any_of(outside, [](bool value) { return value; });
 }
 
+bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
+{
+    return outside_world_box(
+        {{shape.x, shape.y, 0}, {shape.x + shape.width, shape.y + shape.height, 0}}, world, camera);
+}
 bool region_order(const InputRegion& a, const InputRegion& b)
 {
     if (a.input_order != b.input_order)
@@ -977,6 +984,20 @@ StageOccurrences::recompose(const SpatialDefinitions& definitions,
         return Result<void, Diagnostics>::failure(std::move(candidate.error()));
     *this = std::move(candidate).value();
     return Result<void, Diagnostics>::success();
+}
+
+const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path)
+{
+    const auto* nodes = &stage.nodes;
+    const StageNode* result = nullptr;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+        if (found == nodes->end() || found->composition)
+            return nullptr;
+        result = &*found;
+        nodes = &result->children;
+    }
+    return result;
 }
 
 const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
@@ -1927,6 +1948,67 @@ bool stage_has_visible_viewport(const MountedStage& stage)
         const auto* viewport = std::get_if<ViewportOutput>(&output.target);
         return viewport && viewport->visible;
     });
+}
+
+Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& snapshot,
+                                                         const InteractableInstanceId& instance,
+                                                         Size reference)
+{
+    if (!std::isfinite(reference.width) || !std::isfinite(reference.height) ||
+        reference.width <= 0 || reference.height <= 0)
+        return fail<bool>("spatial.invalid_reference", "Invalid canonical reference resolution");
+    const Rect viewport{0, 0, reference.width, reference.height};
+    for (const auto& stage : snapshot.stages) {
+        std::set<StageOccurrenceId> nodes;
+        for (const auto& node : stage.nodes) {
+            const auto binding = snapshot.semantic_bindings.find(node.key);
+            if (binding != snapshot.semantic_bindings.end())
+                if (const auto* interactable =
+                        std::get_if<StageInteractableBinding>(&binding->second);
+                    interactable && interactable->interactable == instance)
+                    nodes.insert(node.occurrence);
+            if (node.parent && nodes.contains(*node.parent))
+                nodes.insert(node.occurrence);
+        }
+        if (nodes.empty())
+            continue;
+        for (const auto& output : snapshot.outputs) {
+            const auto* target = std::get_if<ViewportOutput>(&output.target);
+            if (output.stage != stage.key || !target || !target->visible)
+                continue;
+            if (stage.space == StageSpace::Canvas2D) {
+                auto frame = evaluate_canvas_output(stage, output, viewport, snapshot.desired);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->sprites)
+                    if (nodes.contains(draw.node) && draw.visual.base_visible &&
+                        !outside_canvas(draw.corners, frame.value_if()->viewport))
+                        return Result<bool, Diagnostics>::success(true);
+            } else {
+                auto frame = evaluate_world_output(stage, output, viewport, snapshot.desired);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->draws) {
+                    if (!nodes.contains(draw.node))
+                        continue;
+                    const bool outside = std::visit(
+                        [&](const auto& bounds) {
+                            using T = std::decay_t<decltype(bounds)>;
+                            if constexpr (std::is_same_v<T, Rect>)
+                                return outside_world(bounds, draw.world,
+                                                     frame.value_if()->matrices);
+                            else
+                                return outside_world_box(bounds, draw.world,
+                                                         frame.value_if()->matrices);
+                        },
+                        draw.shape);
+                    if (!outside)
+                        return Result<bool, Diagnostics>::success(true);
+                }
+            }
+        }
+    }
+    return Result<bool, Diagnostics>::success(false);
 }
 
 bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node)

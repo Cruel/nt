@@ -96,13 +96,18 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
     const CompiledProject& project, const runtime::RuntimeWorld& world, const SessionState& state,
     const RoomVisitContext& visit, RoomPresentationConditionEvaluator evaluate,
     RoomPresentationTextResolver resolve_text, RoomCompositionCallback* composition,
-    RoomPresentationResolveMode mode) const
+    RoomPresentationResolveMode mode, std::span<const RoomPlacementId> shared_placements) const
 {
     const auto* room = world.resolved_configuration(visit.room);
     if (room == nullptr || visit.visit_index == 0)
         return Result<RoomPresentationResolution, Diagnostics>::failure(error(
             "room_resolution.invalid_visit", "Room resolution requires a valid active visit"));
 
+    const bool shared_participant = mode == RoomPresentationResolveMode::SharedStageParticipant;
+    const auto placement_admitted = [&](const RoomPlacementId& placement) {
+        return !shared_participant ||
+               std::ranges::find(shared_placements, placement) != shared_placements.end();
+    };
     RoomPresentationDefinitionView definition{
         .room = room->identity.id,
         .background = room->background,
@@ -183,7 +188,26 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         definition.exits.push_back({exit.id, condition_token(exit.condition), exit.direction,
                                     text_token(exit.label.source), exit.target});
 
-    if (const auto* spatial = project.spatial()) {
+    if (shared_participant) {
+        std::erase_if(definition.cast,
+                      [&](const auto& cast) { return !placement_admitted(cast.placement); });
+        std::erase_if(definition.interactables, [&](const auto& occurrence) {
+            return !placement_admitted(occurrence.placement);
+        });
+        if (definition.fallback_interactable_placement &&
+            !placement_admitted(*definition.fallback_interactable_placement))
+            definition.fallback_interactable_placement.reset();
+        definition.overlays.clear();
+        definition.props.clear();
+        definition.environments.clear();
+        definition.exits.clear();
+        for (auto& placement : definition.placements) {
+            placement.label.reset();
+            placement.layout.reset();
+            placement.layout_order.reset();
+        }
+    }
+    if (const auto* spatial = project.spatial(); spatial && !shared_participant) {
         const auto mounts = spatial->room_mounts.find(visit.room);
         if (mounts != spatial->room_mounts.end()) {
             for (const auto& mount : mounts->second) {
@@ -208,11 +232,9 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
     }
     RoomPresentationStateView state_view;
     for (const auto& character : state.character_world()) {
-        const auto* location = std::get_if<compiled::RoomLocation>(&character.location);
-        if (mode == RoomPresentationResolveMode::StagedScene ||
-            (location != nullptr && location->room == visit.room))
-            state_view.characters.push_back(
-                {character.character, character.enabled, character.visible});
+        // Cast declarations own visual presence; tracked Location is gameplay state.
+        state_view.characters.push_back(
+            {character.character, character.enabled, character.visible});
     }
     for (const auto& interactable : state.interactables()) {
         const auto* location = std::get_if<compiled::RoomLocation>(&interactable.location);
@@ -223,6 +245,17 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                 interactable.dynamic_room_occurrence &&
                 interactable.dynamic_room_occurrence->room == visit.room)
                 dynamic_placement = interactable.dynamic_room_occurrence->placement;
+            if (shared_participant && dynamic_placement && !placement_admitted(*dynamic_placement))
+                continue;
+            if (shared_participant && !dynamic_placement &&
+                std::ranges::any_of(room->interactables,
+                                    [&](const auto& occurrence) {
+                                        return occurrence.interactable == interactable.interactable;
+                                    }) &&
+                std::ranges::none_of(definition.interactables, [&](const auto& occurrence) {
+                    return occurrence.interactable == interactable.interactable;
+                }))
+                continue;
             state_view.interactables.push_back({interactable.interactable, interactable.enabled,
                                                 interactable.visible,
                                                 location != nullptr && location->room == visit.room,
@@ -254,19 +287,72 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                           "Room condition token is outside the definition view"));
             return evaluate(*conditions[token]);
         },
-        [resolve_text = std::move(resolve_text), texts](RoomPresentationTextToken token) {
+        [resolve_text, texts, shared_participant](RoomPresentationTextToken token) {
             if (token >= texts.size())
                 return Result<std::string, Diagnostics>::failure(
                     error("room_resolution.invalid_text_token",
                           "Room text token is outside the definition view"));
-            return resolve_text(*texts[token]);
+            return shared_participant ? Result<std::string, Diagnostics>::success({})
+                                      : resolve_text(*texts[token]);
         },
-        composition);
+        shared_participant ? nullptr : composition);
     if (!resolved)
         return resolved;
 
     auto& resolution = *resolved.value_if();
     auto& presentation = resolution.presentation;
+    if (shared_participant)
+        return resolved;
+    const auto* spatial = project.spatial();
+    const auto* current_mounts = [&]() -> const std::vector<RoomStageMount>* {
+        if (!spatial)
+            return nullptr;
+        const auto found = spatial->room_mounts.find(visit.room);
+        return found == spatial->room_mounts.end() ? nullptr : &found->second;
+    }();
+    // Stage defaults are suppressed by declarations, not just by the currently
+    // visible Room cast. A false Room condition must not resurrect the default.
+    if (current_mounts)
+        for (const auto& mount : *current_mounts) {
+            const auto stage = spatial->stages.find(mount.stage);
+            auto draft = std::ranges::find(presentation.stage_drafts, mount.slot,
+                                           &RoomStageResolveDraft::slot);
+            if (stage == spatial->stages.end() || draft == presentation.stage_drafts.end())
+                continue;
+            for (const auto& cast : stage->second.cast) {
+                const auto overrides = [&](const RoomId& owner, const RoomStageMount& participant) {
+                    const auto* configuration = world.resolved_configuration(owner);
+                    if (!configuration)
+                        return false;
+                    return std::ranges::any_of(participant.slot_claims, [&](const auto& claim) {
+                        return claim.node == cast.node &&
+                               std::ranges::any_of(configuration->cast, [&](const auto& entry) {
+                                   return entry.character == cast.character &&
+                                          entry.placement_id == claim.placement;
+                               });
+                    });
+                };
+                bool overridden = overrides(visit.room, mount);
+                if (!overridden && mode == RoomPresentationResolveMode::ActiveVisit &&
+                    stage->second.continuity == StageContinuity::Continuous)
+                    for (const auto& [sibling, mounts] : spatial->room_mounts) {
+                        if (sibling == visit.room)
+                            continue;
+                        if (const auto* participant =
+                                find_continuous_room_mount(*spatial, sibling, mount.stage))
+                            overridden = overridden || overrides(sibling, *participant);
+                    }
+                const auto* character = state.character_world(cast.character);
+                if (overridden || !cast.visible || !character || !character->visible)
+                    continue;
+                auto condition = evaluate(cast.condition);
+                if (!condition)
+                    return Result<RoomPresentationResolution, Diagnostics>::failure(
+                        condition.error());
+                if (*condition.value_if())
+                    draft->visible_cast.push_back(cast.id);
+            }
+        }
     if (mode == RoomPresentationResolveMode::StagedScene) {
         // A staged Room is a visual composition template, not an active exploration context.
         // Keep its resolved visual occurrences but expose no semantic subjects or input hotspots.
@@ -274,32 +360,181 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         presentation.hotspots.clear();
         return resolved;
     }
-    const auto append_subject = [&](compiled::InteractionSubject subject) {
-        if (std::find(resolution.eligible_subjects.begin(), resolution.eligible_subjects.end(),
-                      subject) == resolution.eligible_subjects.end())
-            resolution.eligible_subjects.push_back(std::move(subject));
+    struct SubjectPresence {
+        compiled::InteractionSubject subject;
+        RoomId room;
+        std::vector<std::string> groups;
     };
-    for (const auto& feature : room->features)
-        append_subject(compiled::FeatureInteractionSubject{
-            RoomFeatureRef{room->identity.id, feature.identity.id}});
-    for (const auto& interactable : presentation.interactables) {
-        const compiled::InteractionSubject owner =
-            compiled::InteractableInteractionSubject{interactable.interactable};
-        if (std::find(resolution.eligible_subjects.begin(), resolution.eligible_subjects.end(),
-                      owner) == resolution.eligible_subjects.end())
-            continue;
-        const auto* definition = world.resolved_configuration(interactable.interactable);
-        if (definition == nullptr)
-            continue;
-        for (const auto& feature : definition->features)
-            append_subject(compiled::FeatureInteractionSubject{
-                InteractableFeatureRef{interactable.interactable, feature.identity.id}});
+    std::vector<SubjectPresence> presences;
+    const auto append_subject = [&](compiled::InteractionSubject subject, const RoomId& owner,
+                                    const std::optional<std::string>& group = std::nullopt) {
+        auto found = std::ranges::find(presences, subject, &SubjectPresence::subject);
+        if (found == presences.end()) {
+            presences.push_back({std::move(subject), owner, {}});
+            found = std::prev(presences.end());
+        }
+        if (owner == visit.room)
+            found->room = owner;
+        if (group && std::ranges::find(found->groups, *group) == found->groups.end())
+            found->groups.push_back(*group);
+    };
+    const auto append_interactable = [&](const ResolvedRoomInteractable& occurrence,
+                                         const RoomId& owner,
+                                         const std::optional<std::string>& group) {
+        if (!occurrence.enabled || !occurrence.visible)
+            return;
+        append_subject(compiled::InteractableInteractionSubject{occurrence.interactable}, owner,
+                       group);
+        if (const auto* config = world.resolved_configuration(occurrence.interactable))
+            for (const auto& feature : config->features)
+                append_subject(compiled::FeatureInteractionSubject{InteractableFeatureRef{
+                                   occurrence.interactable, feature.identity.id}},
+                               owner, group);
+    };
+    // Existing Room-owned subjects remain semantically available even when an explicit
+    // Stage uses authored semantic regions rather than generated slot geometry.
+    for (const auto& subject : resolution.eligible_subjects)
+        append_subject(subject, visit.room);
+    for (const auto& occurrence : presentation.interactables)
+        append_interactable(occurrence, visit.room, std::nullopt);
+    if (current_mounts) {
+        const auto collect = [&](const RoomId& owner, const std::vector<RoomStageMount>& mounts,
+                                 const std::vector<ResolvedRoomActor>& actors,
+                                 const std::vector<ResolvedRoomInteractable>& interactables) {
+            for (const auto& mount : mounts) {
+                if (owner != visit.room &&
+                    !find_continuous_room_mount(*spatial, visit.room, mount.stage))
+                    continue;
+                const auto stage = spatial->stages.find(mount.stage);
+                if (stage == spatial->stages.end())
+                    continue;
+                const auto active_mount =
+                    std::ranges::find(*current_mounts, mount.stage, &RoomStageMount::stage);
+                if (active_mount == current_mounts->end())
+                    continue;
+                const auto draft = std::ranges::find(presentation.stage_drafts, active_mount->slot,
+                                                     &RoomStageResolveDraft::slot);
+                for (const auto& claim : mount.slot_claims) {
+                    bool visible = true;
+                    StageNodePath path;
+                    for (const auto& segment : claim.node) {
+                        path.push_back(segment);
+                        const auto* node = find_stage_slot(stage->second, path);
+                        bool node_visible = node && node->visible;
+                        if (draft != presentation.stage_drafts.end()) {
+                            const auto fields = draft->nodes.find(path);
+                            if (fields != draft->nodes.end() && fields->second.visible)
+                                node_visible = *fields->second.visible;
+                        }
+                        visible = visible && node_visible;
+                    }
+                    if (!visible)
+                        continue;
+                    for (const auto& actor : actors)
+                        if (actor.placement == claim.placement && actor.enabled && actor.visible)
+                            append_subject(compiled::CharacterInteractionSubject{actor.character},
+                                           owner, claim.group);
+                    for (const auto& occurrence : interactables)
+                        if (occurrence.placement == claim.placement)
+                            append_interactable(occurrence, owner, claim.group);
+                }
+            }
+        };
+        collect(visit.room, *current_mounts, presentation.actors, presentation.interactables);
+        for (const auto& [sibling, mounts] : spatial->room_mounts) {
+            if (sibling == visit.room || !world.resolved_configuration(sibling))
+                continue;
+            std::vector<RoomPlacementId> placements;
+            for (const auto& mount : mounts)
+                if (find_continuous_room_mount(*spatial, visit.room, mount.stage))
+                    for (const auto& claim : mount.slot_claims)
+                        placements.push_back(claim.placement);
+            if (placements.empty())
+                continue;
+            const RoomVisitContext sibling_visit{
+                sibling, std::nullopt, std::nullopt, RoomEntryCause::DirectedRoomChange, 1, 1};
+            auto sibling_result =
+                resolve(project, world, state, sibling_visit, evaluate, resolve_text, nullptr,
+                        RoomPresentationResolveMode::SharedStageParticipant, placements);
+            if (!sibling_result)
+                return sibling_result;
+            auto& sibling_presentation = sibling_result.value_if()->presentation;
+            collect(sibling, mounts, sibling_presentation.actors,
+                    sibling_presentation.interactables);
+            presentation.shared_stage_rooms.push_back(
+                {sibling, std::move(sibling_presentation.actors),
+                 std::move(sibling_presentation.interactables)});
+        }
+        for (const auto& mount : *current_mounts) {
+            const auto stage = spatial->stages.find(mount.stage);
+            const auto draft = std::ranges::find(presentation.stage_drafts, mount.slot,
+                                                 &RoomStageResolveDraft::slot);
+            if (stage == spatial->stages.end() || draft == presentation.stage_drafts.end())
+                continue;
+            for (const auto& cast : stage->second.cast) {
+                if (std::ranges::find(draft->visible_cast, cast.id) == draft->visible_cast.end())
+                    continue;
+                const auto* character = state.character_world(cast.character);
+                if (!character || !character->enabled)
+                    continue;
+                bool visible = true;
+                StageNodePath path;
+                for (const auto& segment : cast.node) {
+                    path.push_back(segment);
+                    const auto* node = find_stage_slot(stage->second, path);
+                    const auto fields = draft->nodes.find(path);
+                    visible = visible && node &&
+                              (fields != draft->nodes.end() && fields->second.visible
+                                   ? *fields->second.visible
+                                   : node->visible);
+                }
+                if (!visible)
+                    continue;
+                RoomId owner = visit.room;
+                std::optional<std::string> group;
+                const auto claim_owner = [&](const RoomId& participant,
+                                             const RoomStageMount& participant_mount) {
+                    const auto claim = std::ranges::find(participant_mount.slot_claims, cast.node,
+                                                         &RoomStageSlotClaim::node);
+                    if (claim != participant_mount.slot_claims.end()) {
+                        owner = participant;
+                        group = claim->group;
+                        return true;
+                    }
+                    return false;
+                };
+                if (!claim_owner(visit.room, mount) &&
+                    stage->second.continuity == StageContinuity::Continuous)
+                    for (const auto& [sibling, mounts] : spatial->room_mounts)
+                        if (sibling != visit.room)
+                            if (const auto* participant =
+                                    find_continuous_room_mount(*spatial, sibling, mount.stage);
+                                participant && claim_owner(sibling, *participant))
+                                break;
+                append_subject(compiled::CharacterInteractionSubject{cast.character}, owner, group);
+            }
+        }
     }
-
+    for (const auto& feature : room->features)
+        append_subject(compiled::FeatureInteractionSubject{RoomFeatureRef{room->identity.id,
+                                                                          feature.identity.id}},
+                       visit.room);
+    resolution.eligible_subjects.clear();
+    for (const auto& presence : presences) {
+        presentation.subject_reachability.push_back(
+            {presence.subject,
+             compiled::resolve_reachability(room->reachability, presence.subject, visit.room,
+                                            presence.room, presence.groups)});
+        resolution.eligible_subjects.push_back(presence.subject);
+    }
     const auto subject_available = [&](const compiled::InteractionSubject& subject) {
-        return std::find(resolution.eligible_subjects.begin(), resolution.eligible_subjects.end(),
-                         subject) != resolution.eligible_subjects.end();
+        const auto found = std::ranges::find(presentation.subject_reachability, subject,
+                                             &ResolvedSubjectReachability::subject);
+        return found != presentation.subject_reachability.end() &&
+               !std::holds_alternative<compiled::VisualOnlyReachability>(found->policy);
     };
+    std::erase_if(resolution.eligible_subjects,
+                  [&](const auto& subject) { return !subject_available(subject); });
     const auto subject_label =
         [&](const compiled::InteractionSubject& subject) -> Result<std::string, Diagnostics> {
         return std::visit(
@@ -395,6 +630,59 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                       "Hotspot target references a missing Room exit"));
         return Result<std::string, Diagnostics>::success(found->label);
     };
+
+    if (current_mounts) {
+        const auto collect_regions = [&](const std::vector<ResolvedRoomInteractable>& occurrences)
+            -> Result<void, Diagnostics> {
+            for (const auto& occurrence : occurrences) {
+                if (!occurrence.visible || !occurrence.enabled)
+                    continue;
+                const auto* config = world.resolved_configuration(occurrence.interactable);
+                if (!config)
+                    continue;
+                for (const auto& region : config->presentation.input_regions) {
+                    const auto target = std::visit(
+                        [&](const auto& value) -> std::optional<compiled::ResolvedHotspotTarget> {
+                            using T = std::decay_t<decltype(value)>;
+                            if constexpr (std::is_same_v<T, compiled::NoHotspotTarget>)
+                                return std::nullopt;
+                            else if constexpr (std::is_same_v<T, compiled::HotspotOwnerTarget>)
+                                return compiled::InteractionSubject{
+                                    compiled::InteractableInteractionSubject{
+                                        occurrence.interactable}};
+                            else if constexpr (std::is_same_v<T,
+                                                              compiled::HotspotOwnerFeatureTarget>)
+                                return compiled::InteractionSubject{
+                                    compiled::FeatureInteractionSubject{InteractableFeatureRef{
+                                        occurrence.interactable, value.feature_id}}};
+                            else
+                                return value.subject;
+                        },
+                        region.target);
+                    if (!target)
+                        continue;
+                    auto condition = evaluate(region.condition);
+                    if (!condition)
+                        return Result<void, Diagnostics>::failure(condition.error());
+                    auto available = target_availability(*target);
+                    if (!available)
+                        return Result<void, Diagnostics>::failure(available.error());
+                    presentation.stage_region_targets.push_back(
+                        {occurrence.interactable, region.id, *target,
+                         *condition.value_if() && *available.value_if()});
+                }
+            }
+            return Result<void, Diagnostics>::success();
+        };
+        auto own = collect_regions(presentation.interactables);
+        if (!own)
+            return Result<RoomPresentationResolution, Diagnostics>::failure(own.error());
+        for (const auto& sibling : presentation.shared_stage_rooms) {
+            auto other = collect_regions(sibling.interactables);
+            if (!other)
+                return Result<RoomPresentationResolution, Diagnostics>::failure(other.error());
+        }
+    }
 
     for (const auto& hotspot : room->hotspots) {
         auto target = resolved_target(hotspot.target);
@@ -584,7 +872,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
                          [&occurrence](const RoomPresentationStateView::Interactable& candidate) {
                              return candidate.interactable == occurrence.interactable;
                          });
-        if (state_interactable == state.interactables.end())
+        if (state_interactable == state.interactables.end() ||
+            state_interactable->dynamic_placement)
             continue;
         if (std::none_of(room.placements.begin(), room.placements.end(),
                          [&occurrence](const RoomPresentationDefinitionView::Placement& placement) {

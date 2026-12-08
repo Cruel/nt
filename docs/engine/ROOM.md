@@ -24,6 +24,31 @@ the flattened `RoomDefinition`; Archetypes never become runtime Room identities 
 state, and sparse Property overrides addressed by exact Room identity plus Property key. Categories,
 tags, selections, graph coordinates, and preview state are editor-only metadata.
 
+## Shared Stage presence and Reachability
+
+A continuous Stage is a shared spatial presentation, not a shared Room identity. Mounts on
+participating Rooms may declare `slotClaims`: each claim contains a public Stage Node `node`
+path, an owner-local `placementId`, and an optional `group`. This additive bridge uses the
+Room placement for the entity's authored visual bounds and the Stage Node for its spatial
+anchor. Different Rooms cannot claim the same node on one continuous Stage. The Stage's
+mounted occurrence persists when navigation changes the Current Room; visible Interactables
+from sibling Rooms with claimed placements remain present. A Stage may also declare `cast`
+entries with `id`, `node`, `character`, `condition`, and optional `visible`. These use the
+Character's default appearance; an overlapping Room cast declaration for the same Character
+and claimed node replaces the Stage declaration, even when the Room condition is false.
+Character Location does not control these appearances.
+
+The Current Room's optional `reachability` rules have exactly one match (`subject`,
+`slotGroup`, or `room`) and a `mode`: `full`, `visual-only`, or `distant`. A distant rule must
+specify either a nonempty `verbs` allowlist or `approachExit`, the ID of an Exit owned by the
+Current Room. Exact subjects (including owner-qualified Features) outrank slot groups, which
+outrank sibling Room rules. Within a specificity tier, the first applicable declaration wins.
+Current-Room presence defaults to full; shared sibling presence defaults to visual-only.
+Visual-only regions do not intercept Canvas input, but visible opaque 3D geometry still
+occludes. Reachability applies to Verb Offers and all bindings of player-submitted commands;
+explicit script and Scene commands use their own authority. Approaching an Exit performs
+ordinary guarded navigation, not a teleport or a Verb invocation.
+
 ## Navigation and lifecycle
 
 The current Room-transition path is `FlowExecutor`. It validates the source/target and executes the

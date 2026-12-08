@@ -3030,6 +3030,193 @@ TEST_CASE("Primary Activate executes the unique primary Verb Offer")
     CHECK_FALSE(activated.publication->gameplay_ui.verb_menu_open);
 }
 
+TEST_CASE("Distant approach uses the ordinary Exit guard", "[reachability]")
+{
+    Fixture fixture("interaction-program.json", {}, [](auto& document) {
+        for (auto& room : document["definitions"]["rooms"])
+            if (room["id"] == "start") {
+                room["reachability"] = nlohmann::json::parse(R"([
+                    {"match":{"subject":{"kind":"interactable","interactable":{"kind":"interactable","id":"key"}}},
+                     "mode":"distant","approachExit":"north-exit"}
+                ])");
+                room["exits"][0]["condition"] = {{"kind", "not"},
+                                                 {"condition", {{"kind", "always"}}}};
+            }
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    const core::compiled::InteractionSubject subject =
+        core::compiled::InteractableInteractionSubject{
+            make_id<core::InteractableInstanceIdTag>("key")};
+    auto activated = dispatch_settled(*fixture.session, core::PrimaryActivateInput{subject});
+    REQUIRE(activated.diagnostics.empty());
+    REQUIRE(activated.publication);
+    REQUIRE(activated.publication->gameplay_ui.room);
+    CHECK(activated.publication->gameplay_ui.room->room.text() == "start");
+    CHECK_FALSE(activated.publication->gameplay_ui.verb_menu_open);
+}
+
+TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen relocation",
+          "[reachability][spatial]")
+{
+    bool conflict = false;
+    SECTION("distinct claims") {}
+    SECTION("conflicting claims") { conflict = true; }
+    const auto amend = [&](nlohmann::json& document) {
+        document["stages"] = nlohmann::json::parse(R"([
+          {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"near","transform":{"position":[10,10,0]}},
+            {"id":"far","transform":{"position":[100000,0,0]}}
+          ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
+                        "target":{"kind":"viewport"}}]}
+        ])");
+        document["roomStageMounts"] = nlohmann::json::parse(R"({
+          "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
+                    "slotClaims":[{"node":["near"],"placementId":"key-placement"}]}],
+          "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
+                   "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}]
+        })");
+        if (conflict)
+            document["roomStageMounts"]["hall"][0]["slotClaims"][0]["node"][0] = "near";
+        for (auto& instance : document["interactableInstances"])
+            if (instance["id"] == "coin")
+                instance["location"] = {{"kind", "room"},
+                                        {"room", {{"kind", "room"}, {"id", "hall"}}}};
+        for (auto& room : document["definitions"]["rooms"])
+            if (room["id"] == "hall")
+                room["interactables"] = nlohmann::json::parse(R"([
+                  {"id":"coin","interactable":{"kind":"interactable","id":"coin"},
+                   "placementId":"coin-placement","condition":{"kind":"always"},"visible":true,"order":0}
+                ])");
+    };
+    if (conflict) {
+        std::ifstream input(
+            std::string(NOVELTEA_SOURCE_DIR) +
+            "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
+        REQUIRE(input.good());
+        auto document = nlohmann::json::parse(input);
+        amend(document);
+        CHECK_FALSE(core::decode_compiled_project(document, "conflicting-slot-claims"));
+        return;
+    }
+    Fixture fixture("interaction-program.json", {}, amend);
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& stages = *started.publication->stages;
+    REQUIRE(stages.stages.size() == 1);
+    const auto coin = make_id<core::InteractableInstanceIdTag>("coin");
+    const auto key = make_id<core::InteractableInstanceIdTag>("key");
+    CHECK(std::ranges::any_of(stages.semantic_bindings, [&](const auto& entry) {
+        const auto* binding = std::get_if<core::StageInteractableBinding>(&entry.second);
+        return binding && binding->interactable == coin;
+    }));
+    const core::compiled::InteractionSubject coin_subject =
+        core::compiled::InteractableInteractionSubject{coin};
+    auto inaccessible = dispatch_settled(
+        *fixture.session,
+        core::InvokeInteractionInput{make_id<core::VerbIdTag>("inspect"),
+                                     {{make_id<core::VerbSlotIdTag>("target"), coin_subject}}});
+    CHECK_FALSE(inaccessible.diagnostics.empty());
+    auto visible = fixture.session->gateway().interactable_visibility(key);
+    REQUIRE(visible);
+    CHECK(visible.value().visible);
+    CHECK_FALSE(fixture.session->gateway().move_interactable_offscreen(
+        key, make_id<core::RoomIdTag>("hall"), make_id<core::StageMountSlotIdTag>("main"),
+        {make_id<core::StageNodeIdTag>("far")}, visible.value().revision));
+    auto offscreen = fixture.session->gateway().interactable_visibility(coin);
+    REQUIRE(offscreen);
+    CHECK_FALSE(offscreen.value().visible);
+    REQUIRE(
+        execute_session_lua(fixture,
+                            "local v, err = noveltea.interactables.canonical_visibility('coin')\n"
+                            "assert(v and not v.visible and err == nil)\n"
+                            "local ok; ok, err = noveltea.interactables.move_offscreen('coin', "
+                            "'start', 'main', {'missing'}, v.revision)\n"
+                            "assert(not ok and err)\n"
+                            "ok, err = noveltea.interactables.move_offscreen('coin', 'start', "
+                            "'main', {'near'}, v.revision)\n"
+                            "assert(ok and not err)",
+                            "offscreen-move"));
+    const auto location = fixture.session->gateway().interactable_location(coin);
+    REQUIRE(location);
+    CHECK(std::get<core::compiled::RoomLocation>(location.value()).room.text() == "start");
+    CHECK_FALSE(fixture.session->gateway().move_interactable_offscreen(
+        coin, make_id<core::RoomIdTag>("hall"), make_id<core::StageMountSlotIdTag>("main"),
+        {make_id<core::StageNodeIdTag>("far")}, offscreen.value().revision));
+    auto moved = dispatch_settled(*fixture.session, core::AdvanceTimeInput{});
+    REQUIRE(moved.diagnostics.empty());
+    auto after = fixture.session->gateway().interactable_visibility(coin);
+    REQUIRE(after);
+    CHECK(after.value().visible);
+    CHECK(after.value().revision != offscreen.value().revision);
+}
+
+TEST_CASE("Sibling Room cast overrides Stage cast regardless of tracked Location",
+          "[reachability][spatial]")
+{
+    bool override = false;
+    bool condition = true;
+    SECTION("Stage default") {}
+    SECTION("Room override") { override = true; }
+    SECTION("False Room override suppresses Stage default")
+    {
+        override = true;
+        condition = false;
+    }
+    Fixture fixture("interaction-program.json", {}, [&](auto& document) {
+        document["definitions"]["characters"][0]["initialWorldState"]["location"] = {
+            {"kind", "room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}};
+        document["stages"] = nlohmann::json::parse(R"([
+          {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"far"}
+          ],"cast":[{"id":"default-hero","node":["far"],
+                     "character":{"kind":"character","id":"hero"},"condition":{"kind":"always"}}],
+            "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
+                        "target":{"kind":"viewport"}}]}
+        ])");
+        document["roomStageMounts"] = nlohmann::json::parse(R"({
+          "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"}}],
+          "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
+                   "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}]
+        })");
+        if (override)
+            for (auto& room : document["definitions"]["rooms"])
+                if (room["id"] == "hall") {
+                    room["cast"] = nlohmann::json::parse(R"([
+                      {"id":"room-hero","character":{"kind":"character","id":"hero"},
+                       "condition":{"kind":"always"},"placementId":"coin-placement",
+                       "profileId":null,"poseId":null,"expressionId":null,"appearanceId":null,
+                       "idleId":null,"visible":true,"order":0}
+                    ])");
+                    if (!condition)
+                        room["cast"][0]["condition"] = {{"kind", "not"},
+                                                        {"condition", {{"kind", "always"}}}};
+                }
+    });
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& bindings = started.publication->stages->semantic_bindings;
+    const auto hero = make_id<core::CharacterIdTag>("hero");
+    const auto is_hero = [&](const auto& entry) {
+        const auto* actor = std::get_if<core::StageCharacterBinding>(&entry.second);
+        return actor && actor->character == hero;
+    };
+    CHECK(std::ranges::count_if(bindings, is_hero) == (condition ? 1 : 0));
+    if (condition) {
+        const auto found = std::ranges::find_if(bindings, is_hero);
+        REQUIRE(found != bindings.end());
+        const auto& actor = std::get<core::StageCharacterBinding>(found->second);
+        CHECK(actor.placement.has_value() == override);
+        if (override)
+            CHECK(actor.placement->room.text() == "hall");
+    }
+}
+
 TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
 {
     std::vector<core::RuntimeInputMessage> recording;

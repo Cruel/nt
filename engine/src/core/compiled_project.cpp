@@ -739,6 +739,38 @@ const Value* checked_find(const Id& id, const std::unordered_map<Id, std::size_t
 
 } // namespace
 
+compiled::Reachability compiled::resolve_reachability(const std::vector<ReachabilityRule>& rules,
+                                                      const InteractionSubject& subject,
+                                                      const RoomId& current_room,
+                                                      const std::optional<RoomId>& presence_room,
+                                                      const std::vector<std::string>& slot_groups)
+{
+    for (const auto& rule : rules)
+        if (const auto* exact = std::get_if<InteractionSubject>(&rule.match);
+            exact && *exact == subject)
+            return rule.policy;
+    for (const auto& rule : rules)
+        if (const auto* group = std::get_if<SlotGroupReachabilityMatch>(&rule.match);
+            group && std::ranges::find(slot_groups, group->group) != slot_groups.end())
+            return rule.policy;
+    if (presence_room && *presence_room != current_room)
+        for (const auto& rule : rules)
+            if (const auto* room = std::get_if<RoomId>(&rule.match);
+                room && *room == *presence_room)
+                return rule.policy;
+    return presence_room && *presence_room != current_room ? Reachability{VisualOnlyReachability{}}
+                                                           : Reachability{FullReachability{}};
+}
+
+bool compiled::reachability_allows(const Reachability& policy, const VerbId& verb)
+{
+    if (std::holds_alternative<FullReachability>(policy))
+        return true;
+    if (const auto* distant = std::get_if<DistantVerbReachability>(&policy))
+        return std::ranges::find(distant->verbs, verb) != distant->verbs.end();
+    return false;
+}
+
 Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledProjectInput input)
 {
     Diagnostics diagnostics;
@@ -890,13 +922,37 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
         });
     if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty() ||
         has_interactable_regions) {
+        std::map<std::pair<StageId, StageNodePath>, RoomId> continuous_claims;
         for (const auto& [room, mounts] : spatial.room_mounts) {
             const auto room_index = rooms_index.find(room);
             if (room_index == rooms_index.end())
                 return Result<CompiledProject, Diagnostics>::failure(
                     invalid_model("Unknown spatial mount Room: " + room.text()));
             const auto& definition = input.rooms[room_index->second];
+            std::set<RoomPlacementId> claimed_placements;
             for (const auto& mount : mounts) {
+                std::set<StageNodePath> claimed_nodes;
+                const auto stage = spatial.stages.find(mount.stage);
+                for (const auto& claim : mount.slot_claims) {
+                    if (stage == spatial.stages.end() ||
+                        !find_stage_slot(stage->second, claim.node) ||
+                        !std::ranges::any_of(definition.placements,
+                                             [&](const auto& placement) {
+                                                 return placement.id == claim.placement;
+                                             }) ||
+                        !claimed_placements.insert(claim.placement).second ||
+                        !claimed_nodes.insert(claim.node).second)
+                        return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                            "Invalid or duplicate Room Stage slot claim: " + room.text()));
+                    if (stage->second.continuity == StageContinuity::Continuous) {
+                        const auto [owner, inserted] =
+                            continuous_claims.emplace(std::pair{mount.stage, claim.node}, room);
+                        if (!inserted && owner->second != room)
+                            return Result<CompiledProject, Diagnostics>::failure(invalid_model(
+                                "Conflicting continuous Stage slot claim: " + mount.stage.text() +
+                                " in Rooms " + owner->second.text() + " and " + room.text()));
+                    }
+                }
                 std::set<std::pair<StageNodeAddress, std::string>> signals;
                 for (const auto& binding : mount.signal_bindings) {
                     const auto* node =

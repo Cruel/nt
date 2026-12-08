@@ -28,9 +28,6 @@ enum class RuntimeInputDisposition : std::uint8_t {
     Failed
 };
 
-struct RuntimePublicationRevisionTag;
-using RuntimePublicationRevision = RuntimeMonotonicId<RuntimePublicationRevisionTag>;
-
 struct RuntimeObservationSnapshot {
     std::vector<core::RuntimeObservation> values;
     bool operator==(const RuntimeObservationSnapshot&) const = default;

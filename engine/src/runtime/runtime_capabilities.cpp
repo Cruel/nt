@@ -429,6 +429,29 @@ RuntimeCapabilitySet::request_character_location(core::CharacterId character,
                           });
 }
 
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeCapabilitySet::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Interactable, "Canonical Interactable visibility"),
+        [&](const RuntimeCommandGateway* gateway) {
+            return gateway->interactable_visibility(interactable);
+        });
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::move_interactable_offscreen(
+    const core::InteractableInstanceId& interactable, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node,
+    RuntimePublicationRevision revision) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Interactable, "Off-screen Interactable relocation"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->move_interactable_offscreen(interactable, room, mount, node, revision);
+        });
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_navigation(core::compiled::RoomExitRef exit) const
 {

@@ -3,6 +3,8 @@ import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
+  characterRefSchema,
+  conditionSchema,
   compositionRefSchema,
   layoutRefSchema,
   roomRefSchema,
@@ -285,6 +287,19 @@ export const stageDataSchema = z
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
     continuity: z.enum(['room-local', 'continuous']).optional(),
+    cast: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            node: z.array(entityIdSchema).min(1).max(128),
+            character: characterRefSchema,
+            condition: conditionSchema,
+            visible: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     nodes: z.array(stageNodeSchema),
     outputs: z.array(spatialOutputSchema).optional(),
     motionTracks: z.array(motionTrackSchema).optional(),
@@ -306,6 +321,17 @@ export const roomStageMountSchema = z
     slotId: entityIdSchema,
     stage: stageRefSchema,
     camera: entityIdSchema.optional(),
+    slotClaims: z
+      .array(
+        z
+          .object({
+            node: z.array(entityIdSchema).min(1).max(128),
+            placementId: entityIdSchema,
+            group: entityIdSchema.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     signalBindings: z
       .array(
         z

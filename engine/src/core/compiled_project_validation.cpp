@@ -1224,8 +1224,24 @@ private:
             }
         };
         std::size_t index = 0;
-        for (const auto& entry : m_input.spatial->stages)
-            nodes(nodes, entry.second.nodes, item("/stages", index++) + "/nodes", 0);
+        for (const auto& entry : m_input.spatial->stages) {
+            const auto path = item("/stages", index++);
+            nodes(nodes, entry.second.nodes, path + "/nodes", 0);
+            std::set<StageCastEntryId> ids;
+            std::set<std::pair<StageNodePath, CharacterId>> slots;
+            for (std::size_t i = 0; i < entry.second.cast.size(); ++i) {
+                const auto& cast = entry.second.cast[i];
+                const auto cast_path = item(path + "/cast", i);
+                if (!ids.insert(cast.id).second || !slots.emplace(cast.node, cast.character).second)
+                    error("compiled_project.duplicate_stage_cast",
+                          "Stage cast ID and Character/slot pairs must be unique.", cast_path);
+                if (!find_stage_slot(entry.second, cast.node))
+                    error("compiled_project.invalid_stage_cast_slot",
+                          "Stage cast requires a public Stage Node slot.", cast_path + "/node");
+                require(m_characters, cast.character, "character", cast_path + "/character");
+                validate_condition(cast.condition, cast_path + "/condition");
+            }
+        }
         index = 0;
         for (const auto& entry : m_input.spatial->compositions)
             nodes(nodes, entry.second.nodes, item("/compositions", index++) + "/nodes", 0);
@@ -3224,6 +3240,54 @@ private:
                 if (linked_exit.transition)
                     validate_transition(*linked_exit.transition, exit_path + "/transition");
                 validate_gameplay_commands(linked_exit.on_rejected, exit_path + "/onRejected");
+            }
+            std::vector<ReachabilityMatch> reachability_matches;
+            for (std::size_t i = 0; i < value.reachability.size(); ++i) {
+                const auto& rule = value.reachability[i];
+                const auto rule_path = item(path + "/reachability", i);
+                if (std::ranges::find(reachability_matches, rule.match) !=
+                    reachability_matches.end())
+                    error("compiled_project.duplicate_reachability_match",
+                          "Each Reachability match may be declared only once.",
+                          rule_path + "/match");
+                reachability_matches.push_back(rule.match);
+                if (const auto* subject = std::get_if<InteractionSubject>(&rule.match))
+                    validate_interaction_subject(*subject, rule_path + "/match/subject");
+                else if (const auto* sibling = std::get_if<RoomId>(&rule.match)) {
+                    require(m_rooms, *sibling, "room", rule_path + "/match/room");
+                    bool shared = false;
+                    if (m_input.spatial && *sibling != value.identity.id) {
+                        const auto mounts = m_input.spatial->room_mounts.find(value.identity.id);
+                        if (mounts != m_input.spatial->room_mounts.end())
+                            shared = std::ranges::any_of(mounts->second, [&](const auto& mount) {
+                                return find_continuous_room_mount(*m_input.spatial, *sibling,
+                                                                  mount.stage) != nullptr;
+                            });
+                    }
+                    if (!shared)
+                        error("compiled_project.invalid_reachability_room",
+                              "Reachability Room match requires a sibling on a shared continuous "
+                              "Stage.",
+                              rule_path + "/match/room");
+                }
+                if (const auto* distant = std::get_if<DistantVerbReachability>(&rule.policy)) {
+                    std::set<VerbId> verbs;
+                    for (const auto& verb : distant->verbs) {
+                        require(m_verbs, verb, "verb", rule_path + "/verbs");
+                        if (!verbs.insert(verb).second)
+                            error("compiled_project.duplicate_reachability_verb",
+                                  "Distant Verb allowlist must contain unique Verbs.",
+                                  rule_path + "/verbs");
+                    }
+                    if (verbs.empty())
+                        error("compiled_project.empty_reachability_verbs",
+                              "Distant Verb allowlist must not be empty.", rule_path + "/verbs");
+                } else if (const auto* approach =
+                               std::get_if<ApproachExitReachability>(&rule.policy);
+                           approach && !exit_ids.contains(approach->exit))
+                    error("compiled_project.invalid_reachability_exit",
+                          "Approach Exit must belong to the Room declaring Reachability.",
+                          rule_path + "/approachExit");
             }
             if (!value.hotspots.empty()) {
                 if (!value.background.asset)

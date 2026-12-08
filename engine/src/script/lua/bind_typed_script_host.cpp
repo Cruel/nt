@@ -948,6 +948,68 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
 
     sol::table interactables = lua.create_table();
     interactables.set_function(
+        "canonical_visibility", [binding](std::string id, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            if (!instance)
+                return failure(view, instance.error());
+            auto observed =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.interactable_visibility(*instance.value_if());
+                });
+            if (!observed)
+                return failure(view, observed.error());
+            auto result = view.create_table();
+            result["visible"] = observed.value_if()->visible;
+            result["revision"] = observed.value_if()->revision.number();
+            return {sol::make_object(view, result), nil(view)};
+        });
+    interactables.set_function(
+        "move_offscreen",
+        [binding](std::string id, std::string room_id, std::string mount_id, sol::table node,
+                  std::uint64_t revision, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            auto mount = parse_id<core::StageMountSlotId>(std::move(mount_id));
+            if (!instance)
+                return mutation(view, Result::failure(instance.error()));
+            if (!room)
+                return mutation(view, Result::failure(room.error()));
+            if (!mount)
+                return mutation(view, Result::failure(mount.error()));
+            const auto token = runtime::RuntimePublicationRevision::from_number(revision);
+            if (!token || node.size() == 0 || node.size() > 128)
+                return mutation(view, Result::failure(location_error(
+                                          "Invalid visibility revision or slot path")));
+            core::StageNodePath path;
+            std::size_t count = 0;
+            for (const auto& [key, value] : node) {
+                if (!key.is<std::int64_t>() || key.as<std::int64_t>() <= 0 ||
+                    static_cast<std::uint64_t>(key.as<std::int64_t>()) > node.size() ||
+                    value.get_type() != sol::type::string)
+                    return mutation(view, Result::failure(location_error(
+                                              "Slot path must be a dense string array")));
+                ++count;
+            }
+            if (count != node.size())
+                return mutation(view, Result::failure(location_error(
+                                          "Slot path must be a dense string array")));
+            for (std::size_t i = 1; i <= count; ++i) {
+                const sol::object value = node[i];
+                auto segment = parse_id<core::StageNodeId>(value.as<std::string>());
+                if (!segment)
+                    return mutation(view, Result::failure(segment.error()));
+                path.push_back(std::move(*segment.value_if()));
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.move_interactable_offscreen(*instance.value_if(), *room.value_if(),
+                                                            *mount.value_if(), path, *token);
+                }));
+        });
+    interactables.set_function(
         "location", [binding](std::string id, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::InteractableInstanceId>(std::move(id));

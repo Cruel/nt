@@ -286,6 +286,14 @@ struct StageOutput {
     bool operator==(const StageOutput&) const = default;
 };
 
+struct StageCastEntry {
+    StageCastEntryId id;
+    StageNodePath node;
+    CharacterId character;
+    Condition condition;
+    bool visible = true;
+};
+
 struct Stage {
     StageId id;
     StageSpace space;
@@ -293,6 +301,7 @@ struct Stage {
     std::vector<StageOutput> outputs;
     std::vector<MotionTrack> motion_tracks = {};
     StageContinuity continuity = StageContinuity::RoomLocal;
+    std::vector<StageCastEntry> cast = {};
 };
 
 struct Composition {
@@ -315,12 +324,22 @@ struct RoomCompositionSignalBinding {
     bool operator==(const RoomCompositionSignalBinding&) const = default;
 };
 
+struct RoomStageSlotClaim {
+    StageNodePath node;
+    // Additive bridge to the current Room placement contract; the Stage node
+    // itself supplies the spatial anchor, not the Room's legacy rectangle.
+    RoomPlacementId placement;
+    std::optional<std::string> group = std::nullopt;
+    bool operator==(const RoomStageSlotClaim&) const = default;
+};
+
 struct RoomStageMount {
     StageMountSlotId slot;
     StageId stage;
     std::vector<RoomCompositionSignalBinding> signal_bindings = {};
     // An absent camera represents inherit, not an override of the authored output.
     std::optional<StageNodeId> camera = std::nullopt;
+    std::vector<RoomStageSlotClaim> slot_claims = {};
 };
 
 // Derived provenance from the owning Composition contract, not serialized
@@ -444,6 +463,11 @@ struct StageSnapshot {
 
 [[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
 [[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
+// Conservative logical frustum intersection, without host viewport, animation
+// samples, reactive drivers, or occlusion. Invalid camera geometry fails closed.
+[[nodiscard]] Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference);
 [[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
                                                          const StageNodeKey& key);
 
@@ -665,6 +689,7 @@ struct SpatialDefinitions {
 [[nodiscard]] const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
                                                                const RoomId& room,
                                                                const StageId& stage);
+[[nodiscard]] const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path);
 [[nodiscard]] StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
                                                        const PresentationOwner& owner,
                                                        const StageMountSlotId& slot);

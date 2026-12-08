@@ -38,6 +38,11 @@ struct MoveInteractableCommand {
     bool operator==(const MoveInteractableCommand&) const = default;
 };
 
+struct InteractableVisibilityObservation {
+    RuntimePublicationRevision revision;
+    bool visible;
+};
+
 struct SetInteractableWorldStateCommand {
     core::InteractableInstanceId interactable;
     std::optional<core::compiled::InteractableLocation> location;

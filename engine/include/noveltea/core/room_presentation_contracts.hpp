@@ -36,6 +36,7 @@ struct RoomStageResolveDraft {
     StageId stage;
     StageMountSlotId slot;
     std::map<StageNodePath, StageNodeResolveFields> nodes;
+    std::vector<StageCastEntryId> visible_cast = {};
 };
 
 struct RoomPresentationDefinitionView {
@@ -257,6 +258,24 @@ struct RoomPresentationDraft {
     std::vector<RoomStageResolveDraft> stage_drafts = {};
 };
 
+struct ResolvedSubjectReachability {
+    compiled::InteractionSubject subject;
+    compiled::Reachability policy;
+};
+
+struct SharedStageRoomPresence {
+    RoomId room;
+    std::vector<ResolvedRoomActor> actors;
+    std::vector<ResolvedRoomInteractable> interactables;
+};
+
+struct ResolvedStageRegionTarget {
+    InteractableInstanceId owner;
+    HotspotId region;
+    compiled::ResolvedHotspotTarget target;
+    bool admits_input = false;
+};
+
 struct ResolvedRoomPresentation {
     RoomVisitContext visit;
     compiled::BackgroundPresentation background;
@@ -267,6 +286,9 @@ struct ResolvedRoomPresentation {
     std::vector<RoomOverlayView> overlays;
     std::vector<ResolvedPresentationHotspot> hotspots;
     std::vector<RoomStageResolveDraft> stage_drafts = {};
+    std::vector<ResolvedSubjectReachability> subject_reachability = {};
+    std::vector<SharedStageRoomPresence> shared_stage_rooms = {};
+    std::vector<ResolvedStageRegionTarget> stage_region_targets = {};
 };
 
 struct RoomPresentationResolution {

@@ -42,6 +42,8 @@ public:
                               std::optional<std::uint32_t> hotspot_y) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics> clear_gameplay_cursor() = 0;
     virtual void queue_input(core::RuntimeInputMessage input) = 0;
+    [[nodiscard]] virtual core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const = 0;
 };
 
 class RuntimeCommandGateway final : public RuntimeQueryProvider,
@@ -145,6 +147,13 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_location(core::InteractableInstanceId interactable,
                                   core::compiled::InteractableLocation target);
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    move_interactable_offscreen(const core::InteractableInstanceId& interactable,
+                                const core::RoomId& room, const core::StageMountSlotId& mount,
+                                const core::StageNodePath& node,
+                                RuntimePublicationRevision revision);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_state(core::InteractableInstanceId interactable,
                                std::optional<core::compiled::InteractableLocation> location,

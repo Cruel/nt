@@ -171,7 +171,8 @@ private:
                    std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
                    MotionDurationLookup motion_duration_lookup) noexcept;
 
-    [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input);
+    [[nodiscard]] WorkResult apply_input(const core::RuntimeInputMessage& input,
+                                         bool scripted = false);
     [[nodiscard]] core::Diagnostics settle_transaction();
     void project_publication(WorkResult& work, RuntimeDispatchResult& result);
     [[nodiscard]] FlowPredictionContext
@@ -258,6 +259,8 @@ private:
                               std::optional<std::uint32_t> hotspot_y) override;
     [[nodiscard]] core::Result<void, core::Diagnostics> clear_gameplay_cursor() override;
     void queue_input(core::RuntimeInputMessage input) override;
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const override;
 
     const core::CompiledProject& m_project;
     MotionDurationLookup m_motion_duration_lookup;

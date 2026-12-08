@@ -698,6 +698,46 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_interactabl
                                                     enabled, visible});
 }
 
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeCommandGateway::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
+{
+    auto services = require_services("Canonical Interactable visibility");
+    if (!services)
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            std::move(services.error()));
+    if (!m_world.interactable_state(interactable))
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            gateway_error("runtime.unknown_interactable", "Interactable is not live"));
+    if (!m_mutations.empty() || !m_commands.empty())
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_visibility_revision",
+                          "Gameplay changes are not yet committed"));
+    return m_services->interactable_visibility(interactable);
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::move_interactable_offscreen(
+    const core::InteractableInstanceId& interactable, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node,
+    RuntimePublicationRevision revision)
+{
+    const auto observation = interactable_visibility(interactable);
+    if (!observation)
+        return core::Result<void, core::Diagnostics>::failure(observation.error());
+    if (observation.value_if()->revision != revision)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.stale_visibility_revision",
+                          "Visibility revision no longer matches committed state"));
+    if (observation.value_if()->visible)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.interactable_visible",
+                          "Off-screen relocation rejected by the logical Camera"));
+    auto moved = m_world.move_interactable_to_slot(interactable, room, mount, node);
+    if (moved)
+        record_structural_mutation();
+    return moved;
+}
+
 core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_character_world_state(
     core::CharacterId character, std::optional<core::CharacterWorldLocation> location,
     std::optional<bool> enabled, std::optional<bool> visible)
