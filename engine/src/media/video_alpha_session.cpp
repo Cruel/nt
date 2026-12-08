@@ -35,6 +35,10 @@ public:
     {
         return sample_alpha(m_alpha, m_width, m_height, u, v);
     }
+    std::array<std::uint32_t, 2> alpha_extent() const noexcept override
+    {
+        return {m_width, m_height};
+    }
 
 private:
     Texture m_texture;

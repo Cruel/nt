@@ -1,4 +1,5 @@
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
@@ -35,6 +36,21 @@ std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv
     if (!texture || !texture->alpha_coverage)
         return std::nullopt;
     return assets::sample_texture_alpha_coverage(*texture->alpha_coverage, uv.x, uv.y);
+}
+
+std::optional<core::InputRegionRasterCoverage> texture_raster(const assets::TextureAsset* texture)
+{
+    if (!texture || !texture->alpha_coverage)
+        return std::nullopt;
+    return core::InputRegionRasterCoverage{
+        texture->alpha_coverage->width, texture->alpha_coverage->height,
+        [texture](Vec2 uv) { return coverage_alpha(texture, uv); }};
+}
+
+template<class Video> core::InputRegionRasterCoverage video_raster(const Video& video)
+{
+    const auto extent = video->alpha_extent();
+    return {extent[0], extent[1], [video](Vec2 uv) { return video->alpha_at(uv.x, uv.y); }};
 }
 
 std::optional<core::compiled::NormalizedRect>
@@ -2123,32 +2139,40 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
     for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
         if (!it->geometry.admits_input || !it->geometry.viewport.contains(point))
             continue;
-        const auto mask_alpha = [&](const core::InputRegion& region,
-                                    Vec2 uv) -> std::optional<float> {
+        const auto mask_raster =
+            [&](const core::InputRegion& region) -> std::optional<core::InputRegionRasterCoverage> {
             if (region.alpha_mask) {
                 if (region.uses_explicit_mask_coverage()) {
                     const auto mask = current->explicit_region_masks.find(*region.alpha_mask);
                     if (mask == current->explicit_region_masks.end() || !mask->second.texture_lease)
                         return std::nullopt;
                     const auto& coverage = mask->second.texture_lease->asset().region_mask_coverage;
-                    if (coverage && assets::sample_region_mask_coverage(*coverage, uv.x, uv.y,
-                                                                        region.alpha_threshold,
-                                                                        region.mask_index))
-                        return 1.f;
-                    return std::nullopt;
+                    if (!coverage)
+                        return std::nullopt;
+                    return core::InputRegionRasterCoverage{
+                        coverage->width, coverage->height,
+                        [coverage, threshold = region.alpha_threshold,
+                         key = region.mask_index](Vec2 uv) -> std::optional<float> {
+                            return assets::sample_region_mask_coverage(*coverage, uv.x, uv.y,
+                                                                       threshold, key)
+                                       ? std::optional{1.f}
+                                       : std::nullopt;
+                        }};
                 }
                 const auto mask = current->alpha_masks.find(*region.alpha_mask);
                 if (mask != current->alpha_masks.end() && mask->second.texture_lease)
-                    return coverage_alpha(&mask->second.texture_lease->asset(), uv);
+                    return texture_raster(&mask->second.texture_lease->asset());
             }
             return std::nullopt;
         };
         if (it->world) {
             const auto& world = it->world->geometry;
             return core::pick_world_output(
-                world, point, [&](auto node, const auto& region, Vec2 uv) -> std::optional<float> {
+                world, point,
+                [&](auto node,
+                    const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
                     if (!region.sample_visual_alpha)
-                        return mask_alpha(region, uv);
+                        return mask_raster(region);
                     for (auto draw = world.draws.rbegin(); draw != world.draws.rend(); ++draw) {
                         if (draw->node != node)
                             continue;
@@ -2158,9 +2182,9 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                         const auto& sprite = found->second;
                         if (const auto& video = sprite.resource.video_stream;
                             video && video->has_alpha_mask())
-                            return video->alpha_at(uv.x, uv.y);
+                            return video_raster(video);
                         if (sprite.visual.source)
-                            return coverage_alpha(displayed_texture(sprite), uv);
+                            return texture_raster(displayed_texture(sprite));
                     }
                     return std::nullopt;
                 });
@@ -2209,7 +2233,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
         }
         return core::pick_canvas_output(
             animated_geometry ? *animated_geometry : geometry, point,
-            [&](auto node, const auto& region, Vec2 uv) -> std::optional<float> {
+            [&](auto node, const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
                 if (region.sample_visual_alpha) {
                     // The frontmost raster Visual on the node supplies the sample.
                     for (auto draw = it->geometry.sprites.rbegin();
@@ -2224,7 +2248,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                 const auto page = current->replay_video_alpha.find(
                                     command.video_alpha_mask->handle);
                                 if (page != current->replay_video_alpha.end())
-                                    return page->second->alpha_at(uv.x, uv.y);
+                                    return video_raster(page->second);
                             }
                         }
                         const StageSpriteKey key{node, draw->attachment_index};
@@ -2232,21 +2256,21 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                         if (motion != it->motion_samples.end()) {
                             const auto& sample = motion->second;
                             if (sample.stream && sample.stream->has_alpha_mask())
-                                return sample.stream->alpha_at(uv.x, uv.y);
+                                return video_raster(sample.stream);
                             if (sample.texture)
-                                return coverage_alpha(&sample.texture->asset(), uv);
+                                return texture_raster(&sample.texture->asset());
                         }
                         const auto sprite = current->sprites.find(key);
                         if (sprite == current->sprites.end())
                             continue;
                         if (const auto& video = sprite->second.resource.video_stream;
                             video && video->has_alpha_mask())
-                            return video->alpha_at(uv.x, uv.y);
-                        return coverage_alpha(displayed_texture(sprite->second), uv);
+                            return video_raster(video);
+                        return texture_raster(displayed_texture(sprite->second));
                     }
                     return std::nullopt;
                 }
-                return mask_alpha(region, uv);
+                return mask_raster(region);
             });
     }
     return std::nullopt;

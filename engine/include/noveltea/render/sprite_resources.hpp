@@ -7,6 +7,7 @@
 #include "noveltea/render/quad_batch.hpp"
 
 #include <memory>
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,6 +40,7 @@ public:
     virtual ~SpriteVideoAlphaSample() = default;
     [[nodiscard]] virtual Texture texture() const noexcept = 0;
     [[nodiscard]] virtual std::optional<float> alpha_at(float u, float v) const noexcept = 0;
+    [[nodiscard]] virtual std::array<std::uint32_t, 2> alpha_extent() const noexcept { return {}; }
 };
 
 class SpriteVideoStream {
@@ -71,6 +73,7 @@ public:
     {
         return std::nullopt;
     }
+    [[nodiscard]] virtual std::array<std::uint32_t, 2> alpha_extent() const noexcept { return {}; }
 };
 
 struct PreparedSpriteVisual {

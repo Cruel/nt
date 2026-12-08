@@ -250,6 +250,12 @@ public:
     {
         return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;
     }
+    std::array<std::uint32_t, 2> alpha_extent() const noexcept override
+    {
+        if (!m_alpha || !m_alpha->ready() || !m_representation.browser_video)
+            return {};
+        return {m_representation.browser_video->width, m_representation.browser_video->height};
+    }
     bool sample_ready(std::uint64_t time_ms) const noexcept override
     {
         return m_state != assets::AssetRequestState::Failed &&

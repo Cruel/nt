@@ -1116,6 +1116,7 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
                             .shape = Rect{0, 0, 100, 100},
                             .alpha_mask = id<AssetId>("mask"),
                             .input_order = 10,
+                            .hit_tolerance_px = 4,
                             .mask_mode = InputMaskMode::Indexed,
                             .mask_index = 2};
     auto second = first;
@@ -1139,6 +1140,11 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
     CHECK(backend.pick({10, 50})->region == first.id);
     REQUIRE(backend.pick({40, 50}));
     CHECK(backend.pick({40, 50})->region == second.id);
+    // Exact key 3 wins over higher-priority key 2's forgiveness.
+    REQUIRE(backend.pick({27, 50}));
+    CHECK(backend.pick({27, 50})->region == second.id);
+    REQUIRE(backend.pick({52, 50}));
+    CHECK(backend.pick({52, 50})->region == second.id);
     CHECK_FALSE(backend.pick({60, 50}));
     CHECK_FALSE(backend.pick({90, 50}));
     CHECK(backend.frame()->explicit_region_masks.size() == 1);

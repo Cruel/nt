@@ -114,7 +114,9 @@ the existing rectangle. Canvas and World planar analytic regions support a bound
 coverage; tolerance measures distance to projected polygon or rectangle edges.
 World fallback clips edges against the camera frustum and checks opaque depth at
 both the pointer and the closest exact point. Volumes and Layout panels do not
-support tolerance; mask tolerance is not yet implemented.
+support tolerance. Raster tolerance tests exact covered source cells inside the
+logical-pixel search neighborhood, intersected with the analytic shape and crop.
+Static, animated and retained video-alpha samples supply their source raster extent.
 
 Standalone Stage and Composition nodes may use the existing singular `inputRegion`
 or a collection `inputRegions` (at most 128 uniquely named regions, not both).

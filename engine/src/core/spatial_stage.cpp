@@ -1,4 +1,5 @@
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
 
@@ -204,8 +205,7 @@ bool valid_region(const InputRegion& region)
         !(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
         !valid_source_uv(region.source_uv) ||
         !(region.hit_tolerance_px >= 0 &&
-          region.hit_tolerance_px <= max_input_region_hit_tolerance_px) ||
-        (region.hit_tolerance_px > 0 && (region.alpha_mask || region.sample_visual_alpha)))
+          region.hit_tolerance_px <= max_input_region_hit_tolerance_px))
         return false;
     if (const auto* rect = std::get_if<Rect>(&region.shape))
         return valid_rectangle(*rect) && valid_polygon(region.polygon);
@@ -1695,8 +1695,195 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 }
 
+namespace {
+
+constexpr std::array<Vec2, 4> unit_region_rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+
+std::span<const Vec2> region_vertices(const InputRegion& region)
+{
+    return region.polygon.empty() ? std::span<const Vec2>{unit_region_rectangle}
+                                  : std::span<const Vec2>{region.polygon};
+}
+
+Vec2 lerp_uv(Vec2 a, Vec2 b, double t)
+{
+    return {static_cast<float>(std::lerp(double{a.x}, double{b.x}, t)),
+            static_cast<float>(std::lerp(double{a.y}, double{b.y}, t))};
+}
+
+// Clip the boundary of a potentially concave polygon to a covered raster run.
+// Do not use a single clipped polygon: a concave intersection can be disconnected.
+template<class Emit>
+void visit_clipped_region_edges(std::span<const Vec2> polygon, Rect cell, const Emit& emit)
+{
+    const auto right = cell.x + cell.width, bottom = cell.y + cell.height;
+    const std::array<Vec2, 4> corners{
+        {{cell.x, cell.y}, {right, cell.y}, {right, bottom}, {cell.x, bottom}}};
+    if (polygon.empty()) {
+        for (std::size_t i = 0; i < corners.size(); ++i)
+            emit(corners[i], corners[(i + 1) % corners.size()]);
+        return;
+    }
+    // Polygon edges clipped against the cell's four half-planes.
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        const auto a = polygon[i], b = polygon[(i + 1) % polygon.size()];
+        double lo = 0, hi = 1;
+        const auto clip = [&](double x, double y) {
+            if (x < 0 && y < 0)
+                return false;
+            if (x < 0)
+                lo = std::max(lo, x / (x - y));
+            else if (y < 0)
+                hi = std::min(hi, x / (x - y));
+            return lo <= hi;
+        };
+        if (clip(a.x - cell.x, b.x - cell.x) && clip(right - a.x, right - b.x) &&
+            clip(a.y - cell.y, b.y - cell.y) && clip(bottom - a.y, bottom - b.y))
+            emit(lerp_uv(a, b, lo), lerp_uv(a, b, hi));
+    }
+    // Cell edges split at polygon intersections; keep only interior intervals.
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto a = corners[i], b = corners[(i + 1) % corners.size()];
+        std::array<double, max_input_region_polygon_vertices + 2> splits{};
+        std::size_t count = 2;
+        splits[1] = 1;
+        for (std::size_t j = 0; j < polygon.size(); ++j) {
+            const auto c = polygon[j], d = polygon[(j + 1) % polygon.size()];
+            const auto c_side = orientation(a, b, c), d_side = orientation(a, b, d);
+            if ((c_side < 0 && d_side < 0) || (c_side > 0 && d_side > 0) || c_side == d_side)
+                continue;
+            const auto p = lerp_uv(c, d, c_side / (c_side - d_side));
+            const auto t = a.x != b.x ? (double{p.x} - a.x) / (double{b.x} - a.x)
+                                      : (double{p.y} - a.y) / (double{b.y} - a.y);
+            if (t > 0 && t < 1)
+                splits[count++] = t;
+        }
+        std::sort(splits.begin(), splits.begin() + count);
+        for (std::size_t j = 1; j < count; ++j)
+            if (splits[j] > splits[j - 1] &&
+                polygon_contains(polygon, lerp_uv(a, b, (splits[j] + splits[j - 1]) / 2)))
+                emit(lerp_uv(a, b, splits[j - 1]), lerp_uv(a, b, splits[j]));
+    }
+}
+
+template<class Emit>
+void visit_region_edges(const InputRegion& region,
+                        const std::optional<InputRegionRasterCoverage>& raster, Rect window,
+                        const Emit& emit)
+{
+    if (!region.alpha_mask && !region.sample_visual_alpha) {
+        const auto vertices = region_vertices(region);
+        for (std::size_t i = 0; i < vertices.size(); ++i)
+            emit(vertices[i], vertices[(i + 1) % vertices.size()]);
+        return;
+    }
+    if (!raster || !raster->sample || !raster->width || !raster->height ||
+        raster->width > UINT16_MAX || raster->height > UINT16_MAX || !std::isfinite(window.x) ||
+        !std::isfinite(window.y) || !std::isfinite(window.width) || !std::isfinite(window.height))
+        return;
+    const auto left = std::max(0.f, window.x), top = std::max(0.f, window.y);
+    const auto right = std::min(1.f, window.x + window.width);
+    const auto bottom = std::min(1.f, window.y + window.height);
+    if (left > right || top > bottom)
+        return;
+    const auto& uv = region.source_uv;
+    const auto start = remap_uv(uv, {left, top}), end = remap_uv(uv, {right, bottom});
+    // Include cells touching the search window at a shared edge.
+    const auto first = [](float value, std::uint32_t size) {
+        return static_cast<std::uint32_t>(
+            std::clamp(std::floor(double{value} * size) - 1, 0.0, static_cast<double>(size - 1)));
+    };
+    const auto last = [](float value, std::uint32_t size) {
+        return static_cast<std::uint32_t>(
+            std::clamp(std::floor(double{value} * size), 0.0, static_cast<double>(size - 1)));
+    };
+    const auto x0 = first(start.x, raster->width), x1 = last(end.x, raster->width);
+    const auto y0 = first(start.y, raster->height), y1 = last(end.y, raster->height);
+    // Row runs avoid emitting four edges per covered texel. The input search
+    // remains in the exact source raster, with no dilation or resampling.
+    for (std::uint32_t y = y0; y <= y1; ++y) {
+        const auto covered = [&](std::uint32_t x) {
+            return alpha_admits(region,
+                                raster->sample({static_cast<float>((x + .5) / raster->width),
+                                                static_cast<float>((y + .5) / raster->height)}));
+        };
+        for (std::uint32_t x = x0; x <= x1;) {
+            if (!covered(x)) {
+                ++x;
+                continue;
+            }
+            const auto run = x++;
+            while (x <= x1 && covered(x))
+                ++x;
+            const auto u0 =
+                std::max(0.0, (static_cast<double>(run) / raster->width - uv.x) / uv.width);
+            const auto u1 =
+                std::min(1.0, (static_cast<double>(x) / raster->width - uv.x) / uv.width);
+            const auto v0 =
+                std::max(0.0, (static_cast<double>(y) / raster->height - uv.y) / uv.height);
+            const auto v1 =
+                std::min(1.0, ((static_cast<double>(y) + 1) / raster->height - uv.y) / uv.height);
+            if (u0 >= u1 || v0 >= v1)
+                continue;
+            visit_clipped_region_edges(region.polygon,
+                                       {static_cast<float>(u0), static_cast<float>(v0),
+                                        static_cast<float>(u1 - u0), static_cast<float>(v1 - v0)},
+                                       emit);
+        }
+    }
+}
+
+Rect bounds_of_uvs(std::span<const Vec2> points)
+{
+    auto min_x = points.front().x, max_x = min_x;
+    auto min_y = points.front().y, max_y = min_y;
+    for (const auto p : points) {
+        min_x = std::min(min_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_x = std::max(max_x, p.x);
+        max_y = std::max(max_y, p.y);
+    }
+    return {min_x, min_y, max_x - min_x, max_y - min_y};
+}
+
+std::array<Vec2, 4> tolerance_corners(Vec2 point, float tolerance)
+{
+    return {{{point.x - tolerance, point.y - tolerance},
+             {point.x + tolerance, point.y - tolerance},
+             {point.x + tolerance, point.y + tolerance},
+             {point.x - tolerance, point.y + tolerance}}};
+}
+
+std::optional<InputRegionRasterCoverage> region_raster(const InputRegionRasterSampler& sampler,
+                                                       StageOccurrenceId node,
+                                                       const InputRegion& region)
+{
+    return sampler && (region.alpha_mask || region.sample_visual_alpha) ? sampler(node, region)
+                                                                        : std::nullopt;
+}
+
+InputRegionRasterSampler exact_raster_adapter(const CanvasAlphaSampler& alpha)
+{
+    if (!alpha)
+        return {};
+    return [&alpha](StageOccurrenceId node,
+                    const InputRegion& region) -> std::optional<InputRegionRasterCoverage> {
+        return InputRegionRasterCoverage{
+            0, 0, [&alpha, node, &region](Vec2 uv) { return alpha(node, region, uv); }};
+    };
+}
+
+} // namespace
+
 std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame& output,
                                                    Vec2 pointer, const CanvasAlphaSampler& alpha)
+{
+    return pick_canvas_output(output, pointer, exact_raster_adapter(alpha));
+}
+
+std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame& output,
+                                                   Vec2 pointer,
+                                                   const InputRegionRasterSampler& raster)
 {
     if (!output.admits_input || !output.viewport.contains(pointer))
         return std::nullopt;
@@ -1716,8 +1903,9 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
         if (!hit)
             continue;
         if (target.region.alpha_mask || target.region.sample_visual_alpha) {
-            if (!alpha || !hit->uv ||
-                !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv)))
+            const auto coverage = region_raster(raster, target.node, target.region);
+            if (!coverage || !coverage->sample || !hit->uv ||
+                !alpha_admits(target.region, coverage->sample(*hit->uv)))
                 continue;
         }
         exact_target = &target;
@@ -1730,28 +1918,31 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
     // accounts for rotation, shear, nonuniform scale, camera zoom and sub-viewports.
     const CanvasInputTarget* tolerant_target = nullptr;
     std::optional<SpatialHitResult> tolerant;
-    constexpr std::array<Vec2, 4> rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
     for (const auto& target : output.regions) {
         const auto& region = target.region;
         const auto* rect = std::get_if<Rect>(&region.shape);
         if (!rect || !region.admits_input || !valid_region(region) ||
-            region.hit_tolerance_px == 0 || region.alpha_mask || region.sample_visual_alpha ||
+            region.hit_tolerance_px == 0 ||
             (tolerant_target &&
              cross_owner_priority(region) <= cross_owner_priority(tolerant_target->region)))
             continue;
         const auto projected = multiply(target.view, target.world);
         if (!inverse_affine(projected) || !invertible_canvas_projection(projected))
             continue;
-        const std::span<const Vec2> vertices = region.polygon.empty()
-                                                   ? std::span<const Vec2>{rectangle}
-                                                   : std::span<const Vec2>{region.polygon};
         const auto local = [&](Vec2 uv) {
             return Vec3{rect->x + rect->width * uv.x, rect->y + rect->height * uv.y, 0};
         };
+        const auto coverage = region_raster(raster, target.node, region);
+        auto window = tolerance_corners(pointer, region.hit_tolerance_px);
+        const auto det = projected[0] * projected[5] - projected[1] * projected[4];
+        for (auto& p : window) {
+            const auto x = p.x - projected[12], y = p.y - projected[13];
+            p = {((x * projected[5] - y * projected[4]) / det - rect->x) / rect->width,
+                 ((projected[0] * y - projected[1] * x) / det - rect->y) / rect->height};
+        }
         double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
         std::optional<Vec2> nearest;
-        for (std::size_t i = 0; i < vertices.size(); ++i) {
-            const auto u = vertices[i], v = vertices[(i + 1) % vertices.size()];
+        visit_region_edges(region, coverage, bounds_of_uvs(window), [&](Vec2 u, Vec2 v) {
             const auto a = transform_point(projected, local(u));
             const auto b = transform_point(projected, local(v));
             const double ax = static_cast<double>(a.x) - pointer.x;
@@ -1760,7 +1951,7 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
             const double dy = static_cast<double>(b.y) - a.y;
             const double length_squared = dx * dx + dy * dy;
             if (!(length_squared > 0 && std::isfinite(length_squared)))
-                continue;
+                return;
             const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
             const auto x = ax + t * dx, y = ay + t * dy;
             const auto distance = x * x + y * y;
@@ -1769,7 +1960,7 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
                 nearest = Vec2{static_cast<float>(u.x + t * (v.x - u.x)),
                                static_cast<float>(u.y + t * (v.y - u.y))};
             }
-        }
+        });
         if (!nearest)
             continue;
         const auto p = local(*nearest);
@@ -2018,7 +2209,8 @@ std::optional<std::array<Vec2, 2>> project_region_edge(const Mat4& matrix, Rect 
 std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFrame& output,
                                                       const WorldInputTarget& target, Vec2 pointer,
                                                       const SpatialRay& pointer_ray,
-                                                      float occlusion)
+                                                      float occlusion,
+                                                      const InputRegionRasterSampler& raster)
 {
     const auto& region = target.region;
     const auto* rect = std::get_if<Rect>(&region.shape);
@@ -2033,32 +2225,52 @@ std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFram
         return std::nullopt;
     const auto matrix =
         multiply(multiply(output.matrices.projection, output.matrices.view), target.world);
-    constexpr std::array<Vec2, 4> rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
-    const std::span<const Vec2> vertices = region.polygon.empty()
-                                               ? std::span<const Vec2>{rectangle}
-                                               : std::span<const Vec2>{region.polygon};
     const auto local = [&](Vec2 uv) {
         return Vec3{rect->x + uv.x * rect->width, rect->y + (1 - uv.y) * rect->height, 0};
     };
+    const auto coverage = region_raster(raster, target.node, region);
+    Rect search{0, 0, 1, 1};
+    if (coverage) {
+        auto window = tolerance_corners(pointer, region.hit_tolerance_px);
+        bool bounded = true;
+        for (auto& p : window) {
+            p.x = std::clamp(p.x, output.viewport.x, output.viewport.x + output.viewport.width);
+            p.y = std::clamp(p.y, output.viewport.y, output.viewport.y + output.viewport.height);
+            const auto ray = camera_ray(output.projection, output.camera_world, output.viewport, p);
+            const auto depth = ray ? plane_distance(*ray, *inverse) : std::nullopt;
+            if (!ray || !depth) {
+                // A frustum/plane crossing can make the projected window unbounded.
+                // Use the full mask rather than underestimating its visible coverage.
+                bounded = false;
+                break;
+            }
+            const Vec3 world{ray->origin.x + *depth * ray->direction.x,
+                             ray->origin.y + *depth * ray->direction.y,
+                             ray->origin.z + *depth * ray->direction.z};
+            const auto position = transform_point(*inverse, world);
+            p = {(position.x - rect->x) / rect->width, 1 - (position.y - rect->y) / rect->height};
+        }
+        if (bounded)
+            search = bounds_of_uvs(window);
+    }
     double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
     std::optional<SpatialHitResult> result;
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        const auto segment = project_region_edge(matrix, output.viewport, local(vertices[i]),
-                                                 local(vertices[(i + 1) % vertices.size()]));
+    visit_region_edges(region, coverage, search, [&](Vec2 u, Vec2 v) {
+        const auto segment = project_region_edge(matrix, output.viewport, local(u), local(v));
         if (!segment)
-            continue;
+            return;
         const auto a = (*segment)[0], b = (*segment)[1];
         const double dx = static_cast<double>(b.x) - a.x, dy = static_cast<double>(b.y) - a.y;
         const double ax = static_cast<double>(a.x) - pointer.x;
         const double ay = static_cast<double>(a.y) - pointer.y;
         const double length_squared = dx * dx + dy * dy;
         if (!(length_squared > 0 && std::isfinite(length_squared)))
-            continue;
+            return;
         const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
         const auto x = ax + t * dx, y = ay + t * dy;
         const auto distance_squared = x * x + y * y;
         if (distance_squared > best)
-            continue;
+            return;
         const Vec2 nearest{std::clamp(static_cast<float>(pointer.x + x), output.viewport.x,
                                       output.viewport.x + output.viewport.width),
                            std::clamp(static_cast<float>(pointer.y + y), output.viewport.y,
@@ -2066,13 +2278,13 @@ std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFram
         const auto sample =
             camera_ray(output.projection, output.camera_world, output.viewport, nearest);
         if (!sample)
-            continue;
+            return;
         const auto depth = plane_distance(*sample, *inverse);
         if (!depth)
-            continue;
+            return;
         const auto blocker = opaque_depth(output, *sample);
         if (*depth > blocker + 1e-5f * std::max(1.f, blocker))
-            continue;
+            return;
         const Vec3 world{sample->origin.x + *depth * sample->direction.x,
                          sample->origin.y + *depth * sample->direction.y,
                          sample->origin.z + *depth * sample->direction.z};
@@ -2082,7 +2294,7 @@ std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFram
                       std::clamp(1 - (point.y - rect->y) / rect->height, 0.f, 1.f)};
         const auto length = std::hypot((*inverse)[2], (*inverse)[6], (*inverse)[10]);
         if (!(length > 0 && std::isfinite(length)))
-            continue;
+            return;
         best = distance_squared;
         result = SpatialHitResult{
             target.node,
@@ -2092,7 +2304,7 @@ std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFram
             *depth,
             remap_uv(region.source_uv, uv),
             Vec3{(*inverse)[2] / length, (*inverse)[6] / length, (*inverse)[10] / length}};
-    }
+    });
     return result;
 }
 
@@ -2100,6 +2312,12 @@ std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFram
 
 std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
                                                   const CanvasAlphaSampler& alpha)
+{
+    return pick_world_output(output, pointer, exact_raster_adapter(alpha));
+}
+
+std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
+                                                  const InputRegionRasterSampler& raster)
 {
     if (!output.admits_input || !output.viewport.contains(pointer))
         return std::nullopt;
@@ -2111,10 +2329,12 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
         auto hit = pick_input_region(target.node, target.region, *ray, target.world, 1.0f);
         if (!hit)
             continue;
-        if ((target.region.alpha_mask || target.region.sample_visual_alpha) &&
-            (!alpha || !hit->uv ||
-             !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv))))
-            continue;
+        if (target.region.alpha_mask || target.region.sample_visual_alpha) {
+            const auto coverage = region_raster(raster, target.node, target.region);
+            if (!coverage || !coverage->sample || !hit->uv ||
+                !alpha_admits(target.region, coverage->sample(*hit->uv)))
+                continue;
+        }
         if (target.panel_bounds) {
             const auto panel = intersect_rectangle(*ray, target.world, *target.panel_bounds);
             if (!panel)
@@ -2130,7 +2350,7 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
         return exact;
     candidates.clear();
     for (const auto& target : output.regions)
-        if (auto hit = tolerant_world_region(output, target, pointer, *ray, occlusion))
+        if (auto hit = tolerant_world_region(output, target, pointer, *ray, occlusion, raster))
             candidates.push_back(
                 {hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
     return pick_world_hit(candidates);

@@ -2,6 +2,7 @@
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/save_state_codec.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -862,7 +863,76 @@ TEST_CASE("Canvas polygon coverage and logical hit tolerance preserve exact prio
     CHECK(validate_stage_node(invalid, StageSpace::World3D));
     triangle.sample_visual_alpha = true;
     invalid.attachments.front() = triangle;
-    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    CHECK(validate_stage_node(invalid, StageSpace::Canvas2D));
+}
+
+TEST_CASE("Raster tolerance measures covered cropped UV cells rather than whole bounds",
+          "[spatial][input-region]")
+{
+    const auto node = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const Rect viewport{0, 0, 100, 100};
+    InputRegion region{.id = id<InputRegionId>("mask"),
+                       .shape = viewport,
+                       .alpha_mask = id<AssetId>("mask"),
+                       .input_order = 10,
+                       .source_uv = {.25f, 0, .5f, 1},
+                       .hit_tolerance_px = 4,
+                       .mask_mode = InputMaskMode::Indexed,
+                       .mask_index = 2};
+    const InputRegionRasterSampler raster =
+        [](auto, const auto&) -> std::optional<InputRegionRasterCoverage> {
+        return InputRegionRasterCoverage{4, 1, [](Vec2 uv) -> std::optional<float> {
+                                             return uv.x >= .25f && uv.x < .5f ? std::optional{1.f}
+                                                                               : std::nullopt;
+                                         }};
+    };
+    CanvasStageOutputFrame canvas{
+        mount(shell(), "main", "canvas").key, node, viewport, true, {}, {}};
+    canvas.regions.push_back({node, region, identity_matrix, identity_matrix});
+    REQUIRE(pick_canvas_output(canvas, {49, 50}, raster));
+    const auto near = pick_canvas_output(canvas, {53, 50}, raster);
+    REQUIRE(near);
+    CHECK(near->local_position.x == Approx(50));
+    CHECK_FALSE(pick_canvas_output(canvas, {55, 50}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {53, 50}));
+    InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{52, 45, 5, 10}};
+    canvas.regions.push_back({other, exact, identity_matrix, identity_matrix});
+    REQUIRE(pick_canvas_output(canvas, {53, 50}, raster));
+    CHECK(pick_canvas_output(canvas, {53, 50}, raster)->node == other);
+    canvas.regions.pop_back();
+    canvas.regions[0].region.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    CHECK_FALSE(pick_canvas_output(canvas, {53, 90}, raster));
+    CHECK(pick_canvas_output(canvas, {12, 90}, raster));
+    canvas.regions[0].region.polygon = {{0, 0}, {.25f, 0}, {.25f, .75f}, {1, .75f}, {1, 1}, {0, 1}};
+    CHECK_FALSE(pick_canvas_output(canvas, {40, 40}, raster));
+    CHECK(pick_canvas_output(canvas, {28, 40}, raster));
+
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame world{mount(shell(), "main", "world").key,
+                                node,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto transform = identity_matrix;
+    transform[14] = -6;
+    region.shape = Rect{-1, -1, 2, 2};
+    world.regions.push_back({node, region, transform});
+    const auto world_near = pick_world_output(world, {53, 50}, raster);
+    REQUIRE(world_near);
+    CHECK(world_near->local_position.x == Approx(0).margin(1e-5));
+    CHECK_FALSE(pick_world_output(world, {55, 50}, raster));
+    auto blocker = transform;
+    blocker[14] = -3;
+    world.draws.push_back(
+        {other, 0, Mesh{.primitive = MeshPrimitive::Plane}, blocker, Rect{.2f, -.5f, 1, 1}, false});
+    CHECK_FALSE(pick_world_output(world, {53, 50}, raster));
 }
 
 TEST_CASE("World planar hit tolerance respects projected edges and opaque occlusion",
