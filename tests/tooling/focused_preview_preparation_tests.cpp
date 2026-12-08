@@ -234,8 +234,10 @@ int main(int argc, char** argv)
             require(session != nullptr, error);
             const bool focus = argc == 7;
             const auto snapshot = session->prepare_focused_working(
-                0, "stage", argv[4], "", focus ? std::set<std::string>{"assets/white", "materials/board-highlight"}
-                                                : std::set<std::string>{}, focus);
+                0, "stage", argv[4], "",
+                focus ? std::set<std::string>{"assets/white", "materials/board-highlight"}
+                      : std::set<std::string>{},
+                focus);
             require(snapshot.accepted, snapshot.error);
             cli::FocusedStageOptions options{
                 .id = argv[4], .request_id = "worker-witness", .width = 1280, .height = 720};
@@ -243,6 +245,8 @@ int main(int argc, char** argv)
                 options.camera = argv[5];
             if (focus) {
                 options.context = cli::FocusedPreparationContext::InteractiveEditor;
+                options.width.reset();
+                options.height.reset();
                 options.editor_sample_time_ms = 0;
                 std::ifstream draft(argv[6]);
                 require(bool(draft), "Could not read detached Focus draft.");
@@ -290,39 +294,69 @@ int main(int argc, char** argv)
             const auto file = focus_root / "records/stages/layered.yaml";
             std::ofstream(file, std::ios::trunc)
                 << "id: layered\nlabel: Focus witness\ndata:\n  space: canvas-2d\n"
-                   "  nodes:\n    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n"
+                   "  nodes:\n    - id: camera\n      camera: {projection: canvas-2d, "
+                   "referenceSize: [1920, 1080]}\n"
                    "    - id: visual\n      bounds: {x: 0, \"y\": 0, width: 200, height: 200}\n"
                    "      visual: {kind: image, image: red}\n";
-            fs::copy_file(fs::path(argv[1]).parent_path() / "feature-lab/shaders/board-highlight.fs.sc",
+            fs::copy_file(fs::path(argv[1]).parent_path() /
+                              "feature-lab/shaders/board-highlight.fs.sc",
                           focus_root / "shaders/board-highlight.fs.sc");
-            fs::copy_file(fs::path(argv[1]).parent_path() / "feature-lab/records/materials/board-highlight.yaml",
+            fs::copy_file(fs::path(argv[1]).parent_path() /
+                              "feature-lab/records/materials/board-highlight.yaml",
                           focus_root / "records/materials/board-highlight.yaml");
             std::string focus_error;
-            const auto focus_session = authoring::ProjectSession::open_editor(focus_root, focus_error);
+            const auto focus_session =
+                authoring::ProjectSession::open_editor(focus_root, focus_error);
             require(focus_session != nullptr, focus_error);
             const auto admitted = focus_session->prepare_focused_working(
                 0, "stage", "layered", "", {"assets/white", "materials/board-highlight"}, true);
             require(admitted.accepted && admitted.owners.contains("assets/white") &&
-                        admitted.owners.contains("materials/board-highlight"), admitted.error);
+                        admitted.owners.contains("materials/board-highlight"),
+                    admitted.error);
             cli::FocusedStageOptions live{.id = "layered", .request_id = "focus-witness"};
             live.context = cli::FocusedPreparationContext::InteractiveEditor;
-            live.hotspot_focus = {{"nodePath", {"visual"}}, {"storage", "named"},
-                {"regions", nlohmann::json::array({{{"id", "triangle"}, {"shape", "polygon"},
-                    {"polygon", {{0, 0}, {1, 0}, {0, 1}}}, {"hitTolerance", 6},
-                    {"alphaMask", {{"$ref", {{"collection", "assets"}, {"id", "white"}}}}},
-                    {"maskMode", "indexed"}, {"maskIndex", 255},
-                    {"highlight", {{"kind", "material"}, {"materialApplication", {
-                        {"material", {{"$ref", {{"collection", "materials"}, {"id", "board-highlight"}}}}},
-                        {"parameters", nlohmann::json::object()}, {"textures", nlohmann::json::object()}}}}}}})},
+            live.hotspot_focus = {
+                {"nodePath", {"visual"}},
+                {"storage", "named"},
+                {"regions",
+                 nlohmann::json::array(
+                     {{{"id", "triangle"},
+                       {"shape", "polygon"},
+                       {"polygon", {{0, 0}, {1, 0}, {0, 1}}},
+                       {"hitTolerance", 6},
+                       {"alphaMask", {{"$ref", {{"collection", "assets"}, {"id", "white"}}}}},
+                       {"maskMode", "indexed"},
+                       {"maskIndex", 240},
+                       {"highlight",
+                        {{"kind", "material"},
+                         {"materialApplication",
+                          {{"material",
+                            {{"$ref", {{"collection", "materials"}, {"id", "board-highlight"}}}}},
+                           {"parameters", nlohmann::json::object()},
+                           {"textures", nlohmann::json::object()}}}}}}})},
                 {"selectedRegion", "triangle"}};
             const auto focused = cli::prepare_focused_stage(
                 admitted, focus_root, focus_fixture.directory / "private", live);
             require(focused.prepared.has_value(), focused.diagnostics.empty()
-                ? "Focus draft did not prepare." : focused.diagnostics.front().message);
+                                                      ? "Focus draft did not prepare."
+                                                      : focused.diagnostics.front().message);
             const auto& wire = focused.prepared->request_wire.at("data");
             require(wire.at("hotspotFocus").at("regionId") == "triangle" &&
-                        wire.at("stages").at(0).at("nodes").at(1).at("inputRegions").at(0).at("maskIndex") == 255 &&
-                        wire.at("stages").at(0).at("nodes").at(1).at("inputRegions").at(0).at("highlight").at("kind") == "material",
+                        wire.at("stages")
+                                .at(0)
+                                .at("nodes")
+                                .at(1)
+                                .at("inputRegions")
+                                .at(0)
+                                .at("maskIndex") == 240 &&
+                        wire.at("stages")
+                                .at(0)
+                                .at("nodes")
+                                .at(1)
+                                .at("inputRegions")
+                                .at(0)
+                                .at("highlight")
+                                .at("kind") == "material",
                     "Draft geometry or selected highlight was lost during lowering.");
             require(focus_session->working_revision() == 0 &&
                         cli::verify_focused_source_revisions(admitted, focus_root),

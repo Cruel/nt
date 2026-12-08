@@ -259,7 +259,7 @@ def worker_witness(preparation, worker, source_root, hotspot_focus_only=False):
                  "regions": [{"id": "triangle", "shape": "polygon",
                               "polygon": [[0, 0], [1, 0], [0, 1]], "hitTolerance": 64,
                               "alphaMask": {"$ref": {"collection": "assets", "id": "white"}},
-                              "maskMode": "indexed", "maskIndex": 255,
+                              "maskMode": "indexed", "maskIndex": 240,
                               "highlight": {"kind": "material", "materialApplication": {
                                   "material": {"$ref": {"collection": "materials", "id": "board-highlight"}},
                                   "parameters": {}, "textures": {}}}}]}
