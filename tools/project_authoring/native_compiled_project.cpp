@@ -100,11 +100,6 @@ std::string authoring_diagnostic_path(const Json& wire, const Json& project,
            "/data" + match[3].str();
 }
 
-Json ref(std::string_view kind, const Json& value)
-{
-    return {{"kind", kind}, {"id", object(value, "$ref").at("id")}};
-}
-
 std::string language(std::string locale)
 {
     for (char& c : locale)
