@@ -1,8 +1,9 @@
 # Spatial presentation Phase 3 certification (#725)
 
-**Status: in progress; not accepted.** The remaining gates below must be
-qualified before changing ADR 0007 to accepted. This ledger distinguishes
-preflight observations from clean-revision qualification.
+**Status: #725 implementation and native verification closed; final Phase 3
+acceptance pending #741.** The remaining gates below must be qualified before
+changing ADR 0007 to accepted. This ledger distinguishes preflight observations
+from clean-revision qualification.
 
 ## Permanent reference fixture
 
@@ -71,19 +72,74 @@ these are not final clean-revision results.
 Raw preflight reports are under local `build/reports/issue-725-*`; they are
 not tracked certification artifacts.
 
-## Outstanding acceptance gates
+## Native integration and release performance qualification — 2026-12-07
 
-- Real-player scripted pacing, lock versus skip, page and history semantics;
-  save/load, rollback, scrub, semantic skip, replay and pause-clock evidence.
-- Native/WASM comparison with declared backend-specific tolerance, atlas
-  eviction/overflow, subpixel phases, detailed glyph shaping and shadow
-  isolation witnesses.
-- A–C and all authored Feature Lab tests at the candidate revision, CLI
-  graphics-free verification, Linux debug/release, Web and policy gates,
-  editor and Android qualification where available.
-- Exact #653 parity counters and text frame budget at a clean measured
-  revision. The benchmark script prepares both workloads; the Phase 3 gate
-  uses 300 samples in each of three trials, with the text budget applied to
-  the median trial p95 at 1920 × 1080 reference / 1280 × 720 viewport.
-  Software-renderer observations must not be represented as hardware-GPU
-  qualification.
+Implementation commits: `9ffd6fb8a`, `9a17e8021`, `64c1c287d`, `e44a218fc`.
+The clean benchmark revision is `64c1c287d41bc6709fc86629294c78a589e406c1`.
+The subsequent policy-only commit does not modify the measured runtime.
+
+- A–C: 31 package readbacks, 40 real-player captures and their assertions
+  passed, plus the C focused scrub witness (1,037 assertions). These were
+  exercised before the final locked-dialogue fix. Feature Lab 43/43 and
+  the D CLI pixel/readback witnesses passed in the preceding native pass.
+- Targeted native tests: 33 text-engine cases (3,798 assertions), six
+  typography/Stage Text domain cases (101 assertions), and 51 ActiveText
+  cases (490 assertions, including locked-cursor reconstruction).
+- D-dialogue now uses scripted real UI clicks, pause/resume, save/load and
+  semantic fast-forward. The lock holds at reveal 0.418604651; the saved
+  cursor is 0.4186046511627907. Gameplay pause freezes the cursor; load
+  restores it exactly; fast-forward advances to the next segment with one
+  additional history entry. Two fresh runs produced identical semantic
+  traces and final decoded RGB SHA-256
+  `d7dc9f9dc8902385e43703fa5732d8234a575fff6537ff1e540c7a872c1459cd`
+  (4,362 bright pixels). The fix makes the locked cursor reconstructible
+  and maps codepoint offsets to grapheme boundaries on restoration.
+- Linux release player and benchmark built. The complete release C++
+  policy target passed after registering the exact typography codec and
+  private render-worker IPC header (`e44a218fc`). Graphics-free CLI link
+  closure passed in the preceding native pass. The Web policy run has not
+  been requalified after the registration fix.
+- Editor check passed. Full test invocation initially reported 2,664
+  passed, 271 skipped and seven failures (six timeouts under concurrent
+  builds and one missing Portuguese translation). All four timeout-affected
+  test files passed on serial retry (113 tests), and the four localization
+  parity tests passed after the translation fix. This is not an all-green
+  full-suite run at the final revision.
+
+Release benchmark: GNU 12.2.0, devtools off, Linux X11/Xvfb software OpenGL
+4.3, 1920 × 1080 authored / 1280 × 720 viewport. Each profile used three
+trials of 300 measured frames. Clean median trial statistics:
+
+| Workload | p50 (ms) | p95 (ms) | Spatial counter gate |
+|---|---:|---:|---|
+| Pinned static | 18.971 | 21.895 | Pass |
+| Pinned active | 18.599 | 21.734 | Pass |
+| Dense text | 13.216 | 16.136 | Text budget pass (≤16.67 ms) |
+
+Both pinned diagnostic profiles recorded exactly four spatial passes, zero
+depth allocations, zero unchanged structure rebuilds and zero unchanged
+batch rebuilds in all 900 samples per profile. The Phase 3 gate report
+returned `passed: true`, with no failures. No threshold was changed.
+This is software-renderer evidence, not hardware-GPU qualification.
+
+Raw evidence: `build/reports/issue-725-phase3-qualified/phase3-gates.json`,
+the accompanying manifest and trial reports, and
+`build/reports/issue-725-pacing/d-dialogue/pixel-metrics.json`.
+
+## Outstanding acceptance gates — #741
+
+The remaining qualification is tracked in #741, under parent #718. Closing
+#725 does not waive these requirements or accept ADR 0007.
+
+- Complete dedicated D portrait, page/history, rollback, semantic replay
+  and preview-scrub witnesses and explicit subpixel phase, atlas
+  eviction/overflow and zero-neighbor-shadow-bleed assertions where the
+  current unit/focused evidence does not cover the fixture requirement.
+- Rebuild current Web player and editor preview, run Web C++ policy and
+  record native/WASM comparisons with explicit cross-backend tolerance and
+  exact revisions. Earlier WASM results are not current qualification.
+- Finish outstanding full Linux/debug/release and editor qualification at
+  the accepted revision, preserving valid exact binary evidence. Record
+  Android qualification where an SDK is available; this host had no SDK
+  configured. Qualify hardware performance if required on a suitable host.
+- Accept ADR 0007 and close parent #718 only once the gate is satisfied.

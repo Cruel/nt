@@ -195,7 +195,7 @@ flowchart LR
 
 ### Phase 3 — Expressive Typography (`TextEngine` Upgrades), Per-Glyph Shaders, Modern BBCode v1 & Stage `Text` Attachment (`Cruel/nt#718`)
 
-**Status:** Implementation through `#724` completed; `#725` [certification in progress](../../architecture/certifications/spatial-phase3-certification.md). Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md` (proposed). Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
+**Status:** Implementation through `#725` completed, with native integration and release performance [evidence recorded](../../architecture/certifications/spatial-phase3-certification.md). Final platform and exhaustive fixture qualification remains in `#741` under `#718`; ADR `0007` remains proposed pending that gate. Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md`. Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
 
 **Primary Goals:**
 1. Upgrade NovelTea's engine-owned `TextEngine` to crisp, publication-grade typography across DPI scales, scripts, and dialogue effects.
@@ -217,7 +217,7 @@ flowchart LR
 
 ### Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`Cruel/nt#727`)
 
-**Status:** Specified (`#727`, `#728`–`#736`) and documented in `docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md` (proposed) and `CONTEXT.md`. Implementation starts after Phase 3 certification (`#725`, which transitively includes `#715` and `#716`) and precedes Phase 4 (`StageController`). Do not block `#707`/`#716` or `#718` on this milestone.
+**Status:** Specified (`#727`, `#728`–`#736`) and documented in `docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md` (proposed) and `CONTEXT.md`. Implementation starts after Phase 3 certification (`#725` implementation and remaining gate `#741`, which transitively include `#715` and `#716`) and precedes Phase 4 (`StageController`). Do not block `#707`/`#716` or `#718` on this milestone.
 
 **Primary Goals:**
 1. Establish `Stage` as the sole spatial presentation primitive and `Room` as the narrative context and interaction lens over an ordered `stages:` stack—retiring legacy parallel Room spatial fields and `#684`'s deferred legacy Room Edit parity backlog atomically while keeping single-file 2D VN authoring effortless via an Inline Stage shortcut.
