@@ -267,6 +267,10 @@ build_alpha_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t width, s
     assets::TextureAlphaCoverage coverage;
     coverage.width = width;
     coverage.height = height;
+    coverage.spatial_index = assets::RasterCoverageIndex::build(
+        width, height,
+        [&](auto x, auto y) { return rgba8[(std::size_t{y} * width + x) * 4u + 3u]; },
+        [](auto, auto) { return std::uint8_t{0}; }, false);
     const auto pixel_count = static_cast<std::size_t>(width) * height;
     for (std::size_t index = 0; index < pixel_count; ++index) {
         const auto alpha = rgba8[index * 4u + 3u];
@@ -494,7 +498,9 @@ public:
             const std::uint64_t base_bytes =
                 saturating_multiply(saturating_multiply(dimensions->width, dimensions->height), 4u);
             const std::uint64_t alpha_bytes =
-                saturating_multiply(dimensions->width, dimensions->height);
+                saturating_add(saturating_multiply(dimensions->width, dimensions->height),
+                               assets::RasterCoverageIndex::estimate_bytes(
+                                   dimensions->width, dimensions->height, false));
             std::uint64_t peak = m_source_bytes.size();
             peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
             peak = saturating_add(peak, alpha_bytes);
@@ -716,12 +722,15 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                                  .message = "texture dimensions are unavailable or unsupported '" +
                                             m_impl->request.path + "'"}}};
         }
-        const bool mipmapped = texture_sampler_uses_linear_filtering(m_impl->request.sampler) &&
+        const bool mipmapped = !m_impl->request.region_highlight &&
+                               texture_sampler_uses_linear_filtering(m_impl->request.sampler) &&
                                (dimensions->width > 1u || dimensions->height > 1u);
         const std::uint64_t base_bytes =
             saturating_multiply(saturating_multiply(dimensions->width, dimensions->height), 4u);
         const std::uint64_t mip_bytes =
-            rgba8_mip_chain_bytes(dimensions->width, dimensions->height, mipmapped);
+            m_impl->request.region_highlight
+                ? base_bytes / 4u
+                : rgba8_mip_chain_bytes(dimensions->width, dimensions->height, mipmapped);
         const std::uint64_t next_mip_bytes =
             mipmapped
                 ? saturating_multiply(
@@ -731,13 +740,25 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                 : 0u;
         const std::uint64_t alpha_bytes =
             m_impl->request.retain_alpha_coverage
-                ? saturating_multiply(dimensions->width, dimensions->height)
+                ? saturating_add(saturating_multiply(dimensions->width, dimensions->height),
+                                 assets::RasterCoverageIndex::estimate_bytes(
+                                     dimensions->width, dimensions->height, false))
+                : 0u;
+        const auto mask_bytes =
+            m_impl->request.retain_region_mask_coverage
+                ? saturating_add(saturating_add(base_bytes / 2u, 256u),
+                                 assets::RasterCoverageIndex::estimate_bytes(
+                                     dimensions->width, dimensions->height, true))
                 : 0u;
         std::uint64_t peak = m_impl->source_bytes.size();
         peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
         peak = saturating_add(peak, saturating_multiply(mip_bytes, 2u));
         peak = saturating_add(peak, next_mip_bytes);
         peak = saturating_add(peak, alpha_bytes);
+        peak = saturating_add(peak, mask_bytes);
+        // The binary raster conversion temporarily decodes explicit coverage.
+        if (m_impl->request.region_highlight)
+            peak = saturating_add(peak, base_bytes);
         if (peak == std::numeric_limits<std::uint64_t>::max() ||
             mip_bytes > std::numeric_limits<std::size_t>::max()) {
             return {.status = jobs::JobStepStatus::Failed,
@@ -746,7 +767,7 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                                                 m_impl->request.path + "'"}}};
         }
         m_impl->estimate.gpu_bytes = mip_bytes;
-        m_impl->estimate.prepared_cpu_bytes = alpha_bytes;
+        m_impl->estimate.prepared_cpu_bytes = saturating_add(alpha_bytes, mask_bytes);
         m_impl->estimate.temporary_bytes = peak;
         m_impl->awaiting_reservation_update = true;
         m_impl->stage = Impl::Stage::AwaitingReservation;
@@ -797,12 +818,39 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
         m_impl->prepared.width = static_cast<std::uint16_t>(base_mip.m_width);
         m_impl->prepared.height = static_cast<std::uint16_t>(base_mip.m_height);
         m_impl->prepared.mip_count = 1;
+        if (m_impl->request.region_highlight) {
+            m_impl->prepared.bytes = assets::decode_region_highlight_bytes(
+                base_bytes, m_impl->prepared.width, m_impl->prepared.height,
+                *m_impl->request.region_highlight);
+            bimg::imageFree(image);
+            if (m_impl->prepared.bytes.empty())
+                return {
+                    .status = jobs::JobStepStatus::Failed,
+                    .diagnostics = {{.code = "assets.region_highlight.invalid_mask",
+                                     .message = "Input Region highlight mask or key is invalid"}}};
+            m_impl->source_bytes.clear();
+            m_impl->source_bytes.shrink_to_fit();
+            m_impl->stage = Impl::Stage::Ready;
+            return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+        }
         m_impl->prepared.bytes.assign(base_bytes.begin(), base_bytes.end());
         if (m_impl->request.retain_alpha_coverage) {
             m_impl->prepared.alpha_coverage =
                 build_alpha_coverage(base_bytes, static_cast<std::uint16_t>(base_mip.m_width),
                                      static_cast<std::uint16_t>(base_mip.m_height));
             m_impl->alpha_coverage_prepared = true;
+        }
+        if (m_impl->request.retain_region_mask_coverage) {
+            auto coverage = assets::decode_region_mask_coverage(base_bytes, m_impl->prepared.width,
+                                                                m_impl->prepared.height);
+            if (!coverage) {
+                bimg::imageFree(image);
+                return {.status = jobs::JobStepStatus::Failed,
+                        .diagnostics = {{.code = "assets.region_mask.decode_failed",
+                                         .message = "Invalid Input Region mask image"}}};
+            }
+            m_impl->prepared.region_mask_coverage =
+                std::make_shared<const assets::RegionMaskCoverage>(std::move(*coverage));
         }
         m_impl->current_mip.assign(base_bytes.begin(), base_bytes.end());
         m_impl->current_width = m_impl->prepared.width;
@@ -1261,8 +1309,20 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
     const std::uint64_t gpu_bytes = prepared.bytes.size();
     const std::uint64_t alpha_bytes =
         prepared.alpha_coverage ? prepared.alpha_coverage->retained_bytes() : 0u;
+    const auto mask_bytes =
+        prepared.region_mask_coverage ? prepared.region_mask_coverage->retained_bytes() : 0u;
+    const auto format =
+        prepared.request.region_highlight ? bgfx::TextureFormat::R8 : bgfx::TextureFormat::RGBA8;
+    const auto sampler = bgfx_sampler_flags(prepared.request.sampler);
+    if (prepared.request.region_highlight &&
+        (prepared.request.sampler != MaterialTextureSampler::ClampNearest ||
+         prepared.bytes.size() != static_cast<std::size_t>(prepared.width) * prepared.height ||
+         !bgfx::isTextureValid(0, false, 1, format, sampler)))
+        return preparation_failure<assets::TextureAsset>(
+            "assets.region_highlight.invalid_upload",
+            "Input Region mask requires a valid Nearest-sampled R8 texture");
     const bgfx::TextureHandle handle = bgfx::createTexture2D(
-        prepared.width, prepared.height, prepared.mip_count > 1, 1, bgfx::TextureFormat::RGBA8,
+        prepared.width, prepared.height, prepared.mip_count > 1, 1, format,
         bgfx_sampler_flags(prepared.request.sampler),
         bgfx::copy(prepared.bytes.data(), static_cast<std::uint32_t>(prepared.bytes.size())));
     if (!bgfx::isValid(handle)) {
@@ -1272,14 +1332,18 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
     }
 
     return core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>::success(
-        {.asset = assets::TextureAsset{.handle = handle.idx,
-                                       .path = std::move(prepared.request.path),
-                                       .width = prepared.width,
-                                       .height = prepared.height,
-                                       .sampler = prepared.request.sampler,
-                                       .mip_count = prepared.mip_count,
-                                       .alpha_coverage = std::move(prepared.alpha_coverage)},
-         .cost = {.prepared_cpu_bytes = alpha_bytes, .gpu_bytes = gpu_bytes},
+        {.asset =
+             assets::TextureAsset{.handle = handle.idx,
+                                  .path = std::move(prepared.request.path),
+                                  .width = prepared.width,
+                                  .height = prepared.height,
+                                  .sampler = prepared.request.sampler,
+                                  .mip_count = prepared.mip_count,
+                                  .alpha_coverage = std::move(prepared.alpha_coverage),
+                                  .region_mask_coverage = std::move(prepared.region_mask_coverage),
+                                  .region_highlight = prepared.request.region_highlight},
+         .cost = {.prepared_cpu_bytes = saturating_add(alpha_bytes, mask_bytes),
+                  .gpu_bytes = gpu_bytes},
          .destroy_on_owner = [](assets::TextureAsset& asset) {
              const bgfx::TextureHandle resident{asset.handle};
              if (bgfx::isValid(resident))

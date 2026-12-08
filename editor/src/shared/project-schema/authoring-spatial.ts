@@ -9,6 +9,7 @@ import {
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
+import { hotspotHighlightSchema } from './authoring-hotspots';
 import { motionTrackSchema } from './authoring-motion-tracks';
 import { namedMessageKeySchema } from './authoring-localization';
 import { withSchemaDocumentation } from './schema-documentation';
@@ -143,12 +144,22 @@ const inputTarget = z.discriminatedUnion('kind', [
 ]);
 const inputRegion = z
   .object({
-    shape: z.enum(['bounds', 'rect', 'box']),
+    shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
     rect: rect.optional(),
+    polygon: z
+      .array(z.tuple([finite.min(0).max(1), finite.min(0).max(1)]))
+      .min(3)
+      .max(128)
+      .optional(),
+    hitTolerance: finite.min(0).max(64).optional(),
+    inputOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
     minimum: vec3.optional(),
     maximum: vec3.optional(),
     alphaMask: assetRefSchema.optional(),
     alphaThreshold: finite.min(0).max(1).optional(),
+    maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+    maskIndex: z.number().int().min(1).max(255).optional(),
+    highlight: hotspotHighlightSchema.optional(),
     sampleVisualAlpha: z.boolean().optional(),
     target: inputTarget.optional(),
     signal: compositionSchemas.emission.optional(),
@@ -210,6 +221,10 @@ const nodeFields = z
     mesh: mesh.optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
+    inputRegions: z
+      .array(inputRegion.extend({ id: entityIdSchema }))
+      .max(128)
+      .optional(),
     layoutSurface: layoutSurface.optional(),
     text: stageTextSchema.optional(),
     composition: compositionRefSchema.optional(),

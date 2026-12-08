@@ -904,6 +904,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // RML/CSS literal references), but read the selected locale's pinned
         // physical bytes and image sampling policy.
         auto media_project = project;
+        std::set<core::AssetId> explicit_region_masks;
+        const auto collect_masks = [&](const auto& self,
+                                       const std::vector<core::StageNode>& nodes) -> void {
+            for (const auto& node : nodes) {
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                        region && region->uses_explicit_mask_coverage() && region->alpha_mask)
+                        explicit_region_masks.insert(*region->alpha_mask);
+                self(self, node.children);
+            }
+        };
+        for (const auto& [_, stage] : typed.value().definitions->stages)
+            collect_masks(collect_masks, stage.nodes);
+        for (const auto& [_, composition] : typed.value().definitions->compositions)
+            collect_masks(collect_masks, composition.nodes);
         for (const auto& asset : resources.at("assets")) {
             check_cancelled(cancelled);
             const auto id = checked_id<core::AssetId>(asset.at("id").get<std::string>());
@@ -928,6 +943,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (kind == core::compiled::AssetKind::Image) {
                 entry["sampling"] = physical_asset.value("sampling", "linear");
                 entry["retainAlphaCoverage"] = true;
+                if (explicit_region_masks.contains(id))
+                    entry["retainRegionMaskCoverage"] = true;
             }
             const auto bytes = read_bounded(checked_path(staging.sources, physical_path),
                                             Limits{}.max_resource_bytes, 4);

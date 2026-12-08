@@ -2,6 +2,7 @@
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/save_state_codec.hpp"
+#include "noveltea/core/spatial_region_coverage.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -792,6 +793,362 @@ TEST_CASE("Canvas raster crops retain source UV and exclude authored interior ed
     CHECK(*center == Vec2{960, 540});
 }
 
+TEST_CASE("Canvas polygon coverage and logical hit tolerance preserve exact priority",
+          "[spatial][input-region]")
+{
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const auto mount_key = mount(shell(), "main", "canvas").key;
+    InputRegion triangle{.id = id<InputRegionId>("triangle"),
+                         .shape = Rect{0, 0, 100, 100},
+                         .polygon = {{0, 0}, {1, 0}, {0, 1}},
+                         .hit_tolerance_px = 5};
+    CHECK(pick_canvas_region(occurrence, triangle, {20, 20}, identity_matrix));
+    CHECK_FALSE(pick_canvas_region(occurrence, triangle, {80, 80}, identity_matrix));
+
+    CanvasStageOutputFrame frame{mount_key, occurrence, {0, 0, 200, 200}, true, {}, {}};
+    frame.projection.reference_size = {100, 100};
+    auto view = identity_matrix;
+    view[0] = view[5] = 2;
+    frame.regions.push_back({occurrence, triangle, identity_matrix, view});
+    // Camera zoom does not magnify the tolerance measured in project reference pixels.
+    CHECK_FALSE(pick_canvas_output(frame, {108, 104}));
+    const auto forgiven = pick_canvas_output(frame, {104, 102});
+    REQUIRE(forgiven);
+    CHECK(forgiven->node == occurrence);
+    InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{50, 50, 20, 20}};
+    frame.regions.push_back({other, exact, identity_matrix, view});
+    const auto winner = pick_canvas_output(frame, {104, 102});
+    REQUIRE(winner);
+    CHECK(winner->node == other);
+    frame.regions.front().region.input_order = 100;
+    CHECK(pick_canvas_output(frame, {104, 102})->node == other);
+    frame.regions.back().region.shape = Rect{0, 0, 100, 100};
+    CHECK(pick_canvas_output(frame, {40, 40})->node == occurrence);
+    // Legacy cross-owner precedence remains painter order, not local hotspot priority.
+    frame.regions.front().region.legacy_owner_order = true;
+    frame.regions.back().region.legacy_owner_order = true;
+    frame.regions.back().region.input_order = 200;
+    CHECK(pick_canvas_output(frame, {40, 40})->node == occurrence);
+
+    const SpatialRay ray{{0, 0, 5}, {0, 0, -1}, .1f, 20};
+    triangle.hit_tolerance_px = 0;
+    const auto near_hit = pick_input_region(occurrence, triangle, ray, identity_matrix);
+    REQUIRE(near_hit);
+    auto far_world = identity_matrix;
+    far_world[14] = -2;
+    const auto far_hit = pick_input_region(other, frame.regions.back().region, ray, far_world);
+    REQUIRE(far_hit);
+    CHECK(pick_world_hit({{near_hit, 5}, {far_hit, 7, false, 1}})->node == other);
+    CHECK(pick_world_hit({{near_hit, 5}, {far_hit, 7, false, 1}, {std::nullopt, 6, true}})->node ==
+          occurrence);
+
+    auto invalid = node("invalid");
+    triangle.hit_tolerance_px = -1;
+    invalid.attachments.emplace_back(triangle);
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.hit_tolerance_px = 0;
+    triangle.polygon = {{0, 0}, {1, 0}, {2, 1}};
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.polygon = {{0, 0}, {1, 1}, {0, 1}, {1, 0}};
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    triangle.hit_tolerance_px = max_input_region_hit_tolerance_px + 1;
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.hit_tolerance_px = 5;
+    invalid.attachments.front() = triangle;
+    CHECK(validate_stage_node(invalid, StageSpace::World3D));
+    triangle.sample_visual_alpha = true;
+    invalid.attachments.front() = triangle;
+    CHECK(validate_stage_node(invalid, StageSpace::Canvas2D));
+}
+
+TEST_CASE("Raster tolerance measures covered cropped UV cells rather than whole bounds",
+          "[spatial][input-region]")
+{
+    const auto node = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const Rect viewport{0, 0, 100, 100};
+    InputRegion region{.id = id<InputRegionId>("mask"),
+                       .shape = viewport,
+                       .alpha_mask = id<AssetId>("mask"),
+                       .input_order = 10,
+                       .source_uv = {.25f, 0, .5f, 1},
+                       .hit_tolerance_px = 4,
+                       .mask_mode = InputMaskMode::Indexed,
+                       .mask_index = 2};
+    const InputRegionRasterSampler raster =
+        [](auto, const auto&) -> std::optional<InputRegionRasterCoverage> {
+        return InputRegionRasterCoverage{4, 1, [](Vec2 uv) -> std::optional<float> {
+                                             return uv.x >= .25f && uv.x < .5f ? std::optional{1.f}
+                                                                               : std::nullopt;
+                                         }};
+    };
+    CanvasStageOutputFrame canvas{
+        mount(shell(), "main", "canvas").key, node, viewport, true, {}, {}};
+    canvas.regions.push_back({node, region, identity_matrix, identity_matrix});
+    REQUIRE(pick_canvas_output(canvas, {49, 50}, raster));
+    const auto near = pick_canvas_output(canvas, {53, 50}, raster);
+    REQUIRE(near);
+    CHECK(near->local_position.x == Approx(50));
+    CHECK_FALSE(pick_canvas_output(canvas, {55, 50}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {53, 50}));
+    InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{52, 45, 5, 10}};
+    canvas.regions.push_back({other, exact, identity_matrix, identity_matrix});
+    REQUIRE(pick_canvas_output(canvas, {53, 50}, raster));
+    CHECK(pick_canvas_output(canvas, {53, 50}, raster)->node == other);
+    canvas.regions.pop_back();
+    canvas.regions[0].region.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    CHECK_FALSE(pick_canvas_output(canvas, {53, 90}, raster));
+    CHECK(pick_canvas_output(canvas, {12, 90}, raster));
+    canvas.regions[0].region.polygon = {{0, 0}, {.25f, 0}, {.25f, .75f}, {1, .75f}, {1, 1}, {0, 1}};
+    CHECK_FALSE(pick_canvas_output(canvas, {40, 40}, raster));
+    CHECK(pick_canvas_output(canvas, {28, 40}, raster));
+
+    // Cropping the authored triangle to its right half must not stretch it
+    // back across the visible rectangle. The raster still samples source UV.
+    auto& cropped = canvas.regions[0].region;
+    cropped.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    cropped.polygon_uv = {.5f, 0, .5f, 1};
+    CHECK(pick_canvas_output(canvas, {10, 20}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 75}, raster));
+    CHECK(pick_canvas_output(canvas, {10, 47}, raster));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 52}, raster));
+    cropped.alpha_mask.reset();
+    cropped.mask_mode = InputMaskMode::Alpha;
+    cropped.mask_index.reset();
+    CHECK(pick_canvas_output(canvas, {10, 47}));
+    CHECK_FALSE(pick_canvas_output(canvas, {10, 52}));
+    // A concave U cropped above its bridge has two disconnected islands.
+    cropped.polygon = {{0, 0},    {.25f, 0}, {.25f, .75f}, {.75f, .75f},
+                       {.75f, 0}, {1, 0},    {1, 1},       {0, 1}};
+    cropped.polygon_uv = {0, 0, 1, .5f};
+    CHECK(pick_canvas_output(canvas, {10, 50}));
+    CHECK(pick_canvas_output(canvas, {90, 50}));
+    CHECK(pick_canvas_output(canvas, {28, 50}));
+    CHECK(pick_canvas_output(canvas, {72, 50}));
+    CHECK_FALSE(pick_canvas_output(canvas, {50, 50}));
+    // Renderer triangles cover exactly the two islands, including reverse
+    // authored winding. Compare interior samples against neutral CPU picking.
+    for (bool reverse : {false, true}) {
+        if (reverse)
+            std::reverse(cropped.polygon.begin(), cropped.polygon.end());
+        const auto triangles = input_region_highlight_triangles(cropped);
+        REQUIRE(triangles);
+        REQUIRE_FALSE(triangles->empty());
+        double area = 0;
+        for (const auto& t : *triangles)
+            area += std::abs(double(t[1].x - t[0].x) * (t[2].y - t[0].y) -
+                             double(t[1].y - t[0].y) * (t[2].x - t[0].x)) /
+                    2;
+        CHECK(area == Approx(.5).margin(1e-6));
+        const auto original = cropped.hit_tolerance_px;
+        cropped.hit_tolerance_px = 0;
+        const auto inside_triangle = [](const std::array<Vec2, 3>& triangle, Vec2 p) {
+            const auto cross = [](Vec2 a, Vec2 b, Vec2 c) {
+                return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            };
+            const auto a = cross(triangle[0], triangle[1], p);
+            const auto b = cross(triangle[1], triangle[2], p);
+            const auto c = cross(triangle[2], triangle[0], p);
+            return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+        };
+        for (float y : {.1f, .4f, .9f})
+            for (float x : {.1f, .3f, .5f, .7f, .9f})
+                CHECK(std::ranges::any_of(*triangles, [&](const auto& t) {
+                          return inside_triangle(t, {x, y});
+                      }) == pick_canvas_output(canvas, {x * 100, y * 100}).has_value());
+        cropped.hit_tolerance_px = original;
+    }
+
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame world{mount(shell(), "main", "world").key,
+                                node,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto transform = identity_matrix;
+    transform[14] = -6;
+    region.shape = Rect{-1, -1, 2, 2};
+    world.regions.push_back({node, region, transform});
+    const auto world_near = pick_world_output(world, {53, 50}, raster);
+    REQUIRE(world_near);
+    CHECK(world_near->local_position.x == Approx(0).margin(1e-5));
+    CHECK_FALSE(pick_world_output(world, {55, 50}, raster));
+    auto blocker = transform;
+    blocker[14] = -3;
+    world.draws.push_back(
+        {other, 0, Mesh{.primitive = MeshPrimitive::Plane}, blocker, Rect{.2f, -.5f, 1, 1}, false});
+    CHECK_FALSE(pick_world_output(world, {53, 50}, raster));
+}
+
+TEST_CASE("Minified Input Region raster lookup prunes exact empty and distant blocks",
+          "[spatial][input-region]")
+{
+    constexpr std::uint32_t size = 4096;
+    const auto node = StageOccurrenceId::from_number(1);
+    const Rect viewport{0, 0, 100, 100};
+    InputRegion region{.id = id<InputRegionId>("mask"),
+                       .shape = Rect{46, 46, 8, 8},
+                       .alpha_mask = id<AssetId>("mask"),
+                       .hit_tolerance_px = 4,
+                       .mask_mode = InputMaskMode::Indexed,
+                       .mask_index = 2};
+    CanvasStageOutputFrame canvas{
+        mount(shell(), "main", "canvas").key, node, viewport, true, {}, {}};
+    canvas.regions.push_back({node, region, identity_matrix, identity_matrix});
+    std::size_t samples = 0, blocks = 0;
+    bool checkerboard = false, empty = false, sparse = false;
+    const InputRegionRasterSampler raster =
+        [&](auto, const auto&) -> std::optional<InputRegionRasterCoverage> {
+        return InputRegionRasterCoverage{
+            size, size,
+            [&](Vec2 uv) -> std::optional<float> {
+                ++samples;
+                const auto x = std::min(size - 1, static_cast<std::uint32_t>(uv.x * size));
+                const auto y = std::min(size - 1, static_cast<std::uint32_t>(uv.y * size));
+                if (sparse)
+                    return x == size / 2 - 1 && y == size / 2 ? std::optional{1.f} : std::nullopt;
+                return !empty && x < size / 2 && (!checkerboard || (x + y) % 2 == 0)
+                           ? std::optional{1.f}
+                           : std::nullopt;
+            },
+            [&](auto x, auto y, auto side) -> std::optional<bool> {
+                ++blocks;
+                if (sparse) {
+                    const bool contains = x <= size / 2 - 1 && x + side > size / 2 - 1 &&
+                                          y <= size / 2 && y + side > size / 2;
+                    return contains ? std::nullopt : std::optional{false};
+                }
+                if (empty || x >= size / 2)
+                    return false;
+                if (!checkerboard && x + side <= size / 2)
+                    return true;
+                return std::nullopt;
+            }};
+    };
+    for (const bool mixed : {false, true}) {
+        checkerboard = mixed;
+        samples = blocks = 0;
+        const auto hit = pick_canvas_output(canvas, {53, 50}, raster);
+        REQUIRE(hit);
+        CHECK(hit->local_position.x == Approx(50).margin(.003));
+        CHECK(samples < 4096);
+        CHECK(blocks < 4096);
+        CHECK_FALSE(pick_canvas_output(canvas, {55, 50}, raster));
+    }
+    empty = true;
+    samples = blocks = 0;
+    CHECK_FALSE(pick_canvas_output(canvas, {50, 50}, raster));
+    CHECK(samples == 1);
+    CHECK(blocks == 1);
+    empty = checkerboard = false;
+    sparse = true;
+    samples = blocks = 0;
+    const auto sparse_hit = pick_canvas_output(canvas, {53, 50}, raster);
+    REQUIRE(sparse_hit);
+    CHECK(sparse_hit->local_position.x == Approx(50).margin(.003));
+    CHECK(samples <= 257);
+    CHECK(blocks < 64);
+    sparse = false;
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame world{mount(shell(), "main", "world").key,
+                                node,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto transform = identity_matrix;
+    transform[14] = -6;
+    region.shape = Rect{-.4f, -.4f, .8f, .8f};
+    world.regions.push_back({node, region, transform});
+    samples = blocks = 0;
+    const auto hit = pick_world_output(world, {53, 50}, raster);
+    REQUIRE(hit);
+    CHECK(hit->local_position.x == Approx(0).margin(1e-5));
+    CHECK(samples < 4096);
+    CHECK(blocks < 4096);
+    CHECK_FALSE(pick_world_output(world, {55, 50}, raster));
+    auto blocker = transform;
+    blocker[14] = -3;
+    world.draws.push_back({StageOccurrenceId::from_number(2), 0,
+                           Mesh{.primitive = MeshPrimitive::Plane}, blocker,
+                           Rect{.2f, -.5f, .4f, 1}, false});
+    CHECK_FALSE(pick_world_output(world, {53, 50}, raster));
+}
+
+TEST_CASE("World planar hit tolerance respects projected edges and opaque occlusion",
+          "[spatial][input-region]")
+{
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const Rect viewport{0, 0, 100, 100};
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame frame{mount(shell(), "main", "world").key,
+                                occurrence,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto world = identity_matrix;
+    world[14] = -6;
+    const InputRegion region{.id = id<InputRegionId>("plane"),
+                             .shape = Rect{-1, -1, 2, 2},
+                             .input_order = 100,
+                             .hit_tolerance_px = 4};
+    frame.regions.push_back({occurrence, region, world});
+    CHECK_FALSE(pick_world_output(frame, {65, 50}));
+    const auto forgiven = pick_world_output(frame, {63, 50});
+    REQUIRE(forgiven);
+    CHECK(forgiven->node == occurrence);
+    CHECK(forgiven->local_position.x == Approx(1));
+    REQUIRE(forgiven->uv);
+    CHECK(forgiven->uv->x == Approx(1));
+    REQUIRE(forgiven->ray_distance);
+    CHECK(*forgiven->ray_distance == Approx(6));
+    REQUIRE(forgiven->surface_normal);
+    CHECK(*forgiven->surface_normal == Vec3{0, 0, 1});
+
+    auto far = world;
+    far[14] = -7;
+    const InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{1, -1, 2, 2}};
+    frame.regions.push_back({other, exact, far});
+    const auto winner = pick_world_output(frame, {63, 50});
+    REQUIRE(winner);
+    CHECK(winner->node == other);
+    frame.regions.pop_back();
+    auto wall = world;
+    wall[14] = -3;
+    // An opaque mesh covering the pointer but not the original region edge still blocks.
+    frame.draws.push_back(
+        {other, 0, Mesh{.primitive = MeshPrimitive::Plane}, wall, Rect{1.2f, -1, 1, 2}, false});
+    CHECK_FALSE(pick_world_output(frame, {63, 50}));
+    // An opaque mesh covering the nearest exact point blocks the fallback as well.
+    frame.draws.back().shape = Rect{.9f, -.5f, .2f, 1};
+    CHECK_FALSE(pick_world_output(frame, {63, 50}));
+    frame.draws.back().transparent = true;
+    CHECK(pick_world_output(frame, {63, 50}));
+}
+
 TEST_CASE("Canvas painter and World depth order are explicit and deterministic", "[spatial]")
 {
     const std::vector<StageDrawItem> draws{
@@ -826,6 +1183,61 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.size() == 4);
     CHECK(graph.value().package_inclusion().resources.contains(frame));
     CHECK(graph.value().package_inclusion().resources.contains(texture));
+}
+
+TEST_CASE("Highlight sub-envelopes follow the owning Stage's UV orientation",
+          "[spatial][input-region]")
+{
+    StageNode node{.id = id<StageNodeId>("raster")};
+    node.attachments.emplace_back(Visual{.source = compiled::ImageVisual{id<AssetId>("image")},
+                                         .material = std::nullopt,
+                                         .color = std::nullopt,
+                                         .bounds = {0, 0, 100, 100}});
+    node.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
+                                              .shape = Rect{25, 0, 50, 25},
+                                              .source_uv = {.25f, 0, .5f, .25f},
+                                              .highlight = compiled::DefaultHotspotHighlight{}});
+    CHECK(validate_stage_node(node, StageSpace::Canvas2D));
+    CHECK_FALSE(validate_stage_node(node, StageSpace::World3D));
+    std::get<InputRegion>(node.attachments.back()).shape = Rect{25, 75, 50, 25};
+    CHECK(validate_stage_node(node, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(node, StageSpace::Canvas2D));
+}
+
+TEST_CASE("Visual-alpha overlay closure includes every selectable sprite image",
+          "[spatial][input-region]")
+{
+    auto source = definitions();
+    const auto animation = id<AnimationId>("motion");
+    const auto first = id<AssetId>("first");
+    const auto second = id<AssetId>("second");
+    const auto video = id<AssetId>("video");
+    auto& leaf = source.compositions.at(id<CompositionId>("inner")).nodes.front();
+    leaf.attachments.emplace_back(
+        Visual{.source = compiled::AnimationVisual{animation, std::nullopt},
+               .material = std::nullopt,
+               .color = std::nullopt});
+    leaf.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("alpha"),
+                                              .shape = Rect{0, 0, 1, 1},
+                                              .alpha_threshold = .75f,
+                                              .sample_visual_alpha = true,
+                                              .highlight = compiled::DefaultHotspotHighlight{}});
+    const FeatureResources resources{
+        {animation, {first, second, video}}, {first, {}}, {second, {}}, {video, {}}};
+    const CompositionAssetKinds kinds{{first, compiled::AssetKind::Image},
+                                      {second, compiled::AssetKind::Image},
+                                      {video, compiled::AssetKind::Video}};
+    const auto graph = FeatureContractGraph::compile(source, resources, {}, {}, &kinds);
+    REQUIRE(graph);
+    const auto& declared = graph.value().package_inclusion().region_highlight_masks;
+    REQUIRE(declared.size() == 2);
+    CHECK(declared.contains({first, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+    CHECK(declared.contains({second, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+    StageOccurrences mounted;
+    REQUIRE(mounted.recompose(source, {mount(shell(), "main", "canvas")}));
+    auto ready = graph.value().mounted_readiness(mounted.snapshot());
+    REQUIRE(ready);
+    CHECK(ready.value().region_highlight_masks == declared);
 }
 
 TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spatial]")

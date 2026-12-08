@@ -1,5 +1,6 @@
 #include "devtools/debug_ui.hpp"
 #include "host/stage_draw_plan.hpp"
+#include "media/video_alpha_session.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_residency.hpp"
@@ -10,6 +11,7 @@
 #include "noveltea/renderer.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/world_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "platform/sdl/sdl_platform.hpp"
@@ -426,6 +428,470 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         CHECK(pixel(8, 8) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
         CHECK(pixel(size / 2, size / 2) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
     }
+}
+
+TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded World planes",
+          "[gpu][spatial][region-mask]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 128;
+    jobs::InlineJobExecutor executor;
+    DebugCompositionFixture fixture;
+    const auto residency = std::make_shared<assets::AssetResidencyManager>(
+        assets::ResidencyBudget{.source_bytes = 16 * 1024 * 1024,
+                                .prepared_cpu_bytes = 16 * 1024 * 1024,
+                                .gpu_bytes = 16 * 1024 * 1024,
+                                .temporary_bytes = 16 * 1024 * 1024});
+    REQUIRE(fixture.assets.configure_async_requests(executor, residency));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    auto images = std::make_shared<assets::MemoryAssetSource>();
+    // Two 4x1 RGBA PNGs: opaque white owner and discrete keys 2,3,transparent,0.
+    const std::vector<std::uint8_t> owner_bytes{
+        137, 80,  78,  71, 13,  10, 26, 10,  0,   0,  0,   13,  73,  72,  68,  82,  0,
+        0,   0,   4,   0,  0,   0,  1,  8,   6,   0,  0,   0,   249, 60,  15,  205, 0,
+        0,   0,   11,  73, 68,  65, 84, 120, 156, 99, 248, 143, 6,   0,   135, 137, 15,
+        241, 193, 112, 94, 195, 0,  0,  0,   0,   73, 69,  78,  68,  174, 66,  96,  130};
+    images->add("owner.png", owner_bytes);
+    images->add("owner-b.png", owner_bytes);
+    // White RGB; different coverage at the .75 alpha threshold.
+    images->add("alpha-a.png",
+                {137, 80,  78,  71, 13,  10, 26, 10, 0,  0,   0,   13,  73,  72,  68,
+                 82,  0,   0,   0,  4,   0,  0,  0,  1,  8,   6,   0,   0,   0,   249,
+                 60,  15,  205, 0,  0,   0,  17, 73, 68, 65,  84,  120, 156, 99,  248,
+                 15,  1,   245, 64, 204, 0,  98, 0,  0,  126, 14,  14,  114, 222, 57,
+                 13,  232, 0,   0,  0,   0,  73, 69, 78, 68,  174, 66,  96,  130});
+    images->add("alpha-b.png",
+                {137, 80,  78,  71,  13,  10, 26, 10,  0,  0,  0,   13,  73,  72,  68,
+                 82,  0,   0,   0,   4,   0,  0,  0,   1,  8,  6,   0,   0,   0,   249,
+                 60,  15,  205, 0,   0,   0,  18, 73,  68, 65, 84,  120, 156, 99,  248,
+                 255, 255, 127, 253, 127, 8,  0,  209, 12, 0,  125, 138, 13,  242, 255,
+                 103, 232, 172, 0,   0,   0,  0,  73,  69, 78, 68,  174, 66,  96,  130});
+    images->add("mask.png",
+                {137, 80,  78,  71,  13, 10, 26, 10, 0,   0,   0,   13,  73,  72,  68, 82,
+                 0,   0,   0,   4,   0,  0,  0,  1,  8,   6,   0,   0,   0,   249, 60, 15,
+                 205, 0,   0,   0,   22, 73, 68, 65, 84,  120, 156, 99,  96,  98,  98, 250,
+                 207, 204, 204, 252, 31, 72, 51, 0,  193, 127, 0,   23,  225, 3,   19, 252,
+                 212, 210, 204, 0,   0,  0,  0,  73, 69,  78,  68,  174, 66,  96,  130});
+    fixture.assets.mount("project", images);
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Input Region highlight", .width = size, .height = size, .vsync = false}));
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    struct AsyncShutdown {
+        jobs::InlineJobExecutor& executor;
+        ~AsyncShutdown()
+        {
+            executor.begin_shutdown();
+            (void)executor.dispatch_owner_completions(1024);
+        }
+    } shutdown{executor};
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    REQUIRE(bgfx::isValid(fixture.color));
+    REQUIRE(bgfx::isValid(fixture.readback));
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+    const auto generation = fixture.assets.source_generation_on_owner();
+    const auto sampler = MaterialTextureSampler::ClampNearest;
+    std::vector<assets::StructuredAssetRequestDescriptor> requests;
+    const auto add = [&](assets::TextureAssetRequest request) {
+        requests.push_back(
+            {.request = request, .cache_key = assets::make_texture_cache_key(request, generation)});
+    };
+    add({.path = "project:/owner.png", .sampler = sampler});
+    add({.path = "project:/owner-b.png", .sampler = sampler});
+    for (const auto* path : {"project:/alpha-a.png", "project:/alpha-b.png"}) {
+        add({.path = path, .sampler = sampler, .retain_alpha_coverage = true});
+        add({.path = path,
+             .sampler = sampler,
+             .region_highlight =
+                 InputRegionMaskSelection{InputMaskMode::Alpha, .75f, std::nullopt}});
+    }
+    add({.path = "project:/mask.png", .sampler = sampler, .retain_region_mask_coverage = true});
+    for (const auto index : {std::uint8_t{2}, std::uint8_t{3}})
+        add({.path = "project:/mask.png",
+             .sampler = sampler,
+             .region_highlight = InputRegionMaskSelection{InputMaskMode::Indexed, .5f, index}});
+    // Exercise the authored Material path, not only the renderer's reserved
+    // default material. Reuse the system shader binaries under a project ID.
+    auto materials =
+        std::make_shared<ShaderMaterialProject>(make_builtin_hotspot_material_project());
+    auto shader = materials->shaders.back();
+    shader.id = ShaderId("region-overlay-test-shader");
+    auto material = materials->materials.back();
+    material.id = noveltea::MaterialId("region-overlay-test");
+    material.shader = shader.id;
+    material.fallback = false;
+    materials->shaders = {std::move(shader)};
+    materials->materials = {std::move(material)};
+    fixture.renderer.set_shader_material_project(materials.get());
+    const auto resolution = resolve_material_shader_program(
+        *materials, materials->materials.front().id, fixture.renderer.active_shader_variant());
+    REQUIRE(resolution.program);
+    const assets::MaterialAssetRequest material_request{.id = "region-overlay-test"};
+    const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+    requests.push_back(
+        {.request = material_request,
+         .cache_key = assets::make_material_cache_key(material_request, generation)});
+    requests.push_back(
+        {.request = program_request,
+         .cache_key = assets::make_shader_program_cache_key(program_request, generation)});
+    assets::MandatoryAssetRequestGroup group(fixture.assets, std::move(requests));
+    REQUIRE(executor.run_until_idle(1024));
+    group.poll_on_owner();
+    auto leases = group.take_ready_leases_on_owner();
+    REQUIRE(leases);
+    fixture.assets.set_supplemental_leases_on_owner(std::move(*leases));
+    const auto owner = AssetId::create("owner").value(), mask = AssetId::create("mask").value();
+    const auto owner_b = AssetId::create("owner-b").value();
+    const auto alpha_a = AssetId::create("alpha-a").value();
+    const auto alpha_b = AssetId::create("alpha-b").value();
+    const auto alpha_animation = AnimationId::create("alpha-animation").value();
+    const auto animation = AnimationId::create("owner-animation").value();
+    const auto motion = AnimationMotionId::create("idle").value();
+    AssetWorldPresentationResourceResolver resources(fixture.assets);
+    WorldPresentationResourceCatalog catalog;
+    catalog.images = {{owner, "project:/owner.png", sampler},
+                      {mask, "project:/mask.png", sampler},
+                      {owner_b, "project:/owner-b.png", sampler},
+                      {alpha_a, "project:/alpha-a.png", sampler},
+                      {alpha_b, "project:/alpha-b.png", sampler}};
+    catalog.animations = {
+        {animation, {4, 1}, motion, {{motion, {{owner, 50}, {owner_b, 100}}}}},
+        {alpha_animation, {4, 1}, motion, {{motion, {{alpha_a, 50}, {alpha_b, 100}}}}}};
+    catalog.text_materials = materials;
+    resources.bind_catalog(std::move(catalog));
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport, true);
+    });
+    bool world = false;
+    bool animated_crop = false;
+    bool polygon = false;
+    bool visual_alpha = false;
+    bool analytic = false;
+    bool subregion = false;
+    bool video_alpha = false;
+    SECTION("Canvas") {}
+    SECTION("World") { world = true; }
+    SECTION("Animated cropped Canvas") { animated_crop = true; }
+    SECTION("Concave Canvas polygon") { polygon = true; }
+    SECTION("Concave World polygon")
+    {
+        world = true;
+        polygon = true;
+    }
+    SECTION("Visual-alpha cropped Animation")
+    {
+        animated_crop = true;
+        visual_alpha = true;
+    }
+    SECTION("Visual-alpha World plane")
+    {
+        world = true;
+        visual_alpha = true;
+    }
+    SECTION("Analytic Canvas rectangle on a sub-envelope") { analytic = subregion = true; }
+    SECTION("Analytic World polygon on a sub-envelope")
+    {
+        world = polygon = analytic = subregion = true;
+    }
+    SECTION("Indexed Canvas mask on a sub-envelope") { subregion = true; }
+    SECTION("Video threshold pages retain exact coverage across decoder advancement")
+    {
+        video_alpha = true;
+    }
+    if (video_alpha) {
+        // The lossless animated WebP sidecar is the same two-page fixture
+        // used by the persistent video-alpha decoder test: [255,0], [0,128].
+        constexpr std::string_view hex =
+            "524946468a00000057454250565038580a00000012000000010000000000"
+            "414e494d06000000ffffffff0000"
+            "414e4d462a00000000000000000001000000000064000002"
+            "5650384c120000002f010000100f30fff33ffff31ff0c888fe07"
+            "414e4d462c000000000000000000010000000000c8000002"
+            "5650384c130000002f010000100f30fff33fff0318f0a84044ff0300";
+        std::vector<std::uint8_t> webp;
+        const auto nibble = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+        for (std::size_t i = 0; i < hex.size(); i += 2)
+            webp.push_back(static_cast<std::uint8_t>(16 * nibble(hex[i]) + nibble(hex[i + 1])));
+        std::string error;
+        auto session = media::make_video_alpha_session(webp, 2, 1, 300, error);
+        REQUIRE(session);
+        REQUIRE(session->sample(0, error));
+        const auto before = residency->accounting_on_owner().current.gpu_bytes;
+        auto high = session->prepare_highlight(.75f, fixture.assets, error);
+        auto low = session->prepare_highlight(.5f, fixture.assets, error);
+        REQUIRE(high);
+        REQUIRE(low);
+        CHECK(session->prepare_highlight(128.f / 255.f, fixture.assets, error) == low);
+        CHECK(residency->accounting_on_owner().current.gpu_bytes == before + 12);
+        const auto first_alpha = session->retain_sample();
+        REQUIRE(first_alpha);
+        const auto first_mask = high->mask(first_alpha->texture());
+        REQUIRE(first_mask);
+        CHECK(first_alpha->alpha_at(.25f, .5f) == 1.f);
+        CHECK(first_alpha->alpha_at(.75f, .5f) == 0.f);
+        REQUIRE(session->sample(150, error));
+        const auto second_alpha = session->retain_sample();
+        REQUIRE(second_alpha);
+        CHECK(second_alpha->alpha_at(.25f, .5f) == 0.f);
+        CHECK(second_alpha->alpha_at(.75f, .5f) == 128.f / 255.f);
+        REQUIRE(high->mask(second_alpha->texture()));
+        CHECK(high->mask(second_alpha->texture())->handle != first_mask->handle);
+        REQUIRE(high->mask(first_alpha->texture()));
+        CHECK(high->mask(first_alpha->texture())->handle == first_mask->handle);
+        const auto* color = fixture.assets.leased_texture_on_owner(
+            {.path = "project:/owner.png", .sampler = sampler});
+        REQUIRE(color);
+        const auto render = [&](const SpriteVideoAlphaSample& page,
+                                const SpriteVideoAlphaHighlight& threshold) {
+            QuadCommand base;
+            base.rect = {0, 0, size, size};
+            base.uv = {0, 0, 1, 1};
+            base.color = {1, 1, 1, 1};
+            base.texture = Texture{color->asset().handle};
+            base.texture_sampler = sampler;
+            base.video_alpha_required = true;
+            base.video_alpha_mask = page.texture();
+            auto overlay = base;
+            overlay.material = noveltea::MaterialId("region-overlay-test");
+            overlay.hotspot_image_dimensions = {4, 1};
+            overlay.hotspot_mask_dimensions = {2, 1};
+            overlay.hotspot_bounds = {0, 0, 1, 1};
+            overlay.hotspot_mask = threshold.mask(page.texture());
+            REQUIRE(overlay.hotspot_mask);
+            overlay.hotspot_hovered = true;
+            QuadBatch batch;
+            batch.draw(base);
+            batch.draw(overlay);
+            fixture.renderer.begin_frame();
+            bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+            bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+            fixture.renderer.draw_stage_canvas(batch, {0, 0, size, size},
+                                               WorldCompositionPass::Ordinary);
+            fixture.renderer.end_frame();
+            bgfx::TextureRegion dst, src;
+            dst.init(fixture.readback, 0, 0, size, size);
+            src.init(fixture.color, 0, 0, size, size);
+            bgfx::blit(0, dst, src);
+            fixture.pixels.resize(size * size);
+            const auto ready = bgfx::read(dst, fixture.pixels.data());
+            for (int i = 0; i < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready; ++i)
+                fixture.renderer.end_frame();
+            REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
+            return std::array{fixture.pixels[64 * size + 32], fixture.pixels[64 * size + 96]};
+        };
+        const auto held = render(*first_alpha, *high);
+        CHECK(held[0][2] > held[0][0]);
+        CHECK(held[1][0] == 0);
+        CHECK(held[1][2] == 0);
+        const auto rejected = render(*second_alpha, *high);
+        CHECK(rejected[0][0] == 0);
+        CHECK(rejected[1][0] == rejected[1][2]);
+        CHECK(rejected[1][0] > 100);
+        const auto admitted = render(*second_alpha, *low);
+        CHECK(admitted[0][2] == 0);
+        CHECK(admitted[1][2] > admitted[1][0]);
+        CHECK(render(*first_alpha, *high) == held);
+        high.reset();
+        low.reset();
+        CHECK(residency->accounting_on_owner().current.gpu_bytes == before);
+        backend.reset();
+        fixture.assets.clear_supplemental_leases_on_owner();
+        fixture.renderer.set_shader_material_project(nullptr);
+        return;
+    }
+    const Rect uv = animated_crop ? Rect{.125f, 0, .75f, 1} : Rect{0, 0, 1, 1};
+    const auto stage_id = StageId::create("stage").value();
+    StageNode camera{.id = StageNodeId::create("camera").value()};
+    camera.attachments.emplace_back(Camera{world
+                                               ? CameraProjection{Orthographic3D{10, .1f, 20}}
+                                               : CameraProjection{Canvas2D{{size, size}, 1, 100}}});
+    StageNode visual{.id = StageNodeId::create("visual").value()};
+    const auto bounds = world ? Rect{-5, -5, 10, 10} : Rect{0, 0, size, size};
+    if (world) {
+        visual.transform.position.z = -6;
+        visual.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane,
+                                             .texture = visual_alpha ? alpha_b : owner,
+                                             .transparent = visual_alpha,
+                                             .size = {10, 10, 1}});
+    } else {
+        const compiled::Visual source =
+            animated_crop ? compiled::Visual{compiled::AnimationVisual{
+                                visual_alpha ? alpha_animation : animation, motion}}
+                          : compiled::Visual{compiled::ImageVisual{owner}};
+        visual.attachments.emplace_back(
+            core::Visual{.source = source, .bounds = bounds, .source_uv = uv});
+    }
+    const auto first = InputRegionId::create("first").value();
+    const auto second = InputRegionId::create("second").value();
+    if (!visual_alpha && !analytic)
+        visual.attachments.emplace_back(
+            InputRegion{.id = first,
+                        .shape = bounds,
+                        .alpha_mask = mask,
+                        .input_order = 10,
+                        .source_uv = uv,
+                        .hit_tolerance_px = 4,
+                        .mask_mode = InputMaskMode::Indexed,
+                        .mask_index = 2,
+                        .highlight = compiled::DefaultHotspotHighlight{}});
+    visual.attachments.emplace_back(InputRegion{
+        .id = second,
+        .shape = subregion ? Rect{bounds.x + bounds.width * .25f, bounds.y, bounds.width * .25f,
+                                  bounds.height}
+                           : bounds,
+        .alpha_mask = visual_alpha || analytic ? std::nullopt : std::optional{mask},
+        .alpha_threshold = visual_alpha ? .75f : .5f,
+        .sample_visual_alpha = visual_alpha,
+        .source_uv = subregion ? Rect{.25f, 0, .25f, 1} : uv,
+        .polygon =
+            polygon
+                ? std::vector<Vec2>{{0, 0}, {1, 0}, {1, .65f}, {.375f, .65f}, {.375f, 1}, {0, 1}}
+                : std::vector<Vec2>{},
+        .hit_tolerance_px = 4,
+        .mask_mode = visual_alpha || analytic ? InputMaskMode::Alpha : InputMaskMode::Indexed,
+        .mask_index = visual_alpha || analytic ? std::nullopt : std::optional<std::uint8_t>{3},
+        .highlight = compiled::MaterialHotspotHighlight{
+            core::MaterialId::create("region-overlay-test").value(), {}, {}}});
+    Stage definition{stage_id,
+                     world ? StageSpace::World3D : StageSpace::Canvas2D,
+                     {camera, visual},
+                     {{{{}, {camera.id}}, ViewportOutput{}}}};
+    if (world) {
+        StageNode occluder{.id = StageNodeId::create("occluder").value()};
+        occluder.transform.position.z = -3;
+        occluder.attachments.emplace_back(core::Visual{
+            .transparent = false, .color = Color{1, 0, 0, 1}, .bounds = {-2.5f, -2.5f, 1, 5}});
+        definition.nodes.push_back(occluder);
+    }
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, definition);
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            StageMountSlotId::create("stage").value()},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {size, size}));
+    if (animated_crop) {
+        RuntimeClockUpdate clock;
+        backend.realize(clock);
+        if (visual_alpha) {
+            REQUIRE(backend.pick({10, 64}));
+            CHECK_FALSE(backend.pick({50, 64}));
+        }
+        const auto first_texture =
+            backend.frame()->outputs.front().batch.commands().front().texture.handle;
+        clock.gameplay_time = std::chrono::milliseconds{75};
+        backend.realize(clock);
+        CHECK(backend.frame()->outputs.front().batch.commands().front().texture.handle !=
+              first_texture);
+        REQUIRE(backend.pick({25, 64}));
+        CHECK(backend.pick({25, 64})->region == second);
+    }
+    REQUIRE(backend.pick({34, 8}));
+    CHECK(backend.pick({34, 8})->region == second); // Exact beats higher-priority tolerance.
+    const auto selected = backend.pick({66, 64});
+    REQUIRE(selected);
+    CHECK(selected->region == second); // Pointer is just outside the exact region.
+    if (world)
+        CHECK_FALSE(backend.pick({39, 64}));
+    if (polygon) {
+        CHECK_FALSE(backend.pick({56, 110}));
+        const float x = subregion ? 36.f : 44.f;
+        REQUIRE(backend.pick({x, 110}));
+        CHECK(backend.pick({x, 110})->region == second);
+    }
+    const auto* frame = backend.frame();
+    REQUIRE(frame);
+    auto plan = make_stage_draw_plan(frame->outputs, {size, size}, [&](const auto& output) {
+        return backend.highlight(backend.revision().value(), output,
+                                 {selected->node, selected->region}, false);
+    });
+    fixture.renderer.begin_frame();
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(plan.surfaces));
+    if (polygon && !world) {
+        DirectCanvasDemand demand;
+        demand.add_frame(*frame);
+        REQUIRE(demand.quads >= plan.outputs.front().world.commands().size());
+        const auto samples = backend.direct_canvas_binding_samples(demand);
+        REQUIRE(samples);
+        REQUIRE(
+            fixture.renderer.admit_direct_canvas(demand.batches, demand.quads, &samples.value()));
+    }
+    bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+    bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    for (const auto& output : plan.outputs) {
+        if (polygon && !world) {
+            const QuadBatch* batch = &output.world;
+            const auto prepared = fixture.renderer.prepare_direct_canvas(
+                std::span<const QuadBatch* const>{&batch, 1});
+            REQUIRE(prepared);
+            fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.viewport,
+                                                WorldCompositionPass::Ordinary);
+        } else {
+            fixture.renderer.draw_stage_canvas(output.world, output.viewport,
+                                               WorldCompositionPass::Ordinary);
+        }
+    }
+    fixture.renderer.end_frame();
+    bgfx::TextureRegion dst, src;
+    dst.init(fixture.readback, 0, 0, size, size);
+    src.init(fixture.color, 0, 0, size, size);
+    bgfx::blit(0, dst, src);
+    fixture.pixels.resize(size * size);
+    const auto ready = bgfx::read(dst, fixture.pixels.data());
+    for (int i = 0; i < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready; ++i)
+        fixture.renderer.end_frame();
+    REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
+    const auto pixel = [&](unsigned x, unsigned y) {
+        const auto row = bgfx::getCaps()->originBottomLeft ? size - 1 - y : y;
+        return fixture.pixels[row * size + x];
+    };
+    const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
+    if (!visual_alpha)
+        CHECK(pixel(16, 64) == white);
+    else {
+        CHECK(pixel(16, 64)[0] == pixel(16, 64)[2]);
+        CHECK(pixel(16, 64)[0] > 0);
+    }
+    if (animated_crop)
+        CHECK(pixel(25, 64)[2] > pixel(25, 64)[0]);
+    CHECK(pixel(56, 64) != white);
+    CHECK(pixel(56, 64)[2] > pixel(56, 64)[0]);
+    if (!visual_alpha) {
+        CHECK(pixel(66, 64) == white); // No dilation of rendered coverage.
+        CHECK(pixel(96, 64) == white);
+    } else {
+        CHECK(pixel(66, 64)[0] == pixel(66, 64)[2]); // Below threshold, despite tolerance.
+        CHECK(pixel(66, 64)[0] > 0);
+        CHECK(pixel(96, 64)[0] == pixel(96, 64)[2]);
+    }
+    if (polygon) {
+        CHECK(pixel(56, 110) == white);
+        const unsigned x = subregion ? 36 : 44;
+        CHECK(pixel(x, 110)[2] > pixel(x, 110)[0]);
+        CHECK(pixel(56, 18)[2] > pixel(56, 18)[0]);
+    }
+    if (world)
+        CHECK(pixel(39, 64) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    backend.reset();
+    fixture.assets.clear_supplemental_leases_on_owner();
+    fixture.renderer.set_shader_material_project(nullptr);
 }
 
 TEST_CASE("Direct Canvas replays exact committed pixels after post-admission binding failure",

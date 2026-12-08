@@ -224,9 +224,17 @@ void add_region(StageNode& node, const HotspotId& id, const compiled::RectHotspo
                   region_uv.width / owner_uv.width * owner_bounds.width,
                   region_uv.height / owner_uv.height * owner_bounds.height};
     }
-    node.attachments.emplace_back(InputRegion{identifier<InputRegionId>(id.text()), bounds, mask,
-                                              1.0f / 255.0f, !rect, admits_input, order, region_uv,
-                                              include_max_x, include_max_y});
+    node.attachments.emplace_back(InputRegion{.id = identifier<InputRegionId>(id.text()),
+                                              .shape = bounds,
+                                              .alpha_mask = mask,
+                                              .alpha_threshold = 1.0f / 255.0f,
+                                              .sample_visual_alpha = !rect,
+                                              .admits_input = admits_input,
+                                              .input_order = order,
+                                              .source_uv = region_uv,
+                                              .include_max_x = include_max_x,
+                                              .include_max_y = include_max_y,
+                                              .legacy_owner_order = true});
 }
 
 Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, bool exploration)
@@ -406,6 +414,26 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                          std::get_if<compiled::CustomInteractableHotspots>(&definition->hotspots))
                 for (const auto& hotspot : custom->hotspots)
                     append(hotspot, &hotspot.shape);
+            for (const auto& region : definition->input_regions) {
+                if (definition->mesh ||
+                    !std::holds_alternative<compiled::RectHotspotShape>(region.shape))
+                    continue;
+                const auto resolved =
+                    std::ranges::find_if(source.publication.hotspots, [&](const auto& candidate) {
+                        const auto* ref =
+                            std::get_if<compiled::InteractableHotspotRef>(&candidate.ref);
+                        return ref && ref->interactable == entry.interactable &&
+                               ref->hotspot_id == region.id &&
+                               candidate.interactable_occurrence == entry.occurrence;
+                    });
+                const bool admits =
+                    exploration && entry.visible && entry.enabled &&
+                    resolved != source.publication.hotspots.end() && resolved->condition_eligible &&
+                    resolved->target_available &&
+                    !std::holds_alternative<compiled::NoHotspotTarget>(region.target);
+                node.attachments.emplace_back(
+                    lower_interactable_input_region(region, bounds, admits));
+            }
         }
         stage.nodes.push_back(std::move(node));
     }

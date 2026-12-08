@@ -281,6 +281,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   [/^\/interactables\/\*\/data\/presentation\/hotspots\//, OWNER],
+  [/^\/interactables\/\*\/data\/presentation\/(?:inputRegions|mesh)(?:\/|$)/, OWNER],
   [/\/feature\//, OWNER],
   [/\/featureId$/, OWNER],
   [/^\/rooms\/\*\/data\/features\//, OWNER],
@@ -544,6 +545,12 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // dependencies, compilation work or runtime effects from these links.
   [/\/narrativeRefs\/\*$/, NONE],
   // Attachment relationships are authoring-only Project file metadata, not gameplay dependencies.
+  // #729: region geometry, priorities and named attachments change their owning Stage/Composition.
+  [
+    /^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegion\/(?:polygon|hitTolerance|inputOrder|maskMode|maskIndex|highlight)(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegions(?:\/|$)/, OWNER],
   [/^\/settings\/distributionNotices(?:\/|$)/, NONE],
   [
     /^\/assets\/\*\/data\/attachments\/\*\/(?:path|purpose|displayName|sourceBaselineHash|assetBaselineHash)$/,
@@ -1206,12 +1213,12 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: '9b8573b4',
+    compositions: '5ec70efc',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     interactableInstances: '991618e4',
-    interactables: '94c34bb4',
+    interactables: '147703f8',
     interactions: '9b35360f',
     inventories: 'a8c38dae',
     layouts: '6907146b',
@@ -1226,7 +1233,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: '1828fb9a',
-    stages: '7d8d044a',
+    stages: '93040b80',
     tests: '2e161d16',
     traits: '371bbceb',
     typography: '7fd73b83',

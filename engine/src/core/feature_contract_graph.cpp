@@ -50,6 +50,10 @@ void merge_closure(FeatureClosure& into, const FeatureClosure& from)
     into.reachable.insert(from.reachable.begin(), from.reachable.end());
     into.resources.insert(from.resources.begin(), from.resources.end());
     into.required_features.insert(from.required_features.begin(), from.required_features.end());
+    into.explicit_region_masks.insert(from.explicit_region_masks.begin(),
+                                      from.explicit_region_masks.end());
+    into.region_highlight_masks.insert(from.region_highlight_masks.begin(),
+                                       from.region_highlight_masks.end());
 }
 
 void append_composition_value(std::set<FeatureDependency>& edges, const CompositionValue& value)
@@ -76,7 +80,8 @@ void append_signal_values(std::set<FeatureDependency>& edges,
 }
 
 template<class Entry, class StageNodeType>
-void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform)
+void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform,
+                  const std::map<AnimationId, std::set<AssetId>>& animation_mask_images)
 {
     if (node.motion && node.motion->track)
         entry.edges.insert(*node.motion->track);
@@ -118,8 +123,44 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, InputRegion>) {
                     if (std::holds_alternative<InputBox>(feature.shape))
                         entry.requires_spatial_3d = true;
-                    if (feature.alpha_mask)
+                    if (feature.alpha_mask) {
                         entry.edges.insert(*feature.alpha_mask);
+                        if (feature.uses_explicit_mask_coverage())
+                            entry.explicit_region_masks.insert(*feature.alpha_mask);
+                    }
+                    if (const auto mask = feature.highlight_mask())
+                        entry.region_highlight_masks.insert(*mask);
+                    else if (feature.has_highlight() && feature.sample_visual_alpha) {
+                        const auto owner = input_region_highlight_owner(feature, node.attachments);
+                        const auto source =
+                            owner ? input_region_highlight_source(node.attachments[*owner])
+                                  : std::nullopt;
+                        const auto add_alpha = [&](const AssetId& asset) {
+                            entry.edges.insert(asset);
+                            entry.region_highlight_masks.insert(
+                                {asset,
+                                 {InputMaskMode::Alpha, feature.alpha_threshold, std::nullopt}});
+                        };
+                        if (source) {
+                            if (const auto* image = std::get_if<compiled::ImageVisual>(&*source))
+                                add_alpha(image->image);
+                            else {
+                                const auto& animation =
+                                    std::get<compiled::AnimationVisual>(*source);
+                                if (const auto found =
+                                        animation_mask_images.find(animation.animation);
+                                    found != animation_mask_images.end())
+                                    for (const auto& asset : found->second)
+                                        add_alpha(asset);
+                            }
+                        }
+                    }
+                    if (const auto* highlight =
+                            std::get_if<compiled::MaterialHotspotHighlight>(&feature.highlight)) {
+                        entry.edges.insert(highlight->material);
+                        for (const auto& texture : highlight->material_textures)
+                            entry.edges.insert(texture.source);
+                    }
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
                 } else if constexpr (std::is_same_v<T, StageText>) {
@@ -342,7 +383,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const MotionTrackId> extra_motion_roots,
     std::span<const CompositionOverrideRoot> extra_composition_roots,
     const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources,
-    std::span<const FeatureDependency> extra_resource_roots)
+    std::span<const FeatureDependency> extra_resource_roots,
+    std::span<const compiled::InteractableDefinition> interactables,
+    std::span<const compiled::ArchetypeDefinition> archetypes)
 {
     FeatureContractGraph graph;
     if (assets)
@@ -351,9 +394,42 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
         node.requires_spatial_3d = spatial_3d_resources.contains(key);
-        for (const auto& edge : edges)
+        for (const auto& edge : edges) {
             node.edges.insert(dependency(edge));
+            if (const auto* animation = std::get_if<AnimationId>(&key))
+                if (const auto* asset = std::get_if<AssetId>(&edge);
+                    asset && (!assets || (assets->contains(*asset) &&
+                                          assets->at(*asset) == compiled::AssetKind::Image)))
+                    graph.m_animation_mask_images[*animation].insert(*asset);
+        }
     }
+    const auto add_interactable = [&](FeatureDependency key,
+                                      const compiled::InteractableDefinition& definition) {
+        if (definition.presentation.input_regions.empty() && !definition.presentation.mesh)
+            return;
+        auto& node = graph.m_nodes[key];
+        StageNode region_node{.id = StageNodeId::create("interactable-regions").value()};
+        if (definition.presentation.mesh)
+            region_node.attachments.emplace_back(
+                lower_interactable_mesh(*definition.presentation.mesh));
+        else if (definition.presentation.visual)
+            region_node.attachments.emplace_back(Visual{.source = definition.presentation.visual,
+                                                        .material = std::nullopt,
+                                                        .color = std::nullopt});
+        for (const auto& region : definition.presentation.input_regions)
+            region_node.attachments.emplace_back(
+                definition.presentation.mesh
+                    ? lower_world_interactable_input_region(region, *definition.presentation.mesh)
+                    : lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+        collect_node(node, region_node, Transform{}, graph.m_animation_mask_images);
+        declared.push_back(std::move(key));
+    };
+    for (const auto& definition : interactables)
+        add_interactable(definition.identity.id, definition);
+    for (const auto& archetype : archetypes)
+        if (const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+            add_interactable(archetype.id, *definition);
 
     const auto collect = [&](const auto& self, Node& entry, const std::vector<StageNode>& nodes,
                              std::size_t depth) -> bool {
@@ -375,7 +451,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 (void)name;
                 append_composition_value(entry.edges, value);
             }
-            collect_node(entry, node, node.transform);
+            collect_node(entry, node, node.transform, graph.m_animation_mask_images);
             if (!self(self, entry, node.children, depth + 1))
                 return false;
         }
@@ -595,7 +671,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto checked = visit_effective_stage_nodes(
             definitions, stage,
             [&](const StageNode& node, const CompositionInputs& mounted) {
-                collect_node(effective, node, node.transform);
+                collect_node(effective, node, node.transform, graph.m_animation_mask_images);
                 if (node.composition && identities.reachable.insert(*node.composition).second) {
                     const auto owner = definitions.compositions.find(*node.composition);
                     if (owner != definitions.compositions.end())
@@ -618,6 +694,10 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!candidate)
             return Result<FeatureContractGraph, Diagnostics>::failure(candidate.error());
         merge_closure(candidate.value(), identities);
+        candidate.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
+                                                       effective.explicit_region_masks.end());
+        candidate.value().region_highlight_masks.insert(effective.region_highlight_masks.begin(),
+                                                        effective.region_highlight_masks.end());
         if (effective.requires_spatial_3d)
             candidate.value().required_features.emplace(spatial_3d_feature);
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
@@ -644,6 +724,10 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
             result.resources.insert(*r);
         if (found->second.requires_spatial_3d)
             result.required_features.emplace(spatial_3d_feature);
+        result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
+                                            found->second.explicit_region_masks.end());
+        result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
+                                             found->second.region_highlight_masks.end());
         pending.insert(pending.end(), found->second.edges.begin(), found->second.edges.end());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
@@ -722,12 +806,32 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
     FeatureClosure identities;
     for (const auto& stage : snapshot.stages) {
         // Legacy Room lowering is not an authored Stage root.
-        if (!m_effective_stages.contains(stage.stage))
+        if (!m_effective_stages.contains(stage.stage)) {
+            // Only the additive region attachments participate in this
+            // graph; do not admit unrelated legacy visual dependencies.
+            for (const auto& node : stage.nodes) {
+                StageNode region_node{
+                    .id = StageNodeId::create("mounted-interactable-regions").value()};
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<InputRegion>(&attachment);
+                        region && !region->legacy_owner_order && region->admits_input) {
+                        region_node.attachments.emplace_back(*region);
+                    }
+                if (std::ranges::any_of(region_node.attachments, [](const auto& item) {
+                        const auto& region = std::get<InputRegion>(item);
+                        return region.has_highlight() && region.sample_visual_alpha;
+                    }))
+                    for (const auto& attachment : node.attachments)
+                        if (input_region_highlight_source(attachment))
+                            region_node.attachments.push_back(attachment);
+                collect_node(effective, region_node, Transform{}, m_animation_mask_images);
+            }
             continue;
+        }
         identities.reachable.insert(stage.stage);
         effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
         for (const auto& node : stage.nodes) {
-            collect_node(effective, node, node.authored_transform);
+            collect_node(effective, node, node.authored_transform, m_animation_mask_images);
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);
@@ -780,6 +884,10 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
     if (!result)
         return result;
     merge_closure(result.value(), identities);
+    result.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
+                                                effective.explicit_region_masks.end());
+    result.value().region_highlight_masks.insert(effective.region_highlight_masks.begin(),
+                                                 effective.region_highlight_masks.end());
     if (effective.requires_spatial_3d)
         result.value().required_features.emplace(spatial_3d_feature);
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))

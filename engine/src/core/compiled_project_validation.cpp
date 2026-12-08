@@ -1022,6 +1022,12 @@ private:
         const auto* owner = interactable(reference.interactable);
         if (!owner)
             return nullptr;
+        const auto region =
+            std::ranges::find_if(owner->presentation.input_regions, [&](const auto& value) {
+                return value.id == reference.hotspot_id;
+            });
+        if (region != owner->presentation.input_regions.end())
+            return &*region;
         return std::visit(
             [&](const auto& definition) -> const InteractableHotspotBehavior* {
                 using T = std::decay_t<decltype(definition)>;
@@ -1155,8 +1161,35 @@ private:
                             image(*mesh->texture, location + "/mesh/texture");
                         material(mesh->material, location + "/mesh/materialApplication");
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+                        validate_hotspot_common(Condition{}, region->highlight,
+                                                location + "/inputRegion");
+                        if (const auto* highlight =
+                                std::get_if<MaterialHotspotHighlight>(&region->highlight))
+                            for (const auto& parameter : highlight->material_parameters)
+                                if (std::holds_alternative<MaterialApplicationPropertySource>(
+                                        parameter.source))
+                                    error("spatial.unresolved_region_highlight_property",
+                                          "Stage Input Region highlight requires a literal or "
+                                          "standard facet.",
+                                          location + "/inputRegion/highlight");
                         if (region->alpha_mask)
                             image(*region->alpha_mask, location + "/inputRegion/alphaMask");
+                        if (region->mask_mode == InputMaskMode::Indexed && region->alpha_mask) {
+                            const auto* mask = asset(*region->alpha_mask);
+                            if (mask && mask->sampling != ImageSampling::Nearest)
+                                error("spatial.indexed_mask_requires_nearest",
+                                      "Indexed Input Region mask requires Nearest Image sampling.",
+                                      location + "/inputRegion/alphaMask");
+                            if (mask)
+                                for (const auto& localized : mask->localized)
+                                    if (localized.asset)
+                                        if (const auto* variant = asset(*localized.asset);
+                                            variant && variant->sampling != ImageSampling::Nearest)
+                                            error(
+                                                "spatial.indexed_mask_requires_nearest",
+                                                "Localized indexed mask requires Nearest sampling.",
+                                                location + "/inputRegion/alphaMask");
+                        }
                         if (!region->target)
                             continue;
                         const auto target_path = location + "/inputRegion/target";
@@ -3300,113 +3333,225 @@ private:
             }
             validate_features(value, path);
             validate_inventories(value.inventories, path + "/inventories");
-            if (value.presentation.visual)
-                validate_visual(*value.presentation.visual, path + "/presentation/visual");
-            if (value.presentation.material) {
-                const auto* material = material_interface(*value.presentation.material);
-                if (!material) {
-                    require(m_material_interfaces, *value.presentation.material,
-                            "material interface", path + "/presentation/material");
-                } else if (material->role != MaterialRole::Engine2D) {
-                    error("compiled_project.interactable_material_role_mismatch",
-                          "Interactable presentation requires an engine-2d Material.",
-                          path + "/presentation/material");
-                }
-                for (std::size_t parameter_index = 0;
-                     parameter_index < value.presentation.material_parameters.size();
-                     ++parameter_index) {
-                    const auto& parameter = value.presentation.material_parameters[parameter_index];
-                    const auto parameter_path = path + "/presentation/materialParameters/" +
-                                                std::to_string(parameter_index);
-                    if (const auto* literal =
-                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
-                        literal != nullptr &&
-                        !material_value_matches(parameter.type, literal->value))
-                        error("compiled_project.material_application_literal_type_mismatch",
-                              "Material Application literal value does not match its stored type.",
-                              parameter_path + "/source/value");
-                }
-                for (std::size_t texture_index = 0;
-                     texture_index < value.presentation.material_textures.size(); ++texture_index) {
-                    const auto& texture = value.presentation.material_textures[texture_index];
-                    const auto texture_path = path + "/presentation/materialTextures/" +
-                                              std::to_string(texture_index) + "/source";
-                    require(m_assets, texture.source, "asset", texture_path);
-                    const auto* source = asset(texture.source);
-                    if (source && source->kind != AssetKind::Image)
-                        error("compiled_project.invalid_asset_kind",
-                              "Material Application texture source must use an image Asset.",
-                              texture_path);
-                }
-            } else if (!value.presentation.material_parameters.empty() ||
-                       !value.presentation.material_textures.empty()) {
-                error("compiled_project.material_application_without_material",
-                      "Interactable Material Application overrides require a selected Material.",
-                      path + "/presentation");
+            validate_interactable_presentation(value, path);
+        }
+        for (std::size_t index = 0; index < m_input.archetypes.size(); ++index)
+            if (const auto* definition =
+                    std::get_if<InteractableDefinition>(&m_input.archetypes[index].configuration);
+                definition &&
+                (definition->presentation.mesh || !definition->presentation.input_regions.empty()))
+                validate_interactable_presentation(*definition,
+                                                   item("/archetypes", index) + "/configuration");
+    }
+
+    void validate_interactable_presentation(const InteractableDefinition& value,
+                                            const std::string& path)
+    {
+        if (value.presentation.visual)
+            validate_visual(*value.presentation.visual, path + "/presentation/visual");
+        const auto& mesh = value.presentation.mesh;
+        if (mesh) {
+            if (value.presentation.visual || value.presentation.material ||
+                !std::holds_alternative<NoInteractableHotspots>(value.presentation.hotspots))
+                error("spatial.cross_space_interactable",
+                      "World3D mesh presentation cannot coexist with a Canvas Visual, Material "
+                      "or legacy Hotspots.",
+                      path + "/presentation/mesh");
+            if (mesh->texture) {
+                require(m_assets, *mesh->texture, "asset", path + "/presentation/mesh/texture");
+                if (const auto* image = asset(*mesh->texture);
+                    image && image->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind", "Mesh texture requires an Image.",
+                          path + "/presentation/mesh/texture");
             }
-            const bool requires_visual = std::visit(
-                [](const auto& definition) {
-                    using T = std::decay_t<decltype(definition)>;
-                    if constexpr (std::is_same_v<T, VisualAlphaHotspots>)
-                        return true;
-                    else if constexpr (std::is_same_v<T, CustomInteractableHotspots>)
-                        return !definition.hotspots.empty();
-                    else
-                        return false;
-                },
-                value.presentation.hotspots);
-            if (requires_visual && !value.presentation.visual)
-                error("compiled_project.hotspot_source_image_required",
-                      "Interactable hotspots require a Visual.", path + "/presentation/visual");
-            std::unordered_set<HotspotId> hotspot_ids;
-            std::visit(
-                [&](const auto& definition) {
-                    using T = std::decay_t<decltype(definition)>;
-                    const auto validate_target = [&](const auto& hotspot,
-                                                     const std::string& hotspot_path) {
-                        std::visit(
-                            [&](const auto& target) {
-                                using H = std::decay_t<decltype(target)>;
-                                if constexpr (std::is_same_v<H, HotspotOwnerFeatureTarget>) {
-                                    const auto feature = std::ranges::find_if(
-                                        value.features, [&](const FeatureDefinition& candidate) {
-                                            return candidate.identity.id == target.feature_id;
-                                        });
-                                    if (feature == value.features.end())
-                                        error("compiled_project.unresolved_nested_reference",
-                                              "Interactable hotspot references a Feature outside "
-                                              "its owning Interactable.",
-                                              hotspot_path + "/target/featureId");
-                                } else if constexpr (std::is_same_v<H, HotspotSubjectTarget>)
-                                    validate_interaction_subject(target.subject,
-                                                                 hotspot_path + "/target/subject");
-                            },
-                            hotspot.target);
-                    };
-                    if constexpr (std::is_same_v<T, VisualAlphaHotspots>) {
-                        const auto& hotspot = definition.hotspot;
-                        const auto hotspot_path = path + "/presentation/hotspots/hotspot";
+            StageNode node{.id = StageNodeId::create("interactable-mesh-validation").value()};
+            node.attachments.emplace_back(lower_interactable_mesh(*mesh));
+            if (auto checked = validate_stage_node(node, StageSpace::World3D); !checked)
+                for (const auto& issue : checked.error())
+                    error(issue.code, issue.message, path + "/presentation/mesh");
+        }
+        if (value.presentation.material) {
+            const auto* material = material_interface(*value.presentation.material);
+            if (!material) {
+                require(m_material_interfaces, *value.presentation.material, "material interface",
+                        path + "/presentation/material");
+            } else if (material->role != MaterialRole::Engine2D) {
+                error("compiled_project.interactable_material_role_mismatch",
+                      "Interactable presentation requires an engine-2d Material.",
+                      path + "/presentation/material");
+            }
+            for (std::size_t parameter_index = 0;
+                 parameter_index < value.presentation.material_parameters.size();
+                 ++parameter_index) {
+                const auto& parameter = value.presentation.material_parameters[parameter_index];
+                const auto parameter_path =
+                    path + "/presentation/materialParameters/" + std::to_string(parameter_index);
+                if (const auto* literal =
+                        std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
+                    literal != nullptr && !material_value_matches(parameter.type, literal->value))
+                    error("compiled_project.material_application_literal_type_mismatch",
+                          "Material Application literal value does not match its stored type.",
+                          parameter_path + "/source/value");
+            }
+            for (std::size_t texture_index = 0;
+                 texture_index < value.presentation.material_textures.size(); ++texture_index) {
+                const auto& texture = value.presentation.material_textures[texture_index];
+                const auto texture_path = path + "/presentation/materialTextures/" +
+                                          std::to_string(texture_index) + "/source";
+                require(m_assets, texture.source, "asset", texture_path);
+                const auto* source = asset(texture.source);
+                if (source && source->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind",
+                          "Material Application texture source must use an image Asset.",
+                          texture_path);
+            }
+        } else if (!value.presentation.material_parameters.empty() ||
+                   !value.presentation.material_textures.empty()) {
+            error("compiled_project.material_application_without_material",
+                  "Interactable Material Application overrides require a selected Material.",
+                  path + "/presentation");
+        }
+        const bool requires_visual = std::visit(
+            [](const auto& definition) {
+                using T = std::decay_t<decltype(definition)>;
+                if constexpr (std::is_same_v<T, VisualAlphaHotspots>)
+                    return true;
+                else if constexpr (std::is_same_v<T, CustomInteractableHotspots>)
+                    return !definition.hotspots.empty();
+                else
+                    return false;
+            },
+            value.presentation.hotspots);
+        if ((requires_visual || (!mesh && !value.presentation.input_regions.empty())) &&
+            !value.presentation.visual)
+            error("compiled_project.hotspot_source_image_required",
+                  "Interactable hotspots require a Visual.", path + "/presentation/visual");
+        std::unordered_set<HotspotId> hotspot_ids;
+        std::visit(
+            [&](const auto& definition) {
+                using T = std::decay_t<decltype(definition)>;
+                const auto validate_target = [&](const auto& hotspot,
+                                                 const std::string& hotspot_path) {
+                    std::visit(
+                        [&](const auto& target) {
+                            using H = std::decay_t<decltype(target)>;
+                            if constexpr (std::is_same_v<H, HotspotOwnerFeatureTarget>) {
+                                const auto feature = std::ranges::find_if(
+                                    value.features, [&](const FeatureDefinition& candidate) {
+                                        return candidate.identity.id == target.feature_id;
+                                    });
+                                if (feature == value.features.end())
+                                    error("compiled_project.unresolved_nested_reference",
+                                          "Interactable hotspot references a Feature outside "
+                                          "its owning Interactable.",
+                                          hotspot_path + "/target/featureId");
+                            } else if constexpr (std::is_same_v<H, HotspotSubjectTarget>)
+                                validate_interaction_subject(target.subject,
+                                                             hotspot_path + "/target/subject");
+                        },
+                        hotspot.target);
+                };
+                if constexpr (std::is_same_v<T, VisualAlphaHotspots>) {
+                    const auto& hotspot = definition.hotspot;
+                    const auto hotspot_path = path + "/presentation/hotspots/hotspot";
+                    validate_hotspot_common(hotspot.condition, hotspot.highlight, hotspot_path);
+                    validate_target(hotspot, hotspot_path);
+                } else if constexpr (std::is_same_v<T, CustomInteractableHotspots>) {
+                    for (std::size_t hotspot_index = 0; hotspot_index < definition.hotspots.size();
+                         ++hotspot_index) {
+                        const auto& hotspot = definition.hotspots[hotspot_index];
+                        const auto hotspot_path = path + "/presentation/hotspots/hotspots/" +
+                                                  std::to_string(hotspot_index);
+                        if (!hotspot_ids.insert(hotspot.id).second)
+                            error("compiled_project.duplicate_nested_id",
+                                  "Duplicate Interactable hotspot ID.", hotspot_path + "/id");
                         validate_hotspot_common(hotspot.condition, hotspot.highlight, hotspot_path);
                         validate_target(hotspot, hotspot_path);
-                    } else if constexpr (std::is_same_v<T, CustomInteractableHotspots>) {
-                        for (std::size_t hotspot_index = 0;
-                             hotspot_index < definition.hotspots.size(); ++hotspot_index) {
-                            const auto& hotspot = definition.hotspots[hotspot_index];
-                            const auto hotspot_path = path + "/presentation/hotspots/hotspots/" +
-                                                      std::to_string(hotspot_index);
-                            if (!hotspot_ids.insert(hotspot.id).second)
-                                error("compiled_project.duplicate_nested_id",
-                                      "Duplicate Interactable hotspot ID.", hotspot_path + "/id");
-                            validate_hotspot_common(hotspot.condition, hotspot.highlight,
-                                                    hotspot_path);
-                            validate_target(hotspot, hotspot_path);
-                            validate_hotspot_motion_tracks(hotspot.shape, value.presentation.visual,
-                                                           hotspot_path + "/shape");
+                        validate_hotspot_motion_tracks(hotspot.shape, value.presentation.visual,
+                                                       hotspot_path + "/shape");
+                    }
+                }
+                const auto& regions = value.presentation.input_regions;
+                if (regions.empty())
+                    return;
+                if constexpr (!std::is_same_v<T, NoInteractableHotspots>)
+                    error("spatial.conflicting_interactable_regions",
+                          "Input Regions cannot coexist with legacy Interactable Hotspots.",
+                          path + "/presentation/inputRegions");
+                if (regions.size() > 128)
+                    error("spatial.too_many_input_regions",
+                          "At most 128 Input Regions are supported.",
+                          path + "/presentation/inputRegions");
+                StageNode node{.id = StageNodeId::create("interactable-region-validation").value()};
+                if (mesh)
+                    node.attachments.emplace_back(lower_interactable_mesh(*mesh));
+                else
+                    node.attachments.emplace_back(core::Visual{.source = value.presentation.visual,
+                                                               .material = std::nullopt,
+                                                               .color = std::nullopt,
+                                                               .bounds = {0, 0, 1, 1}});
+                for (std::size_t i = 0; i < regions.size(); ++i) {
+                    const auto& region = regions[i];
+                    const auto p = path + "/presentation/inputRegions/" + std::to_string(i);
+                    validate_hotspot_common(region.condition, region.highlight, p);
+                    validate_target(region, p);
+                    const auto* rect = std::get_if<RectHotspotShape>(&region.shape);
+                    if (rect) {
+                        validate_hotspot_motion_tracks(*rect, value.presentation.visual,
+                                                       p + "/shape");
+                        if (mesh &&
+                            (mesh->primitive != MeshPrimitive::Plane ||
+                             ((region.alpha_mask || region.sample_visual_alpha) && !mesh->texture)))
+                            error("spatial.cross_space_interactable",
+                                  "UV regions require a plane, and masked regions require a "
+                                  "textured plane.",
+                                  p + "/shape");
+                    } else if (!mesh)
+                        error("spatial.cross_space_interactable",
+                              "InputBox requires a World3D mesh presentation.", p + "/shape");
+                    if (region.alpha_mask && region.sample_visual_alpha)
+                        error("spatial.invalid_input_region",
+                              "Explicit and visual-alpha masks are exclusive.", p);
+                    if (region.alpha_mask) {
+                        require(m_assets, *region.alpha_mask, "asset", p + "/alphaMask");
+                        const auto* mask = asset(*region.alpha_mask);
+                        if (mask && mask->kind != AssetKind::Image)
+                            error("compiled_project.invalid_asset_kind",
+                                  "Input Region mask requires an Image.", p + "/alphaMask");
+                        if (mask && region.mask_mode == InputMaskMode::Indexed) {
+                            if (mask->sampling != ImageSampling::Nearest)
+                                error("spatial.indexed_mask_requires_nearest",
+                                      "Indexed Input Region mask requires Nearest sampling.",
+                                      p + "/alphaMask");
+                            for (const auto& localized : mask->localized)
+                                if (localized.asset)
+                                    if (const auto* variant = asset(*localized.asset);
+                                        variant && variant->sampling != ImageSampling::Nearest)
+                                        error("spatial.indexed_mask_requires_nearest",
+                                              "Localized indexed mask requires Nearest sampling.",
+                                              p + "/alphaMask");
                         }
                     }
-                },
-                value.presentation.hotspots);
-        }
+                    if (const auto* highlight =
+                            std::get_if<MaterialHotspotHighlight>(&region.highlight))
+                        for (const auto& parameter : highlight->material_parameters)
+                            if (std::holds_alternative<MaterialApplicationPropertySource>(
+                                    parameter.source))
+                                error("spatial.unresolved_region_highlight_property",
+                                      "Input Region highlight requires a literal or standard "
+                                      "facet.",
+                                      p + "/highlight");
+                    node.attachments.emplace_back(
+                        mesh ? lower_world_interactable_input_region(region, *mesh)
+                             : lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+                }
+                auto checked =
+                    validate_stage_node(node, mesh ? StageSpace::World3D : StageSpace::Canvas2D);
+                if (!checked)
+                    for (const auto& issue : checked.error())
+                        error(issue.code, issue.message, path + "/presentation/inputRegions");
+            },
+            value.presentation.hotspots);
     }
 
     void validate_interactable_instances()

@@ -2,6 +2,7 @@
 
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/composition_contract.hpp"
+#include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -97,10 +98,6 @@ struct CanvasRasterFit {
 resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
                            compiled::CameraView view) noexcept;
 
-enum class MeshPrimitive {
-    Box,
-    Plane
-};
 struct Mesh {
     MeshPrimitive primitive;
     std::optional<AssetId> texture = std::nullopt;
@@ -118,11 +115,6 @@ struct Camera {
     bool operator==(const Camera&) const = default;
 };
 
-struct InputBox {
-    Vec3 minimum;
-    Vec3 maximum;
-    bool operator==(const InputBox&) const = default;
-};
 struct InputRegion {
     InputRegionId id;
     std::variant<Rect, InputBox> shape;
@@ -144,8 +136,51 @@ struct InputRegion {
     bool canvas_bounds_linked = false;
     // Passive editor-only Room hotspot identity, including inert drafts.
     std::optional<HotspotId> room_authoring_hotspot = std::nullopt;
+    // Optional simple polygon in normalized coordinates within the Rect.
+    // Empty means the entire rectangle, preserving existing V1 lowering.
+    std::vector<Vec2> polygon = {};
+    float hit_tolerance_px = 0;
+    // V1 Room/Interactable Hotspots rank input_order only within their owner.
+    bool legacy_owner_order = false;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
+    compiled::HotspotHighlight highlight = compiled::NoHotspotHighlight{};
+    // Realized crop in the authored polygon's normalized envelope. Keeping
+    // the original vertices avoids joining disconnected concave components.
+    Rect polygon_uv{0, 0, 1, 1};
+    [[nodiscard]] bool has_highlight() const noexcept
+    {
+        return !std::holds_alternative<compiled::NoHotspotHighlight>(highlight);
+    }
+    [[nodiscard]] std::optional<InputRegionMaskDependency> highlight_mask() const
+    {
+        if (!alpha_mask || sample_visual_alpha || !has_highlight())
+            return std::nullopt;
+        return InputRegionMaskDependency{
+            *alpha_mask,
+            {mask_mode, mask_mode == InputMaskMode::Indexed ? .5f : alpha_threshold, mask_index}};
+    }
+    [[nodiscard]] bool uses_explicit_mask_coverage() const noexcept
+    {
+        return mask_mode != InputMaskMode::Alpha;
+    }
     bool operator==(const InputRegion&) const = default;
 };
+
+inline constexpr float max_input_region_hit_tolerance_px = 64;
+inline constexpr std::size_t max_input_region_polygon_vertices = 128;
+
+// Triangulate the exact analytic coverage, clipping to the realized crop.
+// Each triangle is in visible-envelope UV coordinates; no tolerance or
+// raster resampling is applied. nullopt denotes invalid geometry.
+[[nodiscard]] std::optional<std::vector<std::array<Vec2, 3>>>
+input_region_highlight_triangles(const InputRegion& region);
+
+// Lower a reusable normalized Interactable region into the owning raster's
+// local coordinates. Semantic eligibility is resolved per live Instance.
+[[nodiscard]] InputRegion
+lower_interactable_input_region(const compiled::InteractableInputRegion& region, Rect owner_bounds,
+                                bool admits_input, StageSpace space = StageSpace::Canvas2D);
 
 struct LayoutSurface {
     LayoutId layout;
@@ -178,6 +213,21 @@ struct StageText {
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText>;
+
+// The caller resolving the live instance's condition and target availability
+// may admit input. Validation and dependency traversal use inert regions.
+[[nodiscard]] Mesh lower_interactable_mesh(const compiled::InteractableMesh& mesh);
+[[nodiscard]] InputRegion lower_world_interactable_input_region(
+    const compiled::InteractableInputRegion& region, const compiled::InteractableMesh& mesh,
+    const std::optional<InteractableInstanceId>& instance = std::nullopt, bool eligible = false);
+
+// A highlight must have exactly one aligned raster owner. Share this lookup
+// between validation, dependency traversal and realization.
+[[nodiscard]] std::optional<std::size_t>
+input_region_highlight_owner(const InputRegion& region,
+                             std::span<const StageAttachment> attachments);
+[[nodiscard]] std::optional<compiled::Visual>
+input_region_highlight_source(const StageAttachment& attachment);
 
 struct CanvasGridMesh {
     std::uint16_t columns = 1;
@@ -595,9 +645,11 @@ struct SpatialPickCandidate {
     std::optional<SpatialHitResult> hit;
     float distance;
     bool opaque_occluder = false;
+    std::int32_t input_order = 0;
 };
 
-// Nearest visible hit, with stable input order for ties; opaque geometry may have no input region.
+// Visible hits sort by input priority, then depth and stable authored order.
+// Opaque geometry may have no input region.
 [[nodiscard]] std::optional<SpatialHitResult>
 pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
 

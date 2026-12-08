@@ -120,7 +120,35 @@ ValidationResult validate_interactable_definition_local(std::string_view record_
                       "hotspot.authoring.target.feature-missing",
                       "Hotspot target Feature does not belong to this Definition.");
         }
-        if (count > 0 && (!member(presentation, "visual") || presentation->at("visual").is_null()))
+        const auto* regions = member(presentation, "inputRegions");
+        const auto region_count = regions && regions->is_array() ? regions->size() : 0;
+        const auto* mesh = member(presentation, "mesh");
+        if (mesh && ((member(presentation, "visual") && !presentation->at("visual").is_null()) ||
+                     (member(presentation, "materialApplication") &&
+                      !presentation->at("materialApplication").is_null()) ||
+                     kind != "none"))
+            error(result, "/data/presentation/mesh", "spatial.cross_space_interactable",
+                  "World3D mesh cannot coexist with a Canvas Visual, Material or legacy Hotspots.");
+        if (region_count && kind != "none")
+            error(result, "/data/presentation/inputRegions",
+                  "spatial.conflicting_interactable_regions",
+                  "Input Regions cannot coexist with legacy Interactable Hotspots.");
+        std::set<std::string> region_ids;
+        for (std::size_t i = 0; i < region_count; ++i) {
+            const auto* region = &regions->at(i);
+            const auto path = "/data/presentation/inputRegions/" + std::to_string(i);
+            if (!region_ids.insert(string(region, "id")).second)
+                error(result, path + "/id", "hotspot.authoring.id.duplicate",
+                      "Input Region ID is duplicated on this Interactable.");
+            const auto* target = member(region, "target");
+            if (string(target, "kind") == "owner-feature" &&
+                !named(features, string(target, "featureId")))
+                error(result, path + "/target/featureId",
+                      "hotspot.authoring.target.feature-missing",
+                      "Input Region target Feature does not belong to this Definition.");
+        }
+        if ((count > 0 || (region_count > 0 && !mesh)) &&
+            (!member(presentation, "visual") || presentation->at("visual").is_null()))
             error(result, "/data/presentation/visual", "hotspot.authoring.visual-missing",
                   "Interactable Hotspots require an image or Animation Visual.");
     } catch (const std::exception& e) {

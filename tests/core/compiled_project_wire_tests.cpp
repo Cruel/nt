@@ -195,6 +195,192 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
+TEST_CASE("Named planar Input Regions decode normalized geometry without replacing V1 shapes",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":10,"y":20,"width":100,"height":50},
+         "inputRegions":[
+           {"id":"triangle","shape":"polygon","polygon":[[0,0],[1,0],[0,1]],
+            "hitTolerance":4,"inputOrder":3},
+           {"id":"square","shape":"normalized-rect","rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
+           {"id":"old-rect","shape":"rect","rect":{"x":10,"y":20,"width":10,"height":10}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& attachments =
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments;
+    REQUIRE(attachments.size() == 3);
+    const auto& triangle = std::get<InputRegion>(attachments[0]);
+    CHECK(triangle.id.text() == "triangle");
+    CHECK(triangle.polygon.size() == 3);
+    CHECK(triangle.hit_tolerance_px == 4);
+    CHECK(triangle.input_order == 3);
+    CHECK_FALSE(triangle.admits_input);
+    CHECK(triangle.canvas_bounds_linked);
+    const auto& square = std::get<InputRegion>(attachments[1]);
+    CHECK(square.polygon.size() == 4);
+    CHECK(square.polygon[0] == Vec2{0.25f, 0.25f});
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("duplicate region ID") { regions[1]["id"] = "triangle"; }
+    SECTION("missing region ID") { regions[0].erase("id"); }
+    SECTION("out of range UV") { regions[0]["polygon"][1][0] = 1.1; }
+    SECTION("self intersecting polygon")
+    {
+        regions[0]["polygon"] = nlohmann::json::parse("[[0,0],[1,1],[0,1],[1,0]]");
+    }
+    SECTION("negative tolerance") { regions[0]["hitTolerance"] = -1; }
+    SECTION("wrong geometry") { regions[0]["minimum"] = {0, 0, 0}; }
+    SECTION("mixed singular and plural")
+    {
+        document["stages"][0]["nodes"][1]["inputRegion"] = {{"shape", "bounds"}};
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest assets",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    const auto resources = fixture("resources");
+    auto image = resources["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"}},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& region = std::get<InputRegion>(
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments[0]);
+    CHECK(region.mask_mode == InputMaskMode::Indexed);
+    CHECK(region.mask_index == 2);
+    REQUIRE(project.value().feature_contract());
+    const auto mask = AssetId::create("image-main").value();
+    const auto stage = StageId::create("canvas").value();
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().explicit_region_masks.contains(mask));
+    const std::array<StageId, 1> predicted{stage};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().explicit_region_masks.contains(mask));
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("linear sampling")
+    {
+        document["resources"]["assets"][0]["sampling"] = "linear";
+        const auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.indexed_mask_requires_nearest"));
+    }
+    SECTION("duplicate key") { regions[1]["maskIndex"] = 2; }
+    SECTION("missing key") { regions[1].erase("maskIndex"); }
+    SECTION("background key") { regions[1]["maskIndex"] = 0; }
+    SECTION("key outside byte range") { regions[1]["maskIndex"] = 256; }
+    SECTION("missing mask") { regions[1].erase("alphaMask"); }
+    SECTION("mixed visual and explicit coverage") { regions[1]["sampleVisualAlpha"] = true; }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
+TEST_CASE("Explicit Input Region highlight masks have tolerance-independent graph identity",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    auto image = fixture("resources")["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"},"hitTolerance":4},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& graph = *project.value().feature_contract();
+    const auto& masks = graph.package_inclusion().region_highlight_masks;
+    REQUIRE(masks.size() == 2);
+    const auto asset = AssetId::create("image-main").value();
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 3}}));
+    const std::array predicted{StageId::create("canvas").value()};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().region_highlight_masks == masks);
+    auto& node = document["stages"][0]["nodes"][1];
+    node["inputRegions"][0]["hitTolerance"] = 64;
+    auto changed = decode_compiled_project(document);
+    REQUIRE(changed);
+    CHECK(changed.value().feature_contract()->package_inclusion().region_highlight_masks == masks);
+    SECTION("misaligned owner") { node.erase("visual"); }
+    SECTION("polygon highlight preserves mask identity")
+    {
+        node["inputRegions"][0]["shape"] = "polygon";
+        node["inputRegions"][0]["polygon"] = {{0, 0}, {1, 0}, {0, 1}};
+        const auto polygon = decode_compiled_project(document);
+        REQUIRE(polygon);
+        CHECK(polygon.value().feature_contract()->package_inclusion().region_highlight_masks ==
+              masks);
+        return;
+    }
+    SECTION("visual alpha source becomes a threshold mask dependency")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region["maskMode"] = "alpha";
+        region["sampleVisualAlpha"] = true;
+        region["alphaThreshold"] = .75;
+        const auto visual_alpha = decode_compiled_project(document);
+        REQUIRE(visual_alpha);
+        const auto& coverage =
+            visual_alpha.value().feature_contract()->package_inclusion().region_highlight_masks;
+        CHECK(coverage.contains({asset, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+        CHECK_FALSE(coverage.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
+    SECTION("analytic highlight needs no derived Image mask")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region.erase("maskMode");
+        const auto analytic = decode_compiled_project(document);
+        REQUIRE(analytic);
+        CHECK_FALSE(
+            analytic.value()
+                .feature_contract()
+                ->package_inclusion()
+                .region_highlight_masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
 {
     auto document = fixture("minimal");

@@ -1326,6 +1326,8 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                                                hotspot.bounds->width, hotspot.bounds->height},
                 {}};
         }
+        if (hotspot.input_region)
+            shape = std::get<core::compiled::RectHotspotShape>(hotspot.input_region->shape);
         resolved.value_if()->presentation.hotspots.push_back(
             {.ref = hotspot.owner_kind == "room"
                         ? core::compiled::HotspotRef{core::compiled::RoomHotspotRef{
@@ -1591,12 +1593,76 @@ FocusedPreviewPresenter::build_asset_requests(
                 .retain_alpha_coverage = resource.retain_alpha_coverage};
             result.push_back(
                 {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
+            if (resource.retain_region_mask_coverage) {
+                auto mask = typed;
+                mask.retain_alpha_coverage = false;
+                mask.retain_region_mask_coverage = true;
+                result.push_back({.request = mask,
+                                  .cache_key = assets::make_texture_cache_key(mask, generation)});
+            }
         } else if (resource.kind == "font") {
             const assets::FontAssetRequest typed{
                 .alias = resource.asset_id.value_or(resource.resource_id),
                 .source_path = resource.logical_path};
             result.push_back(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
+        }
+    }
+    if (room && room->snapshot && room->snapshot->stages) {
+        std::set<core::InputRegionMaskDependency> masks;
+        for (const auto& stage : room->snapshot->stages->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                        if (const auto mask = region->highlight_mask()) {
+                            masks.insert(*mask);
+                        } else if (region->has_highlight() && region->sample_visual_alpha) {
+                            const auto owner =
+                                core::input_region_highlight_owner(*region, node.attachments);
+                            const auto source =
+                                owner
+                                    ? core::input_region_highlight_source(node.attachments[*owner])
+                                    : std::nullopt;
+                            if (!source)
+                                continue;
+                            const auto add = [&](const core::AssetId& asset) {
+                                masks.insert({asset,
+                                              {core::InputMaskMode::Alpha, region->alpha_threshold,
+                                               std::nullopt}});
+                            };
+                            if (const auto* image =
+                                    std::get_if<core::compiled::ImageVisual>(&*source))
+                                add(image->image);
+                            else {
+                                const auto& selection =
+                                    std::get<core::compiled::AnimationVisual>(*source);
+                                const auto animation = std::ranges::find(
+                                    room->world_catalog.animations, selection.animation,
+                                    &core::compiled::AnimationResource::id);
+                                if (animation != room->world_catalog.animations.end()) {
+                                    for (const auto& motion : animation->motions)
+                                        for (const auto& frame : motion.frames)
+                                            add(frame.image);
+                                }
+                            }
+                        }
+                    }
+        for (const auto& mask : masks) {
+            const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                return entry.source_kind == "authoring-asset" && entry.kind == "image" &&
+                       entry.asset_id == mask.asset.text();
+            });
+            if (image == request.resources.end())
+                return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
+                                    core::Diagnostics>::
+                    failure({error("editor_preview.manifest_asset_missing",
+                                   "Region highlight mask is outside the candidate manifest: " +
+                                       mask.asset.text())});
+            const assets::TextureAssetRequest typed{.path = image->logical_path,
+                                                    .sampler = MaterialTextureSampler::ClampNearest,
+                                                    .region_highlight = mask.selection};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
         }
     }
     // Stage Text resolves family aliases (including their configured faces),
@@ -2282,7 +2348,9 @@ FocusedPreviewPresenter::prepare_room_state(
                                                              core::compiled::NoHotspotHighlight{},
                                                              core::compiled::NoHotspotTarget{},
                                                              std::nullopt};
-        if (hotspot.alpha_shape) {
+        if (hotspot.input_region) {
+            presentation.input_regions.push_back(*hotspot.input_region);
+        } else if (hotspot.alpha_shape) {
             presentation.hotspots = core::compiled::VisualAlphaHotspots{std::move(behavior)};
         } else if (hotspot.bounds) {
             if (!std::holds_alternative<core::compiled::CustomInteractableHotspots>(
@@ -2547,6 +2615,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         std::make_shared<const ShaderMaterialProject>(document.shader_materials);
     std::set<core::AssetId> images;
     std::set<core::AssetId> alpha_images;
+    std::set<core::AssetId> region_mask_images;
     std::set<std::string> paths;
     for (const auto& resource : request.resources) {
         paths.insert(resource.logical_path);
@@ -2560,6 +2629,8 @@ FocusedPreviewPresenter::prepare_stage_state(
         images.insert(id.value());
         if (resource.retain_alpha_coverage)
             alpha_images.insert(id.value());
+        if (resource.retain_region_mask_coverage)
+            region_mask_images.insert(id.value());
         state.world_catalog.images.push_back({id.value(), resource.logical_path,
                                               resource.sampling == "nearest"
                                                   ? MaterialTextureSampler::ClampNearest
@@ -2670,8 +2741,27 @@ FocusedPreviewPresenter::prepare_stage_state(
                         require_image(*mesh->texture, visual_alpha);
                     require_material(mesh->material);
                 } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
-                    if (region->alpha_mask)
-                        require_image(*region->alpha_mask, true);
+                    if (const auto* highlight =
+                            std::get_if<core::compiled::MaterialHotspotHighlight>(
+                                &region->highlight)) {
+                        const auto* material = find_material(
+                            document.shader_materials, MaterialId(highlight->material.text()));
+                        if (!material || material->role != ShaderRole::HotspotOverlay)
+                            diagnostics.push_back(
+                                error("editor_preview.material_missing",
+                                      "Input Region requires a HotspotOverlay Material"));
+                        for (const auto& texture : highlight->material_textures)
+                            require_image(texture.source);
+                    }
+                    if (region->alpha_mask) {
+                        if (!region->uses_explicit_mask_coverage())
+                            require_image(*region->alpha_mask, true);
+                        else if (!region_mask_images.contains(*region->alpha_mask))
+                            diagnostics.push_back(error(
+                                "editor_preview.manifest_asset_missing",
+                                "Explicit Input Region mask coverage is outside the manifest: " +
+                                    region->alpha_mask->text()));
+                    }
                 } else if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment)) {
                     require_material(panel->material);
                     const auto layout = std::ranges::find(

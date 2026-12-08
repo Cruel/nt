@@ -246,9 +246,28 @@ public:
     {
         return m_alpha ? m_alpha->retain_sample() : nullptr;
     }
+    std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float threshold, std::string& error) override
+    {
+        if (!has_alpha_mask()) {
+            error = "Video motion has no prepared alpha coverage.";
+            return {};
+        }
+        if (!m_alpha && !prepare_alpha(m_frame_offsets[m_current_index])) {
+            error = m_alpha_error;
+            return {};
+        }
+        return m_alpha->prepare_highlight(threshold, m_assets, error);
+    }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
         return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;
+    }
+    std::array<std::uint32_t, 2> alpha_extent() const noexcept override
+    {
+        if (!m_alpha || !m_alpha->ready() || !m_representation.browser_video)
+            return {};
+        return {m_representation.browser_video->width, m_representation.browser_video->height};
     }
     bool sample_ready(std::uint64_t time_ms) const noexcept override
     {
@@ -643,6 +662,99 @@ AssetWorldPresentationResourceResolver::resolve(std::optional<core::AssetId> ass
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_region_mask(const core::AssetId& asset,
+                                                            std::string_view context)
+{
+    using Result = core::Result<WorldPreparedVisual, core::Diagnostics>;
+    const auto found = m_images.find(asset.text());
+    if (found == m_images.end())
+        return Result::failure({diagnostic("stage.region_mask_unresolved",
+                                           "Unknown Input Region mask: " + asset.text(), context)});
+    const assets::TextureAssetRequest request{.path = found->second.logical_path,
+                                              .sampler = found->second.sampler,
+                                              .retain_region_mask_coverage = true};
+    const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+    if (!lease || !lease->asset().region_mask_coverage ||
+        !lease->asset().region_mask_coverage->valid())
+        return Result::failure({diagnostic(
+            "stage.region_mask_missing",
+            "Mandatory Input Region mask coverage is not resident: " + asset.text(), context)});
+    lease->mark_used_on_owner();
+    WorldPreparedVisual result;
+    result.texture = lease->asset();
+    result.texture_lease = *lease;
+    return Result::success(std::move(result));
+}
+
+core::Result<PreparedRegionHighlight, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_region_highlight(
+    const std::optional<core::InputRegionMaskDependency>& mask,
+    const core::compiled::HotspotHighlight& highlight, std::string_view context)
+{
+    using Result = core::Result<PreparedRegionHighlight, core::Diagnostics>;
+    std::optional<assets::AssetLease<assets::TextureAsset>> mask_lease;
+    if (mask) {
+        const auto found = m_images.find(mask->asset.text());
+        if (found == m_images.end())
+            return Result::failure(
+                {diagnostic("stage.region_highlight_missing",
+                            "Unknown Input Region mask: " + mask->asset.text(), context)});
+        const assets::TextureAssetRequest request{.path = found->second.logical_path,
+                                                  .sampler = MaterialTextureSampler::ClampNearest,
+                                                  .region_highlight = mask->selection};
+        const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+        if (!lease || lease->asset().region_highlight != mask->selection ||
+            lease->asset().handle == assets::invalid_typed_asset_handle || !lease->asset().width ||
+            !lease->asset().height)
+            return Result::failure({diagnostic(
+                "stage.region_highlight_missing",
+                "Exact highlight mask is not resident: " + mask->asset.text(), context)});
+        lease->mark_used_on_owner();
+        mask_lease = *lease;
+    }
+    MaterialId material{std::string(builtin_hotspot_custom_material_id)};
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
+        const auto* resolved = m_assets.leased_material_on_owner(
+            assets::MaterialAssetRequest{.id = authored->material.text()}, m_lookup_scope);
+        if (!resolved || !resolved->asset().definition ||
+            resolved->asset().definition->role != ShaderRole::HotspotOverlay)
+            return Result::failure({diagnostic(
+                "stage.region_highlight_material_missing",
+                "HotspotOverlay Material is not resident: " + authored->material.text(), context)});
+        const auto* shader =
+            m_text_materials ? find_shader(*m_text_materials, resolved->asset().definition->shader)
+                             : nullptr;
+        if (!shader || std::ranges::none_of(shader->samplers, [](const auto& sampler) {
+                return sampler.name == "s_hotspotMask" && sampler.stage == 1 &&
+                       sampler.binding == ShaderSamplerSemantic::EngineHotspotMask;
+            }))
+            return Result::failure(
+                {diagnostic("stage.region_highlight_mask_sampler_missing",
+                            "Overlay shader must declare the stage-1 mask sampler", context)});
+        resolved->mark_used_on_owner();
+        material = MaterialId(authored->material.text());
+        material_lease = *resolved;
+    }
+    PreparedRegionHighlight result{
+        std::move(material), std::move(material_lease), std::move(mask_lease), {}, {}};
+    if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
+        for (const auto& texture : authored->material_textures) {
+            auto resolved = resolve(texture.source, std::nullopt, context);
+            if (!resolved)
+                return Result::failure(std::move(resolved).error());
+            if (!resolved.value().texture || !resolved.value().texture_lease)
+                return Result::failure(
+                    {diagnostic("stage.region_highlight_texture_missing",
+                                "Overlay Material texture is not resident", context)});
+            result.texture_bindings.push_back({texture.name, resolved.value().texture->path});
+            result.texture_leases.push_back(*resolved.value().texture_lease);
+        }
+    }
+    return Result::success(std::move(result));
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Visual& visual,
                                                        std::optional<core::MaterialId> material,
                                                        std::string_view context)
@@ -709,6 +821,11 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                            std::to_string(resource->second.canvas.width) + "x" +
                            std::to_string(resource->second.canvas.height);
     result.animation_motion = motion_id;
+    for (const auto& candidate : resource->second.motions)
+        for (const auto& frame : candidate.frames)
+            if (std::ranges::find(result.animation_images, frame.image) ==
+                result.animation_images.end())
+                result.animation_images.push_back(frame.image);
     result.motion_policy = selection.playback;
     result.motion_initial_ms = *initial;
     result.motion_loop_ms =
@@ -766,8 +883,8 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             }
             result.animation_key += ":" + std::to_string(frame.image.text().size()) + ":" +
                                     frame.image.text() + ":" + std::to_string(frame.duration_ms);
-            result.animation_frames.push_back(
-                {frame.duration_ms, *prepared.texture, std::move(prepared.texture_lease)});
+            result.animation_frames.push_back({frame.duration_ms, *prepared.texture,
+                                               std::move(prepared.texture_lease), frame.image});
         }
     }
     if (!prepared_video && !result.animation_frames.empty()) {

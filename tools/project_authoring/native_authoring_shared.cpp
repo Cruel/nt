@@ -301,7 +301,7 @@ Json hotspot(const Json& source, bool room)
     result["target"] = hotspot_target(source.at("target"));
     if (room)
         result["shape"] = {{"kind", "rect"}, {"bounds", source.at("shape").at("bounds")}};
-    else if (result.contains("shape"))
+    else if (result.contains("shape") && string(result.at("shape"), "kind") == "rect")
         result["shape"]["motionTracks"] = array(source.at("shape"), "motionTracks");
     if (!result.contains("cursor"))
         result["cursor"] = nullptr;
@@ -876,6 +876,20 @@ Json interactable_data(const Json& project, const NativeMessageProjection& messa
     compiled_presentation["visual"] = visual(optional(presentation, "visual"));
     compiled_presentation["cursor"] = optional(presentation, "cursor");
     compiled_presentation["hotspots"] = interactable_hotspots(presentation.at("hotspots"));
+    if (presentation.contains("mesh")) {
+        compiled_presentation["mesh"] = presentation.at("mesh");
+        if (presentation.at("mesh").contains("texture"))
+            compiled_presentation["mesh"]["texture"] =
+                reference(presentation.at("mesh").at("texture"), "asset");
+    }
+    if (presentation.contains("inputRegions"))
+        compiled_presentation["inputRegions"] =
+            map_array(presentation.at("inputRegions"), [](const Json& region) {
+                auto result = hotspot(region, false);
+                if (region.contains("alphaMask"))
+                    result["alphaMask"] = reference(region.at("alphaMask"), "asset");
+                return result;
+            });
     return {
         {"displayName",
          label_text(project, messages, data.at("displayName"), path + "/displayName")},
@@ -1804,15 +1818,21 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             surface["layout"] = reference(surface.at("layout"), "layout");
             lower_application(surface);
         }
-        if (node.contains("inputRegion")) {
-            auto& region = node["inputRegion"];
+        const auto lower_region = [&](Json& region) {
             if (region.contains("alphaMask"))
                 region["alphaMask"] = reference(region.at("alphaMask"), "asset");
             if (region.contains("target"))
                 region["target"]["room"] = reference(region.at("target").at("room"), "room");
             if (region.contains("signal"))
                 lower_signal(region["signal"]);
-        }
+            if (region.contains("highlight"))
+                region["highlight"] = highlight(region.at("highlight"));
+        };
+        if (node.contains("inputRegion"))
+            lower_region(node["inputRegion"]);
+        if (node.contains("inputRegions"))
+            for (auto& region : node["inputRegions"])
+                lower_region(region);
         if (node.contains("children"))
             for (auto& child : node["children"]) {
                 const auto child_path = path + "/children/@" + escape(string(child, "id"));

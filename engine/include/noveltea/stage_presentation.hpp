@@ -101,6 +101,7 @@ struct RealizedStageOutput {
         long double phase_ms;
         std::optional<assets::AssetLease<assets::TextureAsset>> texture;
         std::shared_ptr<SpriteVideoStream> stream;
+        std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
     };
     std::map<StageSpriteKey, MotionSample> motion_samples = {};
     struct World {
@@ -129,6 +130,7 @@ struct StageHotspotSelection {
 struct CanvasHighlight {
     std::size_t sprite;
     QuadCommand command;
+    std::vector<QuadCommand> additional_commands = {};
 };
 
 struct StageDirectReplay;
@@ -187,6 +189,7 @@ struct RealizedStageFrame {
     };
     std::map<StageSpriteKey, DormantMotion> dormant_motions;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
+    std::map<core::AssetId, PreparedSpriteVisual> explicit_region_masks;
     struct HotspotHighlight {
         core::PresentationHotspot definition;
         PreparedHotspotResources resources;
@@ -194,6 +197,19 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> unscaled_start;
     };
     std::map<StageHotspotSelection, HotspotHighlight> highlights;
+    struct RegionHighlight {
+        std::optional<core::InputRegionMaskDependency> dependency;
+        core::compiled::HotspotHighlight definition;
+        std::size_t owner_attachment;
+        // Explicit masks use an empty path as a wildcard. Visual-alpha
+        // masks use the resolved Image path, not a recyclable GPU handle.
+        std::map<std::string, PreparedRegionHighlight> resources;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> unscaled_start;
+        std::optional<std::vector<std::array<Vec2, 3>>> triangles = std::nullopt;
+        std::optional<float> visual_alpha_threshold = std::nullopt;
+    };
+    std::map<StageHotspotSelection, RegionHighlight> region_highlights;
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
     // Renderer-owned, immutable CPU sample; installed only by successful
     // admission or complete frame preparation. Never stores transient slices.

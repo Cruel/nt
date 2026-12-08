@@ -23,6 +23,8 @@ struct WorldMeshCommand {
     bool transparent = false;
     std::optional<RenderSurface> surface_source;
     std::optional<StageTextPaint> text = std::nullopt;
+    // Renderer-owned HotspotOverlay binding; depth-tested without writing depth.
+    std::optional<QuadCommand> hotspot_overlay = std::nullopt;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::StageOccurrenceId> editor_occurrence = std::nullopt;
 #endif

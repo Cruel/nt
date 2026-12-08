@@ -86,7 +86,25 @@ public:
     bool has_alpha_mask() const noexcept override { return true; }
     std::optional<Texture> alpha_mask() const noexcept override
     {
-        return presented ? std::optional<Texture>{{91}} : std::nullopt;
+        return presented ? std::optional<Texture>{{static_cast<std::uint16_t>(91 + page)}}
+                         : std::nullopt;
+    }
+    std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float threshold, std::string& error) override
+    {
+        if (fail_highlight || threshold != .75f) {
+            error = "test threshold allocation failure";
+            return {};
+        }
+        struct Masks final : SpriteVideoAlphaHighlight {
+            std::optional<Texture> mask(Texture page) const noexcept override
+            {
+                return page.handle == 91 || page.handle == 92
+                           ? std::optional{Texture{static_cast<std::uint16_t>(page.handle + 10)}}
+                           : std::nullopt;
+            }
+        };
+        return std::make_shared<Masks>();
     }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
@@ -95,11 +113,13 @@ public:
         const bool opaque = page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f);
         return opaque ? 1.0f : 0.0f;
     }
+    std::array<std::uint32_t, 2> alpha_extent() const noexcept override { return {4, 1}; }
     bool sample_ready(std::uint64_t ms) const noexcept override
     {
         return presented && page == (ms < 50 ? 0u : 1u);
     }
     bool delayed = false;
+    bool fail_highlight = false;
     bool presented = false;
     unsigned page = 0;
 };
@@ -123,6 +143,39 @@ public:
     void set_alpha_coverage(const char* asset, assets::TextureAlphaCoverage coverage)
     {
         m_textures.at(asset).alpha_coverage = std::move(coverage);
+    }
+
+    void set_region_mask_coverage(const char* asset, assets::RegionMaskCoverage coverage)
+    {
+        m_textures.at(asset).region_mask_coverage =
+            std::make_shared<const assets::RegionMaskCoverage>(std::move(coverage));
+    }
+
+    Result<PreparedRegionHighlight, Diagnostics>
+    resolve_region_highlight(const std::optional<InputRegionMaskDependency>& mask,
+                             const compiled::HotspotHighlight& highlight,
+                             std::string_view context) override
+    {
+        if (fail_hotspot_resources)
+            return Result<PreparedRegionHighlight, Diagnostics>::failure(
+                {{.code = "test.region_highlight_failure", .message = std::string(context)}});
+        const auto* custom = std::get_if<compiled::MaterialHotspotHighlight>(&highlight);
+        std::optional<assets::AssetLease<assets::TextureAsset>> lease;
+        if (mask) {
+            auto texture = m_textures.at(mask->asset.text());
+            texture.handle = static_cast<std::uint16_t>(90 + mask->selection.index.value_or(0));
+            texture.region_highlight = mask->selection;
+            auto control = std::make_shared<TextureLeaseControl>(texture);
+            control->retain_pin_on_owner();
+            lease = assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control);
+        }
+        return Result<PreparedRegionHighlight, Diagnostics>::success(
+            {noveltea::MaterialId(custom ? custom->material.text()
+                                         : std::string(builtin_hotspot_custom_material_id)),
+             std::nullopt,
+             std::move(lease),
+             {},
+             {}});
     }
 
     void fail_asset(const char* asset) { m_failed_asset = asset; }
@@ -1089,6 +1142,108 @@ TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera 
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
     CHECK(resources.resolve_calls == 3);
     CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+}
+
+TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key atomically",
+          "[spatial][stage-backend][region-mask]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("mask", 1, 4, 1, MaterialTextureSampler::ClampNearest);
+    resources.add_texture("owner", 2, 4, 1);
+    const std::array<std::uint8_t, 16> pixels{2, 2, 2, 255, 3, 3, 3, 255, 2, 2, 2, 0, 0, 0, 0, 255};
+    auto decoded = assets::decode_region_mask_coverage(pixels, 4, 1);
+    REQUIRE(decoded);
+    resources.set_region_mask_coverage("mask", std::move(*decoded));
+    StagePresentationBackend backend(resources);
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("indexed");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    const InputRegion first{.id = id<InputRegionId>("first"),
+                            .shape = Rect{0, 0, 100, 100},
+                            .alpha_mask = id<AssetId>("mask"),
+                            .input_order = 10,
+                            .hit_tolerance_px = 4,
+                            .mask_mode = InputMaskMode::Indexed,
+                            .mask_index = 2,
+                            .highlight = compiled::DefaultHotspotHighlight{}};
+    auto second = first;
+    second.id = id<InputRegionId>("second");
+    second.mask_index = 3;
+    second.input_order = 1;
+    sprite.attachments = {core::Visual{.source = compiled::ImageVisual{id<AssetId>("owner")},
+                                       .bounds = {0, 0, 100, 100}},
+                          first, second};
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("stage")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame());
+    REQUIRE(backend.pick({10, 50}));
+    CHECK(backend.pick({10, 50})->region == first.id);
+    REQUIRE(backend.pick({40, 50}));
+    CHECK(backend.pick({40, 50})->region == second.id);
+    // Exact key 3 wins over higher-priority key 2's forgiveness.
+    REQUIRE(backend.pick({27, 50}));
+    CHECK(backend.pick({27, 50})->region == second.id);
+    REQUIRE(backend.pick({52, 50}));
+    CHECK(backend.pick({52, 50})->region == second.id);
+    CHECK_FALSE(backend.pick({60, 50}));
+    CHECK_FALSE(backend.pick({90, 50}));
+    CHECK(backend.frame()->explicit_region_masks.size() == 1);
+    REQUIRE(backend.frame()->region_highlights.size() == 2);
+    const auto selected = backend.pick({52, 50});
+    REQUIRE(selected);
+    auto highlight = backend.highlight(backend.revision().value(), backend.frame()->outputs.front(),
+                                       {selected->node, selected->region}, false);
+    REQUIRE(highlight);
+    CHECK(highlight->command.texture.handle == 2);
+    REQUIRE(highlight->command.hotspot_mask);
+    CHECK(highlight->command.hotspot_mask->handle == 93);
+    CHECK(highlight->command.hotspot_bounds == Rect{0, 0, 1, 1});
+    const auto generation = backend.generation();
+    auto& region = std::get<InputRegion>(definitions.stages.at(stage_id).nodes[1].attachments[2]);
+    SECTION("late highlight failure")
+    {
+        region.highlight =
+            compiled::MaterialHotspotHighlight{id<core::MaterialId>("new-highlight"), {}, {}};
+        resources.fail_hotspot_resources = true;
+    }
+    SECTION("missing key") { region.mask_index = 4; }
+    SECTION("late explicit mask asset failure")
+    {
+        region.alpha_mask = id<AssetId>("late-mask");
+        resources.add_texture("late-mask", 3, 4, 1, MaterialTextureSampler::ClampNearest);
+        auto coverage = assets::decode_region_mask_coverage(pixels, 4, 1);
+        REQUIRE(coverage);
+        resources.set_region_mask_coverage("late-mask", std::move(*coverage));
+        resources.fail_asset("late-mask");
+    }
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    CHECK_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(backend.generation() == generation);
+    REQUIRE(backend.pick({40, 50}));
+    CHECK(backend.pick({40, 50})->region == second.id);
+    REQUIRE(backend.frame()->explicit_region_masks.at(id<AssetId>("mask")).texture_lease);
+    CHECK(backend.frame()
+              ->explicit_region_masks.at(id<AssetId>("mask"))
+              .texture_lease->asset()
+              .handle == 1);
+    const auto retained =
+        backend.highlight(backend.revision().value(), backend.frame()->outputs.front(),
+                          {selected->node, selected->region}, false);
+    REQUIRE(retained);
+    REQUIRE(retained->command.hotspot_mask);
+    CHECK(retained->command.hotspot_mask->handle == 93);
 }
 
 TEST_CASE("Authored Canvas regions dispatch direct Features and nested Composition exits",
@@ -3062,7 +3217,8 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
     CHECK(second_release.trigger_context->source_bounds->width == Catch::Approx(0.2));
 }
 
-TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder delay and padding")
+TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder delay and padding",
+          "[input-region][video][alpha]")
 {
     FakeWorldResources resources;
     resources.add_texture("rain-a", 21, 4, 1);
@@ -3085,7 +3241,29 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
         snapshot.interactables.front().occurrence;
     snapshot.publication.hotspots.front().interactable_placement =
         snapshot.interactables.front().placement;
-    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
+    bool additive = false;
+    SECTION("V1 coverage") {}
+    SECTION("Additive exact video threshold highlight") { additive = true; }
+    auto publication = lower_room_test(resources, occurrences, snapshot, {100, 100});
+    if (additive) {
+        auto stages = std::make_shared<StageSnapshot>(*publication.stages);
+        for (auto& stage : stages->stages)
+            for (auto& node : stage.nodes)
+                for (auto& attachment : node.attachments)
+                    if (auto* region = std::get_if<InputRegion>(&attachment)) {
+                        region->legacy_owner_order = false;
+                        region->alpha_mask.reset();
+                        region->alpha_threshold = .75f;
+                        region->hit_tolerance_px = 4;
+                        region->highlight = compiled::DefaultHotspotHighlight{};
+                    }
+        publication.stages = std::move(stages);
+        resources.alpha_video->fail_highlight = true;
+        CHECK_FALSE(backend.reconcile(publication, {100, 100}));
+        CHECK_FALSE(backend.frame());
+        resources.alpha_video->fail_highlight = false;
+    }
+    REQUIRE(backend.reconcile(publication, {100, 100}));
     auto hit = [&](float x) {
         return controller
             .handle({WorldPointerEventKind::MouseMove, {x, 50}, {x, 50}, 0, false, true})
@@ -3099,6 +3277,20 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK(hit(37));       // opaque alpha texel on the displayed page
     CHECK_FALSE(hit(62));
     CHECK_FALSE(hit(90)); // transparent right-side padding
+    const auto check_highlight = [&](float x, std::uint16_t expected) {
+        if (!additive)
+            return;
+        auto picked = backend.pick({x, 50});
+        REQUIRE(picked);
+        const auto overlay =
+            backend.highlight(*backend.revision(), backend.frame()->outputs.front(),
+                              {picked->node, picked->region}, false);
+        REQUIRE(overlay);
+        REQUIRE(overlay->command.hotspot_mask);
+        CHECK(overlay->command.hotspot_mask->handle == expected);
+        CHECK_FALSE(overlay->command.hotspot_unit_coverage);
+    };
+    check_highlight(51, 101); // tolerance-only hit outside exact mask
 
     // A decoder behind the presentation clock must not advance hit coverage
     // past the last color/alpha pair actually published to rendering.
@@ -3109,6 +3301,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK(hit(37));
     CHECK_FALSE(hit(62));
     CHECK(resources.alpha_video->page == 0u);
+    check_highlight(51, 101);
 
     resources.alpha_video->delayed = false;
     backend.realize(clock);
@@ -3116,6 +3309,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK_FALSE(hit(37));
     CHECK(hit(62));
     CHECK(resources.alpha_video->page == 1u);
+    check_highlight(49, 102);
     CHECK(backend.revision().value() == snapshot.publication.revision);
 }
 
@@ -3186,6 +3380,109 @@ TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inact
     controller.realization_changed();
     CHECK(hit(15));
     CHECK_FALSE(hit(90));
+}
+
+TEST_CASE("Motion-keyed polygons preserve authored coverage through a cropped Visual",
+          "[spatial][input-region]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 31, 64, 32);
+    resources.add_texture("rain-b", 32, 32, 64);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto draft = room_draft();
+    const auto instance = id<InteractableInstanceId>("rain");
+    draft.interactables.push_back({instance,
+                                   {id<RoomId>("room"), id<RoomPlacementId>("place")},
+                                   {0, 0, 1, 1},
+                                   compiled::AnimationVisual{id<AnimationId>("rain-animation"),
+                                                             id<AnimationMotionId>("fall")}});
+    draft.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
+    using Interpolation = compiled::RectHotspotShape::Interpolation;
+    compiled::RectHotspotShape envelope{{0, 0, 1, 1},
+                                        {{id<AnimationMotionId>("fall"),
+                                          {{0, Interpolation::Hold, true, {0, 0, 1, 1}},
+                                           {50, Interpolation::Hold, true, {.25, 0, .5, 1}},
+                                           {100, Interpolation::Hold, false, {.25, 0, .5, 1}}}}}};
+    draft.publication.hotspots.push_back(
+        {compiled::InteractableHotspotRef{instance, id<HotspotId>("tracked")}, "Tracked", true,
+         true, semantic_target("rain"), envelope, 0, compiled::NoHotspotHighlight{}, std::nullopt,
+         64, 32});
+    draft.publication.hotspots.front().interactable_occurrence =
+        draft.interactables.front().occurrence;
+    draft.publication.hotspots.front().interactable_placement =
+        draft.interactables.front().placement;
+    auto publication = lower_room_test(resources, occurrences, draft, {100, 100});
+    auto stage_snapshot = std::make_shared<StageSnapshot>(*publication.stages);
+    // Exercise the realized UV crop on the same semantic owner/motion track.
+    // Legacy Room lowering currently emits a full-raster Interactable Visual.
+    bool configured = false;
+    for (auto& stage : stage_snapshot->stages)
+        for (auto& node : stage.nodes) {
+            for (auto& attachment : node.attachments)
+                if (auto* region = std::get_if<InputRegion>(&attachment);
+                    region && region->id.text() == "tracked") {
+                    region->polygon = {{0, 0}, {1, 0}, {0, 1}};
+                    region->legacy_owner_order = false;
+                    region->highlight = compiled::DefaultHotspotHighlight{};
+                    region->source_uv = {.25f, 0, .5f, 1};
+                    region->polygon_uv = region->source_uv;
+                    configured = true;
+                    for (auto& item : node.attachments)
+                        if (auto* visual = std::get_if<core::Visual>(&item))
+                            visual->source_uv = {.25f, 0, .5f, 1};
+                }
+        }
+    REQUIRE(configured);
+    publication.stages = stage_snapshot;
+    REQUIRE(backend.reconcile(publication, {100, 100}));
+    REQUIRE(backend.frame()->region_highlights.size() == 1);
+    const auto selection = backend.frame()->region_highlights.begin()->first;
+    const auto highlighted = [&] {
+        return backend.highlight(*backend.revision(), backend.frame()->outputs.front(), selection,
+                                 false);
+    };
+    const auto covers = [&](Vec2 point) {
+        const auto overlay = highlighted();
+        if (!overlay)
+            return false;
+        const auto inside = [&](const QuadCommand& command) {
+            if (!command.overlay_triangle)
+                return true;
+            const auto& t = *command.overlay_triangle;
+            const auto side = [&](Vec2 a, Vec2 b) {
+                return (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+            };
+            const auto a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+            return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+        };
+        return inside(overlay->command) ||
+               std::ranges::any_of(overlay->additional_commands, inside);
+    };
+    DirectCanvasDemand demand;
+    demand.add_frame(*backend.frame());
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    CHECK(backend.pick({90, 20}));
+    CHECK_FALSE(backend.pick({10, 80}));
+    CHECK(covers({.9f, .2f}));
+    CHECK_FALSE(covers({.1f, .8f}));
+    REQUIRE(highlighted());
+    CHECK(highlighted()->command.hotspot_bounds == Rect{.25f, 0, .5f, 1});
+    CHECK(demand.quads >= 2 + highlighted()->additional_commands.size());
+    clock.gameplay_time = std::chrono::milliseconds{75};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({90, 20}));
+    CHECK(backend.pick({10, 80}));
+    CHECK_FALSE(covers({.9f, .2f}));
+    CHECK(covers({.1f, .8f}));
+    REQUIRE(highlighted());
+    CHECK(highlighted()->command.hotspot_bounds == Rect{.25f, 0, .5f, 1});
+    CHECK(demand.quads >= 2 + highlighted()->additional_commands.size());
+    clock.gameplay_time = std::chrono::milliseconds{125};
+    backend.realize(clock);
+    CHECK_FALSE(backend.pick({10, 80}));
+    CHECK_FALSE(highlighted());
 }
 
 TEST_CASE(

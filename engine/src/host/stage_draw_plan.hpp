@@ -72,6 +72,24 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
         plan.has_direct |= draw.direct;
         if (output.world) {
             plan.surfaces.push_back(output.world->pass);
+            if (const auto highlight = highlight_for ? highlight_for(output) : std::nullopt) {
+                auto& commands = std::get<WorldMeshBatch>(plan.surfaces.back().content).commands;
+                if (highlight->sprite < commands.size()) {
+                    auto overlay = commands[highlight->sprite];
+                    overlay.transparent = true;
+                    overlay.hotspot_overlay = highlight->command;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+                    overlay.editor_occurrence.reset();
+#endif
+                    const auto first = highlight->sprite + 1;
+                    commands.insert(commands.begin() + first, overlay);
+                    std::size_t offset = 1;
+                    for (const auto& command : highlight->additional_commands) {
+                        overlay.hotspot_overlay = command;
+                        commands.insert(commands.begin() + first + offset++, overlay);
+                    }
+                }
+            }
             if (!output.surface) {
                 plan.outputs.push_back({viewport, output.batch, {}});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

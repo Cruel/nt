@@ -1,5 +1,6 @@
 #include "../support/json_test_utils.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/flow_executor.hpp>
 #include <noveltea/core/layout_policies.hpp>
 #include <noveltea/core/message_realization.hpp>
@@ -1367,6 +1368,318 @@ TEST_CASE(
     CHECK(std::get<double>(*amount->value) == 0.9);
     CHECK(state.material_selections().empty());
     CHECK(state.material_parameters().size() == 2);
+}
+
+TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features",
+          "[input-region][interactable]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
+    REQUIRE(input.good());
+    auto document = nlohmann::json::parse(input);
+    auto* definition =
+        noveltea::test_support::json_object_by_id(document["definitions"]["interactables"], "key");
+    REQUIRE(definition);
+    auto second_feature = (*definition)["features"][0];
+    second_feature["id"] = "handle";
+    second_feature["label"] = "Key Handle";
+    second_feature["inventories"] = nlohmann::json::array();
+    (*definition)["features"].push_back(second_feature);
+    auto& presentation = (*definition)["presentation"];
+    auto behavior = presentation["hotspots"]["hotspot"];
+    presentation["hotspots"] = {{"kind", "none"}};
+    auto first = behavior;
+    first["id"] = "triangle";
+    first["highlight"] = {{"kind", "none"}};
+    first["shape"] = {{"kind", "rect"},
+                      {"bounds", {{"x", 0}, {"y", 0}, {"width", .5}, {"height", .6}}},
+                      {"motionTracks", nlohmann::json::array()}};
+    first["polygon"] = {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}};
+    first["hitTolerance"] = 2;
+    auto second = first;
+    second.erase("polygon");
+    second["id"] = "handle";
+    second["shape"]["bounds"]["x"] = .5;
+    second["target"]["featureId"] = "handle";
+    second["alphaMask"] = {{"kind", "asset"}, {"id", "image-main"}};
+    second["maskMode"] = "indexed";
+    second["maskIndex"] = 2;
+    auto decorative = first;
+    decorative.erase("polygon");
+    decorative["id"] = "decorative";
+    decorative["shape"]["bounds"] = {{"x", 0}, {"y", .7}, {"width", 1}, {"height", .3}};
+    decorative["target"] = {{"kind", "none"}};
+    presentation["inputRegions"] = {first, second, decorative};
+    auto* mask =
+        noveltea::test_support::json_object_by_id(document["resources"]["assets"], "image-main");
+    REQUIRE(mask);
+    (*mask)["sampling"] = "nearest";
+    auto* instance =
+        noveltea::test_support::json_object_by_id(document["interactableInstances"], "key");
+    REQUIRE(instance);
+    auto other = *instance;
+    other["id"] = "second-key";
+    document["interactableInstances"].push_back(other);
+    auto* room =
+        noveltea::test_support::json_object_by_id(document["definitions"]["rooms"], "start");
+    REQUIRE(room);
+    auto placement = (*room)["placements"][0];
+    placement["id"] = "second-placement";
+    placement["bounds"]["x"] = .5;
+    placement["presentation"]["layoutOrder"] = 2048;
+    (*room)["placements"].push_back(placement);
+    auto occurrence = (*room)["interactables"][0];
+    occurrence["id"] = "second-key";
+    occurrence["interactable"]["id"] = "second-key";
+    occurrence["placementId"] = "second-placement";
+    occurrence["order"] = 2048;
+    (*room)["interactables"].push_back(occurrence);
+    (*room)["hotspots"] = nlohmann::json::array();
+
+    bool invalid = false;
+    bool world_regions = false;
+    bool animated_highlight = false;
+    SECTION("dispatch from two live instances") { CHECK_FALSE(invalid); }
+    SECTION("animated envelope and highlight survive compiled admission")
+    {
+        document["resources"]["animations"] = nlohmann::json::parse(R"([
+          {"id":"region-animation","canvas":{"width":1920,"height":1080},
+           "defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence",
+             "frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":150}],
+             "markers":[]}]}
+        ])");
+        presentation["visual"] = {
+            {"kind", "animation"},
+            {"animation", {{"kind", "animation"}, {"id", "region-animation"}}},
+            {"motionId", "idle"},
+            {"playback", nullptr}};
+        auto& region = presentation["inputRegions"][1];
+        region["highlight"] = {{"kind", "default"}};
+        region["shape"]["motionTracks"] = nlohmann::json::parse(R"([
+          {"motionId":"idle","keyframes":[
+            {"timeMs":0,"active":true,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}},
+            {"timeMs":75,"active":false,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}}]}
+        ])");
+        animated_highlight = true;
+    }
+    SECTION("reject mixed legacy and new contracts")
+    {
+        presentation["hotspots"] = {{"kind", "visual-alpha"}, {"hotspot", behavior}};
+        invalid = true;
+    }
+    SECTION("reject non-nearest mask")
+    {
+        (*mask)["sampling"] = "linear";
+        invalid = true;
+    }
+    SECTION("reject duplicate indexed key")
+    {
+        auto duplicate = second;
+        duplicate["id"] = "duplicate";
+        presentation["inputRegions"].push_back(duplicate);
+        invalid = true;
+    }
+    SECTION("reject foreign Feature")
+    {
+        presentation["inputRegions"][1]["target"]["featureId"] = "missing";
+        invalid = true;
+    }
+    SECTION("World plane reuses normalized UV and owner targets")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "plane"},
+                                {"size", {2, 2, 1}},
+                                {"texture", {{"kind", "asset"}, {"id", "image-main"}}}};
+        world_regions = true;
+    }
+    SECTION("World box reuses local InputBox")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "box"}, {"size", {2, 2, 2}}};
+        auto& region = presentation["inputRegions"][0];
+        region.erase("polygon");
+        region.erase("hitTolerance");
+        region["shape"] = {{"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
+        presentation["inputRegions"] = nlohmann::json::array({region});
+        world_regions = true;
+    }
+    SECTION("reject World box on Canvas")
+    {
+        presentation["inputRegions"][0]["shape"] = {
+            {"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
+        invalid = true;
+    }
+    SECTION("reject planar UV masks on World box")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "box"}};
+        invalid = true;
+    }
+    SECTION("reject mixed Canvas and World visuals")
+    {
+        presentation["mesh"] = {{"primitive", "plane"}};
+        invalid = true;
+    }
+    auto decoded = decode_compiled_project(document, "interactable-regions.json");
+    if (invalid) {
+        REQUIRE_FALSE(decoded);
+        return;
+    }
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(decoded);
+    auto project = std::move(decoded).value();
+    REQUIRE(project.feature_contract());
+    const std::array<FeatureDependency, 1> roots{id<InteractableDefinitionId>("key")};
+    const auto closure = project.feature_contract()->runtime_demand(roots);
+    REQUIRE(closure);
+    if (animated_highlight) {
+        const auto* reusable =
+            project.find_interactable_definition(id<InteractableDefinitionId>("key"));
+        REQUIRE(reusable);
+        const auto& region = reusable->presentation.input_regions[1];
+        CHECK(std::holds_alternative<compiled::DefaultHotspotHighlight>(region.highlight));
+        const auto& shape = std::get<compiled::RectHotspotShape>(region.shape);
+        CHECK(compiled::sample_hotspot_shape(shape, id<AnimationMotionId>("idle"), 0).has_value());
+        CHECK_FALSE(compiled::sample_hotspot_shape(shape, id<AnimationMotionId>("idle"), 75));
+        CHECK(closure.value().region_highlight_masks.contains(
+            {id<AssetId>("image-main"), {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
+    if (world_regions) {
+        const auto* reusable =
+            project.find_interactable_definition(id<InteractableDefinitionId>("key"));
+        REQUIRE(reusable);
+        REQUIRE(reusable->presentation.mesh);
+        const auto& mesh = *reusable->presentation.mesh;
+        const auto region = reusable->presentation.input_regions.front();
+        const noveltea::Rect viewport{0, 0, 100, 100};
+        const CameraProjection projection = Orthographic3D{10, .1f, 20};
+        const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+        REQUIRE(matrices);
+        WorldStageOutputFrame frame{
+            StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                          id<StageMountSlotId>("world")},
+            StageOccurrenceId::from_number(1),
+            viewport,
+            true,
+            projection,
+            identity_matrix,
+            *matrices,
+            {},
+            {}};
+        std::uint64_t ordinal = 2;
+        for (const auto* instance : {"key", "second-key"}) {
+            const auto live = lower_world_interactable_input_region(
+                region, mesh, id<InteractableInstanceId>(instance), true);
+            REQUIRE(live.admits_input);
+            REQUIRE(live.target);
+            auto transform = identity_matrix;
+            transform[12] = ordinal == 2 ? -2.f : 2.f;
+            transform[14] = -6;
+            const auto occurrence = StageOccurrenceId::from_number(ordinal++);
+            frame.regions.push_back({occurrence, live, transform});
+            const auto& subject = std::get<compiled::InteractionSubject>(*live.target);
+            const auto& feature = std::get<compiled::FeatureInteractionSubject>(subject);
+            CHECK(std::get<InteractableFeatureRef>(feature.feature) ==
+                  InteractableFeatureRef{id<InteractableInstanceId>(instance),
+                                         id<FeatureId>("surface")});
+            CHECK_FALSE(lower_world_interactable_input_region(
+                            region, mesh, id<InteractableInstanceId>(instance), false)
+                            .admits_input);
+            if (mesh.primitive == MeshPrimitive::Plane) {
+                CHECK(std::get<noveltea::Rect>(live.shape).y == Catch::Approx(-.2));
+                CHECK(live.source_uv == noveltea::Rect{0, 0, .5f, .6f});
+                CHECK(closure.value().explicit_region_masks.contains(id<AssetId>("image-main")));
+                auto passive = lower_world_interactable_input_region(
+                    reusable->presentation.input_regions.back(), mesh,
+                    id<InteractableInstanceId>(instance), true);
+                CHECK_FALSE(passive.admits_input);
+                CHECK_FALSE(passive.target);
+            } else {
+                CHECK(std::holds_alternative<InputBox>(live.shape));
+            }
+        }
+        for (std::size_t i = 0; i < frame.regions.size(); ++i) {
+            // The normalized triangle covers the top-left of its plane;
+            // the box is centered on the same instance transform.
+            const auto center = i == 0 ? 30.f : 70.f;
+            const auto pointer = mesh.primitive == MeshPrimitive::Plane
+                                     ? noveltea::Vec2{center - 7, 42}
+                                     : noveltea::Vec2{center, 50};
+            const auto hit = pick_world_output(frame, pointer);
+            REQUIRE(hit);
+            CHECK(hit->node == frame.regions[i].node);
+            CHECK(hit->region == frame.regions[i].region.id);
+        }
+        return;
+    }
+    CHECK(closure.value().explicit_region_masks.contains(id<AssetId>("image-main")));
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    RuntimeWorld world(project, state);
+    const auto resolved = resolve_room(project, state);
+    auto runtime = project_snapshot(project, state, &resolved);
+    REQUIRE(runtime);
+    REQUIRE(runtime.value().publication.hotspots.size() == 4);
+    const auto owner = state.current_room_presentation_owner();
+    REQUIRE(owner);
+    RoomStageProjection stages;
+    REQUIRE(stages.recompose(
+        project, world,
+        {{*owner, id<RoomId>("start"), world.resolved_configuration(id<RoomId>("start")),
+          runtime.value(), resolved.overlays}}));
+    const auto& snapshot = stages.snapshot();
+    auto readiness = project.feature_contract()->mounted_readiness(snapshot);
+    REQUIRE(readiness);
+    CHECK(readiness.value().explicit_region_masks.contains(id<AssetId>("image-main")));
+    auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                        {0, 0, 1920, 1080}, snapshot.desired);
+    REQUIRE(frame);
+    auto metadata = runtime.value().publication;
+    metadata.mode = PresentationRuntimeMode::Room;
+    std::set<std::pair<InteractableInstanceId, FeatureId>> hit_targets;
+    std::size_t inert = 0;
+    for (const auto& node : snapshot.stages.front().nodes)
+        for (const auto& attachment : node.attachments)
+            if (const auto* region = std::get_if<InputRegion>(&attachment);
+                region && region->id.text() == "decorative") {
+                CHECK_FALSE(region->admits_input);
+                ++inert;
+            }
+    for (const auto& target : frame.value().regions) {
+        CHECK(target.region.id.text() != "decorative");
+        REQUIRE(target.region.admits_input);
+        const auto& bounds = std::get<noveltea::Rect>(target.region.shape);
+        const auto point =
+            transform_point(multiply(target.view, target.world),
+                            {bounds.x + bounds.width * .2f, bounds.y + bounds.height * .2f, 0});
+        const auto hit = pick_canvas_output(frame.value(), {point.x, point.y},
+                                            [](auto, const auto&, auto) { return 1.f; });
+        REQUIRE(hit);
+        CHECK(hit->node == target.node);
+        CHECK(hit->region == target.region.id);
+        const auto semantic =
+            RoomStageProjection::semantic_hotspot_target(snapshot, metadata, *hit);
+        REQUIRE(semantic);
+        const auto& subject = std::get<compiled::InteractionSubject>(*semantic);
+        const auto& feature = std::get<compiled::FeatureInteractionSubject>(subject);
+        const auto& ref = std::get<InteractableFeatureRef>(feature.feature);
+        hit_targets.emplace(ref.interactable, ref.feature_id);
+    }
+    CHECK(inert == 2);
+    CHECK(hit_targets.size() == 4);
+    for (const auto* instance_id : {"key", "second-key"})
+        for (const auto* feature_id : {"surface", "handle"})
+            CHECK(hit_targets.contains(
+                {id<InteractableInstanceId>(instance_id), id<FeatureId>(feature_id)}));
 }
 
 TEST_CASE("runtime and focused Room hotspot projection preserve semantic eligibility and geometry")

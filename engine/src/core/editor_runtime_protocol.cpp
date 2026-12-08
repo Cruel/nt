@@ -2472,7 +2472,7 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             exact_fields(item,
                          {"resourceId", "sourceKind", "logicalPath", "contentHash", "byteSize",
                           "kind", "sampling", "assetId", "shaderId", "shaderStage", "shaderVariant",
-                          "retainAlphaCoverage", "width", "height"},
+                          "retainAlphaCoverage", "retainRegionMaskCoverage", "width", "height"},
                          diagnostics, path);
             if (!item.is_object())
                 continue;
@@ -2536,6 +2536,15 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.wrong_type",
                                                 "retainAlphaCoverage must be a boolean.",
                                                 path + "/retainAlphaCoverage"));
+            }
+            if (item.contains("retainRegionMaskCoverage")) {
+                if (const auto value =
+                        json_access::member_as<bool>(item, "retainRegionMaskCoverage"))
+                    entry.retain_region_mask_coverage = *value;
+                else
+                    diagnostics.push_back(error("editor_preview.wrong_type",
+                                                "retainRegionMaskCoverage must be a boolean.",
+                                                path + "/retainRegionMaskCoverage"));
             }
             optional_string("assetId", entry.asset_id);
             optional_string("shaderId", entry.shader_id);
@@ -2605,7 +2614,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.invalid_sampling",
                                                 "Sampling is valid only for image Assets.",
                                                 path + "/sampling"));
-                if (entry.retain_alpha_coverage && entry.kind != "image")
+                if ((entry.retain_alpha_coverage || entry.retain_region_mask_coverage) &&
+                    entry.kind != "image")
                     diagnostics.push_back(
                         error("editor_preview.invalid_alpha_coverage_requirement",
                               "Alpha coverage retention is valid only for image Assets.", path));
@@ -2614,7 +2624,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     entry.resource_id != "asset:" + *entry.asset_id ||
                     (entry.kind != "video" && entry.kind != "video-alpha") || !entry.width ||
                     !entry.height || entry.sampling != "linear" || entry.retain_alpha_coverage ||
-                    entry.shader_id || entry.shader_stage || entry.shader_variant ||
+                    entry.retain_region_mask_coverage || entry.shader_id || entry.shader_stage ||
+                    entry.shader_variant ||
                     !entry.logical_path.starts_with("project:/.noveltea/build/prepared-media/"))
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
@@ -4834,7 +4845,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                 exact_fields(value,
                              {"ownerKind", "occurrenceId", "ownerId", "hotspotId", "label",
                               "condition", "inputOrder", "shape", "target", "cursor",
-                              "sourceAssetId", "sourceWidth", "sourceHeight", "placementId"},
+                              "sourceAssetId", "sourceWidth", "sourceHeight", "placementId",
+                              "inputRegion"},
                              diagnostics, path);
                 if (!value.contains("occurrenceId") || !value.contains("sourceAssetId")) {
                     diagnostics.push_back(
@@ -4961,6 +4973,106 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                     diagnostics.push_back(error("editor_preview.wrong_type",
                                                 "Hotspot target must be an object.",
                                                 path + "/target"));
+                }
+                if (const auto input_region = value.find("inputRegion");
+                    input_region != value.end()) {
+                    namespace wire = compiled::wire::detail;
+                    wire::Decoder decoder("focused-room");
+                    const auto p = path + "/inputRegion";
+                    if (typed.owner_kind != "interactable" || typed.alpha_shape || !typed.bounds)
+                        decoder.error(
+                            wire::k_code_variant,
+                            "Additive region requires an Interactable rectangular envelope.", p);
+                    if (decoder.object(*input_region, p,
+                                       {"shape", "polygon", "alphaMask", "alphaThreshold",
+                                        "sampleVisualAlpha", "hitTolerance", "maskMode",
+                                        "maskIndex"})) {
+                        const auto id = HotspotId::create(typed.hotspot_id);
+                        const auto* shape = decoder.member(*input_region, "shape", p);
+                        auto envelope =
+                            shape ? wire::decode_region_envelope(decoder, *shape, p + "/shape")
+                                  : std::nullopt;
+                        if (!id)
+                            decoder.error(wire::k_code_id, "Invalid Input Region ID.", p);
+                        if (!envelope)
+                            decoder.error(wire::k_code_variant, "Invalid Input Region envelope.",
+                                          p + "/shape");
+                        if (id && envelope) {
+                            compiled::InteractableInputRegion region{
+                                {id.value(),
+                                 typed.label,
+                                 {},
+                                 typed.input_order,
+                                 compiled::NoHotspotHighlight{},
+                                 compiled::NoHotspotTarget{},
+                                 std::nullopt},
+                                std::move(*envelope)};
+                            if (const auto polygon = input_region->find("polygon");
+                                polygon != input_region->end()) {
+                                if (!polygon->is_array() || polygon->size() < 3 ||
+                                    polygon->size() > max_input_region_polygon_vertices)
+                                    decoder.error(wire::k_code_type, "Invalid region polygon size.",
+                                                  p + "/polygon");
+                                else
+                                    for (std::size_t i = 0; i < polygon->size(); ++i)
+                                        if (auto vertex = wire::decode_vector2(
+                                                decoder, (*polygon)[i],
+                                                wire::pointer_index(p + "/polygon", i)))
+                                            region.polygon.push_back(*vertex);
+                            }
+                            if (const auto mask = input_region->find("alphaMask");
+                                mask != input_region->end())
+                                region.alpha_mask = decoder.id<AssetId>(*mask, p + "/alphaMask");
+                            if (const auto threshold = input_region->find("alphaThreshold");
+                                threshold != input_region->end())
+                                region.alpha_threshold =
+                                    decoder.finite_number(*threshold, p + "/alphaThreshold")
+                                        .value_or(-1);
+                            if (const auto sample = input_region->find("sampleVisualAlpha");
+                                sample != input_region->end())
+                                region.sample_visual_alpha =
+                                    decoder.boolean(*sample, p + "/sampleVisualAlpha")
+                                        .value_or(false);
+                            if (const auto tolerance = input_region->find("hitTolerance");
+                                tolerance != input_region->end())
+                                region.hit_tolerance_px =
+                                    decoder.finite_number(*tolerance, p + "/hitTolerance")
+                                        .value_or(-1);
+                            if (const auto mode = input_region->find("maskMode");
+                                mode != input_region->end())
+                                region.mask_mode = decoder
+                                                       .enumeration<InputMaskMode>(
+                                                           *mode, p + "/maskMode",
+                                                           {{"alpha", InputMaskMode::Alpha},
+                                                            {"alpha-or-luminance",
+                                                             InputMaskMode::AlphaOrLuminance},
+                                                            {"indexed", InputMaskMode::Indexed}})
+                                                       .value_or(InputMaskMode::Alpha);
+                            if (const auto key = input_region->find("maskIndex");
+                                key != input_region->end())
+                                region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                                    *key, p + "/maskIndex", true);
+                            if (region.alpha_mask && region.sample_visual_alpha)
+                                decoder.error(wire::k_code_variant,
+                                              "Conflicting Input Region masks.", p);
+                            if (typed.bounds &&
+                                std::get<compiled::RectHotspotShape>(region.shape).bounds !=
+                                    compiled::NormalizedRect{typed.bounds->x, typed.bounds->y,
+                                                             typed.bounds->width,
+                                                             typed.bounds->height})
+                                decoder.error(
+                                    wire::k_code_variant,
+                                    "Input Region envelope does not match projected bounds.", p);
+                            StageNode node{.id = StageNodeId::create("preview-region").value()};
+                            node.attachments.emplace_back(
+                                lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+                            auto validated = validate_stage_node(node, StageSpace::Canvas2D);
+                            if (!validated)
+                                append_diagnostics(diagnostics, std::move(validated.error()));
+                            typed.input_region = std::move(region);
+                        }
+                    }
+                    append_diagnostics(diagnostics, decoder.take_diagnostics());
                 }
                 result.world.hotspots.push_back(std::move(typed));
             }

@@ -1471,6 +1471,49 @@ const interactableDefinitionSchema = strict({
     materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
     visual: compiledVisualSchema.nullable(),
     cursor: cursorTargetSchema.nullable().default(null),
+    mesh: strict({
+      primitive: z.enum(['box', 'plane']),
+      size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+      texture: assetReferenceSchema.optional(),
+      transparent: z.boolean().optional(),
+    }).optional(),
+    inputRegions: z
+      .array(
+        strict({
+          ...hotspotCommonShape,
+          target: interactableHotspotTargetSchema,
+          shape: z.discriminatedUnion('kind', [
+            strict({
+              kind: z.literal('rect'),
+              bounds: normalizedRectSchema,
+              motionTracks: z.array(compiledHotspotMotionTrackSchema),
+            }),
+            strict({
+              kind: z.literal('box'),
+              minimum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+              maximum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+            }),
+          ]),
+          polygon: z
+            .array(
+              strict({
+                x: z.number().finite().min(0).max(1),
+                y: z.number().finite().min(0).max(1),
+              }),
+            )
+            .min(3)
+            .max(128)
+            .optional(),
+          alphaMask: assetReferenceSchema.optional(),
+          alphaThreshold: z.number().finite().min(0).max(1).optional(),
+          sampleVisualAlpha: z.boolean().optional(),
+          hitTolerance: z.number().finite().min(0).max(64).optional(),
+          maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+          maskIndex: z.number().int().min(1).max(255).optional(),
+        }),
+      )
+      .max(128)
+      .optional(),
     hotspots: z.discriminatedUnion('kind', [
       strict({ kind: z.literal('none') }),
       strict({
@@ -2761,6 +2804,32 @@ const spatialRectSchema = strict({
   height: positiveFiniteNumber,
 });
 const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const spatialInputRegionSchema = strict({
+  shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
+  rect: spatialRectSchema.optional(),
+  polygon: z
+    .array(z.tuple([finiteNumber.min(0).max(1), finiteNumber.min(0).max(1)]))
+    .min(3)
+    .max(128)
+    .optional(),
+  hitTolerance: finiteNumber.min(0).max(64).optional(),
+  inputOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+  minimum: spatialVec3Schema.optional(),
+  maximum: spatialVec3Schema.optional(),
+  alphaMask: assetReferenceSchema.optional(),
+  alphaThreshold: finiteNumber.min(0).max(1).optional(),
+  maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+  maskIndex: z.number().int().min(1).max(255).optional(),
+  highlight: hotspotHighlightSchema.optional(),
+  sampleVisualAlpha: z.boolean().optional(),
+  signal: compiledCompositionSchemas.emission.optional(),
+  target: z
+    .discriminatedUnion('kind', [
+      strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
+      strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
+    ])
+    .optional(),
+});
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
@@ -2781,22 +2850,8 @@ const stageNodeWireFields = strict({
     transparent: z.boolean().optional(),
   }).optional(),
   camera: spatialCameraSchema.optional(),
-  inputRegion: strict({
-    shape: z.enum(['bounds', 'rect', 'box']),
-    rect: spatialRectSchema.optional(),
-    minimum: spatialVec3Schema.optional(),
-    maximum: spatialVec3Schema.optional(),
-    alphaMask: assetReferenceSchema.optional(),
-    alphaThreshold: finiteNumber.min(0).max(1).optional(),
-    sampleVisualAlpha: z.boolean().optional(),
-    signal: compiledCompositionSchemas.emission.optional(),
-    target: z
-      .discriminatedUnion('kind', [
-        strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
-        strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
-      ])
-      .optional(),
-  }).optional(),
+  inputRegion: spatialInputRegionSchema.optional(),
+  inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,

@@ -45,6 +45,7 @@ struct FocusedEditorManifestProjection {
     std::string kind;
     std::optional<std::string> sampling;
     bool retain_alpha_coverage = false;
+    bool retain_region_mask_coverage = false;
     std::optional<std::string> asset_id;
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
@@ -443,6 +444,9 @@ struct TypedFocusedRoomWorldDefinition {
         std::uint16_t source_width = 0;
         std::uint16_t source_height = 0;
         std::optional<std::string> placement_id;
+        // A bounded, non-dispatching projection of the additive Interactable
+        // Input Region. Semantic target and condition stay in the fields above.
+        std::optional<compiled::InteractableInputRegion> input_region = std::nullopt;
     };
     PresentationSpace presentation_space;
     std::vector<Animation> animations;

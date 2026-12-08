@@ -2003,6 +2003,79 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
         }));
 }
 
+TEST_CASE("Input Region exact mask realizations participate in readiness, prefetch and residency",
+          "[assets][structured-prefetch][spatial][input-region]")
+{
+    auto document = read_comprehensive_project();
+    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
+                                               {"id", "region-mask"},
+                                               {"kind", "image"},
+                                               {"path", "assets/images/region-mask.png"},
+                                               {"sampling", "nearest"},
+                                               {"width", 32},
+                                               {"height", 32}});
+    document["roomStageMounts"] = nlohmann::json::parse(
+        R"({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"sprite","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","alphaMask":{"kind":"asset","id":"region-mask"},
+            "maskMode":"indexed","maskIndex":2,"hitTolerance":4,"highlight":{"kind":"default"}},
+           {"id":"second","shape":"bounds","alphaMask":{"kind":"asset","id":"region-mask"},
+            "maskMode":"indexed","maskIndex":3,"highlight":{"kind":"default"}}
+         ]}]}
+    ])");
+    auto package = package_from_document(std::move(document), "region-mask-admission.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("canvas")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto mandatory = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(mandatory.diagnostics.empty());
+    const auto residency = collector.collect_spatial_residency(nullptr, snapshot.stages.get());
+    REQUIRE(residency.diagnostics.empty());
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    const auto verify = [&](const auto& contains) {
+        CHECK(contains([](const auto& request) {
+            return request.path == "project:/assets/images/region-mask.png" &&
+                   request.retain_region_mask_coverage && !request.region_highlight;
+        }));
+        for (const auto key : {std::uint8_t{2}, std::uint8_t{3}})
+            CHECK(contains([&](const auto& request) {
+                return request.path == "project:/assets/images/region-mask.png" &&
+                       request.sampler == MaterialTextureSampler::ClampNearest &&
+                       request.region_highlight ==
+                           core::InputRegionMaskSelection{core::InputMaskMode::Indexed, .5f, key};
+            }));
+    };
+    for (const auto* closure : {&mandatory, &residency})
+        verify([&](const auto& predicate) {
+            return find_request<assets::TextureAssetRequest>(closure->requests, predicate)
+                .has_value();
+        });
+    verify([&](const auto& predicate) {
+        return std::ranges::any_of(speculative.candidates, [&](const auto& candidate) {
+            const auto* texture =
+                std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+            return texture && predicate(*texture);
+        });
+    });
+}
+
 TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition dependencies",
           "[assets][structured-prefetch][spatial]")
 {

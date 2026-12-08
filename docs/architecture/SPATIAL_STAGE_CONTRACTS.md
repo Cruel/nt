@@ -117,6 +117,104 @@ input. Hit results carry the live node and region IDs, local/world point, distan
 3D, and optional UV and normal. Alpha-masked regions require an available sample meeting
 the threshold; opaque geometry can occlude a 3D hit without providing an input region.
 
+The analytic Input Region model accepts a simple polygon of 3–128 vertices
+in normalized rectangle UV coordinates (top-left origin), or an empty polygon for
+the existing rectangle. Canvas and World planar analytic regions support a bounded tolerance of
+0–64 reference pixels, defaulting to zero. Exact coverage wins before tolerance-only
+coverage; tolerance measures distance to projected polygon or rectangle edges.
+World fallback clips edges against the camera frustum and checks opaque depth at
+both the pointer and the closest exact point. Volumes and Layout panels do not
+support tolerance. Raster tolerance tests exact covered source cells inside the
+logical-pixel search neighborhood, intersected with the analytic shape and crop.
+Static, animated and retained video-alpha samples supply their source raster extent.
+Retained Image masks and alpha coverage carry immutable conservative block
+summaries built during asset preparation. Large source windows visit nearby
+projected blocks first, skip empty blocks, and prune distant blocks only
+after finding closer exact coverage. Mixed blocks still use original texels;
+the index is neither a resampled mask nor a tolerance dilation. Its retained
+memory is included in asset and prefetch accounting.
+Animation-keyed polygon envelopes keep their authored UV coordinates when clipped
+to the displayed source UV rectangle. Exact coverage and tolerance intersect
+the original polygon with that crop, including disconnected concave portions;
+neither stretches the surviving geometry to fill the visible rectangle.
+
+Standalone Stage and Composition nodes may use the existing singular `inputRegion`
+or a collection `inputRegions` (at most 128 uniquely named regions, not both).
+The additive `polygon` and `normalized-rect` shapes use the node's planar bounds
+or primitive Plane extents; `polygon` supplies normalized top-left UV vertices and
+`normalized-rect` supplies a normalized `rect`. The existing `rect` shape retains
+local coordinates. `hitTolerance` and `inputOrder` are optional. Named regions
+without a semantic target, Composition Signal, or Layout panel remain inert.
+The legacy Room and Interactable formats are unchanged.
+
+Explicit masks use the existing Image reference `alphaMask` with an optional
+`maskMode`: `alpha` (the existing alpha-only default), `alpha-or-luminance`
+(alpha if any decoded source pixel is non-opaque; otherwise integer Rec.709 luma),
+or `indexed`. Indexed masks require Nearest sampling, including localized variants,
+and `maskIndex` in 1–255; the decoded red channel supplies the key, with zero red
+or zero alpha reserved for background. On a node, one mask asset cannot assign the
+same key to multiple regions. Missing decoded keys fail candidate preparation.
+Explicit coverage is retained as a separately keyed immutable asset realization;
+the Feature Contract includes it in package closure, prediction and mounted
+residency. Ordinary visual textures do not acquire the extra CPU channels.
+
+For aligned, planar regions, the optional `highlight` accepts
+the existing `none`, `default`, and `material` HotspotOverlay forms (default
+`none`). The highlight is independently keyed by Image Asset, mask mode,
+threshold or index, and asset source generation; tolerance and occurrence are
+not part of that identity. The binary Nearest R8 upload uses the same undilated
+coverage predicate as picking. Candidate preparation retains the mask and
+Material leases before publication. The owner texture remains sampler stage 0,
+and the mask is bound at stage 1. On a World plane, the overlay is a blended,
+depth-tested draw immediately following the owning geometry, without depth writes.
+Custom overlay shaders must declare the mask sampler at stage 1. Unmasked
+analytic regions bind the renderer-owned unit coverage texture at that stage
+without adding an Image dependency or uploading an occurrence-specific mask.
+Aligned sub-envelopes transform the exact coverage triangles into the owning
+raster's UV coordinates. Analytic
+polygons clip the overlay with exact triangulated geometry, independently of
+mask resolution. Canvas direct reservations account for all triangles, and
+World overlays use the same triangulation on depth-tested planes.
+Visual-alpha highlights on Images and sprite-sequence Animations use binary
+alpha-threshold masks derived from each source frame, including frames
+selectable by finite motion operations. Candidate leases keep the masks
+available; the displayed image path selects the exact corresponding mask.
+Canvas video-backed visual-alpha highlights use occurrence-owned binary R8
+threshold pages paired with the decoded WebP alpha ring. Equal byte cutoffs
+share the same realization. Stage and finite-motion samples retain those pages
+and their GPU residency charge; a retained alpha sample prevents overwriting
+its matching threshold page. Video motions without prepared alpha coverage
+fail closed. Highlights require an envelope aligned with the raster owner.
+Animation-keyed envelopes
+use the same active/inactive motion sample and UV crop as picking. The direct
+Canvas reservation covers the maximum clipped triangle count for any sample.
+
+Reusable Interactable definitions can declare `presentation.inputRegions` while
+keeping the legacy `hotspots` variant at `none`. Each region has a stable ID,
+condition, input order, target, cursor, highlight and normalized rectangular
+`shape.bounds` envelope (including existing Animation motion tracks). Optional
+polygon vertices are `{x, y}` coordinates normalized within that envelope.
+The mask and tolerance fields have the same coverage semantics as Stage regions.
+The synthetic Canvas Room Stage lowers each definition region separately for each
+live instance; an owner-relative Feature target resolves to that exact instance
+and Feature ID. A `none` target retains geometry but admits no input. Explicit
+mask, visual-alpha and analytic highlights require an envelope aligned with
+all or a portion of the raster, including Animation motion-keyed envelopes.
+The bounded focused Room document carries the same region envelope, motion
+tracks, polygon and mask/tolerance fields as passive editor geometry, including
+regions with no target. This does not enable gameplay dispatch or hover-mask
+realization in focused Room preview. The lowering does not introduce a
+separate 3D Interactable placement model. The additive reusable
+`presentation.mesh` form uses existing World3D Box/Plane primitives rather
+than a Canvas Visual (the legacy Visual field is null and legacy Hotspots are
+`none`). Regions use normalized rect/polygon envelopes on planes or local
+`shape: {kind: box, minimum, maximum}` volumes in World3D units. The World
+lowering converts top-left authored UVs to the plane's local XY coordinates
+and resolves owner-local Feature targets against the exact supplied Instance;
+it does not admit input without the caller's resolved eligibility. Placement
+on mounted Stages is supplied by the subsequent #730/#731 projection work,
+not by a second legacy Room placement schema.
+
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
 visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.
@@ -130,8 +228,8 @@ centered on the origin (size X/Y); rotate its node to place it on the ground. Vi
 rectangles use their local bounds. The same camera-facing billboard matrix applies to
 the node's draw geometry and regions. World rectangle UVs are top-left, with V increasing
 downward. Only opaque draws contribute occlusion; transparent and billboard draws
-are sorted back-to-front. Equal-distance Region hits retain authored node order and
-descending region input priority within a node. Missing alpha samples fail closed.
+are sorted back-to-front. Visible Region hits use descending input priority, then
+distance and stable authored order. Missing alpha samples fail closed.
 
 ## Shared Feature Contract graph
 

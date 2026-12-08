@@ -11,6 +11,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/text_content.hpp"
 #include "noveltea/core/wait.hpp"
+#include "noveltea/math/geometry.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,20 @@ struct SpatialDefinitions;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class InputMaskMode : std::uint8_t {
+    Alpha,
+    AlphaOrLuminance,
+    Indexed
+};
+enum class MeshPrimitive {
+    Box,
+    Plane
+};
+struct InputBox {
+    Vec3 minimum;
+    Vec3 maximum;
+    bool operator==(const InputBox&) const = default;
+};
 } // namespace noveltea::core
 
 namespace noveltea::core::compiled {
@@ -1053,6 +1068,18 @@ struct InteractableHotspotBehavior {
 struct InteractableCustomHotspot : InteractableHotspotBehavior {
     RectHotspotShape shape;
 };
+// A normalized raster envelope (Canvas Visual or World Plane) or a
+// World-local InputBox. Polygon vertices are normalized within that envelope.
+struct InteractableInputRegion : InteractableHotspotBehavior {
+    std::variant<RectHotspotShape, InputBox> shape;
+    std::vector<Vector2> polygon = {};
+    std::optional<AssetId> alpha_mask = std::nullopt;
+    float alpha_threshold = .5f;
+    bool sample_visual_alpha = false;
+    float hit_tolerance_px = 0;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
+};
 struct NoInteractableHotspots {};
 struct VisualAlphaHotspots {
     InteractableHotspotBehavior hotspot;
@@ -1234,6 +1261,14 @@ struct RoomDefinition {
 };
 
 using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;
+// Placement and transform belong to the mounted Stage occurrence.
+struct InteractableMesh {
+    MeshPrimitive primitive;
+    Vec3 size{1, 1, 1};
+    std::optional<AssetId> texture = std::nullopt;
+    bool transparent = false;
+    bool operator==(const InteractableMesh&) const = default;
+};
 struct InteractablePresentation {
     std::optional<MaterialId> material;
     std::vector<MaterialApplicationParameterOverride> material_parameters;
@@ -1241,6 +1276,8 @@ struct InteractablePresentation {
     std::optional<Visual> visual;
     InteractableHotspots hotspots;
     std::optional<CursorTarget> cursor;
+    std::vector<InteractableInputRegion> input_regions = {};
+    std::optional<InteractableMesh> mesh = std::nullopt;
 };
 struct InteractableDefinition {
     PropertyBearingDefinition<InteractableDefinitionId> identity;

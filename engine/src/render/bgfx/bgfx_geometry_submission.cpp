@@ -95,6 +95,20 @@ void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* 
             vertex.y = command.rotation_origin.y + local_x * sine + local_y * cosine;
         }
     }
+    if (command.overlay_triangle) {
+        const std::array<QuadVertex, 4> corners{vertices[0], vertices[1], vertices[2], vertices[3]};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto uv = (*command.overlay_triangle)[i];
+            const auto blend = [&](float QuadVertex::*field) {
+                return std::lerp(std::lerp(corners[0].*field, corners[1].*field, uv.x),
+                                 std::lerp(corners[3].*field, corners[2].*field, uv.x), uv.y);
+            };
+            vertices[i] = {blend(&QuadVertex::x), blend(&QuadVertex::y), blend(&QuadVertex::u),
+                           blend(&QuadVertex::v), corners[0].r,          corners[0].g,
+                           corners[0].b,          corners[0].a};
+        }
+        vertices[3] = vertices[2];
+    }
 }
 
 bgfx::VertexLayout quad_vertex_layout()
@@ -349,6 +363,13 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
 {
+    if (command.hotspot_overlay) {
+        std::uint16_t program = UINT16_MAX;
+        if (!bind_material_quad(*command.hotspot_overlay, view, program, nullptr))
+            return false;
+        return submit_indexed_world_mesh(*m_render_host, view, command, program,
+                                         m_world_surface_program, m_white_texture, m_sampler);
+    }
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= command.color.a;
@@ -1045,7 +1066,9 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
     if (hotspot_overlay && command.texture.valid())
         hotspot_image = bgfx::TextureHandle{command.texture.handle};
     bgfx::TextureHandle hotspot_mask = BGFX_INVALID_HANDLE;
-    if (command.hotspot_mask && command.hotspot_mask->valid())
+    if (command.hotspot_unit_coverage)
+        hotspot_mask = bgfx::TextureHandle{m_white_texture};
+    else if (command.hotspot_mask && command.hotspot_mask->valid())
         hotspot_mask = bgfx::TextureHandle{command.hotspot_mask->handle};
     const BgfxMaterialBindInputs bind_inputs{
         .role = hotspot_overlay ? ShaderRole::HotspotOverlay : ShaderRole::Engine2D,

@@ -4,6 +4,7 @@
 #include "noveltea/assets/typed_assets.hpp"
 
 #include <cstdint>
+#include <bit>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -43,6 +44,15 @@ namespace noveltea::assets {
 {
     std::string identity = "texture|" + request.path + "|" +
                            std::to_string(static_cast<std::uint32_t>(request.sampler));
+    if (request.retain_region_mask_coverage)
+        identity += "|region-mask";
+    if (request.region_highlight) {
+        const auto& mask = *request.region_highlight;
+        identity += "|region-highlight|" + std::to_string(static_cast<unsigned>(mask.mode)) + "|" +
+                    std::to_string(
+                        std::bit_cast<std::uint32_t>(mask.threshold == 0 ? 0.f : mask.threshold)) +
+                    "|" + std::to_string(mask.index.value_or(0));
+    }
     if (request.video_sample) {
         const auto& video = *request.video_sample;
         identity += "|video|" + std::to_string(video.media_path.size()) + ":" + video.media_path +

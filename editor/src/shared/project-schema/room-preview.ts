@@ -392,6 +392,38 @@ export const focusedRoomWorldDefinitionSchema = strict({
       sourceWidth: z.number().int().positive().max(65535),
       sourceHeight: z.number().int().positive().max(65535),
       placementId: z.string().min(1).nullable(),
+      inputRegion: strict({
+        shape: strict({
+          kind: z.literal('rect'),
+          bounds: normalizedRect,
+          motionTracks: z.array(
+            strict({
+              motionId: z.string().min(1),
+              keyframes: z.array(
+                strict({
+                  timeMs: z.number().int().nonnegative(),
+                  interpolation: z.enum(['hold', 'linear']),
+                  active: z.boolean(),
+                  bounds: normalizedRect,
+                }),
+              ),
+            }),
+          ),
+        }),
+        polygon: z
+          .array(
+            strict({ x: z.number().finite().min(0).max(1), y: z.number().finite().min(0).max(1) }),
+          )
+          .min(3)
+          .max(128)
+          .optional(),
+        alphaMask: z.string().min(1).optional(),
+        alphaThreshold: z.number().finite().min(0).max(1).optional(),
+        sampleVisualAlpha: z.boolean().optional(),
+        hitTolerance: z.number().finite().min(0).max(64).optional(),
+        maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+        maskIndex: z.number().int().min(1).max(255).optional(),
+      }).optional(),
     }),
   ),
 });

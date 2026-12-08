@@ -491,6 +491,18 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                     return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
             }
         }
+        for (const auto& region : definition->presentation.input_regions) {
+            // Reuse the semantic Hotspot publication (including condition,
+            // cursor and capture identity), but let the Stage own its mask.
+            auto behavior = static_cast<const compiled::InteractableHotspotBehavior&>(region);
+            behavior.highlight = compiled::NoHotspotHighlight{};
+            const auto* shape = std::get_if<compiled::RectHotspotShape>(&region.shape);
+            if (!shape)
+                continue;
+            auto added = append(behavior, *shape);
+            if (!added)
+                return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
+        }
     }
     return resolved;
 }

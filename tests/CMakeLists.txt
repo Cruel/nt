@@ -551,6 +551,7 @@ add_executable(noveltea_asset_tests
     assets/asset_request_orchestrator_tests.cpp
     assets/audio_asset_preparation_tests.cpp
     assets/visual_asset_preparation_tests.cpp
+    assets/region_mask_coverage_tests.cpp
     assets/structured_prefetch_tests.cpp
     assets/mandatory_asset_gate_tests.cpp
     assets/asset_reader_tests.cpp

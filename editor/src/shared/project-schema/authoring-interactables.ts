@@ -151,9 +151,55 @@ export const interactableDataSchema = strict({
   ),
   presentation: strict({
     visual: visualSchema.nullable(),
+    mesh: strict({
+      primitive: z.enum(['box', 'plane']),
+      size: z
+        .tuple([
+          z.number().finite().positive(),
+          z.number().finite().positive(),
+          z.number().finite().positive(),
+        ])
+        .optional(),
+      texture: assetRefSchema.optional(),
+      transparent: z.boolean().optional(),
+    }).optional(),
     materialApplication: materialApplicationSchema.nullable(),
     cursor: cursorTargetSchema.nullable().optional(),
     hotspots: interactableHotspotsSchema,
+    inputRegions: z
+      .array(
+        strict({
+          ...hotspotCommonShape,
+          cursor: cursorTargetSchema.nullable().optional(),
+          target: interactableHotspotTargetSchema,
+          shape: z.union([
+            motionTrackedRectHotspotShapeSchema,
+            strict({
+              kind: z.literal('box'),
+              minimum: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+              maximum: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+            }),
+          ]),
+          polygon: z
+            .array(
+              strict({
+                x: z.number().finite().min(0).max(1),
+                y: z.number().finite().min(0).max(1),
+              }),
+            )
+            .min(3)
+            .max(128)
+            .optional(),
+          alphaMask: assetRefSchema.optional(),
+          alphaThreshold: z.number().finite().min(0).max(1).optional(),
+          sampleVisualAlpha: z.boolean().optional(),
+          hitTolerance: z.number().finite().min(0).max(64).optional(),
+          maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+          maskIndex: z.number().int().min(1).max(255).optional(),
+        }),
+      )
+      .max(128)
+      .optional(),
   }),
   features: z.array(featureDataSchema),
   inventories: z.array(inventoryDefinitionSchema),
@@ -291,57 +337,69 @@ export function validateInteractableData(
       );
   };
   validateCursor(data.presentation.cursor, `${base}/presentation/cursor`);
-  if (data.presentation.hotspots.kind === 'custom')
-    data.presentation.hotspots.hotspots.forEach((hotspot, index) => {
-      validateCursor(hotspot.cursor, `${base}/presentation/hotspots/hotspots/${index}/cursor`);
-      const tracks = hotspot.shape.motionTracks ?? [];
-      if (tracks.length === 0) return;
-      const visual = data.presentation.visual;
-      const animation =
-        visual?.kind === 'animation'
-          ? animationDataSchema.safeParse(project.animations[visual.animation.$ref.id]?.data)
-          : null;
-      if (!animation?.success) {
+  const motionHotspots = [
+    ...(data.presentation.hotspots.kind === 'custom'
+      ? data.presentation.hotspots.hotspots.map((hotspot, index) => ({
+          hotspot,
+          path: `${base}/presentation/hotspots/hotspots/${index}`,
+        }))
+      : []),
+    ...(data.presentation.inputRegions ?? []).map((hotspot, index) => ({
+      hotspot,
+      path: `${base}/presentation/inputRegions/${index}`,
+    })),
+  ];
+  motionHotspots.forEach(({ hotspot, path }) => {
+    validateCursor(hotspot.cursor, `${path}/cursor`);
+    if (hotspot.shape.kind !== 'rect') return;
+    const tracks = hotspot.shape.motionTracks ?? [];
+    if (tracks.length === 0) return;
+    const visual = data.presentation.visual;
+    const animation =
+      visual?.kind === 'animation'
+        ? animationDataSchema.safeParse(project.animations[visual.animation.$ref.id]?.data)
+        : null;
+    if (!animation?.success) {
+      diagnostics.push(
+        diagnostic(
+          `${path}/shape/motionTracks`,
+          'Motion-keyed Hotspot geometry requires an Animation Visual.',
+        ),
+      );
+      return;
+    }
+    const seen = new Set<string>();
+    tracks.forEach((track, trackIndex) => {
+      const trackPath = `${path}/shape/motionTracks/${trackIndex}`;
+      if (seen.has(track.motionId))
         diagnostics.push(
           diagnostic(
-            `${base}/presentation/hotspots/hotspots/${index}/shape/motionTracks`,
-            'Motion-keyed Hotspot geometry requires an Animation Visual.',
+            `${trackPath}/motionId`,
+            `Duplicate Hotspot motion track '${track.motionId}'.`,
+          ),
+        );
+      seen.add(track.motionId);
+      const motion = animation.data.motions.find((candidate) => candidate.id === track.motionId);
+      if (!motion) {
+        diagnostics.push(
+          diagnostic(
+            `${trackPath}/motionId`,
+            `Hotspot motion track references missing motion '${track.motionId}'.`,
           ),
         );
         return;
       }
-      const seen = new Set<string>();
-      tracks.forEach((track, trackIndex) => {
-        const trackPath = `${base}/presentation/hotspots/hotspots/${index}/shape/motionTracks/${trackIndex}`;
-        if (seen.has(track.motionId))
+      const duration = animationMotionDurationMs(motion);
+      track.keyframes.forEach((keyframe, keyframeIndex) => {
+        if (duration !== null && keyframe.timeMs > duration)
           diagnostics.push(
             diagnostic(
-              `${trackPath}/motionId`,
-              `Duplicate Hotspot motion track '${track.motionId}'.`,
+              `${trackPath}/keyframes/${keyframeIndex}/timeMs`,
+              `Hotspot motion keyframe exceeds motion duration (${duration} ms).`,
             ),
           );
-        seen.add(track.motionId);
-        const motion = animation.data.motions.find((candidate) => candidate.id === track.motionId);
-        if (!motion) {
-          diagnostics.push(
-            diagnostic(
-              `${trackPath}/motionId`,
-              `Hotspot motion track references missing motion '${track.motionId}'.`,
-            ),
-          );
-          return;
-        }
-        const duration = animationMotionDurationMs(motion);
-        track.keyframes.forEach((keyframe, keyframeIndex) => {
-          if (duration !== null && keyframe.timeMs > duration)
-            diagnostics.push(
-              diagnostic(
-                `${trackPath}/keyframes/${keyframeIndex}/timeMs`,
-                `Hotspot motion keyframe exceeds motion duration (${duration} ms).`,
-              ),
-            );
-        });
       });
     });
+  });
   return diagnostics;
 }

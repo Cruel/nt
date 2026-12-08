@@ -7,8 +7,9 @@
 
 namespace noveltea::core {
 
-using FeatureDependency = std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId,
-                                       LayoutId, MotionTrackId, FontFamilyId, TextStyleId>;
+using FeatureDependency =
+    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId, MotionTrackId,
+                 FontFamilyId, TextStyleId, InteractableDefinitionId, ArchetypeId>;
 using FeatureResource =
     std::variant<AssetId, AnimationId, MaterialId, LayoutId, FontFamilyId, TextStyleId>;
 using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
@@ -34,6 +35,8 @@ struct FeatureClosure {
     std::set<FeatureDependency> reachable;
     std::set<FeatureResource> resources;
     std::set<std::string> required_features;
+    std::set<AssetId> explicit_region_masks;
+    std::set<InputRegionMaskDependency> region_highlight_masks;
 };
 
 struct CompositionOverrideRoot {
@@ -55,7 +58,9 @@ public:
             std::span<const CompositionOverrideRoot> extra_composition_roots = {},
             const CompositionAssetKinds* assets = nullptr,
             const std::set<FeatureResource>& spatial_3d_resources = {},
-            std::span<const FeatureDependency> extra_resource_roots = {});
+            std::span<const FeatureDependency> extra_resource_roots = {},
+            std::span<const compiled::InteractableDefinition> interactables = {},
+            std::span<const compiled::ArchetypeDefinition> archetypes = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }
@@ -91,6 +96,8 @@ private:
         bool requires_spatial_3d = false;
         std::size_t direct_nodes = 0;
         std::map<CompositionId, std::size_t> composition_counts;
+        std::set<AssetId> explicit_region_masks;
+        std::set<InputRegionMaskDependency> region_highlight_masks;
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;
@@ -99,6 +106,7 @@ private:
     std::map<CompositionId, std::set<FeatureDependency>> m_composition_signal_roots;
     std::map<CompositionId, CompositionContract> m_composition_contracts;
     std::optional<CompositionAssetKinds> m_asset_kinds;
+    std::map<AnimationId, std::set<AssetId>> m_animation_mask_images;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     closure(std::span<const FeatureDependency> roots) const;

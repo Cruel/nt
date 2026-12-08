@@ -467,6 +467,67 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     expect(native.conditionVariableIds).toEqual([]);
   });
 
+  it('projects additive Interactable Input Region geometry, including decorative regions', () => {
+    const project = fixture();
+    project.assets['key-image'] = {
+      id: 'key-image',
+      label: 'Key image',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/key.png' },
+        aliases: [],
+        imageMetadata: { width: 64, height: 32, hasAlpha: true, orientation: 1 },
+        sampling: 'nearest',
+      },
+    };
+    const key = defaultInteractableData('Key');
+    key.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'key-image' } },
+    };
+    key.presentation.hotspots = { kind: 'none' };
+    const bounds = { x: 0, y: 0, width: 1, height: 1 };
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 0, y: 1 },
+    ];
+    key.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('Key'),
+        id: 'decorative',
+        target: { kind: 'none' },
+        highlight: { kind: 'none' },
+        shape: { kind: 'rect', bounds },
+        polygon,
+        alphaMask: { $ref: { collection: 'assets', id: 'key-image' } },
+        maskMode: 'indexed',
+        maskIndex: 4,
+        hitTolerance: 6,
+      },
+    ];
+    project.interactables.key!.data = key;
+    const native = nativeRoomProjection(project);
+    expect(native.world.hotspots).toEqual([
+      expect.objectContaining({
+        ownerKind: 'interactable',
+        ownerId: 'key',
+        occurrenceId: 'key',
+        hotspotId: 'decorative',
+        shape: { kind: 'rect', bounds },
+        target: { kind: 'none' },
+        inputRegion: {
+          shape: { kind: 'rect', bounds, motionTracks: [] },
+          polygon,
+          alphaMask: 'key-image',
+          maskMode: 'indexed',
+          maskIndex: 4,
+          hitTolerance: 6,
+        },
+      }),
+    ]);
+  });
+
   it('projects Room mounts from the prepared Layout catalog without leaking standalone sample state', async () => {
     const project = fixture();
     const overlay = defaultLayoutData('Overlay', 'document');

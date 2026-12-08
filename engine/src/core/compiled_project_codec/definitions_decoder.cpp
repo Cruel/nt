@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -416,6 +417,9 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
                                             *time, *interpolation, *active, std::move(*key_bounds)};
                                     })
                               : std::nullopt;
+                      if (keyframes && keyframes->empty())
+                          decoder.error(k_code_variant, "Hotspot motion track must have keyframes.",
+                                        pointer_child(track_pointer, "keyframes"));
                       if (!motion || !keyframes || keyframes->empty())
                           return std::nullopt;
                       for (std::size_t index = 1; index < keyframes->size(); ++index)
@@ -483,6 +487,18 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
     return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, reset};
 }
 } // namespace
+
+std::optional<RectHotspotShape>
+decode_region_envelope(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_rect_hotspot_shape(decoder, value, pointer, true);
+}
+
+std::optional<HotspotHighlight>
+decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_hotspot_highlight(decoder, value, pointer);
+}
 
 std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nlohmann::json& value,
                                                     std::string_view pointer)
@@ -2891,7 +2907,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
     if (presentation_value &&
         decoder.object(*presentation_value, pointer_child(pointer, "presentation"),
                        {"cursor", "hotspots", "material", "materialParameters", "materialTextures",
-                        "visual"})) {
+                        "visual", "inputRegions", "mesh"})) {
         const auto presentation_pointer = pointer_child(pointer, "presentation");
         const auto* material_value =
             decoder.member(*presentation_value, "material", presentation_pointer);
@@ -3041,10 +3057,164 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                 }
             }
         }
+        const auto decode_vec3 = [&](const nlohmann::json& raw,
+                                     const std::string& path) -> std::optional<Vec3> {
+            if (!raw.is_array() || raw.size() != 3) {
+                decoder.error(k_code_type, "Expected three finite coordinates.", path);
+                return std::nullopt;
+            }
+            const auto x = decoder.finite_number(raw[0], pointer_index(path, 0));
+            const auto y = decoder.finite_number(raw[1], pointer_index(path, 1));
+            const auto z = decoder.finite_number(raw[2], pointer_index(path, 2));
+            if (!x || !y || !z)
+                return std::nullopt;
+            const Vec3 result{static_cast<float>(*x), static_cast<float>(*y),
+                              static_cast<float>(*z)};
+            if (!std::isfinite(result.x) || !std::isfinite(result.y) || !std::isfinite(result.z)) {
+                decoder.error(k_code_variant, "Spatial coordinates exceed finite float range.",
+                              path);
+                return std::nullopt;
+            }
+            return result;
+        };
+        std::optional<InteractableMesh> mesh;
+        if (const auto value = presentation_value->find("mesh");
+            value != presentation_value->end()) {
+            const auto p = pointer_child(presentation_pointer, "mesh");
+            if (decoder.object(*value, p, {"primitive", "size", "texture", "transparent"})) {
+                const auto* primitive = decoder.member(*value, "primitive", p);
+                const auto kind =
+                    primitive ? decoder.enumeration<MeshPrimitive>(
+                                    *primitive, pointer_child(p, "primitive"),
+                                    {{"box", MeshPrimitive::Box}, {"plane", MeshPrimitive::Plane}})
+                              : std::nullopt;
+                if (kind) {
+                    mesh = InteractableMesh{*kind};
+                    if (const auto size = value->find("size"); size != value->end())
+                        if (const auto decoded = decode_vec3(*size, pointer_child(p, "size")))
+                            mesh->size = *decoded;
+                    if (const auto texture = value->find("texture"); texture != value->end())
+                        mesh->texture = decode_reference<AssetId>(
+                            decoder, *texture, pointer_child(p, "texture"), "asset");
+                    if (const auto transparent = value->find("transparent");
+                        transparent != value->end())
+                        mesh->transparent =
+                            decoder.boolean(*transparent, pointer_child(p, "transparent"))
+                                .value_or(false);
+                }
+            }
+        }
+        std::vector<InteractableInputRegion> input_regions;
+        if (const auto regions = presentation_value->find("inputRegions");
+            regions != presentation_value->end()) {
+            const auto regions_path = pointer_child(presentation_pointer, "inputRegions");
+            auto decoded = decoder.array<InteractableInputRegion>(
+                *regions, regions_path,
+                [&](const nlohmann::json& item,
+                    const std::string& p) -> std::optional<InteractableInputRegion> {
+                    if (!decoder.object(item, p,
+                                        {"condition", "cursor", "highlight", "id", "inputOrder",
+                                         "label", "target", "shape", "polygon", "alphaMask",
+                                         "alphaThreshold", "sampleVisualAlpha", "hitTolerance",
+                                         "maskMode", "maskIndex"}))
+                        return std::nullopt;
+                    auto common = decode_hotspot_common(decoder, item, p);
+                    const auto* target_value = decoder.member(item, "target", p);
+                    const auto* shape_value = decoder.member(item, "shape", p);
+                    auto target = target_value
+                                      ? decode_interactable_hotspot_target(
+                                            decoder, *target_value, pointer_child(p, "target"))
+                                      : std::nullopt;
+                    std::optional<std::variant<RectHotspotShape, InputBox>> shape;
+                    if (shape_value) {
+                        const auto path = pointer_child(p, "shape");
+                        if (shape_value->is_object() && shape_value->contains("kind") &&
+                            shape_value->at("kind") == "box") {
+                            if (decoder.object(*shape_value, path,
+                                               {"kind", "minimum", "maximum"})) {
+                                const auto* minimum = decoder.member(*shape_value, "minimum", path);
+                                const auto* maximum = decoder.member(*shape_value, "maximum", path);
+                                const auto lo =
+                                    minimum ? decode_vec3(*minimum, pointer_child(path, "minimum"))
+                                            : std::nullopt;
+                                const auto hi =
+                                    maximum ? decode_vec3(*maximum, pointer_child(path, "maximum"))
+                                            : std::nullopt;
+                                if (lo && hi)
+                                    shape = InputBox{*lo, *hi};
+                            }
+                        } else if (auto rect =
+                                       decode_rect_hotspot_shape(decoder, *shape_value, path, true))
+                            shape = std::move(*rect);
+                    }
+                    if (!common || !target || !shape)
+                        return std::nullopt;
+                    InteractableInputRegion region{{std::move(common->id), std::move(common->label),
+                                                    std::move(common->condition),
+                                                    common->input_order,
+                                                    std::move(common->highlight),
+                                                    std::move(*target), std::move(common->cursor)},
+                                                   std::move(*shape)};
+                    if (const auto points = item.find("polygon"); points != item.end()) {
+                        if (!points->is_array() || points->size() < 3 ||
+                            points->size() > max_input_region_polygon_vertices) {
+                            decoder.error(k_code_variant, "Invalid Input Region polygon size.",
+                                          pointer_child(p, "polygon"));
+                            return std::nullopt;
+                        }
+                        auto vertices = decoder.array<Vector2>(
+                            *points, pointer_child(p, "polygon"),
+                            [&](const nlohmann::json& point, const std::string& path) {
+                                return decode_vector2(decoder, point, path);
+                            });
+                        if (!vertices)
+                            return std::nullopt;
+                        region.polygon = std::move(*vertices);
+                    }
+                    if (const auto mask = item.find("alphaMask"); mask != item.end())
+                        region.alpha_mask = decode_reference<AssetId>(
+                            decoder, *mask, pointer_child(p, "alphaMask"), "asset");
+                    if (const auto threshold = item.find("alphaThreshold"); threshold != item.end())
+                        region.alpha_threshold =
+                            decoder.finite_number(*threshold, pointer_child(p, "alphaThreshold"))
+                                .value_or(-1);
+                    if (const auto tolerance = item.find("hitTolerance"); tolerance != item.end())
+                        region.hit_tolerance_px =
+                            decoder.finite_number(*tolerance, pointer_child(p, "hitTolerance"))
+                                .value_or(-1);
+                    if (const auto sample = item.find("sampleVisualAlpha"); sample != item.end())
+                        region.sample_visual_alpha =
+                            decoder.boolean(*sample, pointer_child(p, "sampleVisualAlpha"))
+                                .value_or(false);
+                    if (const auto mode = item.find("maskMode"); mode != item.end())
+                        region.mask_mode =
+                            decoder
+                                .enumeration<InputMaskMode>(
+                                    *mode, pointer_child(p, "maskMode"),
+                                    {{"alpha", InputMaskMode::Alpha},
+                                     {"alpha-or-luminance", InputMaskMode::AlphaOrLuminance},
+                                     {"indexed", InputMaskMode::Indexed}})
+                                .value_or(InputMaskMode::Alpha);
+                    if (const auto index = item.find("maskIndex"); index != item.end())
+                        region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                            *index, pointer_child(p, "maskIndex"), true);
+                    return region;
+                });
+            if (decoded) {
+                decoder.duplicate_ids(
+                    *decoded, regions_path,
+                    [](const InteractableInputRegion& region) -> const HotspotId& {
+                        return region.id;
+                    });
+                input_regions = std::move(*decoded);
+            }
+        }
         if (material_application_ok && visual_ok && cursor_ok && hotspots)
             presentation = InteractablePresentation{
-                std::move(material), std::move(material_parameters), std::move(material_textures),
-                std::move(visual),   std::move(*hotspots),           std::move(cursor)};
+                std::move(material),          std::move(material_parameters),
+                std::move(material_textures), std::move(visual),
+                std::move(*hotspots),         std::move(cursor),
+                std::move(input_regions),     std::move(mesh)};
     }
     if (features)
         decoder.duplicate_ids(*features, pointer_child(pointer, "features"),

@@ -7,6 +7,8 @@
 #include "noveltea/render/quad_batch.hpp"
 
 #include <memory>
+#include <map>
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,6 +41,15 @@ public:
     virtual ~SpriteVideoAlphaSample() = default;
     [[nodiscard]] virtual Texture texture() const noexcept = 0;
     [[nodiscard]] virtual std::optional<float> alpha_at(float u, float v) const noexcept = 0;
+    [[nodiscard]] virtual std::array<std::uint32_t, 2> alpha_extent() const noexcept { return {}; }
+};
+
+// A threshold realization shares the decoded alpha page's lifetime. The
+// raw page handle selects the corresponding undilated binary GPU mask.
+class SpriteVideoAlphaHighlight {
+public:
+    virtual ~SpriteVideoAlphaHighlight() = default;
+    [[nodiscard]] virtual std::optional<Texture> mask(Texture alpha_page) const noexcept = 0;
 };
 
 class SpriteVideoStream {
@@ -63,6 +74,12 @@ public:
     {
         return {};
     }
+    [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float, std::string& error)
+    {
+        error = "Video stream does not support exact alpha highlights.";
+        return {};
+    }
     [[nodiscard]] bool alpha_hit(float u, float v) const noexcept
     {
         return alpha_at(u, v).value_or(0.0f) > 0.0f;
@@ -71,6 +88,7 @@ public:
     {
         return std::nullopt;
     }
+    [[nodiscard]] virtual std::array<std::uint32_t, 2> alpha_extent() const noexcept { return {}; }
 };
 
 struct PreparedSpriteVisual {
@@ -78,6 +96,7 @@ struct PreparedSpriteVisual {
         std::uint64_t duration_ms = 0;
         assets::TextureAsset texture;
         std::optional<assets::AssetLease<assets::TextureAsset>> texture_lease;
+        std::optional<core::AssetId> image_id = std::nullopt;
     };
     std::optional<assets::TextureAsset> texture;
     std::optional<MaterialId> material;
@@ -92,6 +111,10 @@ struct PreparedSpriteVisual {
     std::optional<core::MotionPlaybackPolicy> motion_policy;
     std::uint64_t motion_initial_ms = 0;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> motion_loop_ms;
+    // All sprite images selectable by finite motion operations on this
+    // Animation. Highlight masks can be admitted before any such operation.
+    std::vector<core::AssetId> animation_images = {};
+    std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
 };
 
 struct PreparedHotspotResources {
@@ -99,6 +122,15 @@ struct PreparedHotspotResources {
     std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
     std::optional<assets::HotspotMaskAsset> mask;
     std::optional<assets::AssetLease<assets::HotspotMaskAsset>> mask_lease;
+};
+
+struct PreparedRegionHighlight {
+    MaterialId material;
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    // An analytic region uses the renderer-owned unit coverage texture.
+    std::optional<assets::AssetLease<assets::TextureAsset>> mask;
+    std::vector<MaterialTextureOverride> texture_bindings;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
 };
 
 class SpriteResourceResolver {
@@ -116,6 +148,20 @@ public:
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
     resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
             std::string_view context) = 0;
+    [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
+    resolve_region_mask(const core::AssetId& asset, std::string_view context)
+    {
+        return resolve(asset, std::nullopt, context);
+    }
+    [[nodiscard]] virtual core::Result<PreparedRegionHighlight, core::Diagnostics>
+    resolve_region_highlight(const std::optional<core::InputRegionMaskDependency>&,
+                             const core::compiled::HotspotHighlight&, std::string_view context)
+    {
+        return core::Result<PreparedRegionHighlight, core::Diagnostics>::failure(
+            {{.code = "stage.region_highlight_unavailable",
+              .message = "Input Region highlight resolver unavailable",
+              .source_path = std::string(context)}});
+    }
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
     resolve_visual(const core::compiled::Visual& visual, std::optional<core::MaterialId> material,
                    std::string_view context)

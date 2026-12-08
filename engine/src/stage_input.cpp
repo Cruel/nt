@@ -119,9 +119,12 @@ std::optional<StageHotspotSelection> StageInputController::highlighted() const
 {
     const auto* selected =
         highlight_pressed() ? &m_capture->target : (m_hovered ? &*m_hovered : nullptr);
-    return selected && selected->ref
-               ? std::optional{StageHotspotSelection{selected->node, selected->region}}
-               : std::nullopt;
+    if (!selected)
+        return std::nullopt;
+    const StageHotspotSelection key{selected->node, selected->region};
+    const auto* frame = m_stages.frame();
+    return selected->ref || (frame && frame->region_highlights.contains(key)) ? std::optional{key}
+                                                                              : std::nullopt;
 }
 WorldHotspotDebugObservation StageInputController::debug_observation() const
 {

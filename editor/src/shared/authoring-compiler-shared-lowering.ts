@@ -286,6 +286,25 @@ function compileInteractableHotspots(
   };
 }
 
+function compileInteractableInputRegions(
+  regions: NonNullable<InteractableData['presentation']['inputRegions']>,
+) {
+  return regions.map(({ alphaMask, condition, highlight, target, shape, cursor, ...region }) => ({
+    ...region,
+    condition: compileCondition(condition),
+    highlight: compileHighlight(highlight),
+    target: compileInteractableHotspotTarget(target),
+    shape: shape.kind === 'rect' ? { ...shape, motionTracks: shape.motionTracks ?? [] } : shape,
+    cursor: cursor ?? null,
+    ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+  }));
+}
+
+function compileInteractableMesh(mesh: NonNullable<InteractableData['presentation']['mesh']>) {
+  const { texture, ...fields } = mesh;
+  return { ...fields, ...(texture ? { texture: assetRef(texture)! } : {}) };
+}
+
 function materialRef(ref: { $ref: { id: string } } | null | undefined) {
   return ref ? { kind: 'material' as const, id: ref.$ref.id } : null;
 }
@@ -455,6 +474,16 @@ export function lowerSpatialAuthoringProject(
       textures: fields.materialTextures ?? [],
     };
   };
+  const lowerRegion = <T extends NonNullable<StageNodeData['inputRegion']>>(region: T) => {
+    const { alphaMask, target, signal, highlight, ...geometry } = region;
+    return {
+      ...geometry,
+      ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+      ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
+      ...(signal ? { signal: lowerSignal(signal) } : {}),
+      ...(highlight ? { highlight: compileHighlight(highlight) } : {}),
+    };
+  };
   const lowerNode = (node: StageNodeData): StageNodeWire => {
     const {
       visual,
@@ -462,6 +491,7 @@ export function lowerSpatialAuthoringProject(
       flattenMaterialApplication,
       mesh,
       inputRegion,
+      inputRegions,
       layoutSurface,
       text,
       composition,
@@ -517,19 +547,8 @@ export function lowerSpatialAuthoringProject(
             })(),
           }
         : {}),
-      ...(inputRegion
-        ? {
-            inputRegion: (() => {
-              const { alphaMask, target, signal, ...geometry } = inputRegion;
-              return {
-                ...geometry,
-                ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
-                ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
-                ...(signal ? { signal: lowerSignal(signal) } : {}),
-              };
-            })(),
-          }
-        : {}),
+      ...(inputRegion ? { inputRegion: lowerRegion(inputRegion) } : {}),
+      ...(inputRegions ? { inputRegions: inputRegions.map(lowerRegion) } : {}),
       ...(layoutSurface
         ? {
             layoutSurface: (() => {
@@ -1382,6 +1401,12 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...compileMaterialApplication(data.presentation.materialApplication),
         cursor: data.presentation.cursor ?? null,
         hotspots: compileInteractableHotspots(data.presentation.hotspots),
+        ...(data.presentation.mesh
+          ? { mesh: compileInteractableMesh(data.presentation.mesh) }
+          : {}),
+        ...(data.presentation.inputRegions
+          ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
+          : {}),
       },
     });
   }
@@ -1930,6 +1955,12 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             ...compileMaterialApplication(data.presentation.materialApplication),
             cursor: data.presentation.cursor ?? null,
             hotspots: compileInteractableHotspots(data.presentation.hotspots),
+            ...(data.presentation.mesh
+              ? { mesh: compileInteractableMesh(data.presentation.mesh) }
+              : {}),
+            ...(data.presentation.inputRegions
+              ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
+              : {}),
           },
         },
       });

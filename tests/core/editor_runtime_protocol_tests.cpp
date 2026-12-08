@@ -536,6 +536,76 @@ TEST_CASE("focused Room decoder admits inert Hotspot targets")
     CHECK_FALSE(hotspot.target.secondary_id);
 }
 
+TEST_CASE("focused Room decoder preserves inert additive Interactable Input Regions",
+          "[input-region][focused-room]")
+{
+    auto document = focused_room_document();
+    document["world"]["interactables"] =
+        nlohmann::json::array({{{"occurrenceId", "key-instance"},
+                                {"interactableId", "key"},
+                                {"condition", {{"kind", "always"}}},
+                                {"placementId", "key-placement"},
+                                {"visual", {{"kind", "image"}, {"assetId", "key-image"}}},
+                                {"materialId", nullptr},
+                                {"materialParameters", nlohmann::json::array()},
+                                {"materialTextures", nlohmann::json::array()},
+                                {"enabled", true},
+                                {"visible", true},
+                                {"occurrenceVisible", true},
+                                {"order", 0}}});
+    const nlohmann::json bounds{{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}};
+    document["world"]["hotspots"] = nlohmann::json::array(
+        {{{"ownerKind", "interactable"},
+          {"occurrenceId", "key-instance"},
+          {"ownerId", "key"},
+          {"hotspotId", "draft"},
+          {"label", "Draft"},
+          {"condition", {{"kind", "always"}}},
+          {"inputOrder", 3},
+          {"shape", {{"kind", "rect"}, {"bounds", bounds}}},
+          {"target", {{"kind", "none"}}},
+          {"cursor", "pointer"},
+          {"sourceAssetId", "key-image"},
+          {"sourceWidth", 64},
+          {"sourceHeight", 32},
+          {"placementId", "key-placement"},
+          {"inputRegion",
+           {{"shape",
+             {{"kind", "rect"}, {"bounds", bounds}, {"motionTracks", nlohmann::json::array()}}},
+            {"polygon", {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}}},
+            {"alphaMask", "key-mask"},
+            {"maskMode", "indexed"},
+            {"maskIndex", 4},
+            {"hitTolerance", 6}}}}});
+    const auto decoded = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().world.hotspots.size() == 1);
+    const auto& hotspot = decoded.value().world.hotspots.front();
+    REQUIRE(hotspot.input_region);
+    CHECK(hotspot.target.kind == "none");
+    CHECK(hotspot.input_region->polygon.size() == 3);
+    CHECK(hotspot.input_region->mask_mode == InputMaskMode::Indexed);
+    CHECK(hotspot.input_region->mask_index == 4);
+    CHECK(hotspot.input_region->hit_tolerance_px == 6);
+    const auto lowered =
+        lower_interactable_input_region(*hotspot.input_region, {0, 0, 64, 32}, false);
+    CHECK_FALSE(lowered.admits_input);
+    CHECK(lowered.polygon.size() == 3);
+    auto invalid = document;
+    invalid["world"]["hotspots"][0]["inputRegion"]["maskIndex"] = 0;
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["world"]["hotspots"][0]["inputRegion"]["hitTolerance"] = -1;
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["world"]["hotspots"][0]["inputRegion"]["polygon"][1]["x"] = 2;
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["world"]["hotspots"][0]["inputRegion"]["shape"]["motionTracks"] =
+        nlohmann::json::array({{{"motionId", "invalid"}, {"keyframes", nlohmann::json::array()}}});
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+}
+
 TEST_CASE("focused Room decoder carries mounted Layout contracts with runtime defaults")
 {
     auto document = focused_room_document();

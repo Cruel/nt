@@ -249,18 +249,22 @@ public:
         m_probe->prepared_bytes.store(prepared.bytes.size(), std::memory_order_relaxed);
         const auto alpha_bytes =
             prepared.alpha_coverage ? prepared.alpha_coverage->retained_bytes() : 0u;
+        const auto mask_bytes =
+            prepared.region_mask_coverage ? prepared.region_mask_coverage->retained_bytes() : 0u;
         auto probe = m_probe;
         return core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>::
             success(
-                {.asset =
-                     assets::TextureAsset{.handle = 71,
-                                          .path = std::move(prepared.request.path),
-                                          .width = prepared.width,
-                                          .height = prepared.height,
-                                          .sampler = prepared.request.sampler,
-                                          .mip_count = prepared.mip_count,
-                                          .alpha_coverage = std::move(prepared.alpha_coverage)},
-                 .cost = {.prepared_cpu_bytes = alpha_bytes, .gpu_bytes = prepared.bytes.size()},
+                {.asset = assets::TextureAsset{.handle = 71,
+                                               .path = std::move(prepared.request.path),
+                                               .width = prepared.width,
+                                               .height = prepared.height,
+                                               .sampler = prepared.request.sampler,
+                                               .mip_count = prepared.mip_count,
+                                               .alpha_coverage = std::move(prepared.alpha_coverage),
+                                               .region_mask_coverage =
+                                                   std::move(prepared.region_mask_coverage)},
+                 .cost = {.prepared_cpu_bytes = alpha_bytes + mask_bytes,
+                          .gpu_bytes = prepared.bytes.size()},
                  .destroy_on_owner = [probe = std::move(probe)](assets::TextureAsset&) {
                      if (std::this_thread::get_id() != probe->owner_thread)
                          probe->wrong_owner_thread.store(true, std::memory_order_relaxed);
@@ -835,6 +839,57 @@ TEST_CASE("Demand promotes an in-flight texture capability prefetch enrichment",
     shutdown(executor);
 }
 
+TEST_CASE("Explicit mask residency retains decoded channels without upgrading visual textures",
+          "[assets][region-mask]")
+{
+    bool large = false;
+    SECTION("single texel") {}
+    SECTION("retained block summaries") { large = true; }
+    jobs::InlineJobExecutor executor;
+    core::AssetTelemetryRecorder telemetry(128);
+    auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget(), &telemetry,
+                                                                     executor.mode());
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    {
+        assets::AssetManager manager;
+        auto source = std::make_shared<RecordingAssetSource>(
+            "textures/one.png", large ? compressible_32_pixel_png() : one_pixel_png(), probe);
+        manager.mount("project", source);
+        TestTextureLoader loader(manager, probe);
+        manager.bind_texture_loader(&loader);
+        REQUIRE(manager.configure_async_requests(executor, residency, &telemetry));
+        const assets::TextureAssetRequest visual{.path = "project:/textures/one.png",
+                                                 .sampler = MaterialTextureSampler::ClampNearest};
+        auto mask = visual;
+        mask.retain_region_mask_coverage = true;
+        auto visual_request = manager.request_texture(visual, assets::AssetRequestReason::Demand);
+        REQUIRE(visual_request);
+        auto mask_request = manager.request_texture(mask, assets::AssetRequestReason::Demand);
+        REQUIRE(mask_request);
+        auto visual_handle = std::move(visual_request).value();
+        auto mask_handle = std::move(mask_request).value();
+        REQUIRE(drive_until(executor, [&] {
+            return visual_handle.state() == assets::AssetRequestState::Ready &&
+                   mask_handle.state() == assets::AssetRequestState::Ready;
+        }));
+        auto visual_lease = std::move(visual_handle).take_ready();
+        auto mask_lease = std::move(mask_handle).take_ready();
+        REQUIRE(visual_lease);
+        REQUIRE(mask_lease);
+        CHECK_FALSE((*visual_lease)->region_mask_coverage);
+        REQUIRE((*mask_lease)->region_mask_coverage);
+        CHECK((*mask_lease)->region_mask_coverage->valid());
+        CHECK(bool((*mask_lease)->region_mask_coverage->spatial_index) == large);
+        CHECK(visual_lease->cache_key() != mask_lease->cache_key());
+        CHECK(probe->finalizations.load(std::memory_order_relaxed) == 2);
+        const auto cost = residency->accounting_on_owner().current;
+        CHECK(cost.gpu_bytes == (large ? 8u * 32u * 32u : 8u));
+        CHECK(cost.prepared_cpu_bytes == (*mask_lease)->region_mask_coverage->retained_bytes());
+    }
+    shutdown(executor);
+}
+
 TEST_CASE("Texture alpha coverage sampling uses exact fixed bit layout and clamped UVs",
           "[assets][texture-alpha]")
 {
@@ -1287,6 +1342,10 @@ TEST_CASE("Visual asset cache-key builders include options and source generation
           assets::make_texture_cache_key(linear, first));
     CHECK(assets::make_texture_cache_key(linear, first) ==
           assets::make_texture_cache_key(linear_with_alpha, first));
+    auto explicit_mask = linear;
+    explicit_mask.retain_region_mask_coverage = true;
+    CHECK(assets::make_texture_cache_key(explicit_mask, first) !=
+          assets::make_texture_cache_key(linear, first));
     CHECK(assets::make_texture_cache_key(nearest, first).source_generation == first);
     CHECK(assets::make_texture_cache_key(nearest, first) !=
           assets::make_texture_cache_key(nearest, second));

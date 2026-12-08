@@ -1,8 +1,10 @@
 #pragma once
 
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/assets/region_mask_coverage.hpp"
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/typography.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/shader_manifest.hpp"
@@ -108,6 +110,9 @@ struct TextureAssetRequest {
     bool retain_alpha_coverage = false;
     std::optional<PreparedVideoTextureSample> video_sample = std::nullopt;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
+    // Separate immutable cache realization, not an upgrade of ordinary visual alpha.
+    bool retain_region_mask_coverage = false;
+    std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
 };
 
 struct TextureAlphaCoverage {
@@ -116,10 +121,12 @@ struct TextureAlphaCoverage {
     std::uint32_t row_stride_bytes = 0;
     std::vector<std::uint8_t> occupancy_bits;
     std::vector<std::uint8_t> alpha_samples{};
+    std::shared_ptr<const RasterCoverageIndex> spatial_index = nullptr;
 
     [[nodiscard]] std::size_t retained_bytes() const noexcept
     {
-        return occupancy_bits.capacity() + alpha_samples.capacity();
+        return occupancy_bits.capacity() + alpha_samples.capacity() +
+               (spatial_index ? spatial_index->retained_bytes() : 0);
     }
 };
 
@@ -134,6 +141,8 @@ struct TextureAsset {
     std::shared_ptr<VideoTextureSource> video_source = nullptr;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
     std::shared_ptr<VideoTextureResidencyPin> video_residency_pin = nullptr;
+    std::shared_ptr<const RegionMaskCoverage> region_mask_coverage = nullptr;
+    std::optional<core::InputRegionMaskSelection> region_highlight = std::nullopt;
 };
 
 class VideoTextureResidencyPin {

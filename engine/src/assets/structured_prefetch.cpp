@@ -293,16 +293,34 @@ struct StructuredAssetDependencyIndex::Impl {
                         asset->second->height) {
                         const auto pixels =
                             saturating_multiply(*asset->second->width, *asset->second->height);
-                        estimate.cost.gpu_bytes = saturating_multiply(pixels, 4);
+                        estimate.cost.gpu_bytes =
+                            request.region_highlight ? pixels : saturating_multiply(pixels, 4);
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = pixels;
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                pixels, RasterCoverageIndex::estimate_bytes(
+                                            *asset->second->width, *asset->second->height, false));
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes,
+                                saturating_add(
+                                    saturating_add(saturating_multiply(pixels, 2u), 256u),
+                                    RasterCoverageIndex::estimate_bytes(
+                                        *asset->second->width, *asset->second->height, true)));
                         estimate.kind = PrefetchCostEstimateKind::Metadata;
                     } else {
                         // Unknown image dimensions must not force decode merely to price
                         // speculation. A 2048x2048 RGBA surface is deliberately conservative.
-                        estimate.cost.gpu_bytes = 16u * 1024u * 1024u;
+                        estimate.cost.gpu_bytes =
+                            (request.region_highlight ? 4u : 16u) * 1024u * 1024u;
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = 4u * 1024u * 1024u;
+                            estimate.cost.prepared_cpu_bytes =
+                                4u * 1024u * 1024u +
+                                RasterCoverageIndex::estimate_bytes(2048, 2048, false);
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes,
+                                8u * 1024u * 1024u + 256u +
+                                    RasterCoverageIndex::estimate_bytes(2048, 2048, true));
                     }
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
                     if (request.width != 0 && request.height != 0) {
@@ -346,7 +364,8 @@ struct StructuredAssetDependencyIndex::Impl {
 
     void append_asset(DescriptorAccumulator& output, const core::AssetId& id,
                       core::compiled::AssetKind expected, core::Diagnostics& collection_diagnostics,
-                      std::string_view context, bool retain_alpha_coverage = false) const
+                      std::string_view context, bool retain_alpha_coverage = false,
+                      bool retain_region_mask_coverage = false) const
     {
         const auto* asset = find_asset(id);
         if (asset == nullptr) {
@@ -360,9 +379,13 @@ struct StructuredAssetDependencyIndex::Impl {
                                "' to have the required typed kind");
             return;
         }
-        if (expected == core::compiled::AssetKind::Image)
-            output.add(texture_descriptor(*asset, source_generation, retain_alpha_coverage));
-        else if (expected == core::compiled::AssetKind::Font)
+        if (expected == core::compiled::AssetKind::Image) {
+            auto descriptor = texture_descriptor(*asset, source_generation, retain_alpha_coverage);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.retain_region_mask_coverage = retain_region_mask_coverage;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(descriptor);
+        } else if (expected == core::compiled::AssetKind::Font)
             output.add(font_descriptor(*asset, source_generation));
     }
 
@@ -550,6 +573,25 @@ struct StructuredAssetDependencyIndex::Impl {
                                       const core::compiled::InteractableDefinition& interactable,
                                       core::Diagnostics& collection_diagnostics) const
     {
+        if (!interactable.presentation.input_regions.empty() || interactable.presentation.mesh) {
+            if (const auto* graph = package->project().feature_contract()) {
+                const std::array<core::FeatureDependency, 1> roots{interactable.identity.id};
+                append_spatial_resources(output, graph->runtime_demand(roots),
+                                         collection_diagnostics);
+            }
+            for (const auto& region : interactable.presentation.input_regions)
+                if (region.alpha_mask && region.mask_mode == core::InputMaskMode::Alpha)
+                    append_asset(output, *region.alpha_mask, core::compiled::AssetKind::Image,
+                                 collection_diagnostics, "Interactable Input Region alpha mask",
+                                 true);
+            if (interactable.presentation.mesh && interactable.presentation.mesh->texture &&
+                std::ranges::any_of(interactable.presentation.input_regions,
+                                    &core::compiled::InteractableInputRegion::sample_visual_alpha))
+                append_asset(output, *interactable.presentation.mesh->texture,
+                             core::compiled::AssetKind::Image, collection_diagnostics,
+                             "Interactable World visual-alpha texture", true);
+            return;
+        }
         const auto* custom = std::get_if<core::compiled::CustomInteractableHotspots>(
             &interactable.presentation.hotspots);
         if (!custom || custom->hotspots.empty() || !interactable.presentation.visual)
@@ -764,6 +806,26 @@ struct StructuredAssetDependencyIndex::Impl {
                 },
                 resource);
         }
+        for (const auto& id : closure.value_if()->explicit_region_masks)
+            append_asset(output, id, core::compiled::AssetKind::Image, diagnostics,
+                         "Stage explicit region mask", false, true);
+        for (const auto& mask : closure.value_if()->region_highlight_masks) {
+            const auto* asset = find_asset(mask.asset);
+            if (!asset || asset->kind != core::compiled::AssetKind::Image) {
+                add_diagnostic(diagnostics, "assets.region_highlight_asset_missing",
+                               "Region highlight requires an Image Asset: " + mask.asset.text());
+                continue;
+            }
+            if (mask.selection.mode == core::InputMaskMode::Alpha)
+                append_asset(output, mask.asset, core::compiled::AssetKind::Image, diagnostics,
+                             "Stage alpha region mask", true);
+            auto descriptor = texture_descriptor(*asset, source_generation, false);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.sampler = MaterialTextureSampler::ClampNearest;
+            request.region_highlight = mask.selection;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(std::move(descriptor));
+        }
     }
 
     // The mounted graph carries typed Stage Text Style roots, but an inline
@@ -905,7 +967,10 @@ struct StructuredAssetDependencyIndex::Impl {
                 if (interactable->presentation.visual) {
                     const bool retain_alpha_coverage =
                         std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                            interactable->presentation.hotspots);
+                            interactable->presentation.hotspots) ||
+                        std::ranges::any_of(
+                            interactable->presentation.input_regions,
+                            [](const auto& region) { return region.sample_visual_alpha; });
                     append_visual(output, *interactable->presentation.visual,
                                   collection_diagnostics, "Room initial interactable",
                                   retain_alpha_coverage);
@@ -1310,7 +1375,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                 !region->sample_visual_alpha)
                                 m_index.m_impl->append_asset(
                                     current, *region->alpha_mask, core::compiled::AssetKind::Image,
-                                    current_diagnostics, "mounted Stage Input Region mask", true);
+                                    current_diagnostics, "mounted Stage Input Region mask",
+                                    !region->uses_explicit_mask_coverage(),
+                                    region->uses_explicit_mask_coverage());
                         } else if (const auto* layout =
                                        std::get_if<core::LayoutSurface>(&attachment)) {
                             m_index.m_impl->append_layout(current, layout->layout,
@@ -1322,7 +1389,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                             if (mesh->texture)
                                 m_index.m_impl->append_asset(
                                     current, *mesh->texture, core::compiled::AssetKind::Image,
-                                    current_diagnostics, "mounted Stage Mesh texture");
+                                    current_diagnostics, "mounted Stage Mesh texture",
+                                    sample_alpha);
                             if (mesh->material)
                                 append_application(*mesh->material, authored);
                         }

@@ -88,6 +88,10 @@ struct QuadCommand {
     std::optional<RenderSurface> surface_source = std::nullopt;
     std::optional<std::array<std::uint16_t, 2>> grid = std::nullopt;
     std::optional<StageTextPaint> text = std::nullopt;
+    // Exact analytic clip of an overlay, expressed in the owning quad's
+    // normalized UV. Submitted as one triangle plus a degenerate triangle.
+    std::optional<std::array<Vec2, 3>> overlay_triangle = std::nullopt;
+    bool hotspot_unit_coverage = false;
 };
 
 class QuadBatch {

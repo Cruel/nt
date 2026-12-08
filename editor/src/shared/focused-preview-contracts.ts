@@ -172,6 +172,7 @@ const authoringManifestEntrySchema = z
       kind: z.literal('image'),
       sampling: z.enum(imageSamplingValues),
       retainAlphaCoverage: z.boolean().optional(),
+      retainRegionMaskCoverage: z.boolean().optional(),
     }),
     strict({
       ...authoringManifestBase,
@@ -314,6 +315,7 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
         kind: z.literal('image'),
         sampling: z.enum(imageSamplingValues),
         retainAlphaCoverage: z.boolean().optional(),
+        retainRegionMaskCoverage: z.boolean().optional(),
       }),
       strict({
         ...nativeBase,
@@ -394,6 +396,9 @@ export const projectNativeManifest = (
             sampling: entry.sampling,
             ...(entry.pinnedFetchPath && entry.retainAlphaCoverage === true
               ? { retainAlphaCoverage: true }
+              : {}),
+            ...(entry.pinnedFetchPath && entry.retainRegionMaskCoverage === true
+              ? { retainRegionMaskCoverage: true }
               : {}),
           }
         : {
