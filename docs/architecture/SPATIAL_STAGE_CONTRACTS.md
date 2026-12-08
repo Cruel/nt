@@ -171,7 +171,9 @@ selectable by finite motion operations. Candidate leases keep the masks
 available; the displayed image path selects the exact corresponding mask.
 Video-backed visual-alpha highlights require a future exact threshold-page
 realization; unsupported video highlight combinations fail closed. Highlights
-currently require a fixed envelope aligned with the raster owner.
+require an envelope aligned with the raster owner. Animation-keyed envelopes
+use the same active/inactive motion sample and UV crop as picking. The direct
+Canvas reservation covers the maximum clipped triangle count for any sample.
 
 Reusable Interactable definitions can declare `presentation.inputRegions` while
 keeping the legacy `hotspots` variant at `none`. Each region has a stable ID,
@@ -182,8 +184,8 @@ The mask and tolerance fields have the same coverage semantics as Stage regions.
 The synthetic Canvas Room Stage lowers each definition region separately for each
 live instance; an owner-relative Feature target resolves to that exact instance
 and Feature ID. A `none` target retains geometry but admits no input. Explicit
-mask, visual-alpha and analytic highlights currently require a fixed envelope
-aligned with all or a portion of the raster.
+mask, visual-alpha and analytic highlights require an envelope aligned with
+all or a portion of the raster, including Animation motion-keyed envelopes.
 The bounded focused Room document carries the same region envelope, motion
 tracks, polygon and mask/tolerance fields as passive editor geometry, including
 regions with no target. This does not enable gameplay dispatch or hover-mask

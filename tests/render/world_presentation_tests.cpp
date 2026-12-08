@@ -3346,6 +3346,9 @@ TEST_CASE("Motion-keyed polygons preserve authored coverage through a cropped Vi
                     region && region->id.text() == "tracked") {
                     region->polygon = {{0, 0}, {1, 0}, {0, 1}};
                     region->legacy_owner_order = false;
+                    region->highlight = compiled::DefaultHotspotHighlight{};
+                    region->source_uv = {.25f, 0, .5f, 1};
+                    region->polygon_uv = region->source_uv;
                     configured = true;
                     for (auto& item : node.attachments)
                         if (auto* visual = std::get_if<core::Visual>(&item))
@@ -3355,17 +3358,53 @@ TEST_CASE("Motion-keyed polygons preserve authored coverage through a cropped Vi
     REQUIRE(configured);
     publication.stages = stage_snapshot;
     REQUIRE(backend.reconcile(publication, {100, 100}));
+    REQUIRE(backend.frame()->region_highlights.size() == 1);
+    const auto selection = backend.frame()->region_highlights.begin()->first;
+    const auto highlighted = [&] {
+        return backend.highlight(*backend.revision(), backend.frame()->outputs.front(), selection,
+                                 false);
+    };
+    const auto covers = [&](Vec2 point) {
+        const auto overlay = highlighted();
+        if (!overlay)
+            return false;
+        const auto inside = [&](const QuadCommand& command) {
+            if (!command.overlay_triangle)
+                return true;
+            const auto& t = *command.overlay_triangle;
+            const auto side = [&](Vec2 a, Vec2 b) {
+                return (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+            };
+            const auto a = side(t[0], t[1]), b = side(t[1], t[2]), c = side(t[2], t[0]);
+            return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+        };
+        return inside(overlay->command) ||
+               std::ranges::any_of(overlay->additional_commands, inside);
+    };
+    DirectCanvasDemand demand;
+    demand.add_frame(*backend.frame());
     RuntimeClockUpdate clock;
     backend.realize(clock);
     CHECK(backend.pick({90, 20}));
     CHECK_FALSE(backend.pick({10, 80}));
+    CHECK(covers({.9f, .2f}));
+    CHECK_FALSE(covers({.1f, .8f}));
+    REQUIRE(highlighted());
+    CHECK(highlighted()->command.hotspot_bounds == Rect{.25f, 0, .5f, 1});
+    CHECK(demand.quads >= 2 + highlighted()->additional_commands.size());
     clock.gameplay_time = std::chrono::milliseconds{75};
     backend.realize(clock);
     CHECK_FALSE(backend.pick({90, 20}));
     CHECK(backend.pick({10, 80}));
+    CHECK_FALSE(covers({.9f, .2f}));
+    CHECK(covers({.1f, .8f}));
+    REQUIRE(highlighted());
+    CHECK(highlighted()->command.hotspot_bounds == Rect{.25f, 0, .5f, 1});
+    CHECK(demand.quads >= 2 + highlighted()->additional_commands.size());
     clock.gameplay_time = std::chrono::milliseconds{125};
     backend.realize(clock);
     CHECK_FALSE(backend.pick({10, 80}));
+    CHECK_FALSE(highlighted());
 }
 
 TEST_CASE(

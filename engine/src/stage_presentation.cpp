@@ -113,6 +113,42 @@ void map_region_bounds(core::InputRegion& region, core::compiled::NormalizedRect
     region.include_max_y = bottom < source_bottom || source_bottom >= 1;
 }
 
+// Both hit testing and the overlay consume the exact same sampled envelope.
+// A finite motion sample on this output takes precedence over the live sprite.
+void sample_canvas_region(core::InputRegion& region, const core::compiled::RectHotspotShape& shape,
+                          const core::CanvasSpriteDraw& draw, const RealizedStageFrame& frame,
+                          const RealizedStageOutput& output)
+{
+    const StageSpriteKey key{draw.node, draw.attachment_index};
+    const auto sprite = frame.sprites.find(key);
+    const auto motion = output.motion_samples.find(key);
+    const auto bounds =
+        motion == output.motion_samples.end()
+            ? sample_region(shape, sprite == frame.sprites.end() ? nullptr : &sprite->second)
+            : core::compiled::sample_hotspot_shape(shape, motion->second.motion,
+                                                   motion->second.phase_ms);
+    if (bounds)
+        map_region_bounds(region, *bounds, draw.visual.bounds, draw.visual.source_uv);
+    else
+        region.admits_input = false;
+}
+
+using RegionTriangles = std::vector<std::array<Vec2, 3>>;
+std::optional<RegionTriangles> highlight_triangles_in_owner_uv(const core::InputRegion& region,
+                                                               Rect owner_uv)
+{
+    auto triangles = core::input_region_highlight_triangles(region);
+    if (triangles)
+        for (auto& triangle : *triangles)
+            for (auto& point : triangle) {
+                point.x = (region.source_uv.x + point.x * region.source_uv.width - owner_uv.x) /
+                          owner_uv.width;
+                point.y = (region.source_uv.y + point.y * region.source_uv.height - owner_uv.y) /
+                          owner_uv.height;
+            }
+    return triangles;
+}
+
 core::Quaternion multiply_quaternions(core::Quaternion a, core::Quaternion b) noexcept
 {
     const core::Quaternion product{a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -546,9 +582,22 @@ void DirectCanvasDemand::add(const QuadBatch& batch, std::size_t extra)
 void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
 {
     std::size_t highlight_quads = frame.highlights.empty() ? 0 : 1;
-    for (const auto& [_, highlight] : frame.region_highlights)
+    for (const auto& [selection, highlight] : frame.region_highlights) {
         highlight_quads = std::max(
             highlight_quads, highlight.triangles ? highlight.triangles->size() : std::size_t{1});
+        if (frame.animated_regions.contains(selection))
+            for (const auto& stage : frame.snapshot->stages)
+                for (const auto& node : stage.nodes)
+                    if (node.occurrence == selection.node)
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                                region && region->id == selection.region)
+                                // Clipping one triangle to four half planes
+                                // yields at most seven vertices (five triangles).
+                                highlight_quads = std::max(
+                                    highlight_quads,
+                                    5 * (std::max<std::size_t>(4, region->polygon.size()) - 2));
+    }
     for (const auto& output : frame.outputs)
         if (direct_canvas_output(output))
             add_output(frame, output, output.geometry.admits_input ? highlight_quads : 0);
@@ -879,20 +928,11 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 const auto* visual = std::get_if<core::Visual>(&node.attachments[*owner]);
                 const Rect owner_uv = visual ? visual->source_uv : Rect{0, 0, 1, 1};
                 if (!region->polygon.empty() || region->source_uv != owner_uv) {
-                    triangles = core::input_region_highlight_triangles(*region);
+                    triangles = highlight_triangles_in_owner_uv(*region, owner_uv);
                     if (!triangles)
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.region_highlight_geometry_invalid",
                             "Input Region highlight polygon cannot be triangulated");
-                    for (auto& triangle : *triangles)
-                        for (auto& point : triangle) {
-                            point.x = (region->source_uv.x + point.x * region->source_uv.width -
-                                       owner_uv.x) /
-                                      owner_uv.width;
-                            point.y = (region->source_uv.y + point.y * region->source_uv.height -
-                                       owner_uv.y) /
-                                      owner_uv.height;
-                        }
                 }
                 const auto owner_index = *owner;
                 if (!region->sample_visual_alpha && previous && !refresh_resources) {
@@ -2061,6 +2101,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         };
         QuadCommand command;
         Rect region_uv;
+        std::optional<RegionTriangles> sampled_triangles;
         std::size_t index = 0;
         if (output.world) {
             const auto& world = *output.world;
@@ -2096,6 +2137,18 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
             if (index >= output.batch.commands().size())
                 return std::nullopt;
             command = output.batch.commands()[index];
+            if (const auto shape = source->animated_regions.find(selection);
+                shape != source->animated_regions.end()) {
+                auto sampled = region->region;
+                sample_canvas_region(sampled, shape->second, *draw, *source, output);
+                if (!sampled.admits_input)
+                    return std::nullopt;
+                region_uv = sampled.source_uv;
+                sampled_triangles =
+                    highlight_triangles_in_owner_uv(sampled, draw->visual.source_uv);
+                if (!sampled_triangles || sampled_triangles->empty())
+                    return std::nullopt;
+            }
         }
         if (!command.texture.valid())
             return std::nullopt;
@@ -2174,13 +2227,14 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         }
         command.hotspot_hovered = !pressed;
         command.hotspot_pressed = pressed;
-        if (highlight.triangles) {
-            if (highlight.triangles->empty())
+        const auto& triangles = sampled_triangles ? sampled_triangles : highlight.triangles;
+        if (triangles) {
+            if (triangles->empty())
                 return std::nullopt;
-            command.overlay_triangle = highlight.triangles->front();
+            command.overlay_triangle = triangles->front();
             CanvasHighlight result{index, command};
-            for (std::size_t i = 1; i < highlight.triangles->size(); ++i) {
-                command.overlay_triangle = (*highlight.triangles)[i];
+            for (std::size_t i = 1; i < triangles->size(); ++i) {
+                command.overlay_triangle = (*triangles)[i];
                 result.additional_commands.push_back(command);
             }
             return result;
@@ -2516,9 +2570,13 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                 const auto shape = current->animated_regions.find({target.node, target.region.id});
                 if (shape == current->animated_regions.end() && !it->input_transforms_sampled)
                     continue;
+                const auto highlight =
+                    current->region_highlights.find({target.node, target.region.id});
                 const auto draw = std::ranges::find_if(
                     geometry.sprites.rbegin(), geometry.sprites.rend(), [&](const auto& sprite) {
-                        return sprite.node == target.node && sprite.visual.source;
+                        return sprite.node == target.node && sprite.visual.source &&
+                               (highlight == current->region_highlights.end() ||
+                                sprite.attachment_index == highlight->second.owner_attachment);
                     });
                 if (draw == geometry.sprites.rend())
                     continue;
@@ -2531,21 +2589,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                 }
                 if (shape == current->animated_regions.end())
                     continue;
-                const StageSpriteKey key{draw->node, draw->attachment_index};
-                const auto sprite = current->sprites.find(key);
-                const auto motion = it->motion_samples.find(key);
-                const auto bounds =
-                    motion == it->motion_samples.end()
-                        ? sample_region(shape->second, sprite == current->sprites.end()
-                                                           ? nullptr
-                                                           : &sprite->second)
-                        : core::compiled::sample_hotspot_shape(shape->second, motion->second.motion,
-                                                               motion->second.phase_ms);
-                if (bounds)
-                    map_region_bounds(target.region, *bounds, draw->visual.bounds,
-                                      draw->visual.source_uv);
-                else
-                    target.region.admits_input = false;
+                sample_canvas_region(target.region, shape->second, *draw, *current, *it);
             }
         }
         return core::pick_canvas_output(

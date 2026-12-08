@@ -460,15 +460,6 @@ export function validateInteractableHotspotAuthoringSemantics(
           'spatial.cross_space_interactable',
         ),
       );
-    if (region.highlight.kind !== 'none' && (region.shape.motionTracks?.length ?? 0) > 0)
-      diagnostics.push(
-        diagnostic(
-          'Interactables',
-          `${path}/highlight`,
-          'Input Region highlights require a fixed, aligned planar region.',
-          'spatial.invalid_region_highlight',
-        ),
-      );
   });
   const requiresVisual =
     definition.kind === 'visual-alpha' ||

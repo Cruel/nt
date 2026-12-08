@@ -3560,11 +3560,6 @@ private:
                                               p + "/alphaMask");
                         }
                     }
-                    if (!std::holds_alternative<NoHotspotHighlight>(region.highlight) && rect &&
-                        !rect->motion_tracks.empty())
-                        error("spatial.invalid_region_highlight",
-                              "Explicit-mask highlights require a fixed aligned envelope.",
-                              p + "/highlight");
                     if (const auto* highlight =
                             std::get_if<MaterialHotspotHighlight>(&region.highlight))
                         for (const auto& parameter : highlight->material_parameters)

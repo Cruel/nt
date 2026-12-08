@@ -1439,7 +1439,30 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
 
     bool invalid = false;
     bool world_regions = false;
+    bool animated_highlight = false;
     SECTION("dispatch from two live instances") { CHECK_FALSE(invalid); }
+    SECTION("animated envelope and highlight survive compiled admission")
+    {
+        document["resources"]["animations"] = nlohmann::json::parse(R"([
+          {"id":"region-animation","canvas":{"width":1920,"height":1080},
+           "defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence",
+             "frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":150}],
+             "markers":[]}]}
+        ])");
+        presentation["visual"] = {
+            {"kind", "animation"},
+            {"animation", {{"kind", "animation"}, {"id", "region-animation"}}},
+            {"motionId", "idle"},
+            {"playback", nullptr}};
+        auto& region = presentation["inputRegions"][1];
+        region["highlight"] = {{"kind", "default"}};
+        region["shape"]["motionTracks"] = nlohmann::json::parse(R"([
+          {"motionId":"idle","keyframes":[
+            {"timeMs":0,"active":true,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}},
+            {"timeMs":75,"active":false,"interpolation":"hold","bounds":{"x":0.5,"y":0,"width":0.5,"height":0.6}}]}
+        ])");
+        animated_highlight = true;
+    }
     SECTION("reject mixed legacy and new contracts")
     {
         presentation["hotspots"] = {{"kind", "visual-alpha"}, {"hotspot", behavior}};
@@ -1515,6 +1538,19 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     const std::array<FeatureDependency, 1> roots{id<InteractableDefinitionId>("key")};
     const auto closure = project.feature_contract()->runtime_demand(roots);
     REQUIRE(closure);
+    if (animated_highlight) {
+        const auto* reusable =
+            project.find_interactable_definition(id<InteractableDefinitionId>("key"));
+        REQUIRE(reusable);
+        const auto& region = reusable->presentation.input_regions[1];
+        CHECK(std::holds_alternative<compiled::DefaultHotspotHighlight>(region.highlight));
+        const auto& shape = std::get<compiled::RectHotspotShape>(region.shape);
+        CHECK(compiled::sample_hotspot_shape(shape, id<AnimationMotionId>("idle"), 0).has_value());
+        CHECK_FALSE(compiled::sample_hotspot_shape(shape, id<AnimationMotionId>("idle"), 75));
+        CHECK(closure.value().region_highlight_masks.contains(
+            {id<AssetId>("image-main"), {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
     if (world_regions) {
         const auto* reusable =
             project.find_interactable_definition(id<InteractableDefinitionId>("key"));
