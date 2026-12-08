@@ -1140,6 +1140,11 @@
         "subtitle": "Abrir editor de variáveis",
         "title": "Variáveis"
       },
+      "typography": {
+        "search": ["tipografia", "fontes", "estilos de texto", "typography", "fonts", "text styles"],
+        "subtitle": "Abrir editor de tipografia",
+        "title": "Tipografia"
+      },
       "traits": {
         "search": ["traits", "propriedades reutilizáveis", "property contracts"],
         "subtitle": "Abrir editor de Traits",

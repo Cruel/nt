@@ -87,8 +87,8 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
         if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
-            action.action != "observe" && action.action != "capture-signal" &&
-            action.action != "replay-signal")
+            action.action != "skip" && action.action != "observe" &&
+            action.action != "capture-signal" && action.action != "replay-signal")
             return std::nullopt;
         actions.push_back(std::move(action));
     }
@@ -106,6 +106,27 @@ void smoke_observe(noveltea::RuntimePreviewController& preview, std::uint32_t fr
                      room ? room->text().c_str() : "-", scene ? scene->scene.text().c_str() : "-",
                      scene && scene->position.next_step ? scene->position.next_step->text().c_str()
                                                         : "-");
+        if (const auto& dialogue = publication->gameplay_ui.dialogue)
+            std::fprintf(stderr,
+                         "NOVELTEA_SMOKE_TEXT frame=%u dialogue=%s segment=%s reveal=%.9f "
+                         "history=%zu paused=%d\n",
+                         frame, dialogue->dialogue.text().c_str(),
+                         dialogue->segment ? dialogue->segment->text().c_str() : "-",
+                         dialogue->reveal_progress,
+                         publication->gameplay_ui.text_log.entries.size(),
+                         publication->gameplay_ui.gameplay_paused ? 1 : 0);
+    }
+    for (const auto& observation : preview.observations().values) {
+        if (const auto* checkpoint =
+                std::get_if<core::CheckpointRuntimeObservation>(&observation)) {
+            std::fprintf(stderr, "NOVELTEA_SMOKE_CHECKPOINT frame=%u ready=%d distance=%llu\n",
+                         frame, checkpoint->readiness.can_capture() ? 1 : 0,
+                         static_cast<unsigned long long>(
+                             checkpoint->replay_distance.structural_generations));
+            for (const auto& issue : checkpoint->readiness.issues)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_CHECKPOINT_ISSUE frame=%u code=%s\n", frame,
+                             issue.diagnostic.code.c_str());
+        }
     }
     for (const auto& event : preview.events()) {
         if (const auto* outcome = std::get_if<runtime::SaveOutcomeEvent>(&event))
@@ -146,6 +167,8 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
              });
     } else if (action.action == "continue")
         ok = preview.continue_dialogue();
+    else if (action.action == "skip")
+        ok = dispatch(core::FastForwardInput{});
     else if (action.action == "capture-signal")
         EngineTooling::arm_smoke_composition_signal_capture(engine);
     else if (action.action == "replay-signal")

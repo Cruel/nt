@@ -118,9 +118,11 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
         next.page_timer_expired = false;
         next.page_break = input.page_break;
         next.wait_for_click = input.awaiting_continue;
+        float restored_cursor = next.reveal_progress * static_cast<float>(input.glyph_count);
+        if (std::abs(restored_cursor - std::round(restored_cursor)) < 1e-5f)
+            restored_cursor = std::round(restored_cursor);
         while (next.next_beat < input.pacing.beats.size() &&
-               input.pacing.beats[next.next_beat].glyph_index <
-                   next.reveal_progress * input.glyph_count)
+               input.pacing.beats[next.next_beat].glyph_index < restored_cursor)
             ++next.next_beat;
     }
 

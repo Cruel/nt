@@ -2,3 +2,4 @@
 h1 { font-size: 32px; }
 #history { height: 46%; overflow-y: auto; font-size: 24px; }
 #rt_body { display: block; height: 35%; font-size: 28px; }
+#advance { position: absolute; left: 20px; bottom: 12px; width: 150px; height: 40px; font-size: 24px; color: #ffffff; background-color: #303048; }

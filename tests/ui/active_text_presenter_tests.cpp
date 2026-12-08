@@ -218,12 +218,14 @@ TEST_CASE("ActiveTextPresenter reconstructs a lock from the committed Dialogue c
     ui::rmlui::ActiveTextPresenter presenter(diagnostics);
     CHECK_FALSE(presenter.advance(&view, 0.5f));
     CHECK_FALSE(presenter.activate_continue(&view).input);
+    CHECK(presenter.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
     presenter.refresh_layout(&view, surface());
     CHECK(presenter.render_snapshot().visible_text == "A");
     // A fresh presenter restores only the semantic cursor, not elapsed timer state.
     ui::rmlui::ActiveTextPresenter restored(diagnostics);
     CHECK_FALSE(restored.advance(&view, 0.5f));
     CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
     CHECK_FALSE(restored.advance(&view, 0.0f));
     const auto reveal = restored.advance(&view, 0.6f);
     REQUIRE(reveal);
@@ -238,6 +240,30 @@ TEST_CASE("ActiveTextPresenter reconstructs a lock from the committed Dialogue c
     view.dialogue->reveal_progress = 0.5;
     CHECK_FALSE(restored.advance(&view, 0.0f));
     CHECK_FALSE(restored.activate_continue(&view).input);
+}
+
+TEST_CASE("ActiveTextPresenter restores a locked cursor after combining marks")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.8,
+        .line = core::PresentedTextState{.text = "A é[pause 1s lock]B",
+                                         .markup = core::TextMarkup::ActiveText}};
+    view.can_continue = true;
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.1f));
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+    restored.refresh_layout(&view, surface());
+    CHECK(restored.render_snapshot().visible_text == "A é");
+    CHECK_FALSE(restored.advance(&view, 0.5f));
+    CHECK(restored.advance(&view, 0.5f));
 }
 
 TEST_CASE(

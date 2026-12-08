@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -21,6 +22,8 @@ COLORS = {
 }
 
 POINTERS = {
+    "d-dialogue": [(10, "move", 320, 662), (11, "down", 320, 662),
+                   (12, "up", 320, 662), (16, "down", 320, 662), (17, "up", 320, 662)],
     "a-click": [(80, "move", 565, 175), (81, "down", 565, 175), (82, "up", 565, 175)],
     "b-hover": [(80, "move", 870, 165)],
     "b-click": [(80, "move", 870, 165), (81, "down", 870, 165), (82, "up", 870, 165)],
@@ -74,6 +77,10 @@ C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move"
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf")
 ACTIONS = {
+    "d-dialogue": [(9, "observe"), (13, "observe"), (18, "observe"),
+                   (20, "pause"), (21, "observe"), (59, "observe"), (60, "resume"),
+                   (61, "observe"), (65, "save"), (70, "load"), (71, "observe"),
+                   (75, "skip"), (76, "observe")],
     "c-scene-restore": [(65, "save"), (80, "load"), (81, "observe")],
     "c-additive-move": [(10, "observe"), (35, "observe"), (50, "observe")],
     "c-skip": [(50, "observe"), (65, "observe")],
@@ -97,6 +104,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "d-dialogue": (95,),
     "c-additive-move": (20, 60, 120),
     "c-skip": (80,),
     "c-skip-transient": (80,),
@@ -384,6 +392,12 @@ def capture(output, player, variant):
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
+    if variant == "d-dialogue":
+        # Fresh data directory and identical scheduled input, not a second
+        # read of the same capture. Keep the first run for comparison.
+        for name in ("frame.ppm", "player-stderr.log"):
+            shutil.copy2(directory / name, directory / ("first-" + name))
+        capture_at(directory, player, variant, frames[0], False)
 
 
 def capture_at(directory, player, variant, frame_limit, multiple):
@@ -652,6 +666,46 @@ def verify_fixture_c_replay(directory):
             raise RuntimeError("reactive replay: missing accepted resolved input")
 
 
+def verify_dialogue_pacing(directory):
+    pattern = re.compile(r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=pacing segment=(\S+) "
+                         r"reveal=([\d.]+) history=(\d+) paused=(\d+)")
+    traces = []
+    for name in ("first-player-stderr.log", "player-stderr.log"):
+        log = (directory / name).read_text()
+        states = {int(frame): (segment, float(reveal), int(history), int(paused))
+                  for frame, segment, reveal, history, paused in pattern.findall(log)}
+        if len(states) != 14 or "NOVELTEA_SMOKE_ACTIONS_EXECUTED=13\n" not in log:
+            raise RuntimeError("Fixture D: incomplete dialogue schedule")
+        locked = states[13][1]
+        if not 0 < states[9][1] < locked < 1:
+            raise RuntimeError("Fixture D: click did not reveal to a locked beat")
+        for frame in (18, 20, 21, 59, 60, 61, 65, 70, 71):
+            if states[frame][:3] != ("beats", locked, 1):
+                raise RuntimeError(f"Fixture D: locked cursor changed at frame {frame}: {states[frame]}")
+        if states[21][3] != 1 or states[59][3] != 1 or states[61][3] != 0:
+            raise RuntimeError("Fixture D: owning clock pause/resume failed")
+        if states[75][:3] != ("multilingual", 0.0, 2) or states[76][:3] != states[75][:3]:
+            raise RuntimeError("Fixture D: semantic skip failed or duplicated history")
+        for marker in ("NOVELTEA_SMOKE_SAVE frame=65 status=0 autosave=0",
+                       "NOVELTEA_SMOKE_SAVE frame=70 status=1 autosave=0",
+                       "NOVELTEA_SMOKE_CHECKPOINT frame=65 ready=1 distance=0"):
+            if marker + "\n" not in log:
+                raise RuntimeError(f"Fixture D: missing {marker}")
+        traces.append(states)
+    if traces[0] != traces[1]:
+        raise RuntimeError("Fixture D: repeated input schedule changed semantic state")
+    _, first = read_ppm(directory / "first-frame.ppm")
+    _, second = read_ppm(directory / "frame.ppm")
+    if first != second:
+        raise RuntimeError("Fixture D: repeated input schedule changed framebuffer pixels")
+    save = read_fixture_c_save(directory, "slot-1.ntsav")
+    position = next(frame["position"] for frame in save["flowStack"] if frame["kind"] == "dialogue")
+    if abs(position["revealProgress"] - traces[1][65][1]) > 1e-8:
+        raise RuntimeError("Fixture D: saved Dialogue cursor differs from committed cursor")
+    return {"lockedReveal": traces[1][65][1], "savedReveal": position["revealProgress"],
+            "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
+
+
 def verify(output, variant):
     directory = output / variant
     if variant in D_VARIANTS:
@@ -683,6 +737,8 @@ def verify(output, variant):
             metrics["redPixels"] = count((0, 0, 1280, 720), red)
             if metrics["redPixels"] <= 500:
                 raise RuntimeError("Fixture D: missing World occluder")
+        if variant == "d-dialogue":
+            metrics.update(verify_dialogue_pacing(directory))
         (directory / "pixel-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
         print(f"{variant}: player pixel smoke: {metrics}")
         return

@@ -379,4 +379,7 @@ presentation snapshot to `RuntimePresentationBridge`, applies the gameplay UI vi
 flushes backend work, and queues exact completion inputs for a later non-recursive dispatch.
 Lifecycle, total ordering, checkpoint barriers, backend retry, and terminal decisions belong to the
 coordinator. ActiveText reveal and fade are coordinator-owned causal phases advanced from gameplay
-time; local hover/focus/CSS animation remains disposable.
+time, except at a locked Dialogue beat, where the committed semantic cursor
+is reconstructible and the remaining pause timer is disposable. Independent
+causal audio or presentation barriers still prevent checkpoint capture.
+Local hover/focus/CSS animation remains disposable.

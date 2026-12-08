@@ -7,6 +7,7 @@
       <div data-for="entry : gameplay.text_log.entries" data-rml="entry.body_rml"></div>
     </div>
     <nt-active-text id="rt_body"></nt-active-text>
+    <button id="advance" data-event-click="ui_continue()">Continue</button>
   </div>
 </body>
 </rml>

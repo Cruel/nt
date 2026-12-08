@@ -102,11 +102,23 @@ void remap_active_text_progress(const core::RichTextDocument& document, double o
             utf8_codepoint_count(active_text_document_page(document, page).plain_text);
         if (page + 1u == page_count || target <= static_cast<double>(prefix + length)) {
             page_index = page;
-            page_progress =
-                length == 0 ? 1.0f
-                            : static_cast<float>(std::clamp((target - static_cast<double>(prefix)) /
-                                                                static_cast<double>(length),
-                                                            0.0, 1.0));
+            // The saved semantic cursor counts codepoints (also used by
+            // Dialogue cues), but the playback evaluator counts graphemes.
+            // Invert the actual revealed prefix, not the ratio of lengths:
+            // otherwise a combining mark before a lock can skip that lock
+            // when the line is reconstructed.
+            const auto body = active_text_document_page(document, page);
+            const double remaining = target - static_cast<double>(prefix);
+            std::uint64_t codepoints = 0;
+            std::size_t clusters = 0, revealed = 0;
+            for (const auto& run : body.runs)
+                for (const auto& cluster : text::split_utf8_graphemes(run.text)) {
+                    ++clusters;
+                    codepoints += utf8_codepoint_count(cluster);
+                    if (static_cast<double>(codepoints) <= remaining + 1e-8)
+                        ++revealed;
+                }
+            page_progress = clusters == 0 ? 1.0f : static_cast<float>(revealed) / clusters;
             return;
         }
         prefix += length;
@@ -176,6 +188,7 @@ void ActiveTextPresenter::reset_playback() noexcept
     m_timed_page_click_pending = false;
     m_timed_page_expired_this_tick = false;
     m_no_wait_emitted = false;
+    m_dialogue_cursor_owned = false;
 }
 
 void ActiveTextPresenter::initialize(assets::AssetManager& assets,
@@ -301,6 +314,8 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     m_content_key = content_key;
     m_realization_key = realization_key;
     m_committed_reveal_progress = view && view->dialogue ? view->dialogue->reveal_progress : 0.0;
+    m_dialogue_cursor_owned =
+        view && view->dialogue && view->dialogue->segment && view->dialogue->line.has_value();
     m_page_count = active_text_page_count(document);
     m_timed_page_expired_this_tick = false;
 
@@ -515,6 +530,11 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
 
 core::ActiveTextPresentationPhase ActiveTextPresenter::presentation_phase() const noexcept
 {
+    // At a locked Dialogue beat the semantic cursor is reconstructible; the
+    // remaining timer is deliberately disposable. Keep other reveal/fade
+    // barriers and all independently causal operations intact.
+    if (m_dialogue_cursor_owned && m_playback.locked)
+        return core::ActiveTextPresentationPhase::Stable;
     if (m_playback.phase == ActiveTextPlaybackPhase::Appearing ||
         m_playback.phase == ActiveTextPlaybackPhase::Revealing) {
         return core::ActiveTextPresentationPhase::Reveal;
