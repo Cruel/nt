@@ -120,7 +120,10 @@ import {
   systemCursorNames,
 } from '../../shared/project-schema/authoring-cursor-vocabulary';
 import { imageAssetMetadataSchema } from '../../shared/project-schema/authoring-assets';
-import { roomHotspotDataSchema } from '../../shared/project-schema/authoring-rooms';
+import {
+  roomHotspotDataSchema,
+  roomNavigationTransitionSchema,
+} from '../../shared/project-schema/authoring-rooms';
 import { roomNormalizedRectSchema } from '../../shared/project-schema/authoring-rooms';
 import { interactionProgramSchema } from '../../shared/project-schema/authoring-interaction-programs';
 import {
@@ -1041,14 +1044,7 @@ const projectDistributionNoticesSchema = z.object({
   notices: z.array(z.object({ path: z.string(), displayName: z.string().optional() }).strict()),
 });
 const projectRoomNavigationTransitionSchema = z.object({
-  transition: z
-    .object({
-      kind: z.enum(['cut', 'fade', 'dissolve']),
-      durationMs: z.number().finite(),
-      color: z.string().nullable(),
-      skippable: z.boolean(),
-    })
-    .strict(),
+  transition: roomNavigationTransitionSchema,
 });
 const projectTagColorSchema = z.object({ tag: z.string().min(1), color: z.string().min(1) });
 const chapterCreateSchema = z.object({

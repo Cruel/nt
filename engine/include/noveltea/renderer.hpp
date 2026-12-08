@@ -232,6 +232,7 @@ public:
     void retire_world_transition_surfaces();
     void composite_world_surface_to_transition_scene(WorldCompositionPass pass);
     void composite_world_transition_scene(WorldCompositionPass pass, float opacity = 1.0f);
+    bool composite_world_transition_material(const MaterialId& material, float progress);
     [[nodiscard]] std::uint16_t world_transition_framebuffer(WorldCompositionPass pass) const;
     [[nodiscard]] const WorldTransitionSurfaceDiagnostics&
     world_transition_surface_diagnostics() const noexcept;

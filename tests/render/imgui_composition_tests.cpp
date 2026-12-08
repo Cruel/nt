@@ -14,6 +14,7 @@
 #include "noveltea/world_presentation.hpp"
 #include "noveltea/stage_transition.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "platform/sdl/sdl_platform.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -1210,6 +1212,268 @@ TEST_CASE("Direct Canvas replays exact committed pixels after post-admission bin
     fixture.assets.clear_supplemental_leases_on_owner();
     CHECK(program_pin->pins == 0);
     CHECK(sampler_pin->pins == 0);
+}
+
+TEST_CASE("Room rule-mask Material composites two live retained Stage revisions", "[gpu][spatial]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    constexpr std::uint16_t size = 128;
+    ShaderMaterialProject materials;
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Room rule mask", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    const std::string variant = fixture.renderer.active_shader_variant();
+    const auto base = "system:/shaders/bgfx/" + variant + "/transition_rule_mask";
+    fixture.replay_program =
+        bgfx_backend::BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+    REQUIRE(bgfx::isValid(fixture.replay_program));
+    const std::array<std::uint8_t, 8> mask{192, 192, 192, 255, 64, 64, 64, 255};
+    fixture.sprite_texture = bgfx::createTexture2D(2, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy(mask.data(), mask.size()));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    ShaderDefinition shader;
+    shader.id = ShaderId("room-rule-mask");
+    shader.roles = {ShaderRole::Transition};
+    ShaderStageDefinition vertex;
+    vertex.stage = ShaderStage::Vertex;
+    vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+    ShaderStageDefinition fragment;
+    fragment.stage = ShaderStage::Fragment;
+    fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
+    shader.stages = {std::move(vertex), std::move(fragment)};
+    shader.samplers = {
+        {.name = "s_source", .stage = 0, .binding = ShaderSamplerSemantic::EngineTransitionSource},
+        {.name = "s_target", .stage = 1, .binding = ShaderSamplerSemantic::EngineTransitionTarget},
+        {.name = "s_rule", .stage = 2}};
+    shader.uniforms = {{.name = "u_progress",
+                        .type = ShaderUniformType::Float,
+                        .default_value = 0.0f,
+                        .binding = ShaderInputSemantic::EngineTransitionProgress}};
+    MaterialDefinition material;
+    material.id = noveltea::MaterialId("room-rule-mask");
+    material.role = ShaderRole::Transition;
+    material.shader = shader.id;
+    material.textures = {{.sampler = "s_rule", .source = "project:/rule-mask.png"}};
+    materials.shaders.push_back(std::move(shader));
+    materials.materials.push_back(std::move(material));
+    fixture.renderer.set_shader_material_project(&materials);
+    const auto material_id = materials.materials.front().id;
+    const auto resolution = resolve_material_shader_program(materials, material_id, variant);
+    REQUIRE(resolution.program);
+    const auto generation = fixture.assets.source_generation_on_owner();
+    const assets::MaterialAssetRequest material_request{.id = "room-rule-mask"};
+    const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+    const assets::TextureAssetRequest texture_request{.path = "project:/rule-mask.png"};
+    auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+    material_pin->value = {.definition = &materials.materials.front(), .id = "room-rule-mask"};
+    material_pin->key = assets::make_material_cache_key(material_request, generation);
+    auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+    program_pin->value.handle = fixture.replay_program.idx;
+    program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+    auto mask_pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
+    mask_pin->value = {.handle = fixture.sprite_texture.idx,
+                       .path = texture_request.path,
+                       .width = 2,
+                       .height = 1};
+    mask_pin->key = assets::make_texture_cache_key(texture_request, generation);
+    const auto supply = [&](bool with_mask) {
+        std::vector<assets::StructuredAssetLeaseRecord> records{
+            {{material_request, material_pin->key}, material_pin->lease(material_pin)},
+            {{program_request, program_pin->key}, program_pin->lease(program_pin)}};
+        if (with_mask)
+            records.push_back({{texture_request, mask_pin->key}, mask_pin->lease(mask_pin)});
+        fixture.assets.set_supplemental_leases_on_owner(
+            assets::StructuredAssetLeaseSet(std::move(records)));
+    };
+    supply(true);
+
+    struct Resources final : SpriteResourceResolver {
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        {
+            return Result<PreparedSpriteVisual, Diagnostics>::success({});
+        }
+    } resources;
+    const auto stage_id = StageId::create("shared").value();
+    const auto room_a = RoomId::create("a").value();
+    const auto room_b = RoomId::create("b").value();
+    const auto slot = StageMountSlotId::create("shared").value();
+    StageNode from{.id = StageNodeId::create("from").value()};
+    StageNode to{.id = StageNodeId::create("to").value()};
+    from.attachments.emplace_back(Camera{Canvas2D{{size, size}, 1, 100}});
+    to.attachments = from.attachments;
+    to.transform.position = {0, 12, 0};
+    StageNode backdrop{.id = StageNodeId::create("backdrop").value()};
+    backdrop.attachments.emplace_back(
+        core::Visual{.color = Color{1, 0, 0, 1}, .bounds = {-size, -size, size * 3, size * 3}});
+    StageNode blue = backdrop;
+    blue.id = StageNodeId::create("blue-backdrop").value();
+    std::get<core::Visual>(blue.attachments.front()).color = Color{0, 0, 1, 1};
+    StageNode stripe{.id = StageNodeId::create("stripe").value()};
+    stripe.attachments.emplace_back(
+        core::Visual{.color = Color{1, 1, 1, 1}, .bounds = {-size, 0, size * 3, 12}});
+    stripe.ambient_motion =
+        MotionTrack{.id = MotionTrackId::create("move").value(),
+                    .duration_ms = 1000,
+                    .root = MotionSegment{
+                        1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                              {{0, Vec3{0, 20, 0}}, {1000, Vec3{0, 100, 0}}}}}};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {from, to, backdrop, blue, stripe},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
+    definitions.room_mounts.emplace(room_a,
+                                    std::vector<RoomStageMount>{{slot, stage_id, {}, from.id}});
+    definitions.room_mounts.emplace(room_b,
+                                    std::vector<RoomStageMount>{{slot, stage_id, {}, to.id}});
+    StageOccurrences occurrences;
+    const RoomStageCatalog catalog{{size, size}, {}, {}, {}};
+    const RoomStageGeometry geometry{};
+    const PresentationLoweringDraft draft{};
+    const auto project_room = [&](const RoomId& room, unsigned visit, bool show_blue) {
+        const std::array<RoomStageResolveDraft, 1> overrides{RoomStageResolveDraft{
+            stage_id,
+            slot,
+            {{{backdrop.id}, {.visible = !show_blue, .position = std::nullopt}},
+             {{blue.id}, {.visible = show_blue, .position = std::nullopt}}}}};
+        const RoomStageSource source{
+            .owner = CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(visit), room},
+            .room = room,
+            .definition = nullptr,
+            .presentation = draft,
+            .overlays = {},
+            .bounded_geometry = &geometry,
+            .stage_drafts = overrides};
+        auto projected = RoomStageProjection::prepare(occurrences, catalog, {source}, definitions);
+        REQUIRE(projected);
+        occurrences = std::move(projected).value();
+    };
+    StagePresentationBackend stages(resources);
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    project_room(room_a, 1, false);
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), first,
+                             {size, size}));
+    stages.realize({});
+    project_room(room_b, 2, true);
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), second,
+                             {size, size}));
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    const auto operation = PresentationOperationId::from_number(1);
+    REQUIRE(coordinator.accept(RoomNavigationTransitionOperation{
+        .common = {.id = operation,
+                   .duration = std::chrono::milliseconds{1000},
+                   .revisions = {first, second}},
+        .target = {room_a, room_b},
+        .kind = compiled::TransitionKind::Material,
+        .color = std::nullopt,
+        .completion = {std::bit_cast<FlowFrameId>(std::uint64_t{4}),
+                       std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5})},
+        .material = core::MaterialId::create("room-rule-mask").value()}));
+    REQUIRE(coordinator.deliver_pending());
+    const auto read_pixels = [&](std::uint64_t request, bool expect_material = true) {
+        REQUIRE(transitions.render_state());
+        REQUIRE(fixture.renderer.request_screenshot_capture({request, size, size}));
+        std::optional<RendererScreenshotCapture> capture;
+        for (unsigned frame = 0; frame < 32 && !capture; ++frame) {
+            fixture.renderer.begin_frame();
+            REQUIRE(
+                fixture.renderer.prepare_world_transition_surfaces(WorldTransitionSceneMode::Dual));
+            for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target}) {
+                const auto revision = pass == WorldCompositionPass::Source ? first : second;
+                auto outputs = transitions.compose(revision);
+                REQUIRE(outputs);
+                REQUIRE(outputs.value().size() == 1);
+                const auto& output = outputs.value().front();
+                fixture.renderer.draw_stage_canvas(output.batch, output.geometry.viewport, pass);
+                fixture.renderer.composite_world_surface_to_transition_scene(pass);
+            }
+            const bool composited = fixture.renderer.composite_world_transition_material(
+                material_id, transitions.render_state()->progress);
+            REQUIRE(composited == expect_material);
+            if (!composited)
+                fixture.renderer.composite_world_transition_scene(WorldCompositionPass::Target);
+            fixture.renderer.finalize_screenshot_capture();
+            fixture.renderer.end_frame();
+            capture = fixture.renderer.take_screenshot_capture();
+        }
+        REQUIRE(capture);
+        return capture->pixels;
+    };
+    const auto sample = [&](const std::vector<std::uint8_t>& pixels, unsigned x) {
+        unsigned rows = 0;
+        unsigned sum = 0;
+        for (unsigned y = 0; y < size; ++y) {
+            const auto i = 4 * (y * size + x);
+            if (pixels[i] > 220 && pixels[i + 1] > 220 && pixels[i + 2] > 220) {
+                ++rows;
+                sum += y;
+            }
+        }
+        REQUIRE(rows > 4);
+        return static_cast<int>(sum / rows);
+    };
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_time = clocks.gameplay_delta = std::chrono::milliseconds{400};
+    stages.realize(clocks);
+    transitions.advance(clocks);
+    const auto early = read_pixels(1);
+    REQUIRE(early.size() == size * size * 4);
+    CHECK(early[4 * 16] > 220);
+    CHECK(early[4 * 112 + 2] > 220);
+    const auto early_source = sample(early, 16);
+    const auto early_target = sample(early, 112);
+    CHECK(early_source != early_target);
+    clocks.gameplay_delta = std::chrono::milliseconds{200};
+    clocks.gameplay_time += clocks.gameplay_delta;
+    stages.realize(clocks);
+    transitions.advance(clocks);
+    const auto late = read_pixels(2);
+    REQUIRE(late.size() == early.size());
+    CHECK(sample(late, 16) != early_source);
+    CHECK(sample(late, 112) != early_target);
+    CHECK(fixture.renderer.world_transition_surface_diagnostics().active_native_scene_targets == 2);
+    SECTION("Skip releases the outgoing revision") { transitions.skip_operation(operation); }
+    SECTION("A missing author-owned rule mask fails closed")
+    {
+        supply(false);
+        const auto failed = read_pixels(3, false);
+        REQUIRE(failed.size() == late.size());
+        CHECK(failed[4 * 16 + 2] > 220);
+        CHECK(failed[4 * 112 + 2] > 220);
+        transitions.fail_operation(operation, {.code = "presentation.transition_material_failed",
+                                               .message = "Rule mask is not resident"});
+        const auto facts = transitions.take_acknowledgements();
+        REQUIRE_FALSE(facts.empty());
+        CHECK(std::holds_alternative<BackendOperationFailed>(facts.back().fact));
+    }
+    CHECK(transitions.active_revisions().empty());
+    stages.retain_only({});
+    CHECK_FALSE(stages.frame(first));
+    CHECK(stages.frame(second));
+    fixture.renderer.retire_world_transition_surfaces();
+    CHECK(fixture.renderer.world_transition_surface_diagnostics().active_native_scene_targets == 0);
+    fixture.assets.clear_supplemental_leases_on_owner();
+    CHECK(mask_pin->pins == 0);
+    CHECK(program_pin->pins == 0);
+    fixture.renderer.set_shader_material_project(nullptr);
 }
 
 TEST_CASE("ActiveText retains committed GPU pixels when explicit Material admission fails",

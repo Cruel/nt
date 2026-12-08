@@ -536,7 +536,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         }
     }
     for (const auto& material : input.material_interfaces) {
-        if (!enum_at_most(material.role, compiled::MaterialRole::HotspotOverlay) ||
+        if (!enum_at_most(material.role, compiled::MaterialRole::Transition) ||
             std::any_of(
                 material.parameters.begin(), material.parameters.end(),
                 [](const compiled::MaterialParameterDeclaration& parameter) {
@@ -908,6 +908,15 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     for (const auto& locale : input.localization.locales)
         typography_roots.insert(typography_roots.end(), locale.font_stack.begin(),
                                 locale.font_stack.end());
+    const auto append_transition_root = [&](const compiled::RoomNavigationTransition& policy) {
+        if (policy.material)
+            typography_roots.emplace_back(*policy.material);
+    };
+    append_transition_root(input.settings.room_navigation_transition);
+    for (const auto& room : input.rooms)
+        for (const auto& exit : room.exits)
+            if (exit.transition)
+                append_transition_root(*exit.transition);
     const bool has_interactable_regions =
         std::ranges::any_of(input.interactables,
                             [](const auto& definition) {

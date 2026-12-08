@@ -83,6 +83,11 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { RoomNavigationTransition } from '../../../shared/project-schema/authoring-rooms';
+import {
+  changeRoomNavigationKind,
+  RoomNavigationPolicyFields,
+} from '../rooms/RoomNavigationPolicyFields';
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import {
   audioPurposeValues,
@@ -1701,36 +1706,23 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
     setResolutionDialogOpen(true);
   }
 
-  function setRoomNavigationTransition(
-    patch: Partial<{
-      kind: 'cut' | 'fade' | 'dissolve';
-      durationMs: number;
-      color: string | null;
-      skippable: boolean;
-    }>,
-  ) {
+  function setRoomNavigationTransition(transition: RoomNavigationTransition) {
     if (!settings) return false;
     return commandSucceeded(
       runProjectCommand(
         'project.setRoomNavigationTransition',
         {
-          transition: {
-            ...settings.presentation.roomNavigationTransition,
-            ...patch,
-          },
+          transition,
         },
         'Update room navigation transition',
       ),
     );
   }
 
-  function setRoomNavigationTransitionKind(kind: 'cut' | 'fade' | 'dissolve') {
+  function setRoomNavigationTransitionKind(kind: RoomNavigationTransition['kind']) {
     if (!settings) return false;
     const current = settings.presentation.roomNavigationTransition;
-    return setRoomNavigationTransition({
-      kind,
-      ...(kind !== 'cut' && current.durationMs === 0 ? { durationMs: 500 } : {}),
-    });
+    return setRoomNavigationTransition(changeRoomNavigationKind(current, kind));
   }
 
   function openWorkflowManager() {
@@ -3135,6 +3127,9 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 <option value="cut">cut</option>
                 <option value="fade">fade</option>
                 <option value="dissolve">dissolve</option>
+                <option value="material">{t('roomNavigation.material')}</option>
+                <option value="camera-blend">{t('roomNavigation.camera-blend')}</option>
+                <option value="camera-track">{t('roomNavigation.camera-track')}</option>
               </select>
             </div>
             {settings.presentation.roomNavigationTransition.kind !== 'cut' ? (
@@ -3171,6 +3166,13 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 />
               </div>
             ) : null}
+            {project && (
+              <RoomNavigationPolicyFields
+                project={project}
+                transition={settings.presentation.roomNavigationTransition}
+                onChange={setRoomNavigationTransition}
+              />
+            )}
             <label className="flex items-center gap-2">
               <ProjectFieldSwitch
                 tabId={tab.id}

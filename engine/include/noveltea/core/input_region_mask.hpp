@@ -6,7 +6,7 @@ namespace noveltea::core {
 
 // Integer Rec.709 approximation in authored (nonlinear) channel space.
 [[nodiscard]] constexpr std::uint8_t mask_luminance(std::uint8_t r, std::uint8_t g,
-                                                     std::uint8_t b) noexcept
+                                                    std::uint8_t b) noexcept
 {
     return static_cast<std::uint8_t>((54u * r + 183u * g + 19u * b + 128u) / 256u);
 }

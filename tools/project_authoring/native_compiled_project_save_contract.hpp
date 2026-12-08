@@ -11,7 +11,8 @@ namespace noveltea::cli {
 // The optional revisions are the pinned, exact physical source identities from
 // native admission. Shape-only compiler probes may omit them; runnable
 // artifact preparation must supply them.
-[[nodiscard]] std::string compiled_project_save_contract(
-    const nlohmann::json& compiled_project, const nlohmann::json* source_revisions = nullptr);
+[[nodiscard]] std::string
+compiled_project_save_contract(const nlohmann::json& compiled_project,
+                               const nlohmann::json* source_revisions = nullptr);
 
 } // namespace noveltea::cli

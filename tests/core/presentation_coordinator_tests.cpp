@@ -1,6 +1,7 @@
 #include <noveltea/presentation/presentation_coordinator.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -244,6 +245,70 @@ TEST_CASE("finite skip completes skippable work and stops at non-skippable work"
     auto direct_skip = coordinator.skip(fixed.value().metadata.operation);
     REQUIRE_FALSE(direct_skip);
     CHECK(direct_skip.error().front().code == "presentation.operation_not_skippable");
+}
+
+TEST_CASE("Room navigation modes preserve exact causal completion and cancellation",
+          "[room-navigation]")
+{
+    FakeBackend backend;
+    PresentationCoordinator coordinator(nullptr, &backend);
+    RoomNavigationTransitionOperation navigation{
+        .common = finite_common(1),
+        .target = {id<RoomId>("source"), id<RoomId>("target")},
+        .kind = compiled::TransitionKind::Material,
+        .color = std::nullopt,
+        .completion = {std::bit_cast<FlowFrameId>(std::uint64_t{101}),
+                       std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{201})},
+        .material = id<MaterialId>("wipe"),
+    };
+    const auto kind =
+        GENERATE(compiled::TransitionKind::Material, compiled::TransitionKind::CameraBlend,
+                 compiled::TransitionKind::CameraTrack);
+    if (kind == compiled::TransitionKind::CameraBlend) {
+        navigation.kind = compiled::TransitionKind::CameraBlend;
+        navigation.material.reset();
+        navigation.camera_stage = id<StageId>("shared");
+    }
+    if (kind == compiled::TransitionKind::CameraTrack) {
+        navigation.kind = compiled::TransitionKind::CameraTrack;
+        navigation.material.reset();
+        navigation.camera_track = id<MotionTrackId>("path");
+    }
+    auto accepted = coordinator.accept(PresentationOperation{navigation});
+    REQUIRE(accepted);
+    CHECK(accepted.value().metadata.checkpoint_class == CheckpointClass::CausalBarrier);
+    CHECK(accepted.value().metadata.completion ==
+          PresentationCompletionTarget{navigation.completion});
+    REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
+    REQUIRE(coordinator.deliver_pending());
+    REQUIRE(backend.deliveries.size() == 1);
+    const auto& delivery =
+        std::get<FinitePresentationOperation>(backend.deliveries.front().operation);
+    CHECK(delivery.common.revisions == navigation.common.revisions);
+    const auto& effect = std::get<WholeStageFiniteEffect>(delivery.effect);
+    CHECK(effect.kind == navigation.kind);
+    CHECK(effect.material == navigation.material);
+    CHECK(effect.camera_stage == navigation.camera_stage);
+    CHECK(effect.camera_track == navigation.camera_track);
+    REQUIRE(coordinator.acknowledge(acknowledgement(accepted.value(), BackendOperationRunning{})));
+    const auto operation = accepted.value().metadata.operation;
+    SECTION("Accepted Skip completes exactly once")
+    {
+        REQUIRE(coordinator.skip(operation));
+        CHECK(std::holds_alternative<PresentationOperationCompleted>(
+            coordinator.lifecycles().front().state));
+        CHECK_FALSE(coordinator.acknowledge(
+            acknowledgement(accepted.value(), BackendOperationCompleted{})));
+    }
+    SECTION("Cancellation stays distinct")
+    {
+        REQUIRE(coordinator.cancel(operation, PresentationCancellationReason::RuntimeReset));
+        const auto* cancelled =
+            std::get_if<PresentationOperationCancelled>(&coordinator.lifecycles().front().state);
+        REQUIRE(cancelled);
+        CHECK(cancelled->reason == PresentationCancellationReason::RuntimeReset);
+    }
+    CHECK(coordinator.checkpoint_status().active_barriers.empty());
 }
 
 TEST_CASE("audio skip behavior distinguishes running stop from suppress and play-on-skip")

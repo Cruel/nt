@@ -1043,15 +1043,15 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                 }));
         });
     interactables.set_function(
-        "drop", [binding](std::string id, std::string room_id,
-                         sol::optional<sol::object> options,
-                         sol::this_state state) -> MutationResult {
+        "drop",
+        [binding](std::string id, std::string room_id, sol::optional<sol::object> options,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
             auto room = parse_id<core::RoomId>(std::move(room_id));
             if (!interactable)
-                return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                          interactable.error()));
+                return mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(interactable.error()));
             if (!room)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
             std::optional<core::DropSelection> drop;
@@ -1063,16 +1063,16 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                 if (options->get_type() != sol::type::table)
                     return reject("Drop options require a table");
                 const auto selection = options->as<sol::table>();
-                const auto number = [](const sol::table& table, const char* key)
-                    -> std::optional<double> {
+                const auto number = [](const sol::table& table,
+                                       const char* key) -> std::optional<double> {
                     const sol::object value = table[key];
                     if (value.get_type() != sol::type::number)
                         return std::nullopt;
                     const auto parsed = value.as<double>();
                     return std::isfinite(parsed) ? std::optional{parsed} : std::nullopt;
                 };
-                const auto index = [&](const sol::table& table, const char* key)
-                    -> std::optional<std::size_t> {
+                const auto index = [&](const sol::table& table,
+                                       const char* key) -> std::optional<std::size_t> {
                     const auto n = number(table, key);
                     if (!n || *n < 0 || *n > UINT32_MAX || std::floor(*n) != *n)
                         return std::nullopt;
@@ -1100,7 +1100,8 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                         const auto x = number(table, "offsetX"), y = number(table, "offsetY");
                         if (!slot || !x || !y || std::abs(*x) > std::numeric_limits<float>::max() ||
                             std::abs(*y) > std::numeric_limits<float>::max())
-                            return reject("Drop slot requires a zero-based index and finite offset");
+                            return reject(
+                                "Drop slot requires a zero-based index and finite offset");
                         drop->target = core::DropSlotTarget{
                             *slot, {static_cast<float>(*x), static_cast<float>(*y)}};
                     } else {
@@ -1108,14 +1109,13 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                     }
                 }
             }
-            return mutation(view, with_capabilities(
-                                      binding, [&](const runtime::RuntimeCapabilitySet& caps) {
-                                          return caps.request_interactable_location(
-                                              std::move(*interactable.value_if()),
-                                              core::compiled::RoomLocation{
-                                                  std::move(*room.value_if())},
-                                              true, std::move(drop));
-                                      }));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.request_interactable_location(
+                        std::move(*interactable.value_if()),
+                        core::compiled::RoomLocation{std::move(*room.value_if())}, true,
+                        std::move(drop));
+                }));
         });
     interactables.set_function(
         "quantity", [binding](std::string id, sol::this_state state) -> ObjectResult {

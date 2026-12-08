@@ -1,4 +1,19 @@
 {
+  "roomNavigation": {
+    "material": "[Ţŕåñšîţîöñ Måţéŕîåļ]",
+    "camera-blend": "[Çåméŕå Bļéñð]",
+    "camera-track": "[Çåméŕå Ţŕåçķ]",
+    "stage": "[Ŕéţåîñéð Šţåĝé]",
+    "automaticStage": "[Åûţömåţîç (šöļé ŕéţåîñéð Šţåĝé)]",
+    "track": "[Möţîöñ Ţŕåçķ]",
+    "selectMaterial": "[Šéļéçţ å Ţŕåñšîţîöñ Måţéŕîåļ]",
+    "selectTrack": "[Šéļéçţ å Möţîöñ Ţŕåçķ]",
+    "easing": "[Éåšîñĝ]",
+    "linear": "[Ļîñéåŕ]",
+    "ease-in": "[Éåšé îñ]",
+    "ease-out": "[Éåšé öûţ]",
+    "ease-in-out": "[Éåšé îñ/öûţ]"
+  },
   "stageTextInspector": {
     "title": "⟦Text⟧",
     "source": "⟦Content source⟧",

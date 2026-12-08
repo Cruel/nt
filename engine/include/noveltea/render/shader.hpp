@@ -35,6 +35,7 @@ enum class ShaderRole {
     RmlUiFilter,
     Postprocess,
     HotspotOverlay,
+    Transition,
 };
 
 enum class ShaderStage {
@@ -82,11 +83,14 @@ enum class ShaderInputSemantic {
     EngineHotspotPressed,
     EngineHotspotImageDimensions,
     EngineHotspotMaskDimensions,
+    EngineTransitionProgress,
 };
 
 enum class ShaderSamplerSemantic {
     EngineHotspotImage,
     EngineHotspotMask,
+    EngineTransitionSource,
+    EngineTransitionTarget,
 };
 
 struct ShaderStandardInputs {
@@ -103,6 +107,7 @@ struct ShaderStandardInputs {
     bool hotspot_pressed = false;
     Vec2 hotspot_image_dimensions{};
     Vec2 hotspot_mask_dimensions{};
+    float transition_progress = 0.0f;
 };
 
 struct ShaderSourceRef {

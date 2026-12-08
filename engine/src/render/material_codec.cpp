@@ -162,6 +162,8 @@ void add_diagnostic(std::vector<MaterialDiagnostic>& diagnostics, MaterialDiagno
         return ShaderRole::Postprocess;
     if (role == "hotspot-overlay")
         return ShaderRole::HotspotOverlay;
+    if (role == "transition")
+        return ShaderRole::Transition;
     return std::nullopt;
 }
 
@@ -244,6 +246,8 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         return ShaderInputSemantic::EngineHotspotImageDimensions;
     if (semantic == "engine.hotspot_mask_dimensions")
         return ShaderInputSemantic::EngineHotspotMaskDimensions;
+    if (semantic == "engine.transition_progress")
+        return ShaderInputSemantic::EngineTransitionProgress;
     return std::nullopt;
 }
 
@@ -253,6 +257,10 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         return ShaderSamplerSemantic::EngineHotspotImage;
     if (semantic == "engine.hotspot_mask")
         return ShaderSamplerSemantic::EngineHotspotMask;
+    if (semantic == "engine.transition_source")
+        return ShaderSamplerSemantic::EngineTransitionSource;
+    if (semantic == "engine.transition_target")
+        return ShaderSamplerSemantic::EngineTransitionTarget;
     return std::nullopt;
 }
 
@@ -1046,6 +1054,12 @@ void parse_material_uniforms(const nlohmann::json& material_json, const ShaderDe
         if (declaration == nullptr) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::UndeclaredUniform, path,
                            "material assigns undeclared shader uniform: " + name);
+            continue;
+        }
+
+        if (material.role == ShaderRole::Transition && declaration->binding) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformValue, path,
+                           "transition Material cannot assign renderer-owned uniform: " + name);
             continue;
         }
 

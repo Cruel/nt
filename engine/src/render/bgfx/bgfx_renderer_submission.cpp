@@ -371,6 +371,11 @@ void Renderer::composite_world_transition_scene(WorldCompositionPass pass, float
     m_world_composition->composite_world_transition_scene(pass, opacity);
 }
 
+bool Renderer::composite_world_transition_material(const MaterialId& material, float progress)
+{
+    return m_world_composition->composite_world_transition_material(material, progress);
+}
+
 std::uint16_t Renderer::world_transition_framebuffer(WorldCompositionPass pass) const
 {
     return m_world_composition->world_transition_framebuffer(pass);

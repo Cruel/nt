@@ -15,6 +15,7 @@ namespace noveltea {
 enum class WorldTransitionVisualKind : std::uint8_t {
     Fade,
     Dissolve,
+    Material,
 };
 
 struct WorldTransitionRenderState {
@@ -24,11 +25,13 @@ struct WorldTransitionRenderState {
     WorldTransitionVisualKind kind = WorldTransitionVisualKind::Fade;
     Color color{};
     float progress = 0.0f;
+    std::optional<core::MaterialId> material = std::nullopt;
     bool operator==(const WorldTransitionRenderState& other) const noexcept
     {
         return operation == other.operation && source == other.source && target == other.target &&
                kind == other.kind && color.r == other.color.r && color.g == other.color.g &&
-               color.b == other.color.b && color.a == other.color.a && progress == other.progress;
+               color.b == other.color.b && color.a == other.color.a && progress == other.progress &&
+               material == other.material;
     }
 };
 

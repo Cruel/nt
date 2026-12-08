@@ -148,10 +148,18 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/rooms\/\*\/data\/stages\//, OWNER],
   [/^\/rooms\/\*\/data\/dropSurfaces(?:\/|$)/, OWNER],
   // Explicit Drop selection is executable Gameplay Command content.
-  [/\/(?:effects|instructions|beforeEnter|afterEnter|beforeLeave|afterLeave|onEnterRejected|onLeaveRejected|onRejected)\/\*\/drop(?:\/|$)/, OWNER],
+  [
+    /\/(?:effects|instructions|beforeEnter|afterEnter|beforeLeave|afterLeave|onEnterRejected|onLeaveRejected|onRejected)\/\*\/drop(?:\/|$)/,
+    OWNER,
+  ],
   [/^\/rooms\/\*\/data\/reachability\//, OWNER],
   [/^\/rooms\/\*\/data\/exits\/\*\/transition\/resetContinuous$/, OWNER],
   [/^\/settings\/presentation\/roomNavigationTransition\/resetContinuous$/, OWNER],
+  [/^\/rooms\/\*\/data\/exits\/\*\/transition\/(?:material|stage|track|easing)(?:\/|$)/, OWNER],
+  [
+    /^\/settings\/presentation\/roomNavigationTransition\/(?:material|stage|track|easing)(?:\/|$)/,
+    OWNER,
+  ],
   // #197 replaces detached localization catalogs with canonical Message identity, locale policy,
   // and sparse target storage. Default locale preserves its prior reviewed slot; the replacement
   // leaves all participate in localization reverse impact without shifting unrelated legacy effects.
@@ -1232,11 +1240,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     'motion-tracks': '92a7e956',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
-    rooms: 'f23d61e0',
+    rooms: '83f843ef',
     scenes: 'dab1c2d4',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
-    settings: '1828fb9a',
+    settings: '2f074f5f',
     stages: '54085ae0',
     tests: '2e161d16',
     traits: '371bbceb',

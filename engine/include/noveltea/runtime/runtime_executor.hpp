@@ -56,6 +56,10 @@ struct PendingRoomNavigationOperation {
     std::optional<std::string> color;
     bool skippable = true;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::MaterialId> material = std::nullopt;
+    std::optional<core::StageId> camera_stage = std::nullopt;
+    std::optional<core::MotionTrackId> camera_track = std::nullopt;
+    core::compiled::TransitionEasing easing = core::compiled::TransitionEasing::Linear;
 };
 
 struct PendingBackgroundOperation {

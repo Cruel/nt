@@ -921,6 +921,28 @@ The selected navigation transition is resolved in this order:
 
 No renderer constant or previous transition setting supplies an implicit fallback.
 
+### Room transition realization
+
+`cut` requires no transition surfaces. `fade` renders the live source or target into one
+native scene, while `dissolve` and `material` render both exact revisions into two native
+scenes. A `material` policy references a Transition-role Material; its shader receives the
+two completed premultiplied scenes and the eased progress. Author-owned textures are
+mandatory dependencies of that Material, including a rule mask when required by its preset.
+
+`camera-blend` and `camera-track` operate on one continuous Stage retained across the
+Room switch. An optional `stage` reference disambiguates the retained Stage; without one,
+exactly one compatible retained Stage must be present. The destination graph is rendered
+once, with a sampled Camera override and no extra transition scenes. Room-local mounts
+change at the logical commit. Camera Blend interpolates the live source pose to the
+destination pose with shortest-path quaternion interpolation and compatible lens values.
+Camera Track references a finite, replacing, local self-transform Motion Track without
+markers; it owns the destination Camera's motion until completion or Skip. Both settle
+to the destination Camera, not a persistent transition override. An invalid retained
+Camera selection at runtime completes as Cut with a diagnostic, rather than canceling
+the Room switch. Statically detectable invalid policies are validation errors.
+
+Animated policies may specify `easing` (`linear`, `ease-in`, `ease-out`, or `ease-in-out`).
+
 ### Causal semantics
 
 An animated Room-navigation transition is a `CausalBarrier` for its entire accepted lifecycle. Room

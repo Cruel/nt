@@ -82,6 +82,7 @@ const compiledMaterialRoleSchema = z.enum([
   'rmlui-filter',
   'postprocess',
   'hotspot-overlay',
+  'transition',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',
@@ -135,6 +136,7 @@ const compiledMaterialInterfaceSchema = strict({
   id,
   role: compiledMaterialRoleSchema,
   parameters: z.array(compiledMaterialParameterSchema),
+  textureAssets: z.array(assetReferenceSchema).optional(),
 });
 const materialApplicationParameterSourceSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('literal'), value: compiledMaterialParameterValueSchema }),
@@ -1311,11 +1313,15 @@ const roomAnchorSchema = strict({
   bounds: normalizedRectSchema,
 });
 const roomNavigationTransitionSchema = strict({
-  kind: z.enum(['cut', 'fade', 'dissolve']),
+  kind: z.enum(['cut', 'fade', 'dissolve', 'material', 'camera-blend', 'camera-track']),
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
   resetContinuous: z.boolean().optional(),
+  material: materialReferenceSchema.nullable().optional(),
+  stage: typedReference('stage').nullable().optional(),
+  track: typedReference('motion-track').nullable().optional(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']).optional(),
 });
 const roomExitSchema = strict({
   condition: compiledConditionSchema,
@@ -3237,8 +3243,9 @@ export function computeCompiledProjectSaveContract(
   const dropMaskRevisions: Record<string, CanonicalJson> = {};
   if (sourceRevisions !== undefined) {
     const masks = new Set<string>();
-    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])]
-      .flatMap((record) => record.nodes);
+    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])].flatMap(
+      (record) => record.nodes,
+    );
     while (pending.length) {
       const node = pending.pop()!;
       if (node.children) pending.push(...node.children);

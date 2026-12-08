@@ -238,7 +238,63 @@ inline constexpr std::array<MaterialContractStandardSemantic, 12> role_hotspot_o
     {.semantic = "engine.hotspot_mask_dimensions", .logical_type = "vec2"},
 }};
 
-inline constexpr std::array<MaterialRoleContract, 5> roles{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_transition_attributes{{
+    {.name = "a_position", .physical_type = "vec2", .semantic = "POSITION"},
+    {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_transition_varyings{{
+    {.name = "v_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_transition_predefined_uniforms{{
+    {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 0> role_transition_renderer_uniforms{{
+}};
+
+inline constexpr std::array<MaterialContractSamplerSlot, 3> role_transition_samplers{{
+    {
+        .name = "s_source",
+        .semantic = "engine.transition_source",
+        .physical_type = "texture2d",
+        .stage = 0,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "premultiplied-rgba",
+    },
+    {
+        .name = "s_target",
+        .semantic = "engine.transition_target",
+        .physical_type = "texture2d",
+        .stage = 1,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "premultiplied-rgba",
+    },
+    {
+        .name = "s_rule",
+        .semantic = "material.transition_rule",
+        .physical_type = "texture2d",
+        .stage = 2,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .observation = "red-normalized-coverage",
+    },
+}};
+
+inline constexpr std::array<MaterialContractStandardSemantic, 4> role_transition_standard_semantics{{
+    {.semantic = "engine.transition_progress", .logical_type = "float"},
+    {.semantic = "engine.time", .logical_type = "float"},
+    {.semantic = "engine.paint_dimensions", .logical_type = "vec2"},
+    {.semantic = "engine.viewport_pixel_dimensions", .logical_type = "vec2"},
+}};
+
+inline constexpr std::array<MaterialRoleContract, 6> roles{{
     {
         .id = "engine-2d",
         .attributes = role_engine_2d_attributes,
@@ -301,6 +357,19 @@ inline constexpr std::array<MaterialRoleContract, 5> roles{{
         .standard_semantics = role_hotspot_overlay_standard_semantics,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
+            .output_alpha = "premultiplied",
+        },
+    },
+    {
+        .id = "transition",
+        .attributes = role_transition_attributes,
+        .varyings = role_transition_varyings,
+        .predefined_uniforms = role_transition_predefined_uniforms,
+        .renderer_uniforms = role_transition_renderer_uniforms,
+        .samplers = role_transition_samplers,
+        .standard_semantics = role_transition_standard_semantics,
+        .pipeline_state = {
+            .blend = "replace",
             .output_alpha = "premultiplied",
         },
     },
@@ -372,7 +441,31 @@ inline constexpr std::array<MaterialContractCapability, 2> preset_hotspot_overla
     {.slot = "s_hotspotMask", .state = "required"},
 }};
 
-inline constexpr std::array<MaterialPresetContract, 16> presets{{
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_dissolve_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_rule_mask_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "required"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_wipe_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 3> preset_transition_iris_sampler_capabilities{{
+    {.slot = "s_source", .state = "required"},
+    {.slot = "s_target", .state = "required"},
+    {.slot = "s_rule", .state = "disabled"},
+}};
+
+inline constexpr std::array<MaterialPresetContract, 20> presets{{
     {
         .id = "engine-2d",
         .label = "Engine 2D",
@@ -658,6 +751,78 @@ inline constexpr std::array<MaterialPresetContract, 16> presets{{
         .preview = {
             .fixture = "hotspot-image-mask",
             .geometry = "sprite",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-dissolve",
+        .label = "Transition Dissolve",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-dissolve:1",
+        .contract_fingerprint = "sha256:6c82a2140fb59c94873c8cea8cae8eff5456924ab0e115a85c4db0fbea507657",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_dissolve.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_dissolve",
+        .sampler_capabilities = preset_transition_dissolve_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-rule-mask",
+        .label = "Transition Rule Mask",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-rule-mask:1",
+        .contract_fingerprint = "sha256:9f6ccb492b65e20ee1b4c2f6984107dc646a83e2592eec239eea7d4ac8793887",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_rule_mask.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_rule_mask",
+        .sampler_capabilities = preset_transition_rule_mask_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-wipe",
+        .label = "Transition Wipe",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-wipe:1",
+        .contract_fingerprint = "sha256:28a35dbc894fafd0154d87d3de3de452e873ed0d1b3e0a93ee9dabe824c1ec8b",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_wipe.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_wipe",
+        .sampler_capabilities = preset_transition_wipe_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "transition-iris",
+        .label = "Transition Iris",
+        .role = "transition",
+        .contract_identity = "noveltea.material-preset:transition-iris:1",
+        .contract_fingerprint = "sha256:6928a859c7238b476279106fcafa8f289ffbb29661da9eabe81a89ea9af370d1",
+        .vertex_source = "engine:/vs_postprocess_tint.sc",
+        .fragment_source = "engine:/fs_transition_iris.sc",
+        .varying_definition = "engine:/varying.def.sc",
+        .program_name = "transition_iris",
+        .sampler_capabilities = preset_transition_iris_sampler_capabilities,
+        .default_parameters_json = "{}",
+        .preview = {
+            .fixture = "transition-dual-scene",
+            .geometry = "quad",
             .background = "checker",
         },
     },

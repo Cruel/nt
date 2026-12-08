@@ -76,13 +76,16 @@ normalize(const RoomNavigationTransitionOperation& operation)
     auto valid = validate_finite_common(operation.common.id, operation.common.duration,
                                         operation.common.clock, operation.common.revisions);
     if (!valid || operation.kind == compiled::TransitionKind::Cut ||
-        operation.kind > compiled::TransitionKind::Dissolve ||
-        (operation.kind == compiled::TransitionKind::Dissolve && operation.color))
+        operation.kind > compiled::TransitionKind::CameraTrack ||
+        (operation.kind != compiled::TransitionKind::Fade && operation.color) ||
+        ((operation.kind == compiled::TransitionKind::Material) !=
+         operation.material.has_value()) ||
+        (operation.camera_stage && !compiled::is_room_camera_transition(operation.kind)) ||
+        ((operation.kind == compiled::TransitionKind::CameraTrack) !=
+         operation.camera_track.has_value()))
         return Result<PresentationOperationMetadata, Diagnostics>::failure(
-            valid ? Diagnostics{diagnostic(
-                        "presentation.invalid_room_navigation_operation",
-                        "Finite Room-navigation operations support Fade or Dissolve, and Dissolve "
-                        "does not accept a color")}
+            valid ? Diagnostics{diagnostic("presentation.invalid_room_navigation_operation",
+                                           "Invalid finite Room-navigation transition fields")}
                   : valid.error());
     return Result<PresentationOperationMetadata, Diagnostics>::success(
         {.operation = operation.common.id,

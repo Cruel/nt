@@ -1664,6 +1664,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     const core::PresentationOperation& operation,
     MandatoryAssetRequestGroup::Clock::time_point now) noexcept
 {
+    const auto* navigation = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
+    const bool transition_material = navigation && navigation->material;
     const core::MotionOperationTarget* target = nullptr;
     const core::AnimationMotionId* motion = nullptr;
     const core::MotionPlaybackPolicy* playback = nullptr;
@@ -1680,7 +1682,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             }
         },
         operation);
-    if (target == nullptr)
+    if (transition_material)
+        common = &navigation->common;
+    if (!target && !transition_material)
         return core::Result<void, core::Diagnostics>::success();
     if (m_impl->package == nullptr || !m_impl->collector || !m_impl->latest_snapshot) {
         return core::Result<void, core::Diagnostics>::failure(
@@ -1700,21 +1704,24 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     // the authoritative mounted graph, never the published snapshot or its
     // legacy Room-resolution inputs.
     core::compiled::AnimationVisual* animation = nullptr;
-    if (operation_snapshot.stages) {
+    if (target && operation_snapshot.stages) {
         auto stages = std::make_shared<core::StageSnapshot>(*operation_snapshot.stages);
         animation = core::mounted_motion_visual(*stages, *target);
         operation_snapshot.stages = std::move(stages);
     }
-    if (animation == nullptr) {
+    if (target && animation == nullptr) {
         return core::Result<void, core::Diagnostics>::failure(
             {group_diagnostic("assets.mandatory_motion_target_invalid",
                               "Finite motion target does not resolve to an Animation Visual")});
     }
-    animation->motion = *motion;
-    animation->playback = *playback;
-
-    auto operation_dependencies =
-        m_impl->collector->collect(m_impl->context_for(operation_snapshot));
+    if (animation) {
+        animation->motion = *motion;
+        animation->playback = *playback;
+    }
+    auto context = m_impl->context_for(operation_snapshot);
+    if (transition_material)
+        context.transition_material = navigation->material;
+    auto operation_dependencies = m_impl->collector->collect(context);
     if (!operation_dependencies.diagnostics.empty())
         return core::Result<void, core::Diagnostics>::failure(
             std::move(operation_dependencies.diagnostics));

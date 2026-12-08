@@ -516,7 +516,9 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                 }
             } else {
                 for (const auto& reserved : role.samplers)
-                    if (input.register_index == reserved.stage) {
+                    if (input.register_index == reserved.stage &&
+                        (reserved.source_ownership == "renderer" ||
+                         sampler_capability(preset, reserved.name) != "disabled")) {
                         add_contract_diagnostic(
                             diagnostics, stage, source_path,
                             "Sampler '" + input.name + "' uses renderer-reserved stage " +
@@ -574,6 +576,15 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             }
         }
     } else {
+        if (role.id == "transition") {
+            const auto* progress = find_input("u_progress");
+            if (!progress || progress->kind != ShaderReflectedInputKind::Uniform ||
+                progress->type != "vec4" || progress->array_size != 1) {
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Transition fragment shader requires vec4 u_progress.");
+                valid = false;
+            }
+        }
         for (const auto& sampler : role.samplers) {
             const auto capability = sampler_capability(preset, sampler.name);
             const auto* input = find_input(sampler.name);

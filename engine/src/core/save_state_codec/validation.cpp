@@ -1881,8 +1881,8 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 }
                 const auto& p = drop->stage_position;
                 const auto& q = drop->stage_rotation;
-                const double norm = double{q.x} * q.x + double{q.y} * q.y +
-                                    double{q.z} * q.z + double{q.w} * q.w;
+                const double norm =
+                    double{q.x} * q.x + double{q.y} * q.y + double{q.z} * q.z + double{q.w} * q.w;
                 if (!valid_mount || !std::isfinite(p.x) || !std::isfinite(p.y) ||
                     !std::isfinite(p.z) || !std::isfinite(norm) || std::abs(norm - 1) > 1e-4 ||
                     !std::isfinite(drop->scale) || drop->scale <= 0 || !std::isfinite(drop->zpos))

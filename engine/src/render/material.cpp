@@ -640,6 +640,8 @@ std::string_view to_string(ShaderRole role) noexcept
         return "postprocess";
     case ShaderRole::HotspotOverlay:
         return "hotspot-overlay";
+    case ShaderRole::Transition:
+        return "transition";
     }
     return "unknown";
 }
@@ -729,6 +731,8 @@ std::string_view to_string(ShaderInputSemantic semantic) noexcept
         return "engine.hotspot_image_dimensions";
     case ShaderInputSemantic::EngineHotspotMaskDimensions:
         return "engine.hotspot_mask_dimensions";
+    case ShaderInputSemantic::EngineTransitionProgress:
+        return "engine.transition_progress";
     }
     return "unknown";
 }
@@ -740,6 +744,10 @@ std::string_view to_string(ShaderSamplerSemantic semantic) noexcept
         return "engine.hotspot_image";
     case ShaderSamplerSemantic::EngineHotspotMask:
         return "engine.hotspot_mask";
+    case ShaderSamplerSemantic::EngineTransitionSource:
+        return "engine.transition_source";
+    case ShaderSamplerSemantic::EngineTransitionTarget:
+        return "engine.transition_target";
     }
     return "unknown";
 }

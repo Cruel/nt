@@ -85,6 +85,13 @@ struct Perspective3D {
 };
 using CameraProjection = std::variant<Canvas2D, Orthographic3D, Perspective3D>;
 
+// Camera pose is the same orthonormal world basis used by the view matrices,
+// independent of the scale of its authored ancestors.
+[[nodiscard]] std::optional<Transform> camera_world_pose(const Mat4& world);
+[[nodiscard]] std::optional<CameraProjection>
+interpolate_camera_projection(const CameraProjection& source, const CameraProjection& target,
+                              float progress);
+
 struct SpatialRay {
     Vec3 origin;
     Vec3 direction; // Unit world vector.

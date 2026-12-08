@@ -667,28 +667,30 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     const auto original_inventory = world.inventory_members(inventory.inventory);
     const auto rng_before = state.random_state();
     const core::StageMountKey mount{core::RoomPresentationOwner{hall},
-                                   id<core::StageMountSlotId>("main")};
+                                    id<core::StageMountSlotId>("main")};
     core::StageOccurrences occurrences;
     REQUIRE(occurrences.recompose(*project.spatial(), {{mount, id<core::StageId>("drop-canvas")}}));
     const auto& snapshot = occurrences.snapshot();
     auto evaluated = core::evaluate_stage(snapshot.stages.front(), {}, {}, {});
     REQUIRE(evaluated);
     const auto matrix = [&](core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
-        const auto entry = std::ranges::find(evaluated.value(), occurrence,
-                                             &core::EvaluatedStageNode::occurrence);
+        const auto entry =
+            std::ranges::find(evaluated.value(), occurrence, &core::EvaluatedStageNode::occurrence);
         return entry == evaluated.value().end() ? std::nullopt
-                                                 : std::optional{entry->transform.world};
+                                                : std::optional{entry->transform.world};
     };
     const std::array<std::uint8_t, 2> coverage{0, 255};
     const std::array<std::uint8_t, 2> depth{0, 255};
     const core::DropMaskLookup masks = [&](const core::AssetId&, bool luminance) {
-        return std::optional{core::DropMaskView{2, 1, luminance ? std::span{depth} : std::span{coverage}}};
+        return std::optional{
+            core::DropMaskView{2, 1, luminance ? std::span{depth} : std::span{coverage}}};
     };
     DropMoveRequest request{snapshot, matrix, masks, 0, Vec2{.25f, .5f}};
     REQUIRE_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
     CHECK(world.interactable_state(key)->location == original.location);
     CHECK(world.interactable_state(key)->quantity == original.quantity);
-    CHECK(world.interactable_state(key)->dynamic_room_occurrence == original.dynamic_room_occurrence);
+    CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
+          original.dynamic_room_occurrence);
     CHECK(world.inventory_members(inventory.inventory) == original_inventory);
     CHECK(state.random_state() == rng_before);
 
@@ -730,7 +732,7 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
         return DropMoveRequest{snapshot, matrix, empty_masks};
     });
     CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall},
-                                       InteractableRoomPresentationPolicy::Drop));
+                                        InteractableRoomPresentationPolicy::Drop));
     CHECK(world.interactable_state(key)->location == before_failed_drop.location);
     CHECK(world.interactable_state(key)->quantity == before_failed_drop.quantity);
     CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
@@ -759,9 +761,10 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
         return DropMoveRequest{snapshot, matrix, sparse_masks};
     });
     CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall},
-                                       InteractableRoomPresentationPolicy::Drop));
-    CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{id<core::RoomId>("tower")},
-                                       InteractableRoomPresentationPolicy::Drop));
+                                        InteractableRoomPresentationPolicy::Drop));
+    CHECK_FALSE(world.move_interactable(key,
+                                        core::compiled::RoomLocation{id<core::RoomId>("tower")},
+                                        InteractableRoomPresentationPolicy::Drop));
     CHECK(world.interactable_state(key)->location == before_failed_drop.location);
     CHECK(world.interactable_state(key)->quantity == before_failed_drop.quantity);
     CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
@@ -772,8 +775,8 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     });
     request.target = std::nullopt;
     REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall},
-                                   InteractableRoomPresentationPolicy::Drop,
-                                   core::DropSelection{0}));
+                                    InteractableRoomPresentationPolicy::Drop,
+                                    core::DropSelection{0}));
     REQUIRE(restored_world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
     CHECK(restored_world.interactable_state(key)->dynamic_room_occurrence ==
           world.interactable_state(key)->dynamic_room_occurrence);
@@ -782,7 +785,8 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     // An authored empty claim list does not opt ordinary moves into Drop.
     REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{id<core::RoomId>("start")}));
     CHECK(world.interactable_state(key)->location ==
-          core::compiled::InteractableLocation{core::compiled::RoomLocation{id<core::RoomId>("start")}});
+          core::compiled::InteractableLocation{
+              core::compiled::RoomLocation{id<core::RoomId>("start")}});
 }
 
 TEST_CASE("splitting stackable Interactable in a Room inherits resolved presentation placement")

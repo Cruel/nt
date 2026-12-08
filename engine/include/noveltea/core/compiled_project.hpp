@@ -306,6 +306,7 @@ enum class MaterialRole : std::uint8_t {
     RmlUiFilter,
     Postprocess,
     HotspotOverlay,
+    Transition,
 };
 enum class MaterialParameterType : std::uint8_t {
     Float,
@@ -345,6 +346,7 @@ struct MaterialInterfaceResource {
     MaterialId id;
     MaterialRole role = MaterialRole::Engine2D;
     std::vector<MaterialParameterDeclaration> parameters;
+    std::vector<AssetId> texture_assets{};
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 
@@ -719,14 +721,31 @@ struct CursorSettings {
 enum class TransitionKind : std::uint8_t {
     Fade,
     Cut,
-    Dissolve
+    Dissolve,
+    Material,
+    CameraBlend,
+    CameraTrack
 };
+enum class TransitionEasing : std::uint8_t {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut
+};
+[[nodiscard]] constexpr bool is_room_camera_transition(TransitionKind kind) noexcept
+{
+    return kind == TransitionKind::CameraBlend || kind == TransitionKind::CameraTrack;
+}
 struct RoomNavigationTransition {
     TransitionKind kind;
     std::uint64_t duration_ms;
     std::optional<std::string> color;
     bool skippable;
     bool reset_continuous = false;
+    std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
+    TransitionEasing easing = TransitionEasing::Linear;
 };
 struct RuntimeSettings {
     DisplaySettings display;

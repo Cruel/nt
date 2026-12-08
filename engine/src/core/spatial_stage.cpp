@@ -16,10 +16,10 @@ namespace noveltea::core {
 namespace {
 
 using region_coverage_detail::aligned_region_bounds;
-using region_coverage_detail::valid_rectangle;
-using region_coverage_detail::valid_polygon;
-using region_coverage_detail::polygon_contains;
 using region_coverage_detail::invertible_canvas_projection;
+using region_coverage_detail::polygon_contains;
+using region_coverage_detail::valid_polygon;
+using region_coverage_detail::valid_rectangle;
 using region_coverage_detail::valid_region;
 using region_coverage_detail::valid_source_uv;
 
@@ -745,9 +745,9 @@ bool valid_drop_surface(const DropSurface& surface, std::optional<StageSpace> sp
                    depth->min_scale > 0 && depth->max_scale >= depth->min_scale &&
                    (!depth->painter_order ||
                     (*depth->painter_order)[0] <= (*depth->painter_order)[1]) &&
-                   (!depth->zpos || (std::isfinite((*depth->zpos)[0]) &&
-                                    std::isfinite((*depth->zpos)[1]) &&
-                                    (*depth->zpos)[0] <= (*depth->zpos)[1]));
+                   (!depth->zpos ||
+                    (std::isfinite((*depth->zpos)[0]) && std::isfinite((*depth->zpos)[1]) &&
+                     (*depth->zpos)[0] <= (*depth->zpos)[1]));
         }
         return true;
     }
@@ -758,8 +758,8 @@ bool valid_drop_surface(const DropSurface& surface, std::optional<StageSpace> sp
     const auto& slots = std::get<WorldDropSlots>(surface.geometry).slots;
     std::set<StageNodeAddress> seen;
     return !slots.empty() && std::ranges::all_of(slots, [&](const DropSlot& slot) {
-        return !slot.anchor.terminal.empty() && std::isfinite(slot.radius) &&
-               slot.radius >= 0 && seen.insert(slot.anchor).second;
+        return !slot.anchor.terminal.empty() && std::isfinite(slot.radius) && slot.radius >= 0 &&
+               seen.insert(slot.anchor).second;
     });
 }
 
@@ -780,15 +780,13 @@ sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
                std::uint64_t{mask.width} * mask.height == mask.texels.size();
     };
     const auto texel = [](const DropMaskView& mask, Vec2 uv) {
-        const auto x = static_cast<std::size_t>(
-            std::min<double>(mask.width - 1, double{uv.x} * mask.width));
-        const auto y = static_cast<std::size_t>(
-            std::min<double>(mask.height - 1, double{uv.y} * mask.height));
+        const auto x =
+            static_cast<std::size_t>(std::min<double>(mask.width - 1, double{uv.x} * mask.width));
+        const auto y =
+            static_cast<std::size_t>(std::min<double>(mask.height - 1, double{uv.y} * mask.height));
         return mask.texels[y * mask.width + x];
     };
-    const auto unit_uv = [](Vec2 uv) {
-        return uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
-    };
+    const auto unit_uv = [](Vec2 uv) { return uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1; };
     SampledDropPlacement placement{};
     placement.painter_order = canvas.painter_order;
     placement.zpos = canvas.zpos;
@@ -859,8 +857,7 @@ sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
         if (!point)
             return reject("Drop target lies outside coverage or sampling attempts exhausted");
         local = {region.bounds.x + region.bounds.width * point->x,
-                 region.bounds.y + region.bounds.height *
-                                       (canvas_region ? point->y : 1 - point->y),
+                 region.bounds.y + region.bounds.height * (canvas_region ? point->y : 1 - point->y),
                  0};
         if (depth) {
             const auto& policy = *canvas_region->depth;
@@ -868,9 +865,9 @@ sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
             placement.scale = static_cast<float>(
                 std::lerp(double{policy.min_scale}, double{policy.max_scale}, luma));
             if (policy.painter_order)
-                placement.painter_order = static_cast<std::int32_t>(std::round(
-                    std::lerp(static_cast<double>((*policy.painter_order)[0]),
-                              static_cast<double>((*policy.painter_order)[1]), luma)));
+                placement.painter_order = static_cast<std::int32_t>(
+                    std::round(std::lerp(static_cast<double>((*policy.painter_order)[0]),
+                                         static_cast<double>((*policy.painter_order)[1]), luma)));
             if (policy.zpos)
                 placement.zpos = static_cast<float>(
                     std::lerp(double{(*policy.zpos)[0]}, double{(*policy.zpos)[1]}, luma));
@@ -2142,6 +2139,97 @@ bool stage_has_visible_viewport(const MountedStage& stage)
         const auto* viewport = std::get_if<ViewportOutput>(&output.target);
         return viewport && viewport->visible;
     });
+}
+
+Result<RetainedRoomCamera, Diagnostics>
+resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& target,
+                             const std::optional<StageId>& selected)
+{
+    const MountedStage* retained = nullptr;
+    for (const auto& stage : target.stages) {
+        if (!std::holds_alternative<ContinuousStagePresentationOwner>(stage.key.owner) ||
+            (selected && stage.stage != *selected))
+            continue;
+        const auto before = std::ranges::find(source.stages, stage.key, &MountedStage::key);
+        if (before == source.stages.end() || before->stage != stage.stage ||
+            before->reset != stage.reset)
+            continue;
+        if (retained)
+            return fail<RetainedRoomCamera>(
+                "room_navigation.camera_stage_ambiguous",
+                "Select one retained continuous Stage for Camera navigation");
+        retained = &stage;
+    }
+    if (!retained)
+        return fail<RetainedRoomCamera>("room_navigation.camera_stage_not_retained",
+                                        "Camera navigation requires a retained continuous Stage");
+    const auto primary = [&](const StageSnapshot& snapshot) -> const StageOutputSnapshot* {
+        const auto output = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+            const auto* viewport = std::get_if<ViewportOutput>(&item.target);
+            return item.stage == retained->key && viewport && viewport->visible;
+        });
+        return output == snapshot.outputs.end() ? nullptr : &*output;
+    };
+    const auto* before = primary(source);
+    const auto* after = primary(target);
+    const auto projection = [](const StageSnapshot& snapshot,
+                               const StageOutputSnapshot* output) -> const CameraProjection* {
+        if (!output)
+            return nullptr;
+        const auto stage = std::ranges::find(snapshot.stages, output->stage, &MountedStage::key);
+        if (stage == snapshot.stages.end())
+            return nullptr;
+        const auto camera =
+            std::ranges::find(stage->nodes, output->camera, &MountedStageNode::occurrence);
+        if (camera == stage->nodes.end())
+            return nullptr;
+        for (const auto& attachment : camera->attachments)
+            if (const auto* lens = std::get_if<Camera>(&attachment))
+                return &lens->projection;
+        return nullptr;
+    };
+    const auto* from = projection(source, before);
+    const auto* to = projection(target, after);
+    if (!from || !to || from->index() != to->index())
+        return fail<RetainedRoomCamera>(
+            "room_navigation.camera_projection_incompatible",
+            "Retained Camera navigation requires compatible primary projections");
+    return Result<RetainedRoomCamera, Diagnostics>::success(
+        {retained->key, before->camera, after->camera});
+}
+
+Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track)
+{
+    auto channels = motion_track_channels(track);
+    if (!channels)
+        return Result<void, Diagnostics>::failure(std::move(channels).error());
+    const auto valid_segment = [](const auto& self, const MotionSegment& segment) -> bool {
+        return std::visit(
+            [&](const auto& value) -> bool {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, MotionOscillate>)
+                    return value.space == MotionSpace::Local;
+                else if constexpr (std::is_same_v<T, MotionKeyframes>)
+                    return true;
+                else
+                    return std::ranges::all_of(
+                        value.children, [&](const auto& child) { return self(self, child); });
+            },
+            segment.body);
+    };
+    if (track.loop != MotionTrackLoop::Once || track.blend != MotionBlend::Replace ||
+        !track.markers.empty() || channels.value().empty() ||
+        !valid_segment(valid_segment, track.root) ||
+        !std::ranges::all_of(channels.value(), [](const auto& channel) {
+            return channel.target.empty() && (channel.property == MotionProperty::Position ||
+                                              channel.property == MotionProperty::Rotation ||
+                                              channel.property == MotionProperty::Scale ||
+                                              channel.property == MotionProperty::Pivot);
+        }))
+        return fail<void>("room_navigation.camera_track_invalid",
+                          "Camera Track must be a pure, finite replacement track of local self "
+                          "transforms without markers");
+    return Result<void, Diagnostics>::success();
 }
 
 Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& snapshot,

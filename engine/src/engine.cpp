@@ -386,9 +386,8 @@ Engine::Impl::Impl()
           m_stage_presentation,
           [this](WorldTransitionVisualKind kind, const std::function<bool()>& admit) {
               return m_renderer.reserve_world_transition_surfaces(
-                  kind == WorldTransitionVisualKind::Dissolve
-                      ? WorldTransitionSceneMode::Dual
-                      : WorldTransitionSceneMode::SourceOnly,
+                  kind != WorldTransitionVisualKind::Fade ? WorldTransitionSceneMode::Dual
+                                                          : WorldTransitionSceneMode::SourceOnly,
                   admit);
           }),
       m_audio(make_miniaudio_backend()),
@@ -1390,8 +1389,9 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                 operation ? std::get_if<core::FinitePresentationOperation>(
                                                 &operation->operation)
                                           : nullptr) {
-                            if (std::holds_alternative<core::WholeStageFiniteEffect>(
-                                    finite->effect) &&
+                            const auto* whole =
+                                std::get_if<core::WholeStageFiniteEffect>(&finite->effect);
+                            if (whole && !core::compiled::is_room_camera_transition(whole->kind) &&
                                 finite->common.revisions.source != snapshot.revision) {
                                 if (const auto* source =
                                         m_stage_presentation.frame(finite->common.revisions.source))
@@ -4712,7 +4712,16 @@ void Engine::Impl::render()
             render_ordered_world_overlay(false, current_stage_plan.overlays);
         }
 
-        if (transition_scene_plan->blend_completed_scenes) {
+        if (transition->kind == WorldTransitionVisualKind::Material) {
+            if (!transition->material ||
+                !m_renderer.composite_world_transition_material(
+                    MaterialId(transition->material->text()), transition->progress)) {
+                m_stage_transitions.fail_active(
+                    {.code = "presentation.transition_material_failed",
+                     .message = "Transition Material composition failed"});
+                m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
+            }
+        } else if (transition_scene_plan->blend_completed_scenes) {
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Source);
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target,
                                                         transition->progress);

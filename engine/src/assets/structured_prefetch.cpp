@@ -1201,6 +1201,17 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
     core::Diagnostics current_diagnostics;
 
     DescriptorAccumulator current(&seen);
+    if (context.transition_material) {
+        const auto& impl = *m_index.m_impl;
+        if (const auto* graph = impl.package->project().feature_contract()) {
+            const std::array roots{core::FeatureDependency{*context.transition_material}};
+            impl.append_spatial_resources(current, graph->runtime_demand(roots),
+                                          current_diagnostics);
+        } else {
+            impl.append_material(current, *context.transition_material, current_diagnostics,
+                                 "Room transition Material");
+        }
+    }
     // Project-level typography may be used by ActiveText even when there is
     // no authored Stage. Its declared faces and default Materials belong to
     // the mandatory publication, not just export's resource closure.

@@ -8,15 +8,17 @@ const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
 export const dropSelectionSchema = strict({
   claimIndex: z.number().int().min(0).max(0xffffffff),
-  target: z.discriminatedUnion('kind', [
-    strict({ kind: z.literal('uv'), u: z.number().min(0).max(1), v: z.number().min(0).max(1) }),
-    strict({
-      kind: z.literal('slot'),
-      index: z.number().int().min(0).max(0xffffffff),
-      offsetX: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
-      offsetY: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
-    }),
-  ]).optional(),
+  target: z
+    .discriminatedUnion('kind', [
+      strict({ kind: z.literal('uv'), u: z.number().min(0).max(1), v: z.number().min(0).max(1) }),
+      strict({
+        kind: z.literal('slot'),
+        index: z.number().int().min(0).max(0xffffffff),
+        offsetX: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+        offsetY: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+      }),
+    ])
+    .optional(),
 });
 
 const typedRef = <Collection extends string>(collection: Collection) =>

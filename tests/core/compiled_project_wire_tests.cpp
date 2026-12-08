@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <charconv>
 #include <fstream>
 #include <limits>
@@ -601,6 +602,67 @@ TEST_CASE("compiled project settings require the current interaction presentatio
 
     auto result = decode_compiled_project(document, "missing-interaction-settings.json");
     REQUIRE_FALSE(result);
+}
+
+TEST_CASE("Room Transition Material declarations retain their author sampler dependencies",
+          "[room-navigation][transition-material]")
+{
+    auto document = fixture("minimal");
+    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
+                                               {"id", "rule"},
+                                               {"kind", "image"},
+                                               {"path", "assets/rule.png"},
+                                               {"sampling", "linear"},
+                                               {"width", 2},
+                                               {"height", 1}});
+    document["resources"]["materialInterfaces"].push_back(
+        {{"id", "wipe"},
+         {"role", "transition"},
+         {"parameters", nlohmann::json::array()},
+         {"textureAssets", {{{"kind", "asset"}, {"id", "rule"}}}}});
+    document["settings"]["roomNavigationTransition"] = {
+        {"kind", "material"},
+        {"durationMs", 300},
+        {"color", nullptr},
+        {"skippable", true},
+        {"material", {{"kind", "material"}, {"id", "wipe"}}},
+        {"easing", "ease-in-out"}};
+    const auto project = decode_compiled_project(document);
+    if (!project)
+        for (const auto& issue : project.error())
+            INFO(issue.code << ": " << issue.message << " at " << issue.json_pointer);
+    REQUIRE(project);
+    const auto material = MaterialId::create("wipe").value();
+    const auto rule = AssetId::create("rule").value();
+    const auto& policy = project.value().settings().room_navigation_transition;
+    CHECK(policy.kind == TransitionKind::Material);
+    CHECK(policy.material == material);
+    CHECK(policy.easing == TransitionEasing::EaseInOut);
+    REQUIRE(project.value().feature_contract());
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().resources.contains(material));
+    CHECK(graph.package_inclusion().resources.contains(rule));
+    const std::array<FeatureDependency, 1> roots{material};
+    const auto demand = graph.runtime_demand(roots);
+    REQUIRE(demand);
+    CHECK(demand.value().resources.contains(rule));
+    SECTION("Missing authored rule Asset is rejected")
+    {
+        document["resources"]["assets"].clear();
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("Incompatible Material role is rejected")
+    {
+        document["resources"]["materialInterfaces"][0]["role"] = "engine-2d";
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.transition_material_role_mismatch"));
+    }
+    SECTION("Material policy requires a reference")
+    {
+        document["settings"]["roomNavigationTransition"].erase("material");
+        CHECK_FALSE(decode_compiled_project(document));
+    }
 }
 
 TEST_CASE("compiled project shared decoder retains representative declarations and definitions")

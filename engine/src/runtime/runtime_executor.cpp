@@ -604,9 +604,9 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                             *interactable, *location.value_if(),
                             value.room_presentation == core::RoomPresentationPolicy::None
                                 ? InteractableRoomPresentationPolicy::None
-                                : value.room_presentation == core::RoomPresentationPolicy::Drop
-                                      ? InteractableRoomPresentationPolicy::Drop
-                                      : InteractableRoomPresentationPolicy::Resolve,
+                            : value.room_presentation == core::RoomPresentationPolicy::Drop
+                                ? InteractableRoomPresentationPolicy::Drop
+                                : InteractableRoomPresentationPolicy::Resolve,
                             value.drop);
                 } else if constexpr (std::is_same_v<T, core::SetEnabledCommand>) {
                     if (const auto* character = std::get_if<core::CharacterId>(subject.value_if()))

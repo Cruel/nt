@@ -7,6 +7,7 @@ export const shaderRoleValues = [
   'rmlui-filter',
   'postprocess',
   'hotspot-overlay',
+  'transition',
 ] as const;
 export const shaderStageValues = ['vertex', 'fragment'] as const;
 export const shaderUniformTypeValues = [
@@ -32,8 +33,14 @@ export const shaderInputBindingValues = [
   'engine.hotspot_pressed',
   'engine.hotspot_image_dimensions',
   'engine.hotspot_mask_dimensions',
+  'engine.transition_progress',
 ] as const;
-export const shaderSamplerBindingValues = ['engine.hotspot_image', 'engine.hotspot_mask'] as const;
+export const shaderSamplerBindingValues = [
+  'engine.hotspot_image',
+  'engine.hotspot_mask',
+  'engine.transition_source',
+  'engine.transition_target',
+] as const;
 
 export type ShaderRole = (typeof shaderRoleValues)[number];
 export type ShaderStage = (typeof shaderStageValues)[number];

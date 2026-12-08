@@ -823,6 +823,7 @@ export function validateTypedProjectSettings(
     settings.presentation.roomNavigationTransition,
     '/settings/presentation/roomNavigationTransition',
     transitionDiagnostics,
+    project,
   );
   diagnostics.push(
     ...classifyProjectValidationDiagnostics(transitionDiagnostics, {

@@ -1,4 +1,19 @@
 {
+  "roomNavigation": {
+    "material": "Transition Material",
+    "camera-blend": "Camera Blend",
+    "camera-track": "Camera Track",
+    "stage": "Retained Stage",
+    "automaticStage": "Automatic (sole retained Stage)",
+    "track": "Motion Track",
+    "selectMaterial": "Select a Transition Material",
+    "selectTrack": "Select a Motion Track",
+    "easing": "Easing",
+    "linear": "Linear",
+    "ease-in": "Ease in",
+    "ease-out": "Ease out",
+    "ease-in-out": "Ease in/out"
+  },
   "stageTextInspector": {
     "title": "Text",
     "source": "Content source",

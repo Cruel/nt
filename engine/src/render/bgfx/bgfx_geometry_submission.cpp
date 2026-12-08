@@ -1198,6 +1198,37 @@ bool GeometrySubmission::submit_postprocess_quad(const QuadCommand& command, std
     return true;
 }
 
+bool GeometrySubmission::submit_transition_quad(const QuadCommand& command, std::uint16_t view,
+                                                RenderSurface source, RenderSurface target,
+                                                float progress)
+{
+    if (!m_shader_materials || !m_render_host->material_binder || !set_quad_buffers(command))
+        return false;
+    auto inputs = m_shader_standard_inputs;
+    inputs.transition_progress = progress;
+    inputs.paint_dimensions = {command.rect.width, command.rect.height};
+    const std::array surfaces = {RenderSurfaceSamplerBinding{"s_source", source},
+                                 RenderSurfaceSamplerBinding{"s_target", target}};
+    std::vector<ShaderProgramDiagnostic> diagnostics;
+    const auto binding = m_render_host->pass(view).bind_material(
+        *m_shader_materials, command.material,
+        BgfxMaterialBindInputs{.role = ShaderRole::Transition, .standard_inputs = inputs}, surfaces,
+        std::nullopt, &diagnostics);
+    const auto state = material_pipeline_state(ShaderRole::Transition);
+    if (!binding || !binding.value().ok || !bgfx::isValid(binding.value().program) || !state) {
+        for (const auto& diagnostic : diagnostics)
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[renderer] %s: %s",
+                         diagnostic.context.c_str(), diagnostic.message.c_str());
+        bgfx::discard();
+        return false;
+    }
+    bgfx::setState(*state);
+    bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(binding.value().program);
+    return true;
+}
+
 bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::uint16_t view,
                                              std::optional<RasterScissor> raster_clip)
 {

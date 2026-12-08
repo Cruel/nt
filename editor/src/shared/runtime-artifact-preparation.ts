@@ -552,7 +552,10 @@ function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions) {
   )
     throw new Error('Runtime preparation requires complete native admission.');
   const authoringDiagnostics = options.admittedAuthoringDiagnostics;
-  const published = compileAuthoringProjectValue(runtimeProject, options.admittedSourceRevisions ?? {});
+  const published = compileAuthoringProjectValue(
+    runtimeProject,
+    options.admittedSourceRevisions ?? {},
+  );
   return { authoringDiagnostics, runtimeProject, published };
 }
 
@@ -1672,7 +1675,8 @@ export async function verifyPreparedRuntimeArtifact(
     );
   const expectedRuntimeProject = runtimeCompilationProject(options.project);
   const freshlyCompiled = compileAuthoringProjectValue(
-    expectedRuntimeProject, options.admittedSourceRevisions ?? {},
+    expectedRuntimeProject,
+    options.admittedSourceRevisions ?? {},
   );
   if (!freshlyCompiled?.ok)
     return rejectedEvidence(

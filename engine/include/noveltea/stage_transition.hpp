@@ -79,6 +79,12 @@ private:
         core::Transform source;
         core::Transform target;
     };
+    struct RoomCameraEffect {
+        core::RetainedRoomCamera selection;
+        core::StageViewOverride source;
+        std::optional<core::PreparedMotionTrack> track = std::nullopt;
+        double track_duration_ms = 0;
+    };
     struct CameraFocus {
         core::compiled::WorldPresentationRect bounds;
     };
@@ -98,6 +104,7 @@ private:
     struct WholeStage {
         WorldTransitionVisualKind kind;
         Color color;
+        std::optional<core::MaterialId> material = std::nullopt;
     };
     struct SpriteTrackEffect {
         core::StageNodeOperationTarget target;
@@ -127,7 +134,7 @@ private:
     using Effect =
         std::variant<WholeStage, NodeBlend, CameraBlend, WorldCameraBlend, CameraFocus, CameraShake,
                      CameraPunch, CameraFlash, core::LayoutOperationTarget, PreparedStageMotion,
-                     SpriteTrackEffect, MaterialBlend, StageMotionEffect>;
+                     SpriteTrackEffect, MaterialBlend, StageMotionEffect, RoomCameraEffect>;
     struct Active {
         core::PresentationOperationMetadata metadata;
         core::FinitePresentationOperationCommon common;
@@ -142,6 +149,15 @@ private:
     [[nodiscard]] const animation::TweenService&
     clock(core::LayoutClockDomain domain) const noexcept;
     [[nodiscard]] float progress(const Active& active) const noexcept;
+    [[nodiscard]] core::Result<RoomCameraEffect, core::Diagnostics>
+    prepare_room_camera(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                        const core::WholeStageFiniteEffect& effect) const;
+    [[nodiscard]] core::Result<core::StageViewOverride, core::Diagnostics>
+    room_camera_sample(const RealizedStageFrame& frame, const RealizedStageOutput& output,
+                       const RoomCameraEffect& effect, float progress) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_room_camera_sample(const RealizedStageFrame& frame, RealizedStageOutput& output,
+                             const core::StageViewOverride& view) const;
     void acknowledge(const core::PresentationOperationMetadata& metadata,
                      core::BackendOperationFact fact);
     void update_whole_stage();

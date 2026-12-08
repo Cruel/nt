@@ -413,9 +413,8 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_interactable
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable move"),
         [&](RuntimeCommandGateway* gateway) {
-            return gateway->request_interactable_location(std::move(interactable),
-                                                          std::move(target), require_drop,
-                                                          std::move(drop));
+            return gateway->request_interactable_location(
+                std::move(interactable), std::move(target), require_drop, std::move(drop));
         });
 }
 
