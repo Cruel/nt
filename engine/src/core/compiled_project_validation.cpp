@@ -1367,6 +1367,10 @@ private:
 
     void validate_transition(const RoomNavigationTransition& transition, const std::string& path)
     {
+        if (transition.kind > TransitionKind::CameraTrack ||
+            transition.easing > TransitionEasing::EaseInOut)
+            error("compiled_project.invalid_navigation_transition",
+                  "Unknown Room navigation kind or easing.", path);
         if (transition.kind == TransitionKind::Cut && transition.duration_ms != 0)
             error("compiled_project.invalid_navigation_transition",
                   "Cut transitions require zero duration.", path + "/durationMs");
@@ -3266,8 +3270,12 @@ private:
                     validate_transition(*linked_exit.transition, exit_path + "/transition");
                     if (is_room_camera_transition(linked_exit.transition->kind)) {
                         const auto* spatial = m_input.spatial.get();
-                        if (spatial && spatial->room_mounts.contains(value.identity.id) &&
-                            spatial->room_mounts.contains(linked_exit.target)) {
+                        if (!spatial || !spatial->room_mounts.contains(value.identity.id) ||
+                            !spatial->room_mounts.contains(linked_exit.target)) {
+                            error("room_navigation.camera_stage_not_retained",
+                                  "Exit Camera transition requires a continuous Stage mounted by both Rooms.",
+                                  exit_path + "/transition/stage");
+                        } else {
                             std::vector<const Stage*> retained;
                             for (const auto& mount : spatial->room_mounts.find(value.identity.id)->second) {
                                 const auto& selected = linked_exit.transition->camera_stage;
