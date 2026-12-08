@@ -110,6 +110,75 @@ compiled_semantic_source_revisions(const std::map<std::string, std::string>* rev
     return inputs;
 }
 
+// The compiled validation result does not include Layout source bytes. For
+// plain Layout companions, a complete trailing comment line can change the
+// physical generation without changing compiler diagnostics. Keep this proof
+// deliberately narrower than general Lua/RML/RCSS semantic equivalence:
+// managed Messages may depend on source snapshots and tracking anchors.
+std::optional<std::string> layout_comment_independent_revision(const ProjectSession& session,
+                                                               std::string_view path,
+                                                               std::string_view revision)
+{
+    constexpr std::string_view prefix = "records/layouts/";
+    if (!path.starts_with(prefix))
+        return std::nullopt;
+    const auto rest = path.substr(prefix.size());
+    const auto slash = rest.find('/');
+    if (slash == std::string_view::npos || slash == 0)
+        return std::nullopt;
+    const auto leaf = rest.substr(slash + 1);
+    if (leaf != "layout.lua" && leaf != "layout.rml" && leaf != "layout.rcss")
+        return std::nullopt;
+    const auto* observed = session.verified_observed_source(path);
+    if (!observed || observed->revision != revision)
+        return std::nullopt;
+    const auto clean = [&](std::string_view source) {
+        const auto analysis = noveltea::authoring::analyze_project_text(path, source);
+        return analysis.complete && analysis.diagnostics.empty() && analysis.messages.empty();
+    };
+    const std::string_view bytes = observed->bytes;
+    if (!clean(bytes))
+        return std::nullopt;
+    auto body = bytes;
+    // Strip only standalone, single-line trailing comments and whitespace.
+    // Never remove a long-bracket Lua comment opener or an unterminated block.
+    const auto trim_end = [](std::string_view value) {
+        const auto last = value.find_last_not_of(" \t\r\n");
+        return last == std::string_view::npos ? std::string_view{} : value.substr(0, last + 1);
+    };
+    body = trim_end(body);
+    while (!body.empty()) {
+        const auto newline = body.find_last_of("\r\n");
+        const auto start = newline == std::string_view::npos ? 0 : newline + 1;
+        auto line = body.substr(start);
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string_view::npos)
+            break;
+        line.remove_prefix(first);
+        const bool comment =
+            leaf == "layout.lua" ? line.starts_with("--") && !line.substr(2).starts_with("[")
+            : leaf == "layout.rml"
+                ? line.starts_with("<!--") && line.find("-->", 4) == line.size() - 3
+                : line.starts_with("/*") && line.find("*/", 2) == line.size() - 2;
+        if (!comment)
+            break;
+        body = trim_end(body.substr(0, start));
+    }
+    if (body != bytes) {
+        // The compiler serializes the text as JSON. Do not hide malformed
+        // encoding or control bytes in an otherwise ignored comment.
+        const auto suffix = bytes.substr(body.size());
+        if (!std::ranges::all_of(suffix,
+                                 [](unsigned char c) {
+                                     return (c >= 32 && c <= 126) || c == '\t' || c == '\r' ||
+                                            c == '\n';
+                                 }) ||
+            !clean(body))
+            return std::nullopt;
+    }
+    return noveltea::authoring::exact_source_revision(body);
+}
+
 // Stage Text uses the owning Composition's closed style domain. Unlike a
 // Room presentation-only edit, a Stage/Composition edit can alter shaping
 // inputs without changing the old global localization contribution counters.
@@ -230,6 +299,7 @@ struct OwnerValidation {
     std::optional<Json> spatial_mask_inputs;
     std::map<std::string, std::string> spatial_sources;
     std::map<std::string, Json> spatial_label_independent_records;
+    std::map<std::string, std::string> spatial_layout_text_proofs;
     Json material_programs = Json::object();
     Json material_effective = Json::object();
     noveltea::tooling::MaterialShaderValidationCache shader_cache;
@@ -245,6 +315,7 @@ struct OwnerValidation {
         spatial_mask_inputs.reset();
         spatial_sources.clear();
         spatial_label_independent_records.clear();
+        spatial_layout_text_proofs.clear();
         font_inputs.reset();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
@@ -386,7 +457,8 @@ Json stage_ledger(const OwnerValidation& state)
                  ? Json{{"sources", state.spatial_sources},
                         {"diagnostics", *state.spatial_diagnostics},
                         {"maskInputs", *state.spatial_mask_inputs},
-                        {"labelIndependentRecords", state.spatial_label_independent_records}}
+                        {"labelIndependentRecords", state.spatial_label_independent_records},
+                        {"layoutTextProofs", state.spatial_layout_text_proofs}}
                  : Json(nullptr)},
             {"fonts", Json::parse(noveltea::tooling::font_coverage_ledger())},
             {"shaders", state.shader_cache.ledger()}};
@@ -534,9 +606,10 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
             // source set. Never stamp stale diagnostics with a new generation.
             // Mask bytes are independently inspected and fenced below.
             const auto& spatial = ledger.at("spatialCompiler");
-            if (spatial.is_object() && spatial.size() == 4 && spatial.at("sources").is_object() &&
+            if (spatial.is_object() && spatial.size() == 5 && spatial.at("sources").is_object() &&
                 spatial.at("diagnostics").is_array() && spatial.at("maskInputs").is_object() &&
-                spatial.at("labelIndependentRecords").is_object()) {
+                spatial.at("labelIndependentRecords").is_object() &&
+                spatial.at("layoutTextProofs").is_object()) {
                 const auto compiler_sources =
                     spatial.at("sources").get<std::map<std::string, std::string>>();
                 if (compiler_sources == compiled_semantic_source_revisions(revisions) &&
@@ -552,6 +625,8 @@ bool restore_stages(OwnerValidation& state, std::string_view serialized, Json& r
                     state.spatial_mask_inputs = spatial.at("maskInputs");
                     state.spatial_label_independent_records =
                         spatial.at("labelIndependentRecords").get<std::map<std::string, Json>>();
+                    state.spatial_layout_text_proofs =
+                        spatial.at("layoutTextProofs").get<std::map<std::string, std::string>>();
                 }
             }
             // A cold ledger hit can restore independent stage evidence without ever
@@ -2220,6 +2295,17 @@ Json validate(std::string_view request_text)
                         const auto old = state.spatial_sources.find(path);
                         if (old != state.spatial_sources.end() && old->second == revision)
                             continue;
+                        if (old != state.spatial_sources.end() &&
+                            semantic_work.localization_rebuilds == 0 &&
+                            semantic_work.global_stage_executions == 0) {
+                            const auto prior = state.spatial_layout_text_proofs.find(path);
+                            if (prior != state.spatial_layout_text_proofs.end()) {
+                                const auto current = layout_comment_independent_revision(
+                                    *state.session, path, revision);
+                                if (current && *current == prior->second)
+                                    continue;
+                            }
+                        }
                         const auto proof = state.spatial_label_independent_records.find(path);
                         const auto current = label_independent(path, revision);
                         if (old == state.spatial_sources.end() ||
@@ -2286,10 +2372,14 @@ Json validate(std::string_view request_text)
                             {"assets", state.complete_project->at("localization")
                                            .value("assets", Json::object())}};
                     state.spatial_label_independent_records.clear();
+                    state.spatial_layout_text_proofs.clear();
                     for (const auto& [path, revision] : sources)
                         if (auto record = label_independent(path, revision))
                             state.spatial_label_independent_records.emplace(path,
                                                                             std::move(*record));
+                        else if (auto proof = layout_comment_independent_revision(*state.session,
+                                                                                  path, revision))
+                            state.spatial_layout_text_proofs.emplace(path, std::move(*proof));
                 }
                 state.spatial_sources = std::move(sources);
                 result["spatialDiagnostics"] = *state.spatial_diagnostics;

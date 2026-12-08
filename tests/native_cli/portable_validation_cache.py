@@ -229,6 +229,7 @@ with private_daemon_fixture() as root:
         assert changed_lua["validationWork"]["endToEnd"]["completeProjectPreparations"] == 0, (
             changed_lua["validationWork"])
         assert changed_lua["validationWork"]["endToEnd"]["completeProjectSerializationMicros"] == 0
+        assert work(changed_lua, "spatialCompilerReuses") == 1, changed_lua["validationWork"]
     lua.write_text(old_lua)
     assert validate()["diagnostics"] == diagnostics
 
@@ -245,8 +246,22 @@ with private_daemon_fixture() as root:
             assert work(changed_text, "portableSourceIncrementalRechecks") == 1
             assert changed_text["validationWork"]["endToEnd"]["completeProjectPreparations"] == 0, (
                 relative, changed_text["validationWork"])
+            assert work(changed_text, "spatialCompilerReuses") == 1, changed_text["validationWork"]
         source.write_text(original)
         assert validate()["diagnostics"] == diagnostics
+
+    # The comment equivalence proof is not permission to ignore a new
+    # executable source or managed localization reference.
+    lua.write_text(old_lua + "\nlocal portable_cache_witness = true\n")
+    changed_code = validate()
+    assert_public_parity(changed_code, validate(direct=True))
+    if sys.platform.startswith("linux"):
+        assert work(changed_code, "spatialCompilerReuses") == 0, changed_code["validationWork"]
+    lua.write_text(old_lua + '\nlocal portable_cache_witness = Text.msg("portable-cache-missing-message")\n')
+    missing_message = validate(success=False)
+    assert_public_parity(missing_message, validate(success=False, direct=True))
+    lua.write_text(old_lua)
+    assert validate()["diagnostics"] == diagnostics
 
     # Workflows are portable without appearing in Asset YAML. Create, modify,
     # rename and remove a member, then ensure each membership generation is
