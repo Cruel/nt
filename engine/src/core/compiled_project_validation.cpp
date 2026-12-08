@@ -1379,6 +1379,32 @@ private:
         if ((transition.kind == TransitionKind::Material) != transition.material.has_value())
             error("compiled_project.invalid_navigation_transition",
                   "Only Material transitions require a Material reference.", path + "/material");
+        const bool camera = is_room_camera_transition(transition.kind);
+        if ((transition.camera_stage && !camera) || (camera && transition.reset_continuous) ||
+            ((transition.kind == TransitionKind::CameraTrack) != transition.camera_track.has_value()))
+            error("compiled_project.invalid_navigation_transition",
+                  "Invalid retained Camera navigation fields.", path);
+        if (transition.camera_stage) {
+            const auto* spatial = m_input.spatial.get();
+            if (!spatial || !spatial->stages.contains(*transition.camera_stage) ||
+                spatial->stages.find(*transition.camera_stage)->second.continuity !=
+                    StageContinuity::Continuous)
+                error("room_navigation.camera_stage_not_retained",
+                      "Camera navigation must name a continuous Stage.", path + "/stage");
+        }
+        if (transition.camera_track) {
+            const auto* spatial = m_input.spatial.get();
+            if (!spatial || !spatial->motion_tracks.contains(*transition.camera_track))
+                error("room_navigation.camera_track_missing", "Missing Camera Motion Track.",
+                      path + "/track");
+            else {
+                const auto& track = spatial->motion_tracks.find(*transition.camera_track)->second;
+                auto checked = validate_room_camera_track(track);
+                if (!checked)
+                    for (const auto& diagnostic : checked.error())
+                        error(diagnostic.code, diagnostic.message, path + "/track");
+            }
+        }
         if (transition.material) {
             const auto* material = material_interface(*transition.material);
             if (!material || material->role != MaterialRole::Transition)
@@ -3236,8 +3262,63 @@ private:
                 require(m_rooms, linked_exit.target, "room", exit_path + "/target");
                 validate_condition(linked_exit.condition, exit_path + "/condition");
                 validate_text(linked_exit.label, exit_path + "/label");
-                if (linked_exit.transition)
+                if (linked_exit.transition) {
                     validate_transition(*linked_exit.transition, exit_path + "/transition");
+                    if (is_room_camera_transition(linked_exit.transition->kind)) {
+                        const auto* spatial = m_input.spatial.get();
+                        if (spatial && spatial->room_mounts.contains(value.identity.id) &&
+                            spatial->room_mounts.contains(linked_exit.target)) {
+                            std::vector<const Stage*> retained;
+                            for (const auto& mount : spatial->room_mounts.find(value.identity.id)->second) {
+                                const auto& selected = linked_exit.transition->camera_stage;
+                                if (selected && *selected != mount.stage)
+                                    continue;
+                                if (find_continuous_room_mount(*spatial, value.identity.id, mount.stage) &&
+                                    find_continuous_room_mount(*spatial, linked_exit.target, mount.stage))
+                                    retained.push_back(&spatial->stages.find(mount.stage)->second);
+                            }
+                            if (retained.size() != 1)
+                                error(retained.empty() ? "room_navigation.camera_stage_not_retained"
+                                                       : "room_navigation.camera_stage_ambiguous",
+                                      "Exit Camera transition must resolve exactly one retained continuous Stage.",
+                                      exit_path + "/transition/stage");
+                            else {
+                                const auto* stage = retained.front();
+                                const auto primary = std::ranges::find_if(stage->outputs, [](const auto& o) {
+                                    return std::holds_alternative<ViewportOutput>(o.target);
+                                });
+                                const auto projection = [&](const RoomId& room) -> std::optional<std::size_t> {
+                                    const auto* mount = find_continuous_room_mount(*spatial, room, stage->id);
+                                    if (primary == stage->outputs.end())
+                                        return std::nullopt;
+                                    // An inherited Camera can depend on an earlier visit. Its
+                                    // compatibility is resolved at runtime.
+                                    if (!mount || !mount->camera)
+                                        return std::nullopt;
+                                    const auto find = [&](const auto& self, const std::vector<StageNode>& nodes)
+                                        -> std::optional<std::size_t> {
+                                        for (const auto& node : nodes) {
+                                            if (node.id == *mount->camera)
+                                                for (const auto& attachment : node.attachments)
+                                                    if (const auto* camera = std::get_if<Camera>(&attachment))
+                                                        return camera->projection.index();
+                                            if (auto result = self(self, node.children))
+                                                return result;
+                                        }
+                                        return std::nullopt;
+                                    };
+                                    return find(find, stage->nodes);
+                                };
+                                const auto from = projection(value.identity.id);
+                                const auto to = projection(linked_exit.target);
+                                if (from && to && *from != *to)
+                                    error("room_navigation.camera_projection_incompatible",
+                                          "Exit Camera transition has incompatible authored projections.",
+                                          exit_path + "/transition");
+                            }
+                        }
+                    }
+                }
                 validate_gameplay_commands(linked_exit.on_rejected, exit_path + "/onRejected");
             }
             if (!value.hotspots.empty()) {

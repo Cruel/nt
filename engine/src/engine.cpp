@@ -1357,8 +1357,9 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                 operation ? std::get_if<core::FinitePresentationOperation>(
                                                 &operation->operation)
                                           : nullptr) {
-                            if (std::holds_alternative<core::WholeStageFiniteEffect>(
-                                    finite->effect) &&
+                            const auto* whole =
+                                std::get_if<core::WholeStageFiniteEffect>(&finite->effect);
+                            if (whole && !core::compiled::is_room_camera_transition(whole->kind) &&
                                 finite->common.revisions.source != snapshot.revision) {
                                 if (const auto* source =
                                         m_stage_presentation.frame(finite->common.revisions.source))

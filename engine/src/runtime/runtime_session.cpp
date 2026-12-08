@@ -276,9 +276,11 @@ std::optional<core::PresentationOperation> materialize_operation(
                     if (value.kind == core::compiled::TransitionKind::Cut)
                         return std::nullopt;
                     return core::RoomNavigationTransitionOperation{
-                        common,
+                        {common.id, common.duration, common.skippable, common.clock,
+                         common.revisions, value.easing},
                         core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                        value.kind, value.color, *value.completion, value.material};
+                        value.kind, value.color, *value.completion, value.material,
+                        value.camera_stage, value.camera_track};
                 } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
                     return core::BackgroundPresentationOperation{
                         common, core::BackgroundOperationKind::CrossFade, value.completion};

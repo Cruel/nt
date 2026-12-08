@@ -85,12 +85,7 @@ using FinitePresentationOperationTarget =
     std::variant<WholeStageOperationTarget, StageNodeOperationTarget, CameraOperationTarget,
                  LayoutOperationTarget, MaterialParameterOperationTarget>;
 
-enum class PresentationEasing : std::uint8_t {
-    Linear,
-    EaseIn,
-    EaseOut,
-    EaseInOut,
-};
+using PresentationEasing = compiled::TransitionEasing;
 
 struct FinitePresentationOperationCommon {
     PresentationOperationId id;
@@ -117,6 +112,8 @@ struct RoomNavigationTransitionOperation {
     std::optional<std::string> color;
     PresentationFlowCompletion completion;
     std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
     bool operator==(const RoomNavigationTransitionOperation&) const = default;
 };
 
@@ -297,6 +294,8 @@ struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;
     std::optional<std::string> color;
     std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
     bool operator==(const WholeStageFiniteEffect&) const = default;
 };
 

@@ -187,6 +187,7 @@ import {
   type TextContent,
 } from '../../../shared/project-schema/authoring-flow';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
+import { changeRoomNavigationKind, RoomNavigationPolicyFields } from './RoomNavigationPolicyFields';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import {
   captureScrollViewState,
@@ -3786,14 +3787,15 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                                             { value: 'cut', label: 'Cut' },
                                             { value: 'fade', label: 'Fade' },
                                             { value: 'dissolve', label: 'Dissolve' },
+                                            { value: 'material', label: t('roomNavigation.material') },
+                                            { value: 'camera-blend', label: t('roomNavigation.camera-blend') },
+                                            { value: 'camera-track', label: t('roomNavigation.camera-track') },
                                           ]}
                                           value={exit.transition.kind}
                                           onValueChange={(value) =>
                                             updateExit(exit.id, {
-                                              transition: {
-                                                ...exit.transition!,
-                                                kind: value as typeof exit.transition.kind,
-                                              },
+                                              transition: changeRoomNavigationKind(
+                                                exit.transition!, value as typeof exit.transition.kind),
                                             })
                                           }
                                         >
@@ -3804,6 +3806,9 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                                             <SelectItem value="cut">Cut</SelectItem>
                                             <SelectItem value="fade">Fade</SelectItem>
                                             <SelectItem value="dissolve">Dissolve</SelectItem>
+                                            <SelectItem value="material">{t('roomNavigation.material')}</SelectItem>
+                                            <SelectItem value="camera-blend">{t('roomNavigation.camera-blend')}</SelectItem>
+                                            <SelectItem value="camera-track">{t('roomNavigation.camera-track')}</SelectItem>
                                           </SelectContent>
                                         </Select>
                                       </div>
@@ -3827,7 +3832,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                                           }
                                         />
                                       </div>
-                                      <div className="flex min-w-0 items-center gap-1.5">
+                                      {exit.transition.kind === 'fade' && <div className="flex min-w-0 items-center gap-1.5">
                                         <Label className="shrink-0 text-[11px]">Fade color</Label>
                                         <Input
                                           className="min-w-0 flex-1"
@@ -3842,7 +3847,11 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                                             })
                                           }
                                         />
-                                      </div>
+                                      </div>}
+                                      {project && <RoomNavigationPolicyFields project={project}
+                                        transition={exit.transition}
+                                        onChange={(transition) => updateExit(exit.id, { transition })}
+                                      />}
                                     </>
                                   ) : (
                                     <p className="self-center text-xs text-muted-foreground @3xl:col-span-2">

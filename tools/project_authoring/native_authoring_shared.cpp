@@ -342,6 +342,10 @@ Json navigation_transition(const Json& value)
     result["color"] = string(value, "kind") == "fade" ? value.at("color") : Json(nullptr);
     if (value.contains("material") && !value.at("material").is_null())
         result["material"] = reference(value.at("material"), "material");
+    if (value.contains("stage") && !value.at("stage").is_null())
+        result["stage"] = reference(value.at("stage"), "stage");
+    if (value.contains("track") && !value.at("track").is_null())
+        result["track"] = reference(value.at("track"), "motion-track");
     return result;
 }
 

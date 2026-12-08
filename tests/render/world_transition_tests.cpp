@@ -906,12 +906,258 @@ TEST_CASE("Room Material transitions retain their exact revisions until Skip", "
     CHECK(transitions.active_revisions() ==
           std::vector{PresentationSnapshotRevision::from_number(1),
                       PresentationSnapshotRevision::from_number(2)});
+    // The coordinator owns the accepted Skip's completion fact. The Stage
+    // backend only settles and releases the operation, never fabricates a
+    // second acknowledgement for an already-terminal coordinator operation.
     transitions.skip_operation(PresentationOperationId::from_number(42));
     CHECK_FALSE(transitions.render_state());
     CHECK(transitions.active_revisions().empty());
-    const auto facts = transitions.take_acknowledgements();
+    CHECK(transitions.take_acknowledgements().empty());
+}
+
+TEST_CASE("Retained Room Camera blends render the destination Stage once with eased pose and lens",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, {}, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {100, 100}}));
+    });
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    StageSpace space = StageSpace::World3D;
+    CameraProjection first_projection = Perspective3D{40, 1, 100};
+    CameraProjection second_projection = Perspective3D{80, 1, 100};
+    SECTION("Perspective") {}
+    SECTION("Orthographic") {
+        first_projection = Orthographic3D{4, 1, 100};
+        second_projection = Orthographic3D{8, 1, 100};
+    }
+    SECTION("Canvas") {
+        space = StageSpace::Canvas2D;
+        first_projection = Canvas2D{{100, 100}, 1, 100};
+        second_projection = Canvas2D{{100, 100}, 3, 100};
+    }
+    from.attachments.emplace_back(Camera{first_projection});
+    to.attachments.emplace_back(Camera{second_projection});
+    to.transform.position = {8, 0, 0};
+    to.transform.rotation = euler_yxz_degrees(space == StageSpace::Canvas2D
+                                              ? Vec3{0, 0, 120} : Vec3{0, 120, 0});
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id, space, {from, to},
+        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto source = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(source), first, {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto target = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(target), second, {100, 100}));
+    auto selection = resolve_retained_room_camera(source, target, std::nullopt);
+    REQUIRE(selection);
+    CHECK(selection.value().source_camera != selection.value().target_camera);
+    CHECK(selection.value().stage == key);
+
+    std::size_t reservations = 0;
+    StageTransitionBackend transitions(stages, [&](WorldTransitionVisualKind, const auto& admit) {
+        ++reservations;
+        return admit();
+    });
+    auto operation = common(50, 1, 2);
+    operation.easing = PresentationEasing::EaseIn;
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = operation,
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraBlend,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+        .camera_stage = stage_id,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(50, navigation))));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    CHECK_FALSE(transitions.render_state());
+    CHECK(reservations == 0);
+    CHECK(transitions.active_revisions() == std::vector{second});
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    REQUIRE(sample.value().size() == 1);
+    const auto& output = sample.value().front();
+    const auto& world = output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
+    const CameraProjection projection = output.world ? output.world->geometry.projection
+                                                     : CameraProjection{output.geometry.projection};
+    const auto expected = local_matrix({.position = {2, 0, 0},
+        .rotation = euler_yxz_degrees(space == StageSpace::Canvas2D
+                                      ? Vec3{0, 0, 30} : Vec3{0, 30, 0})});
+    REQUIRE(expected);
+    for (std::size_t index = 0; index < expected->size(); ++index)
+        CHECK(world[index] == Catch::Approx((*expected)[index]).margin(1e-5));
+    if (const auto* lens = std::get_if<Perspective3D>(&projection))
+        CHECK(lens->vertical_fov_degrees == Catch::Approx(50));
+    else if (const auto* lens = std::get_if<Orthographic3D>(&projection))
+        CHECK(lens->vertical_size == Catch::Approx(5));
+    else
+        CHECK(std::get<Canvas2D>(projection).zoom == Catch::Approx(1.5));
+    transitions.advance(clocks);
+    CHECK(transitions.active_revisions().empty());
+    facts = transitions.take_acknowledgements();
     REQUIRE(facts.size() == 1);
     CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+}
+
+TEST_CASE("Retained Room Camera Track owns Camera motion and Skip restores the destination",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources);
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    from.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    to.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    to.transform.position = {80, 0, 0};
+    const auto track_id = id<MotionTrackId>("camera-path");
+    MotionTrack track{.id = track_id, .duration_ms = 100,
+        .root = MotionSegment{100, MotionKeyframes{{{}, MotionProperty::Position, {}},
+            {{0, Vec3{0, 0, 0}}, {100, Vec3{20, 0, 0}}}}}, .markers = {}};
+    REQUIRE(validate_room_camera_track(track));
+    auto invalid_track = track;
+    invalid_track.blend = MotionBlend::Additive;
+    CHECK_FALSE(validate_room_camera_track(invalid_track));
+    to.ambient_motion = track;
+    to.ambient_motion->id = id<MotionTrackId>("ambient");
+    std::get<MotionKeyframes>(to.ambient_motion->root.body).frames =
+        {{0, Vec3{80, 0, 0}}, {100, Vec3{100, 0, 0}}};
+    SpatialDefinitions definitions;
+    definitions.motion_tracks.emplace(track_id, track);
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {from, to},
+        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), first,
+                             {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), second,
+                             {100, 100}));
+    StageTransitionBackend transitions(stages);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = common(51, 1, 2),
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraTrack,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+        .camera_track = track_id,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(51, navigation))));
+    auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{50};
+    transitions.advance(clocks);
+    auto sample = transitions.compose(second);
+    REQUIRE(sample);
+    CHECK(sample.value().front().geometry.camera_world[12] == Catch::Approx(10));
+    SECTION("Natural completion") {
+        transitions.advance(clocks);
+        facts = transitions.take_acknowledgements();
+        REQUIRE(facts.size() == 1);
+        CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
+    }
+    SECTION("Skip") {
+        transitions.skip_operation(PresentationOperationId::from_number(51));
+        CHECK(transitions.take_acknowledgements().empty());
+    }
+    CHECK(transitions.active_revisions().empty());
+    auto settled = transitions.compose(second);
+    REQUIRE(settled);
+    CHECK(settled.value().front().geometry.camera_world ==
+          stages.frame(second)->outputs.front().geometry.camera_world);
+}
+
+TEST_CASE("Room Camera navigation diagnoses incompatible and ambiguous retained Stages",
+          "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend stages(resources, {}, [](Rect) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{{1, 1}, {100, 100}}));
+    });
+    const auto stage_id = id<StageId>("shared");
+    const auto key = continuous_stage_mount_key(stage_id);
+    StageNode from{.id = id<StageNodeId>("from")};
+    StageNode to{.id = id<StageNodeId>("to")};
+    from.attachments.emplace_back(Camera{Perspective3D{}});
+    to.attachments.emplace_back(Camera{Orthographic3D{}});
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {from, to},
+        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    StageOccurrences occurrences;
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto source = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(source), first, {100, 100}));
+    definitions.stages.find(stage_id)->second.outputs.front().camera = {{}, {to.id}};
+    REQUIRE(occurrences.recompose(definitions, {{key, stage_id}}));
+    const auto target = occurrences.snapshot();
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(target), second, {100, 100}));
+    const auto incompatible = resolve_retained_room_camera(source, target, std::nullopt);
+    REQUIRE_FALSE(incompatible);
+    CHECK(incompatible.error().front().code == "room_navigation.camera_projection_incompatible");
+
+    const auto other_id = id<StageId>("other");
+    auto other = definitions.stages.find(stage_id)->second;
+    other.id = other_id;
+    definitions.stages.emplace(other_id, std::move(other));
+    REQUIRE(occurrences.recompose(definitions,
+        {{key, stage_id}, {continuous_stage_mount_key(other_id), other_id}}));
+    const auto ambiguous = resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(),
+                                                        std::nullopt);
+    REQUIRE_FALSE(ambiguous);
+    CHECK(ambiguous.error().front().code == "room_navigation.camera_stage_ambiguous");
+    REQUIRE(resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(), stage_id));
+
+    StageTransitionBackend transitions(stages);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    RoomNavigationTransitionOperation navigation{
+        .common = common(52, 1, 2),
+        .target = {.source_room = id<RoomId>("a"), .target_room = id<RoomId>("b")},
+        .kind = compiled::TransitionKind::CameraBlend,
+        .color = std::nullopt,
+        .completion = {owner, blocker},
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(52, navigation))));
+    const auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 2);
+    const auto* completed = std::get_if<BackendOperationCompleted>(&facts.back().fact);
+    REQUIRE(completed);
+    REQUIRE(completed->advisory);
+    CHECK(completed->advisory->code == "room_navigation.camera_projection_incompatible");
+    CHECK(completed->advisory->severity == ErrorSeverity::Warning);
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
 }
 
 TEST_CASE("gameplay world transitions freeze while gameplay is paused")

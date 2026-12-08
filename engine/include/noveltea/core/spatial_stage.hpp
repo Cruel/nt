@@ -443,6 +443,15 @@ struct StageSnapshot {
 };
 
 [[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
+struct RetainedRoomCamera {
+    StageMountKey stage;
+    StageOccurrenceId source_camera;
+    StageOccurrenceId target_camera;
+};
+[[nodiscard]] Result<RetainedRoomCamera, Diagnostics>
+resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& target,
+                             const std::optional<StageId>& selected);
+[[nodiscard]] Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track);
 [[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
 [[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
                                                          const StageNodeKey& key);

@@ -722,8 +722,15 @@ enum class TransitionKind : std::uint8_t {
     Fade,
     Cut,
     Dissolve,
-    Material
+    Material,
+    CameraBlend,
+    CameraTrack
 };
+enum class TransitionEasing : std::uint8_t { Linear, EaseIn, EaseOut, EaseInOut };
+[[nodiscard]] constexpr bool is_room_camera_transition(TransitionKind kind) noexcept
+{
+    return kind == TransitionKind::CameraBlend || kind == TransitionKind::CameraTrack;
+}
 struct RoomNavigationTransition {
     TransitionKind kind;
     std::uint64_t duration_ms;
@@ -731,6 +738,9 @@ struct RoomNavigationTransition {
     bool skippable;
     bool reset_continuous = false;
     std::optional<MaterialId> material = std::nullopt;
+    std::optional<StageId> camera_stage = std::nullopt;
+    std::optional<MotionTrackId> camera_track = std::nullopt;
+    TransitionEasing easing = TransitionEasing::Linear;
 };
 struct RuntimeSettings {
     DisplaySettings display;

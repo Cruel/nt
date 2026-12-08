@@ -12,6 +12,8 @@ import {
   inlineTextContent,
   layoutRefSchema,
   materialRefSchema,
+  stageRefSchema,
+  motionTrackRefSchema,
   roomRefSchema,
   scriptRefSchema,
   textContentSchema,
@@ -44,7 +46,10 @@ export const roomExitDirectionValues = [
   'southeast',
   'custom',
 ] as const;
-export const roomNavigationTransitionKindValues = ['cut', 'fade', 'dissolve', 'material'] as const;
+export const roomNavigationTransitionKindValues = [
+  'cut', 'fade', 'dissolve', 'material', 'camera-blend', 'camera-track',
+] as const;
+export const roomNavigationTransitionEasingValues = ['linear', 'ease-in', 'ease-out', 'ease-in-out'] as const;
 export const roomEnvironmentPlaneValues = [
   'world-background',
   'world-content',
@@ -112,6 +117,9 @@ export const roomNavigationTransitionSchema = strict({
   skippable: z.boolean(),
   resetContinuous: z.boolean().optional(),
   material: roomMaterialRefSchema.nullable().optional(),
+  stage: stageRefSchema.nullable().optional(),
+  track: motionTrackRefSchema.nullable().optional(),
+  easing: z.enum(roomNavigationTransitionEasingValues).optional(),
 });
 export const roomOverlayDataSchema = strict({
   id: entityIdSchema,
@@ -413,6 +421,14 @@ export function validateRoomNavigationTransition(
     diagnostics.push(diagnostic(`${path}/material`, 'Only Material transitions require a Material reference.'));
   if (value.material && resolveMaterialData(project, value.material.$ref.id).data?.role !== 'transition')
     diagnostics.push(diagnostic(`${path}/material`, 'Room navigation requires a Transition Material.'));
+  const camera = value.kind === 'camera-blend' || value.kind === 'camera-track';
+  if (value.stage && (!camera || project.stages?.[value.stage.$ref.id]?.data.continuity !== 'continuous'))
+    diagnostics.push(diagnostic(`${path}/stage`, 'Camera navigation requires a continuous Stage.'));
+  if (camera && value.resetContinuous)
+    diagnostics.push(diagnostic(`${path}/resetContinuous`, 'Camera navigation cannot reset the continuous Stage.'));
+  if ((value.kind === 'camera-track') !== Boolean(value.track) ||
+      (value.track && !project['motion-tracks']?.[value.track.$ref.id]))
+    diagnostics.push(diagnostic(`${path}/track`, 'Camera Track navigation requires a Motion Track reference.'));
   if (value.kind !== 'cut' && value.durationMs === 0)
     diagnostics.push(
       diagnostic(`${path}/durationMs`, 'Animated transitions require a positive duration.'),
@@ -422,12 +438,14 @@ export function validateRoomNavigationTransition(
 export function compileRoomNavigationTransition(
   value: z.infer<typeof roomNavigationTransitionSchema>,
 ) {
-  const { material, ...fields } = value;
+  const { material, stage, track, ...fields } = value;
   return {
     ...fields,
     durationMs: value.kind === 'cut' ? 0 : value.durationMs,
     color: value.kind === 'fade' ? value.color : null,
     ...(material !== undefined ? { material: material ? { kind: 'material' as const, id: material.$ref.id } : null } : {}),
+    ...(stage !== undefined ? { stage: stage ? { kind: 'stage' as const, id: stage.$ref.id } : null } : {}),
+    ...(track !== undefined ? { track: track ? { kind: 'motion-track' as const, id: track.$ref.id } : null } : {}),
   };
 }
 export function validateRoomPrecommitCommands(

@@ -1,4 +1,19 @@
 {
+  "roomNavigation": {
+    "material": "Material de transição",
+    "camera-blend": "Interpolação de câmera",
+    "camera-track": "Trilha de câmera",
+    "stage": "Palco retido",
+    "automaticStage": "Automático (único palco retido)",
+    "track": "Trilha de movimento",
+    "selectMaterial": "Selecione um material de transição",
+    "selectTrack": "Selecione uma trilha de movimento",
+    "easing": "Suavização",
+    "linear": "Linear",
+    "ease-in": "Aceleração",
+    "ease-out": "Desaceleração",
+    "ease-in-out": "Aceleração/desaceleração"
+  },
   "stageTextInspector": {
     "title": "Texto",
     "source": "Origem do conteúdo",

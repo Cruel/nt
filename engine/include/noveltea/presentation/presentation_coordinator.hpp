@@ -53,7 +53,10 @@ struct BackendOperationRunning {
     auto operator<=>(const BackendOperationRunning&) const = default;
 };
 struct BackendOperationCompleted {
-    auto operator<=>(const BackendOperationCompleted&) const = default;
+    // A deterministic fallback can settle the requested target without
+    // faulting the gameplay barrier. Report its reason independently.
+    std::optional<Diagnostic> advisory = std::nullopt;
+    bool operator==(const BackendOperationCompleted&) const = default;
 };
 struct BackendOperationFailed {
     PresentationFailureDomain domain;

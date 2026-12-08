@@ -2957,6 +2957,93 @@ bool stage_has_visible_viewport(const MountedStage& stage)
     });
 }
 
+Result<RetainedRoomCamera, Diagnostics>
+resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& target,
+                             const std::optional<StageId>& selected)
+{
+    const MountedStage* retained = nullptr;
+    for (const auto& stage : target.stages) {
+        if (!std::holds_alternative<ContinuousStagePresentationOwner>(stage.key.owner) ||
+            (selected && stage.stage != *selected))
+            continue;
+        const auto before = std::ranges::find(source.stages, stage.key, &MountedStage::key);
+        if (before == source.stages.end() || before->stage != stage.stage ||
+            before->reset != stage.reset)
+            continue;
+        if (retained)
+            return fail<RetainedRoomCamera>("room_navigation.camera_stage_ambiguous",
+                                            "Select one retained continuous Stage for Camera navigation");
+        retained = &stage;
+    }
+    if (!retained)
+        return fail<RetainedRoomCamera>("room_navigation.camera_stage_not_retained",
+                                        "Camera navigation requires a retained continuous Stage");
+    const auto primary = [&](const StageSnapshot& snapshot) -> const StageOutputSnapshot* {
+        const auto output = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+            const auto* viewport = std::get_if<ViewportOutput>(&item.target);
+            return item.stage == retained->key && viewport && viewport->visible;
+        });
+        return output == snapshot.outputs.end() ? nullptr : &*output;
+    };
+    const auto* before = primary(source);
+    const auto* after = primary(target);
+    const auto projection = [](const StageSnapshot& snapshot,
+                               const StageOutputSnapshot* output) -> const CameraProjection* {
+        if (!output)
+            return nullptr;
+        const auto stage = std::ranges::find(snapshot.stages, output->stage, &MountedStage::key);
+        if (stage == snapshot.stages.end())
+            return nullptr;
+        const auto camera = std::ranges::find(stage->nodes, output->camera, &MountedStageNode::occurrence);
+        if (camera == stage->nodes.end())
+            return nullptr;
+        for (const auto& attachment : camera->attachments)
+            if (const auto* lens = std::get_if<Camera>(&attachment))
+                return &lens->projection;
+        return nullptr;
+    };
+    const auto* from = projection(source, before);
+    const auto* to = projection(target, after);
+    if (!from || !to || from->index() != to->index())
+        return fail<RetainedRoomCamera>("room_navigation.camera_projection_incompatible",
+                                        "Retained Camera navigation requires compatible primary projections");
+    return Result<RetainedRoomCamera, Diagnostics>::success(
+        {retained->key, before->camera, after->camera});
+}
+
+Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track)
+{
+    auto channels = motion_track_channels(track);
+    if (!channels)
+        return Result<void, Diagnostics>::failure(std::move(channels).error());
+    const auto valid_segment = [](const auto& self, const MotionSegment& segment) -> bool {
+        return std::visit([&](const auto& value) -> bool {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, MotionOscillate>)
+                return value.space == MotionSpace::Local;
+            else if constexpr (std::is_same_v<T, MotionKeyframes>)
+                return true;
+            else
+                return std::ranges::all_of(value.children, [&](const auto& child) {
+                    return self(self, child);
+                });
+        }, segment.body);
+    };
+    if (track.loop != MotionTrackLoop::Once || track.blend != MotionBlend::Replace ||
+        !track.markers.empty() || channels.value().empty() ||
+        !valid_segment(valid_segment, track.root) ||
+        !std::ranges::all_of(channels.value(), [](const auto& channel) {
+            return channel.target.empty() &&
+                   (channel.property == MotionProperty::Position ||
+                    channel.property == MotionProperty::Rotation ||
+                    channel.property == MotionProperty::Scale ||
+                    channel.property == MotionProperty::Pivot);
+        }))
+        return fail<void>("room_navigation.camera_track_invalid",
+                          "Camera Track must be a pure, finite replacement track of local self transforms without markers");
+    return Result<void, Diagnostics>::success();
+}
+
 bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node)
 {
     const auto* current = &node;

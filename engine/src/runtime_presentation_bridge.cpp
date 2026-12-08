@@ -399,6 +399,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
         }
         if (const auto* failed = std::get_if<core::BackendOperationFailed>(&fact.fact))
             result.diagnostics.push_back(failed->diagnostic);
+        if (const auto* completed = std::get_if<core::BackendOperationCompleted>(&fact.fact);
+            completed && completed->advisory)
+            result.diagnostics.push_back(*completed->advisory);
     }
     return result;
 }

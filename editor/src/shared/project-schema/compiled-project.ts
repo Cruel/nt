@@ -1308,12 +1308,15 @@ const roomAnchorSchema = strict({
   bounds: normalizedRectSchema,
 });
 const roomNavigationTransitionSchema = strict({
-  kind: z.enum(['cut', 'fade', 'dissolve', 'material']),
+  kind: z.enum(['cut', 'fade', 'dissolve', 'material', 'camera-blend', 'camera-track']),
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
   resetContinuous: z.boolean().optional(),
   material: materialReferenceSchema.nullable().optional(),
+  stage: typedReference('stage').nullable().optional(),
+  track: typedReference('motion-track').nullable().optional(),
+  easing: z.enum(['linear', 'ease-in', 'ease-out', 'ease-in-out']).optional(),
 });
 const roomExitSchema = strict({
   condition: compiledConditionSchema,
