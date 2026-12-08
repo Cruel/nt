@@ -45,6 +45,9 @@ import { stageFocusGeometry, stageFocusItem } from './stage-visual-focus-items';
 import { StageVisualFocusFields } from './StageVisualFocusFields';
 import { projectStageVisualFocus, type StageVisualRegion } from './stage-visual-focus-session';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
+import { useFocusedPreviewSampleTime } from '@/preview/use-focused-preview-sample-time';
 import { useStageMaskFeedback } from './use-stage-mask-feedback';
 import type { FocusTransitionImagePresentation } from '@/components/focus-transition/focus-transition-presentation';
 
@@ -106,6 +109,19 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     const [imageRect, setImageRect] = useState<StageRect | null>(null);
     const [motionTimeMs, setMotionTimeMs] = useState(0);
     const [showNativeFocusPreview, setShowNativeFocusPreview] = useState(true);
+    const [focusLease, setFocusLease] = useState<PreviewHostLease | null>(null);
+    const [focusGeneration, setFocusGeneration] = useState<number>();
+    const [focusSampleError, setFocusSampleError] = useState<string | null>(null);
+    const handleFocusLease = useCallback((lease: PreviewHostLease | null) => {
+      setFocusLease(lease);
+      setFocusGeneration(undefined);
+      setFocusSampleError(null);
+    }, []);
+    const handleFocusApplied = useCallback((result: AppliedPreviewDocumentResult) => {
+      if (result.disposition === 'superseded') return;
+      setFocusGeneration(result.sampleGeneration);
+      setFocusSampleError(null);
+    }, []);
     const [motionPlaying, setMotionPlaying] = useState(false);
     const [selectedMotionId, setSelectedMotionId] = useState<string | null>(null);
     const [motionInterpolation, setMotionInterpolation] = useState<'hold' | 'linear'>('hold');
@@ -336,17 +352,18 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         session.history.present.map((item) => item.stageRegion!), session.stageVisual.maskSources);
     }, [project, session?.stageVisual, session?.history.present]);
     const focusPreviewRoot = useMemo(() => ({ kind: 'stage-preview' as const, recordId: session?.stageVisual?.baseline.origin.stageId ?? '' }), [session?.stageVisual?.baseline.origin.stageId]);
-    const previewSampleTime = motionPlaying ? null : Math.round(motionTimeMs);
+    useFocusedPreviewSampleTime(focusLease, focusGeneration,
+      motion ? Math.round(motionTimeMs) : null, setFocusSampleError);
     const focusPreviewInputs = useMemo(() => {
       if (!session?.stageVisual || !focusProjection?.ok) return null;
-      return { sampleTimeMs: previewSampleTime, hotspotFocus: {
+      return { sampleTimeMs: null, hotspotFocus: {
         nodePath: session.stageVisual.baseline.origin.nodePath,
         storage: session.stageVisual.baseline.storage,
         regions: focusProjection.regions,
         selectedRegion: focusProjection.regions.some((region) => region.id === session.selectedHotspotId) ? session.selectedHotspotId : null,
         ...(motion?.motion.id ? { motionId: motion.motion.id } : {}),
       } };
-    }, [session?.stageVisual, session?.selectedHotspotId, focusProjection, previewSampleTime, motion?.motion.id]);
+    }, [session?.stageVisual, session?.selectedHotspotId, focusProjection, motion?.motion.id]);
     if (!session) return null;
     const hotspots = session.history.present;
     const stageVisual = session.stageVisual;
@@ -739,8 +756,10 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               <Button variant="ghost" size="sm" aria-pressed={showNativeFocusPreview} onClick={() => setShowNativeFocusPreview((value) => !value)}>{t('hotspots.focus.nativePreview')}</Button>
               {showNativeFocusPreview && (focusPreviewInputs ? <DerivedPreviewPane
                 ownerTabId={tabId} paneId="hotspot-focus" previewMode="stage" root={focusPreviewRoot}
-                inputs={focusPreviewInputs} className="h-44 shrink-0 bg-zinc-950" /> :
+                inputs={focusPreviewInputs} onLease={handleFocusLease} onFocusedDocumentApplied={handleFocusApplied}
+                className="h-44 shrink-0 bg-zinc-950" /> :
                 <p className="px-3 py-2 text-xs text-muted-foreground">{t('hotspots.focus.previewUnavailable')}</p>)}
+              {showNativeFocusPreview && focusSampleError && <p role="alert" className="px-3 py-2 text-xs text-destructive">{focusSampleError}</p>}
               <StageVisualFocusFields
               project={project}
               regions={hotspots.map((item) => item.stageRegion!)}

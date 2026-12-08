@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { StageEditor } from '@/editors/stages/StageEditor';
+import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
+import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { flushSpeculativeGestures } from '@/commands/speculative-gesture';
@@ -53,20 +55,20 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
       onFocusedDocumentFailure,
       prepareOverlayRetirement,
     }: {
-      onLease: (lease: PreviewHostLease) => void;
-      onFocusedDocumentApplied: (result: AppliedPreviewDocumentResult) => void;
-      onFocusedDocumentFailure: (message: string) => void;
-      prepareOverlayRetirement: (revision: number) => StageOverlayRetirement | undefined;
+      onLease?: (lease: PreviewHostLease) => void;
+      onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
+      onFocusedDocumentFailure?: (message: string) => void;
+      prepareOverlayRetirement?: (revision: number) => StageOverlayRetirement | undefined;
     }) => {
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
       useEffect(() => {
-        onLease(lease);
+        onLease?.(lease);
       }, [onLease]);
       useEffect(() => {
         const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
         const retirement =
-          nativeRevision === null ? undefined : prepareOverlayRetirement(nativeRevision);
+          nativeRevision === null ? undefined : prepareOverlayRetirement?.(nativeRevision);
         const publish = () => {
           retirement?.acknowledge();
           committed = {
@@ -78,11 +80,11 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
             resourceStageGeneration: revision,
             sampleGeneration: revision + 1,
           };
-          onFocusedDocumentApplied(committed);
+          onFocusedDocumentApplied?.(committed);
         };
         host.publish = publish;
-        host.fail = onFocusedDocumentFailure;
-        host.prepareRetirement = prepareOverlayRetirement;
+        host.fail = onFocusedDocumentFailure ?? null;
+        host.prepareRetirement = prepareOverlayRetirement ?? null;
         if (!host.deferApply) publish();
       }, [
         onFocusedDocumentApplied,
@@ -288,6 +290,32 @@ describe('Stage editor viewport command boundary', () => {
     expect(useProjectStore.getState().admittedProject).toBe(before);
     expect(useCommandStore.getState().nativeWorkingRevision).toBe(historyBefore);
     expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
+  });
+
+  it('scrubs Stage Visual Hotspot Focus through the resident native preview without a record mutation', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    project.stages.hall!.data.nodes[0]!.visual = {
+      kind: 'animation', animation: { $ref: { collection: 'animations', id: 'pulse' } },
+      motionId: 'idle', playback: null,
+    };
+    admitNativeRendererCommandFixture(project);
+    const focus = useHotspotFocusStore.getState();
+    expect(focus.startStageVisual(tab.id, { stageId: 'hall', nodePath: ['sprite'] })).toBe(true);
+    try {
+      render(<HotspotFocusWorkspace tabId={tab.id} projectAssets={project.assets}
+        createHotspot={() => { throw new Error('Legacy geometry creation is not available here'); }} />);
+      await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(0));
+      const generation = host.sample.mock.calls.at(-1)![0];
+      const before = useProjectStore.getState().admittedProject;
+      const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
+      fireEvent.change(screen.getByRole('slider', { name: 'Animation timeline' }), { target: { value: '75' } });
+      await waitFor(() => expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), 75]));
+      expect(useProjectStore.getState().admittedProject).toBe(before);
+      expect(useCommandStore.getState().nativeWorkingRevision).toBe(nativeRevision);
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    } finally {
+      act(() => { focus.discard(tab.id); });
+    }
   });
 
   it.each(['canvas-2d', 'world-3d'] as const)(

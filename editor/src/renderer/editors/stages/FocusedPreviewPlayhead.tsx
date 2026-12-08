@@ -1,10 +1,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
-
-// Host leases may be retained across editor remounts. Do not restart the
-// sequence at one while the same native document is still resident.
-let nextSampleRequest = 0;
+import { useFocusedPreviewSampleTime } from '@/preview/use-focused-preview-sample-time';
 
 export type TimelineView = { start: number; end: number; sample: number | null };
 
@@ -29,11 +26,6 @@ export function FocusedPreviewPlayhead({
   const [zoom, setZoom] = useState(1);
   const positionRef = useRef(position);
   positionRef.current = position;
-  const latestSample = useRef(sampleTimeMs);
-  latestSample.current = sampleTimeMs;
-  const latestError = useRef(onError);
-  latestError.current = onError;
-  const scheduleSample = useRef<(() => void) | null>(null);
   const total = Math.max(1, durationMs, position);
   const width = Math.max(1, Math.ceil(total / zoom));
   const start = Math.max(0, Math.min(total - width, Math.floor(position / width) * width));
@@ -57,48 +49,7 @@ export function FocusedPreviewPlayhead({
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [playing, lease, generation, durationMs, loop]);
-  useEffect(() => {
-    if (!lease || !generation) return;
-    let current = true;
-    let frame: number | null = null;
-    let lastSent: number | null | undefined;
-    let lastSequence = 0;
-    // Keep an already-scheduled frame alive during continuous playback. Each
-    // dispatch reads the latest sample, not a stale render closure.
-    const schedule = () => {
-      if (frame !== null || !current) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
-        const sample = latestSample.current;
-        if (sample === lastSent) return;
-        lastSent = sample;
-        const sequence = ++nextSampleRequest;
-        lastSequence = sequence;
-        void lease
-          .send((controller) =>
-            controller.setFocusedPreviewSampleTime(generation, sequence, sample),
-          )
-          .catch((error: unknown) => {
-            if (current && sequence === lastSequence && sample === latestSample.current)
-              latestError.current(error instanceof Error ? error.message : String(error));
-          });
-      });
-    };
-    scheduleSample.current = schedule;
-    schedule();
-    return () => {
-      current = false;
-      scheduleSample.current = null;
-      if (frame !== null) cancelAnimationFrame(frame);
-      const sequence = ++nextSampleRequest;
-      void lease
-        .send((controller) => controller.setFocusedPreviewSampleTime(generation, sequence, null))
-        .catch(() => undefined);
-    };
-  }, [lease, generation]);
-  useEffect(() => {
-    scheduleSample.current?.();
-  }, [sampleTimeMs]);
+  useFocusedPreviewSampleTime(lease, generation, sampleTimeMs, onError);
 
   const disabled = !lease || !generation;
   return (
