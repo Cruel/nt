@@ -668,6 +668,58 @@ TEST_CASE("World attachment-only nodes have native authoring pick and marquee ge
     outputs[0].include_markers = false;
     CHECK_FALSE(pick_viewport_node(snapshot, outputs, viewport, *plane_point));
     CHECK_FALSE(pick_world_output(world.value(), *plane_point));
+
+    // The face/edge handles edit attachment-local geometry, not Stage TRS.
+    // Select the positive X face/edge in each case, then project the desired
+    // world endpoint using the same perspective camera.
+    ViewportEditOverlay overlay;
+    for (const auto* node : {box_hit, plane_hit}) {
+        const auto handles = overlay.attachment_handles(world.value(), *node, 1);
+        const auto handle =
+            std::ranges::find_if(handles, [](const auto& h) { return h.axis == 0 && h.maximum; });
+        REQUIRE(handle != handles.end());
+        const auto destination =
+            project_world_point(world.value(), {handle->world_point.x + .25f, handle->world_point.y,
+                                                handle->world_point.z});
+        REQUIRE(destination);
+        REQUIRE(overlay.begin_attachment_resize(stage, world.value(), node->occurrence,
+                                                handle->point, *handle, 1));
+        REQUIRE(overlay.update(*destination, 1));
+        CHECK(overlay.displayed_bounds_samples(1).empty());
+        CHECK(overlay.displayed_samples(1).empty());
+        const auto sample = overlay.promote_bounds(node == box_hit ? "box" : "plane", 1);
+        REQUIRE(sample);
+        REQUIRE(sample->attachment);
+        if (node == box_hit) {
+            CHECK(sample->attachment->region == id<InputRegionId>("region"));
+            const auto changed = std::get<InputBox>(sample->attachment->geometry);
+            CHECK(changed.minimum == Vec3{-.5f, -.5f, -.5f});
+            CHECK(changed.maximum.x == Approx(.75f));
+            CHECK(changed.maximum.y == Approx(.5f));
+            CHECK(changed.maximum.z == Approx(.5f));
+        } else {
+            CHECK_FALSE(sample->attachment->region);
+            const auto changed = std::get<Rect>(sample->attachment->geometry);
+            CHECK(changed.x == Approx(-.5f));
+            CHECK(changed.width == Approx(1.25f));
+            CHECK(changed.height == Approx(1.f));
+        }
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 1) ==
+              sample->attachment->geometry);
+        auto removed = snapshot;
+        auto& removed_nodes = removed.stages.front().nodes;
+        const auto removed_node =
+            std::ranges::find(removed_nodes, node->occurrence, &MountedStageNode::occurrence);
+        REQUIRE(removed_node != removed_nodes.end());
+        removed_node->attachments.clear();
+        CHECK_FALSE(overlay.rebind(removed, 1, 2, {}));
+        REQUIRE(overlay.rebind(snapshot, 1, 2, {}));
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 2) ==
+              sample->attachment->geometry);
+        CHECK(overlay.discard_from(node == box_hit ? "box" : "plane"));
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 2) ==
+              handle->attachment.geometry);
+    }
 }
 
 TEST_CASE("Native viewport World selection favors the later exact depth tie", "[viewport-edit]")

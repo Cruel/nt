@@ -399,6 +399,7 @@ export class BuiltinViewportScene {
         this.active ||
         !paths.length ||
         !this.validPaths(paths, true) ||
+        event.intentKind === 'attachment' ||
         (event.intentKind === 'bounds' &&
           (this.space !== 'canvas-2d' ||
             paths.length !== 1 ||
@@ -448,7 +449,7 @@ export class BuiltinViewportScene {
     event: Extract<StageViewportDragEvent, { phase: 'update' | 'release' }>,
     paths: string[][],
   ) {
-    if (event.intent?.kind === 'bounds') return null;
+    if (event.intent?.kind === 'bounds' || event.intent?.kind === 'attachment') return null;
     const transforms =
       event.intent?.kind === 'group'
         ? event.intent.transforms

@@ -455,6 +455,9 @@ export function StageEditor({
             });
           } else if (event.intent?.kind === 'bounds') {
             setActiveReadout({ key, bounds: event.intent.bounds });
+          } else if (event.intent?.kind === 'attachment') {
+            // Native viewport readout and helper geometry are authoritative.
+            setActiveReadout(null);
           } else {
             setActiveReadout({ key, transform: event.transform ?? { position: event.position! } });
           }

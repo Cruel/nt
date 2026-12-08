@@ -8,6 +8,7 @@ import {
   type StageTransformDelta,
 } from './focused-preview-contracts';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { entityIdPattern } from './project-schema/authoring-common';
 import {
   isAssetProfilerWirePayload,
   isCanonicalUnsignedDecimal,
@@ -206,9 +207,18 @@ export type ViewportTransform = {
 };
 
 export type ViewportBounds = { x: number; y: number; width: number; height: number };
+export type ViewportAttachmentGeometry =
+  | {
+      kind: 'input-box';
+      regionId: string;
+      minimum: [number, number, number];
+      maximum: [number, number, number];
+    }
+  | { kind: 'drop-plane'; bounds: ViewportBounds };
 export type ViewportGestureIntent =
   | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
-  | { kind: 'bounds'; bounds: ViewportBounds };
+  | { kind: 'bounds'; bounds: ViewportBounds }
+  | { kind: 'attachment'; geometry: ViewportAttachmentGeometry };
 
 // Group edits carry one common operation, expressed as local TRS fields.
 // Unlike single-node rotation and scale, they also move every root's pivot.
@@ -237,7 +247,7 @@ export type StageViewportDragEvent = {
       phase: 'begin';
       nodePath?: string[];
       nodePaths?: never;
-      intentKind?: 'bounds';
+      intentKind?: 'bounds' | 'attachment';
     }
   | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
@@ -495,9 +505,27 @@ function isViewportBounds(value: unknown): value is ViewportBounds {
   );
 }
 
+export function isViewportAttachmentGeometry(value: unknown): value is ViewportAttachmentGeometry {
+  if (!isRecord(value)) return false;
+  if (value.kind === 'drop-plane')
+    return Object.keys(value).length === 2 && isViewportBounds(value.bounds);
+  if (
+    value.kind !== 'input-box' ||
+    Object.keys(value).length !== 4 ||
+    typeof value.regionId !== 'string' ||
+    !entityIdPattern.test(value.regionId) ||
+    !isFiniteVec3(value.minimum) ||
+    !isFiniteVec3(value.maximum)
+  )
+    return false;
+  const maximum = value.maximum;
+  return value.minimum.every((component, index) => component < maximum[index]!);
+}
+
 function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent {
   if (!isRecord(value) || Object.keys(value).length !== 2) return false;
   if (value.kind === 'bounds') return isViewportBounds(value.bounds);
+  if (value.kind === 'attachment') return isViewportAttachmentGeometry(value.geometry);
   if (
     value.kind !== 'group' ||
     !Array.isArray(value.transforms) ||
@@ -3355,7 +3383,9 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             value.nodePath === undefined &&
             isViewportPaths(value.nodePaths) &&
             value.nodePaths.length > 1) ||
-            ((value.intentKind === undefined || value.intentKind === 'bounds') &&
+            ((value.intentKind === undefined ||
+              value.intentKind === 'bounds' ||
+              value.intentKind === 'attachment') &&
               value.nodePaths === undefined &&
               (value.nodePath === undefined || isViewportEditPath(value.nodePath))))) ||
           value.phase === 'cancel' ||

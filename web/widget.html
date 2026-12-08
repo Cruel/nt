@@ -740,9 +740,9 @@
         origin: stagePointerOrigin(event),
         nodePath,
         nodePaths:groupPaths,
-        intentKind:started===2?'bounds':undefined,
+        intentKind:started===2?'bounds':started===4?'attachment':undefined,
         localFallback:started===3,
-        shiftToggle: shiftToggle && started!==2 ? shiftPicked : undefined,
+        shiftToggle: shiftToggle && started!==2 && started!==4 ? shiftPicked : undefined,
         originalSelection: paths,
         moved: false, released: false, lastReadout: 0,
       };

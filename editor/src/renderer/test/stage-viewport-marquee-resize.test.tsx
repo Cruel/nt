@@ -99,4 +99,36 @@ describe('Canvas viewport marquee and resize wire boundary', () => {
       ).toBe(false);
     }
   });
+
+  it('admits only finite, positive attachment-local resize geometry', () => {
+    const box = { kind: 'input-box', regionId: 'box', minimum: [-1, -2, -3], maximum: [1, 2, 3] };
+    const release = { ...drag, phase: 'release' };
+    const intent = (geometry: unknown) => ({
+      ...release,
+      intent: { kind: 'attachment', geometry },
+    });
+    expect(
+      isPreviewToEditorMessage({
+        ...drag,
+        phase: 'begin',
+        intentKind: 'attachment',
+        nodePath: ['node'],
+      }),
+    ).toBe(true);
+    expect(isPreviewToEditorMessage(intent(box))).toBe(true);
+    expect(
+      isPreviewToEditorMessage(
+        intent({ kind: 'drop-plane', bounds: { x: -1, y: -2, width: 2, height: 4 } }),
+      ),
+    ).toBe(true);
+    for (const bad of [
+      { ...box, regionId: '9-box' },
+      { ...box, regionId: '../box' },
+      { ...box, maximum: [1, 2, -3] },
+      { ...box, minimum: [Infinity, -2, -3] },
+      { ...box, position: [0, 0, 0] },
+      { kind: 'drop-plane', bounds: { x: 0, y: 0, width: 0, height: 1 } },
+    ])
+      expect(isPreviewToEditorMessage(intent(bad))).toBe(false);
+  });
 });

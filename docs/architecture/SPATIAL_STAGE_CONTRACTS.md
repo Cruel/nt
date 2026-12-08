@@ -64,9 +64,14 @@ The standalone Stage editor exposes continuity and reverse Room usage,
 alongside neutral named Input Region and Drop Surface declarations. Room
 target bindings are not authored by these controls. World Input Boxes and
 Drop Planes participate in native viewport authoring selection, framing, and
-node transforms even without a rendered Mesh. Their local geometry remains
-editable independently in the inspector. Authoring helpers are not gameplay
-input targets and do not participate in static PNG rendering.
+node transforms even without a rendered Mesh. In Select or Move mode, face
+and edge handles resize the attachment in its evaluated local coordinate
+system, keeping the opposite face fixed. Orbit the workspace camera to edit
+an axis whose screen projection is degenerate. The native speculative overlay
+retains the named Region or unique Drop Surface until the owning Stage command
+is acknowledged; it never changes node TRS or sibling attachments. The same
+local geometry is independently editable in the inspector. Authoring helpers
+are not gameplay input targets and do not participate in static PNG rendering.
 
 The desired sparse transform map is distinct from authored definitions, mounted snapshots,
 and evaluated transforms. The Phase 2 domain transform order is authored base, desired

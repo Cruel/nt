@@ -1956,6 +1956,156 @@ ViewportEditOverlay::bounds_sample(std::uint64_t generation) const
                                                           : std::nullopt;
 }
 
+namespace {
+using AttachmentGeometry = ViewportEditOverlay::BoundsSample::Attachment;
+
+std::optional<AttachmentGeometry> editable_attachment(const core::StageAttachment& attachment)
+{
+    if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+        if (std::holds_alternative<core::InputBox>(region->shape))
+            return AttachmentGeometry{region->id, region->shape};
+    } else if (const auto* drop = std::get_if<core::DropSurface>(&attachment)) {
+        if (const auto* plane = std::get_if<core::WorldDropPlane>(&drop->geometry))
+            return AttachmentGeometry{std::nullopt, plane->region.bounds};
+    }
+    return std::nullopt;
+}
+
+float axis_component(Vec3 value, unsigned axis)
+{
+    return axis == 0 ? value.x : axis == 1 ? value.y : value.z;
+}
+
+void set_axis_component(Vec3& value, unsigned axis, float component)
+{
+    (axis == 0 ? value.x : axis == 1 ? value.y : value.z) = component;
+}
+} // namespace
+
+core::WorldPrimitive
+ViewportEditOverlay::displayed_attachment_geometry(core::StageOccurrenceId occurrence,
+                                                   const BoundsSample::Attachment& authored,
+                                                   std::uint64_t generation) const
+{
+    const auto matches = [&](const BoundsSample& sample) {
+        return sample.occurrence == occurrence && sample.attachment &&
+               sample.attachment->region == authored.region &&
+               sample.attachment->geometry.index() == authored.geometry.index();
+    };
+    if (const auto active = bounds_sample(generation); active && matches(*active))
+        return active->attachment->geometry;
+    for (auto it = m_released.rbegin(); it != m_released.rend(); ++it)
+        if (it->generation == generation && it->bounds && matches(*it->bounds))
+            return it->bounds->attachment->geometry;
+    return authored.geometry;
+}
+
+std::vector<ViewportEditOverlay::AttachmentHandle>
+ViewportEditOverlay::attachment_handles(const core::WorldStageOutputFrame& output,
+                                        const core::MountedStageNode& node,
+                                        std::uint64_t generation) const
+{
+    const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                        &core::EvaluatedStageNode::occurrence);
+    if (pose == output.evaluated_nodes.end())
+        return {};
+    const auto& world = pose->transform.world;
+    std::vector<AttachmentHandle> handles;
+    for (const auto& attachment : node.attachments) {
+        auto target = editable_attachment(attachment);
+        if (!target)
+            continue;
+        target->geometry = displayed_attachment_geometry(node.occurrence, *target, generation);
+        Vec3 lo, hi;
+        unsigned dimensions;
+        if (const auto* box = std::get_if<core::InputBox>(&target->geometry)) {
+            lo = box->minimum;
+            hi = box->maximum;
+            dimensions = 3;
+        } else {
+            const auto r = std::get<Rect>(target->geometry);
+            lo = {r.x, r.y, 0};
+            hi = {r.x + r.width, r.y + r.height, 0};
+            dimensions = 2;
+        }
+        for (unsigned axis = 0; axis < dimensions; ++axis) {
+            Vec3 local_axis{};
+            set_axis_component(local_axis, axis, 1);
+            const auto world_axis = core::transform_vector(world, local_axis);
+            const WorldGestureFrame constraint{.operation = {EditTool::Move, EditAxis::X},
+                                               .world_axis = world_axis};
+            for (const bool maximum : {false, true}) {
+                auto center = mul(add(lo, hi), .5f);
+                set_axis_component(center, axis, axis_component(maximum ? hi : lo, axis));
+                const auto anchor = core::transform_point(world, center);
+                const auto point = project_world_point(output, anchor);
+                // Face-on axes have no stable screen-space inverse.
+                if (point && output.viewport.contains(*point) &&
+                    world_translation_delta(output, anchor, constraint, {}))
+                    handles.push_back({*target, *point, anchor, world_axis, axis, maximum});
+            }
+        }
+    }
+    return handles;
+}
+
+std::optional<ViewportEditOverlay::AttachmentHandle> ViewportEditOverlay::hit_attachment_handle(
+    const core::WorldStageOutputFrame& output, const core::MountedStageNode& node,
+    std::uint64_t generation, Vec2 pointer, float radius) const
+{
+    std::optional<AttachmentHandle> result;
+    float distance = radius;
+    for (const auto& handle : attachment_handles(output, node, generation)) {
+        const auto candidate = std::hypot(pointer.x - handle.point.x, pointer.y - handle.point.y);
+        if (candidate < distance) {
+            result = handle;
+            distance = candidate;
+        }
+    }
+    return result;
+}
+
+bool ViewportEditOverlay::begin_attachment_resize(const core::MountedStage& stage,
+                                                  const core::WorldStageOutputFrame& output,
+                                                  core::StageOccurrenceId occurrence, Vec2 pointer,
+                                                  const AttachmentHandle& handle,
+                                                  std::uint64_t generation)
+{
+    if (dragging() || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        !output.viewport.contains(pointer))
+        return false;
+    const auto node =
+        std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+    if (node == stage.nodes.end() || !writable(stage, *node))
+        return false;
+    const auto handles = attachment_handles(output, *node, generation);
+    const auto admitted = std::ranges::find_if(handles, [&](const auto& h) {
+        return h.attachment == handle.attachment && h.axis == handle.axis &&
+               h.maximum == handle.maximum && h.point == handle.point;
+    });
+    if (admitted == handles.end())
+        return false;
+    m_resize = Resize{{node->authored, occurrence, {}, admitted->attachment},
+                      {},
+                      pointer,
+                      core::identity_matrix,
+                      BoundsCorner::NorthWest,
+                      generation,
+                      false};
+    m_resize->attachment =
+        Resize::AttachmentProjection{*admitted, core::WorldStageOutputFrame{output.stage,
+                                                                            output.camera,
+                                                                            output.viewport,
+                                                                            output.admits_input,
+                                                                            output.projection,
+                                                                            output.camera_world,
+                                                                            output.matrices,
+                                                                            {},
+                                                                            {},
+                                                                            {}}};
+    return true;
+}
+
 bool ViewportEditOverlay::begin_world_text_resize(const core::MountedStage& stage,
                                                   const core::WorldStageOutputFrame& output,
                                                   core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -2001,10 +2151,12 @@ bool ViewportEditOverlay::begin_world_text_resize(const core::MountedStage& stag
 std::optional<Rect> ViewportEditOverlay::displayed_bounds(core::StageOccurrenceId occurrence,
                                                           std::uint64_t generation) const
 {
-    if (const auto active = bounds_sample(generation); active && active->occurrence == occurrence)
+    if (const auto active = bounds_sample(generation);
+        active && !active->attachment && active->occurrence == occurrence)
         return active->bounds;
     for (auto it = m_released.rbegin(); it != m_released.rend(); ++it)
-        if (it->generation == generation && it->bounds && it->bounds->occurrence == occurrence)
+        if (it->generation == generation && it->bounds && !it->bounds->attachment &&
+            it->bounds->occurrence == occurrence)
             return it->bounds->bounds;
     return std::nullopt;
 }
@@ -2014,9 +2166,9 @@ ViewportEditOverlay::displayed_bounds_samples(std::uint64_t generation) const
 {
     core::StageBoundsSamples result;
     for (const auto& entry : m_released)
-        if (entry.generation == generation && entry.bounds)
+        if (entry.generation == generation && entry.bounds && !entry.bounds->attachment)
             result.insert_or_assign(entry.bounds->occurrence, entry.bounds->bounds);
-    if (const auto active = bounds_sample(generation))
+    if (const auto active = bounds_sample(generation); active && !active->attachment)
         result.insert_or_assign(active->occurrence, active->bounds);
     return result;
 }
@@ -2025,7 +2177,9 @@ std::optional<ViewportEditOverlay::BoundsSample>
 ViewportEditOverlay::promote_bounds(std::string id, std::uint64_t generation)
 {
     auto resize = std::exchange(m_resize, std::nullopt);
-    if (!resize || resize->generation != generation || resize->sample.bounds == resize->original ||
+    if (!resize || resize->generation != generation ||
+        (resize->attachment ? resize->sample.attachment == resize->attachment->handle.attachment
+                            : resize->sample.bounds == resize->original) ||
         id.empty() || std::ranges::any_of(m_released, [&](const auto& entry) {
             return entry.id == id || entry.generation != generation;
         }))
@@ -2325,6 +2479,18 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
 {
     char summary[192];
     if (m_resize) {
+        if (const auto& attachment = m_resize->sample.attachment) {
+            if (const auto* box = std::get_if<core::InputBox>(&attachment->geometry)) {
+                const auto size = sub(box->maximum, box->minimum);
+                std::snprintf(summary, sizeof(summary), "%.2f × %.2f × %.2f", size.x, size.y,
+                              size.z);
+            } else {
+                const auto r = std::get<Rect>(attachment->geometry);
+                std::snprintf(summary, sizeof(summary), "%.2f × %.2f", r.width, r.height);
+            }
+            return Readout{attachment->region ? "Resize Input Region" : "Resize Drop Surface",
+                           summary, false};
+        }
         const auto& r = m_resize->sample.bounds;
         constexpr std::array corners{"NW", "NE", "SW", "SE", "N", "E", "S", "W"};
         std::snprintf(summary, sizeof(summary), "%.2f × %.2f", r.width, r.height);
@@ -2367,6 +2533,56 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
         if (m_resize->generation != generation) {
             cancel();
             return false;
+        }
+        if (const auto& attachment = m_resize->attachment) {
+            const auto& h = attachment->handle;
+            const WorldGestureFrame constraint{.operation = {EditTool::Move, EditAxis::X},
+                                               .world_axis = h.world_axis};
+            const auto delta = world_translation_delta(
+                attachment->output, h.world_point, constraint,
+                {pointer.x - m_resize->start.x, pointer.y - m_resize->start.y});
+            if (!delta)
+                return false;
+            const float length_squared = dot(h.world_axis, h.world_axis);
+            if (!std::isfinite(length_squared) || length_squared <= 0)
+                return false;
+            float amount = dot(*delta, h.world_axis) / length_squared;
+            const auto snap = m_snap.value_or(ViewportSnapConfig{false, 8, 15, .1f});
+            if (snap.enabled != modifiers.ctrl_or_cmd) {
+                const auto units = std::sqrt(length_squared);
+                amount = static_cast<float>(
+                    std::round(static_cast<double>(amount) * units / snap.move_step) *
+                    snap.move_step / units);
+            }
+            if (!std::isfinite(amount))
+                return false;
+            auto shape = h.attachment.geometry;
+            constexpr float minimum_size = .0001f;
+            const auto resize_axis = [&](Vec3& lo, Vec3& hi) {
+                const float minimum = axis_component(lo, h.axis);
+                const float maximum = axis_component(hi, h.axis);
+                const float extent = std::min(minimum_size, maximum - minimum);
+                if (h.maximum)
+                    set_axis_component(hi, h.axis, std::max(minimum + extent, maximum + amount));
+                else
+                    set_axis_component(lo, h.axis, std::min(maximum - extent, minimum + amount));
+                return finite(lo) && finite(hi) &&
+                       axis_component(lo, h.axis) < axis_component(hi, h.axis);
+            };
+            if (auto* box = std::get_if<core::InputBox>(&shape)) {
+                if (!resize_axis(box->minimum, box->maximum))
+                    return false;
+            } else {
+                auto& r = std::get<Rect>(shape);
+                Vec3 lo{r.x, r.y, 0}, hi{r.x + r.width, r.y + r.height, 0};
+                if (!resize_axis(lo, hi))
+                    return false;
+                r = {lo.x, lo.y, hi.x - lo.x, hi.y - lo.y};
+                if (!std::isfinite(r.width) || !std::isfinite(r.height))
+                    return false;
+            }
+            m_resize->sample.attachment->geometry = shape;
+            return true;
         }
         auto delta = core::transform_vector(
             m_resize->reference_to_local,
@@ -2933,6 +3149,20 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
                 }
         return occurrence;
     };
+    const auto attachment_exists = [&](const BoundsSample& sample,
+                                       core::StageOccurrenceId occurrence) {
+        if (!sample.attachment)
+            return true;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.occurrence == occurrence)
+                    return std::ranges::any_of(node.attachments, [&](const auto& attachment) {
+                        const auto target = editable_attachment(attachment);
+                        return target && target->region == sample.attachment->region &&
+                               target->geometry.index() == sample.attachment->geometry.index();
+                    });
+        return false;
+    };
     for (auto& entry : released) {
         for (auto& sample : entry.samples) {
             const auto tool = sample.transform.rotation   ? EditTool::Rotate
@@ -2952,7 +3182,7 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         }
         if (entry.bounds) {
             auto occurrence = resolve(entry.bounds->source, entry.bounds->occurrence);
-            if (!occurrence)
+            if (!occurrence || !attachment_exists(*entry.bounds, *occurrence))
                 return false;
             entry.bounds->occurrence = *occurrence;
         }
@@ -2985,7 +3215,8 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     }
     if (resize) {
         auto occurrence = resolve(resize->sample.source, resize->sample.occurrence);
-        if (!occurrence || resize->generation != previous)
+        if (!occurrence || resize->generation != previous ||
+            !attachment_exists(resize->sample, *occurrence))
             return false;
         resize->sample.occurrence = *occurrence;
         resize->generation = next;

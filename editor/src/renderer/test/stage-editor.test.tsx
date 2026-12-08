@@ -256,7 +256,7 @@ describe('Stage editor viewport command boundary', () => {
     event:
       | { phase: 'begin'; nodePath?: string[] }
       | { phase: 'begin'; nodePaths: string[][]; intentKind: 'group' }
-      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' }
+      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' | 'attachment' }
       | { phase: 'cancel' }
       | { phase: 'update' | 'release'; position: [number, number, number] }
       | { phase: 'update' | 'release'; transform: ViewportTransform }
@@ -438,6 +438,67 @@ describe('Stage editor viewport command boundary', () => {
       expect(node().text?.bounds).toEqual(original);
     },
   );
+
+  it('commits named InputBox and Drop Surface viewport geometry without changing node transforms', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [1, 2, 3] },
+            inputRegions: [
+              { id: 'first', shape: 'box', minimum: [0, 0, 0], maximum: [1, 1, 1] },
+              { id: 'second', shape: 'box', minimum: [2, 2, 2], maximum: [3, 3, 3], inputOrder: 4 },
+            ],
+            dropSurface: { kind: 'world-plane', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const node = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+    const original = structuredClone(node());
+    const resize = async (
+      dragId: string,
+      geometry: Extract<ViewportGestureIntent, { kind: 'attachment' }>['geometry'],
+    ) => {
+      const config = await editConfiguration();
+      act(() => {
+        emit(config, dragId, { phase: 'begin', intentKind: 'attachment', nodePath: ['sprite'] });
+        emit(config, dragId, { phase: 'release', intent: { kind: 'attachment', geometry } });
+      });
+      await act(async () => {
+        await flushSpeculativeGestures();
+      });
+    };
+    await resize('box', {
+      kind: 'input-box',
+      regionId: 'second',
+      minimum: [2, 2, 2],
+      maximum: [4, 5, 6],
+    });
+    expect(node().inputRegions).toEqual([
+      original.inputRegions![0],
+      { ...original.inputRegions![1], maximum: [4, 5, 6] },
+    ]);
+    const bounds = { x: -1, y: 0, width: 3, height: 1 };
+    await resize('plane', { kind: 'drop-plane', bounds });
+    expect(node().dropSurface).toEqual({ kind: 'world-plane', bounds });
+    expect(node().transform).toEqual(original.transform);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(node()).toEqual(original);
+  });
 
   it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
     render(<StageEditor tab={tab} />);

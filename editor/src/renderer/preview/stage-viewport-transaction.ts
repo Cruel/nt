@@ -10,8 +10,10 @@ import { buildJsonPointer, hasJsonAtPointer } from '@/project/json-pointer';
 import type { JsonPatchOperation } from '@/project/json-patch';
 import {
   isViewportTransform,
+  isViewportAttachmentGeometry,
   viewportGroupTransformTool,
   type ViewportBounds,
+  type ViewportAttachmentGeometry,
   type ViewportGestureIntent,
 } from '../../shared/preview-protocol';
 import { resolveMountedInputHandle, type InputHandleField } from './composition-viewport-handles';
@@ -25,10 +27,11 @@ import type { z } from 'zod';
 
 type Transform = z.infer<typeof spatialTransformSchema>;
 type Gesture = Transform | ViewportGestureIntent;
-type GestureKind = 'transform' | 'group' | 'bounds';
+type GestureKind = 'transform' | 'group' | 'bounds' | 'attachment';
 type NodeEdit =
   | { nodePath: readonly string[]; transform: Transform }
-  | { nodePath: readonly string[]; bounds: ViewportBounds };
+  | { nodePath: readonly string[]; bounds: ViewportBounds }
+  | { nodePath: readonly string[]; attachment: ViewportAttachmentGeometry };
 
 function selectedRoots(paths: readonly (readonly string[])[]) {
   return paths.filter(
@@ -45,6 +48,16 @@ function parseEdits(
   paths: readonly (readonly string[])[],
   space: 'canvas-2d' | 'world-3d',
 ): NodeEdit[] | null {
+  if (kind === 'attachment') {
+    if (
+      space !== 'world-3d' ||
+      !('kind' in gesture) ||
+      gesture.kind !== 'attachment' ||
+      !isViewportAttachmentGeometry(gesture.geometry)
+    )
+      return null;
+    return [{ nodePath: paths[0]!, attachment: gesture.geometry }];
+  }
   if (kind === 'bounds') {
     if (!('kind' in gesture) || gesture.kind !== 'bounds') return null;
     const bounds = gesture.bounds;
@@ -243,6 +256,15 @@ export class StageViewportTransactionQueue {
       new Set(paths.map((path) => JSON.stringify(path))).size !== paths.length ||
       !paths.some((path) => JSON.stringify(path) === JSON.stringify(ids)) ||
       (!handle && paths.some((path) => !directNodePath(stage.data.nodes, path))) ||
+      (kind === 'attachment' &&
+        !(() => {
+          const node = directNodePath(stage.data.nodes, ids)?.node;
+          return (
+            (stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) === 'world-3d' &&
+            (node?.inputRegions?.some((region) => region.shape === 'box') ||
+              node?.dropSurface?.kind === 'world-plane')
+          );
+        })()) ||
       (kind === 'bounds' &&
         !(() => {
           const node = directNodePath(stage.data.nodes, ids)?.node;
@@ -380,6 +402,41 @@ export class StageViewportTransactionQueue {
                 };
               }
               const target = directNodePath(record.data.nodes, edit.nodePath)!;
+              if ('attachment' in edit) {
+                const geometry = edit.attachment;
+                let fields: string[];
+                let value: unknown;
+                if (geometry.kind === 'input-box') {
+                  const index =
+                    target.node.inputRegions?.findIndex(
+                      (region) => region.id === geometry.regionId && region.shape === 'box',
+                    ) ?? -1;
+                  if (index < 0) throw new Error('Input Region is no longer writable.');
+                  fields = ['inputRegions', String(index)];
+                  value = {
+                    ...target.node.inputRegions![index],
+                    minimum: geometry.minimum,
+                    maximum: geometry.maximum,
+                  };
+                } else {
+                  if (target.node.dropSurface?.kind !== 'world-plane')
+                    throw new Error('Drop Surface plane is no longer writable.');
+                  fields = ['dropSurface', 'bounds'];
+                  value = geometry.bounds;
+                }
+                return {
+                  op: 'replace',
+                  path: buildJsonPointer([
+                    this.collection,
+                    this.stageId,
+                    'data',
+                    'nodes',
+                    ...target.path,
+                    ...fields,
+                  ]),
+                  value: toJsonValue(value),
+                };
+              }
               const bounds = 'bounds' in edit;
               if ('transform' in edit && edit.transform.pivot) {
                 const canvas =
@@ -450,8 +507,10 @@ export class StageViewportTransactionQueue {
                 saveUnitId,
                 label: handle
                   ? 'Set Composition input ' + handle.name
-                  : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
-                    (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
+                  : 'attachment' in entry.edits[0]!
+                    ? 'Resize Stage attachment'
+                    : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
+                      (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
               },
               patch.value,
             );

@@ -71,6 +71,8 @@ declarations are Stage-owned semantic edits (S) through the acknowledged
 native command queue. Number and ID entry remains local until blur; discrete
 choices and explicit add/remove actions commit one command. Stage editor
 tests exercise Room navigation and undo of continuity and attachment edits.
+World InputBox face and Drop Plane edge resizing uses the native viewport
+gesture queue (S), preserving other attachments and node transforms.
 
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
