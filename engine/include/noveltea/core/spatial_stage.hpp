@@ -457,6 +457,8 @@ struct MountedStageNode {
     std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
     std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
     bool operator==(const MountedStageNode&) const = default;
+    // Projection-only compensation when a Room resolve changes the inherited Camera's base.
+    Vec3 inherited_camera_offset{};
 };
 
 struct MountedStage {
@@ -554,8 +556,8 @@ resolve_retained_room_camera(const StageSnapshot& source, const StageSnapshot& t
                              const std::optional<StageId>& selected);
 [[nodiscard]] Result<void, Diagnostics> validate_room_camera_track(const MotionTrack& track);
 [[nodiscard]] bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node);
-// Conservative logical frustum intersection, without host viewport, animation
-// samples, reactive drivers, or occlusion. Invalid camera geometry fails closed.
+// Conservative logical frustum intersection, without host viewport, raster
+// animation, reactive drivers, or occlusion. Invalid camera geometry fails closed.
 [[nodiscard]] Result<bool, Diagnostics>
 canonical_interactable_visible(const StageSnapshot& snapshot,
                                const InteractableInstanceId& instance, Size reference);
@@ -660,6 +662,11 @@ struct StageEvaluationSamples {
     // Prepared logical-pixel envelope, independent of reveal and GPU effects.
     std::map<StageOccurrenceId, float> text_effect_padding = {};
 };
+
+[[nodiscard]] Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference,
+                               const StageEvaluationSamples& logical_samples);
 
 // The target viewport is in logical pixels; a ViewportOutput maps its normalized
 // rectangle into it. A surface output uses the supplied surface extent directly.
@@ -839,6 +846,9 @@ public:
                                     const std::vector<StageMount>& mounts,
                                     const std::map<StageMountKey, Stage>& resolved,
                                     const CompositionDesiredInputs& desired) const;
+    [[nodiscard]] Result<void, Diagnostics>
+    inherit_camera_position(const StageOccurrences& previous, const StageNodeKey& camera,
+                            const StageDesiredState& desired);
     // Borrowed nodes are invalidated by successful recomposition; retain IDs instead.
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;

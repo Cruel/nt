@@ -111,6 +111,11 @@ function rendererFixtureTextures(resource: MaterialPreviewResource) {
           key: `__renderer_fixture_${sampler.semantic}__`,
           image: null,
           sampling: 'linear' as const,
+          ...(resource.resolved.role === 'transition' && sampler.stage === 0
+            ? { fallbackColor: [0.15, 0.35, 0.8, 1] as const }
+            : resource.resolved.role === 'transition' && sampler.stage === 1
+              ? { fallbackColor: [0.85, 0.35, 0.12, 1] as const }
+              : {}),
           ...(sampler.semantic === 'engine.glyph_atlas' ? { glyphAtlasFixture: true } : {}),
         },
       ]),
@@ -159,6 +164,7 @@ export const renderMaterialPreviewSurface: MaterialPreviewSurfaceRenderer = (
       geometry: previewGeometry(resource),
       semanticInputs: {
         'engine.time': frame.timeSeconds,
+        'engine.transition_progress': (1 - Math.cos(frame.timeSeconds * Math.PI)) / 2,
         'engine.paint_dimensions': [width, height],
         'engine.reference_to_world_raster_scale': [1, 1],
         'engine.context_logical_to_raster_scale': [1, 1],

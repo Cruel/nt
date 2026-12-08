@@ -84,20 +84,11 @@ void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
 void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
                                       const core::Visual& visual, const std::array<Vec2, 4>& base,
                                       Size viewport, const StageMotionNodeSamples* motion);
-std::optional<core::StageOccurrenceId> resolve_motion_target_occurrence(
-    const core::MountedStage& stage, core::StageOccurrenceId binding_node,
-    core::MotionTrackRefKind track_kind, const core::StageNodePath& target);
-core::Result<void, core::Diagnostics>
-validate_text_reveal_targets(const core::MountedStage& stage, core::StageOccurrenceId binding_node,
-                             core::MotionTrackRefKind track_kind, const core::MotionTrack& track);
-void accumulate_motion_track_sample(const core::MountedStage& stage,
-                                    core::StageOccurrenceId binding_node,
-                                    core::MotionTrackRefKind track_kind,
-                                    const core::MotionTrackSampleView& sample, bool as_finite,
-                                    StageMotionNodeSamples& out);
-core::Result<StageMotionNodeSamples, core::Diagnostics>
-sample_static_stage_motion(const core::StageSnapshot& snapshot, const core::MountedStage& stage,
-                           double elapsed_ms);
+using core::accumulate_motion_track_sample;
+using core::resolve_motion_target_occurrence;
+using core::resolve_node_ambient_motion;
+using core::sample_static_stage_motion;
+using core::validate_text_reveal_targets;
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
                                                      const core::MountedStage& stage,
                                                      const core::StageOutputSnapshot& output,

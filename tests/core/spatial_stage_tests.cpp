@@ -372,10 +372,46 @@ TEST_CASE("Canonical Interactable visibility includes all committed logical Came
     CHECK(visible());
     REQUIRE(occurrences.bind_desired({{alternate_key, {.position = Vec3{0, 0, 0}}}}));
     CHECK_FALSE(visible());
+    StageEvaluationSamples samples;
+    samples.motion_replace.emplace(occurrences.resolve(alternate_key)->occurrence,
+                                   TransformOverride{.position = Vec3{100, 0, 0}});
+    const auto animated =
+        canonical_interactable_visible(occurrences.snapshot(), instance, {1920, 1080}, samples);
+    REQUIRE(animated);
+    CHECK(animated.value());
     REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -6}}}}));
     CHECK(visible());
     REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -100}}}}));
     CHECK_FALSE(visible());
+}
+
+TEST_CASE("Inherited Camera keeps its world position across resolved parent changes",
+          "[spatial][camera]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto parent = node("parent");
+    parent.transform.position = {100, 0, 0};
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    parent.children.push_back(camera);
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {parent},
+                                          {{address({"parent", "camera"}), ViewportOutput{}}}});
+    StageOccurrences previous;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(previous.recompose(source, {mounted}));
+    auto resolved = source.stages.at(stage_id);
+    resolved.nodes.front().transform.position = {0, 0, 0};
+    const StageNodeKey key{mounted.key, address({"parent", "camera"})};
+    auto next = previous.prepare(source, {mounted}, {{mounted.key, resolved}});
+    REQUIRE(next);
+    REQUIRE(next.value().inherit_camera_position(previous, key, {}));
+    const auto evaluated = evaluate_stage(next.value().snapshot().stages.front(), {}, {}, {});
+    REQUIRE(evaluated);
+    CHECK(transform_point(evaluated.value().back().transform.world, {}).x == Approx(100));
+    CHECK(transform_point(evaluated.value().front().transform.world, {}).x == Approx(0));
 }
 
 TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",

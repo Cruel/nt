@@ -63,6 +63,7 @@ export type HotspotFocusMode = 'rectangles' | 'visual-alpha' | 'regions';
 interface StageVisualFocusState {
   baseline: StageVisualFocusBaseline;
   maskSources: StageVisualMaskSources;
+  physicalSources?: Record<string, string | null>;
 }
 
 export interface HotspotFocusReturnViewportScreenRect {
@@ -178,6 +179,7 @@ const stageVisualFocusStateSchema = z
       })
       .strict(),
     maskSources: z.record(z.string(), z.json()),
+    physicalSources: z.record(z.string(), z.string().nullable()).optional(),
   })
   .strict();
 
@@ -283,6 +285,88 @@ function sameSourceIdentity(
   right: HotspotFocusSourceIdentity | null,
 ) {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function stagePhysicalAssetIds(session: HotspotFocusSession): string[] {
+  const stage = session.stageVisual;
+  const project = useProjectStore.getState().admittedProject;
+  if (!stage || !project) return [];
+  const visual = stage.baseline.visual;
+  const visualIds =
+    visual.kind === 'image'
+      ? [visual.image.$ref.id]
+      : (project.animations[visual.animation.$ref.id]?.data.motions ?? []).flatMap((motion) =>
+          motion.kind === 'sprite-sequence'
+            ? motion.frames.map((frame) => frame.image.$ref.id)
+            : [motion.video.$ref.id],
+        );
+  return [...new Set([...visualIds, ...Object.keys(stage.maskSources)])];
+}
+
+const stagePhysicalReads = new WeakMap<
+  StageVisualFocusBaseline,
+  Map<string, Promise<string | null>>
+>();
+
+function captureStagePhysicalSources(session: HotspotFocusSession | undefined) {
+  const stage = session?.stageVisual;
+  const projectSessionId = useProjectStore.getState().projectSessionId;
+  if (!session || !stage || !projectSessionId) return;
+  let reads = stagePhysicalReads.get(stage.baseline);
+  if (!reads) {
+    reads = new Map();
+    stagePhysicalReads.set(stage.baseline, reads);
+  }
+  for (const id of stagePhysicalAssetIds(session)) {
+    if (Object.hasOwn(stage.physicalSources ?? {}, id) || reads.has(id)) continue;
+    const read = window.noveltea.resolveProjectOriginalAssetUrl(projectSessionId, id).then(
+      (result) => (result.ok ? result.contentHash : null),
+      () => null,
+    );
+    reads.set(id, read);
+    void read.then((hash) => {
+      const current = useHotspotFocusStore.getState().sessionsByTabId[session.tabId];
+      if (
+        current?.stageVisual?.baseline !== stage.baseline ||
+        useProjectStore.getState().projectSessionId !== projectSessionId
+      )
+        return;
+      const next = {
+        ...current,
+        stageVisual: {
+          ...current.stageVisual,
+          physicalSources: {
+            ...current.stageVisual.physicalSources,
+            [id]: hash,
+          },
+        },
+      };
+      useHotspotFocusStore.setState((state) => ({
+        sessionsByTabId: { ...state.sessionsByTabId, [session.tabId]: next },
+      }));
+      syncDraftEntry(next);
+    });
+  }
+}
+
+async function verifyStagePhysicalSources(session: HotspotFocusSession) {
+  const projectSessionId = useProjectStore.getState().projectSessionId;
+  const stage = session.stageVisual;
+  if (!stage || !projectSessionId) return;
+  const reads = stagePhysicalReads.get(stage.baseline);
+  for (const id of stagePhysicalAssetIds(session)) {
+    const expected = Object.hasOwn(stage.physicalSources ?? {}, id)
+      ? stage.physicalSources![id]
+      : await reads?.get(id);
+    const result = await window.noveltea.resolveProjectOriginalAssetUrl(projectSessionId, id);
+    if (
+      !expected ||
+      !result.ok ||
+      result.contentHash !== expected ||
+      useProjectStore.getState().projectSessionId !== projectSessionId
+    )
+      throw new Error('stale-source');
+  }
 }
 
 function syncDraftEntry(session: HotspotFocusSession | undefined) {
@@ -450,6 +534,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
       items: baseline.regions.map((region) => stageFocusItem(region, baseline.bounds)),
       stageVisual: { baseline, maskSources: captureStageVisualMasks(project, baseline.regions) },
     });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
     return true;
   },
   restoreStageVisual: (tabId, stageId) =>
@@ -485,6 +570,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
         },
       };
     });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   restore: (input) => {
@@ -653,6 +739,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
       };
       return { sessionsByTabId: { ...state.sessionsByTabId, [tabId]: next } };
     });
+    captureStagePhysicalSources(get().sessionsByTabId[tabId]);
     syncDraftEntry(get().sessionsByTabId[tabId]);
   },
   setBounds: (tabId, hotspotId, bounds) => {
@@ -758,6 +845,7 @@ export const useHotspotFocusStore = create<HotspotFocusStoreState>()((set, get) 
     if (session.stageVisual) {
       pendingStageFocusCommits.add(tabId);
       try {
+        await verifyStagePhysicalSources(session);
         const result = await commitStageVisualFocus(
           session.stageVisual.baseline,
           session.history.present.map((item) => item.stageRegion!),

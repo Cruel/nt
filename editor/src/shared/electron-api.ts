@@ -390,6 +390,10 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     assetId: string,
   ): Promise<ProjectOriginalAssetUrlResponse>;
+  readProjectMaskRaster(
+    projectSessionId: string,
+    assetId: string,
+  ): Promise<import('./project-original-asset').ProjectMaskRaster | null>;
   inspectProjectAssetMetadata(
     projectSessionId: string,
     assetId: string,

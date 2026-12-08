@@ -699,6 +699,7 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                       "Stage transition requires both exact retained revisions");
     auto domain = core::operation_target(*request);
     std::optional<core::Diagnostics> preparation_failure;
+    std::optional<RoomCameraEffect> prepared_room_camera;
     // A camera policy that cannot retain a compatible Stage is a Cut, not
     // cancellation or a failed Room switch. Admission remains transactional.
     if (const auto* whole = std::get_if<core::WholeStageFiniteEffect>(&request->effect);
@@ -725,17 +726,13 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             acknowledge(delivery.metadata, core::BackendOperationCompleted{std::move(advisory)});
             return Result::success();
         }
+        prepared_room_camera = std::move(prepared).value();
     }
     const auto prepare_effect = [&](const auto& value) -> std::optional<Effect> {
         using T = std::decay_t<decltype(value)>;
         if constexpr (std::is_same_v<T, core::WholeStageFiniteEffect>) {
             if (core::compiled::is_room_camera_transition(value.kind)) {
-                auto prepared = prepare_room_camera(*source, *target, value);
-                if (!prepared) {
-                    preparation_failure = std::move(prepared).error();
-                    return std::nullopt;
-                }
-                return std::move(prepared).value();
+                return std::move(*prepared_room_camera);
             }
             if (value.kind == core::compiled::TransitionKind::Dissolve)
                 return WholeStage{WorldTransitionVisualKind::Dissolve, {}};

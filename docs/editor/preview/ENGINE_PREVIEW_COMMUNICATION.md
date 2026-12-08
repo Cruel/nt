@@ -1466,6 +1466,16 @@ The focused native envelope is closed and versioned:
 }
 ```
 
+For standalone Stage Hotspot Focus, the native Stage document may contain
+`hotspotFocus: { nodePath: string[], regionId: string }`. The path identifies a direct
+Canvas Visual node in the sole mounted Stage (not a Composition instance), and the region ID
+must identify one of its Input Regions. The native decoder rejects unresolved or incompatible
+selections. In the detached preview definitions only, the selected region admits input so an
+unwired region can show its exact, undilated mask and HotspotOverlay Material. Staged region
+edits and the selection belong to the focused preview document; applying it neither saves the
+Stage nor creates a gameplay target. Done commits through the owning Stage Save Unit; Cancel
+discards the draft.
+
 The editor-facing manifest carries semantic usage roles plus one source-owned fetch authority.
 Authoring Assets require the main-owned `noveltea-asset://source/` URL in `fetchUrl`; compiled Shader
 outputs and private prepared-media streams require `fetchProjectRelativePath`. These fields are used only by the web staging layer and

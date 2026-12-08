@@ -274,9 +274,9 @@ struct PresentationAcceptance {
 class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
-    [[nodiscard]] virtual std::optional<DropMoveRequest> drop_move_request() const
+    [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const
     {
-        return std::nullopt;
+        return {};
     }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>

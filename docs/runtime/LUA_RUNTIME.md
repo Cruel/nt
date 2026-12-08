@@ -17,7 +17,8 @@ executing the script.
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and
 `revision`, or `nil, error`. Visibility means intersection with the committed logical Camera
 frustum at the project's reference resolution, not visibility through occluders or the current
-window's aspect ratio. Disposable motion and Reactive Driver samples do not affect this query.
+window's aspect ratio. Authored ambient Motion Tracks are sampled at the committed logical
+publication's clocks. Renderer-only motion samples and Reactive Drivers do not affect this query.
 
 `noveltea.interactables.move_offscreen(id, roomId, mountSlotId, nodePath, revision)` returns
 `true, nil` on success or `false, error`. The destination must be a claimed Stage Node path in

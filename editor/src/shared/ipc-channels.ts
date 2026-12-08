@@ -109,6 +109,7 @@ export const IPC_CHANNELS = {
   STOP_PROJECT_WORKSPACE_WATCHER: 'noveltea:stop-project-workspace-watcher',
   PROJECT_WORKSPACE_WATCH_EVENT: 'noveltea:project-workspace-watch-event',
   RESOLVE_PROJECT_ORIGINAL_ASSET_URL: 'noveltea:resolve-project-original-asset-url',
+  READ_PROJECT_MASK_RASTER: 'noveltea:read-project-mask-raster',
   INSPECT_PROJECT_ASSET_METADATA: 'noveltea:inspect-project-asset-metadata',
   REQUEST_IMAGE_THUMBNAIL: 'noveltea:request-image-thumbnail',
   PREWARM_IMAGE_THUMBNAILS: 'noveltea:prewarm-image-thumbnails',

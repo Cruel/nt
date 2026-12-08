@@ -1546,6 +1546,46 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transform
     return Result<StageOccurrences, Diagnostics>::success(std::move(candidate));
 }
 
+Result<void, Diagnostics> StageOccurrences::inherit_camera_position(
+    const StageOccurrences& previous, const StageNodeKey& camera, const StageDesiredState& desired)
+{
+    auto stage = std::ranges::find(m_snapshot.stages, camera.mount, &MountedStage::key);
+    const auto old_stage =
+        std::ranges::find(previous.snapshot().stages, camera.mount, &MountedStage::key);
+    if (stage == m_snapshot.stages.end() || old_stage == previous.snapshot().stages.end())
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera Stage missing");
+    auto node = std::ranges::find(stage->nodes, camera, &MountedStageNode::key);
+    const auto* old_node = previous.resolve(camera);
+    if (node == stage->nodes.end() || !old_node || old_node->occurrence != node->occurrence)
+        return fail<void>("spatial.camera_inherit_missing", "Inherited Camera occurrence missing");
+    auto before = evaluate_stage(*old_stage, desired, {}, {});
+    auto after = evaluate_stage(*stage, desired, {}, {});
+    if (!before)
+        return Result<void, Diagnostics>::failure(std::move(before).error());
+    if (!after)
+        return Result<void, Diagnostics>::failure(std::move(after).error());
+    const auto old_pose =
+        std::ranges::find(*before.value_if(), node->occurrence, &EvaluatedStageNode::occurrence);
+    const auto new_pose =
+        std::ranges::find(*after.value_if(), node->occurrence, &EvaluatedStageNode::occurrence);
+    const auto old_position = transform_point(old_pose->transform.world, {});
+    const auto new_position = transform_point(new_pose->transform.world, {});
+    const Vec3 difference{old_position.x - new_position.x, old_position.y - new_position.y,
+                          old_position.z - new_position.z};
+    if (node->parent) {
+        const auto parent =
+            std::ranges::find(*after.value_if(), *node->parent, &EvaluatedStageNode::occurrence);
+        const auto inverse = inverse_affine(parent->transform.world);
+        if (!inverse)
+            return fail<void>("spatial.camera_inherit_invalid_parent",
+                              "Inherited Camera parent is singular");
+        node->inherited_camera_offset = transform_vector(*inverse, difference);
+    } else {
+        node->inherited_camera_offset = difference;
+    }
+    return Result<void, Diagnostics>::success();
+}
+
 Result<std::vector<StageNodeKey>, Diagnostics>
 StageOccurrences::bind_desired(const StageDesiredState& desired)
 {
@@ -1746,6 +1786,17 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
         if (!transform)
             return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
                                                          "Invalid evaluated Stage Node transform");
+        if (node.inherited_camera_offset != Vec3{}) {
+            auto& position = transform->local.position;
+            position.x += node.inherited_camera_offset.x;
+            position.y += node.inherited_camera_offset.y;
+            position.z += node.inherited_camera_offset.z;
+            const auto local = local_matrix(transform->local);
+            if (!local)
+                return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
+                                                             "Invalid inherited Camera transform");
+            transform->world = multiply(*parent, *local);
+        }
         world.emplace(node.occurrence, transform->world);
         evaluated.push_back({node.occurrence, *transform});
     }
@@ -2236,6 +2287,14 @@ Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& sn
                                                          const InteractableInstanceId& instance,
                                                          Size reference)
 {
+    return canonical_interactable_visible(snapshot, instance, reference, {});
+}
+
+Result<bool, Diagnostics>
+canonical_interactable_visible(const StageSnapshot& snapshot,
+                               const InteractableInstanceId& instance, Size reference,
+                               const StageEvaluationSamples& logical_samples)
+{
     if (!std::isfinite(reference.width) || !std::isfinite(reference.height) ||
         reference.width <= 0 || reference.height <= 0)
         return fail<bool>("spatial.invalid_reference", "Invalid canonical reference resolution");
@@ -2259,7 +2318,8 @@ Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& sn
             if (output.stage != stage.key || !target || !target->visible)
                 continue;
             if (stage.space == StageSpace::Canvas2D) {
-                auto frame = evaluate_canvas_output(stage, output, viewport, snapshot.desired);
+                auto frame = evaluate_canvas_output(stage, output, viewport, snapshot.desired,
+                                                    logical_samples);
                 if (!frame)
                     return Result<bool, Diagnostics>::failure(std::move(frame.error()));
                 for (const auto& draw : frame.value_if()->sprites)
@@ -2267,7 +2327,8 @@ Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& sn
                         !outside_canvas(draw.corners, frame.value_if()->viewport))
                         return Result<bool, Diagnostics>::success(true);
             } else {
-                auto frame = evaluate_world_output(stage, output, viewport, snapshot.desired);
+                auto frame = evaluate_world_output(stage, output, viewport, snapshot.desired,
+                                                   logical_samples);
                 if (!frame)
                     return Result<bool, Diagnostics>::failure(std::move(frame.error()));
                 for (const auto& draw : frame.value_if()->draws) {

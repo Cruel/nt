@@ -2,6 +2,7 @@
 
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -261,6 +262,7 @@ private:
     void queue_input(core::RuntimeInputMessage input) override;
     [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
     interactable_visibility(const core::InteractableInstanceId& interactable) const override;
+    void commit_logical_stage_sample();
 
     const core::CompiledProject& m_project;
     MotionDurationLookup m_motion_duration_lookup;
@@ -274,6 +276,10 @@ private:
     bool m_dispatch_active = false;
     bool m_force_publication = false;
     std::optional<RuntimePublication> m_current_publication;
+    core::LogicalStageMotionClock m_logical_clock;
+    core::LogicalStageMotionClock m_committed_stage_clock;
+    core::LogicalStageMotionTimeline m_logical_stage_motion;
+    std::shared_ptr<const core::StageSnapshot> m_logical_stage_snapshot;
     core::StageOccurrences m_stage_occurrences;
     std::optional<PendingOperationPublication> m_pending_operation_publication;
     std::optional<PredictionRequirementsCache> m_prediction_requirements;

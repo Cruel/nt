@@ -1,4 +1,11 @@
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useTranslation } from 'react-i18next';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -39,105 +46,115 @@ export function RoomNavigationPolicyFields({
 }) {
   const { t } = useTranslation('workspace');
   const camera = transition.kind === 'camera-blend' || transition.kind === 'camera-track';
-  const selectClass =
-    'h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-xs';
+  const selectClass = 'h-8 w-full min-w-0 text-xs';
   return (
     <>
       {transition.kind === 'material' && (
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.material')}
-          <select
-            className={selectClass}
+          <Select
             value={transition.material?.$ref.id ?? ''}
-            onChange={(event) =>
+            onValueChange={(id) =>
               onChange({
                 ...transition,
-                material: event.currentTarget.value
-                  ? { $ref: { collection: 'materials', id: event.currentTarget.value } }
-                  : null,
+                material: id ? { $ref: { collection: 'materials', id } } : null,
               })
             }
           >
-            <option value="">{t('roomNavigation.selectMaterial')}</option>
-            {Object.entries(project.materials)
-              .filter(([id]) => resolveMaterialData(project, id).data?.role === 'transition')
-              .map(([id, record]) => (
-                <option key={id} value={id}>
-                  {record.label || id}
-                </option>
-              ))}
-          </select>
+            <SelectTrigger className={selectClass} aria-label={t('roomNavigation.material')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">{t('roomNavigation.selectMaterial')}</SelectItem>
+              {Object.entries(project.materials)
+                .filter(([id]) => resolveMaterialData(project, id).data?.role === 'transition')
+                .map(([id, record]) => (
+                  <SelectItem key={id} value={id}>
+                    {record.label || id}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
         </Label>
       )}
       {camera && (
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.stage')}
-          <select
-            className={selectClass}
+          <Select
             value={transition.stage?.$ref.id ?? ''}
-            onChange={(event) =>
+            onValueChange={(id) =>
               onChange({
                 ...transition,
-                stage: event.currentTarget.value
-                  ? { $ref: { collection: 'stages', id: event.currentTarget.value } }
-                  : null,
+                stage: id ? { $ref: { collection: 'stages', id } } : null,
               })
             }
           >
-            <option value="">{t('roomNavigation.automaticStage')}</option>
-            {Object.entries(project.stages ?? {})
-              .filter(([, record]) => record.data.continuity === 'continuous')
-              .map(([id, record]) => (
-                <option key={id} value={id}>
-                  {record.label || id}
-                </option>
-              ))}
-          </select>
+            <SelectTrigger className={selectClass} aria-label={t('roomNavigation.stage')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">{t('roomNavigation.automaticStage')}</SelectItem>
+              {Object.entries(project.stages ?? {})
+                .filter(([, record]) => record.data.continuity === 'continuous')
+                .map(([id, record]) => (
+                  <SelectItem key={id} value={id}>
+                    {record.label || id}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
         </Label>
       )}
       {transition.kind === 'camera-track' && (
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.track')}
-          <select
-            className={selectClass}
+          <Select
             value={transition.track?.$ref.id ?? ''}
-            onChange={(event) =>
+            onValueChange={(id) =>
               onChange({
                 ...transition,
-                track: event.currentTarget.value
-                  ? { $ref: { collection: 'motion-tracks', id: event.currentTarget.value } }
-                  : null,
+                track: id ? { $ref: { collection: 'motion-tracks', id } } : null,
               })
             }
           >
-            <option value="">{t('roomNavigation.selectTrack')}</option>
-            {Object.entries(project['motion-tracks'] ?? {}).map(([id, record]) => (
-              <option key={id} value={id}>
-                {record.label || id}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className={selectClass} aria-label={t('roomNavigation.track')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">{t('roomNavigation.selectTrack')}</SelectItem>
+              {Object.entries(project['motion-tracks'] ?? {}).map(([id, record]) => (
+                <SelectItem key={id} value={id}>
+                  {record.label || id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Label>
       )}
       {transition.kind !== 'cut' && (
         <Label className="grid min-w-0 gap-1">
           {t('roomNavigation.easing')}
-          <select
-            className={selectClass}
+          <Select
             value={transition.easing ?? 'linear'}
-            onChange={(event) =>
+            onValueChange={(value) =>
+              value !== null &&
               onChange({
                 ...transition,
-                easing: event.currentTarget.value as RoomNavigationTransition['easing'],
+                easing: value as RoomNavigationTransition['easing'],
               })
             }
           >
-            {roomNavigationTransitionEasingValues.map((value) => (
-              <option key={value} value={value}>
-                {t(`roomNavigation.${value}`)}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className={selectClass} aria-label={t('roomNavigation.easing')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {roomNavigationTransitionEasingValues.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`roomNavigation.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </Label>
       )}
     </>

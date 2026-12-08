@@ -105,6 +105,19 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     );
     const [viewport, setViewport] = useState<StageSize>({ width: 0, height: 0 });
     const [imageUrl, setImageUrl] = useState<string | null>(null);
+    const [physicalRevisions, setPhysicalRevisions] = useState<Record<string, number>>({});
+    useEffect(() => {
+      setPhysicalRevisions({});
+      if (!projectSessionId) return;
+      return window.noveltea.onProjectWorkspaceChanged((event) => {
+        if (event.projectSessionId !== projectSessionId || !event.assetChangedPaths.length) return;
+        setPhysicalRevisions((previous) => {
+          const next = { ...previous };
+          for (const path of event.assetChangedPaths) next[path] = (next[path] ?? 0) + 1;
+          return next;
+        });
+      });
+    }, [projectSessionId]);
     const [alphaCoverage, setAlphaCoverage] = useState<ImageData | null>(null);
     const [imageRect, setImageRect] = useState<StageRect | null>(null);
     const [motionTimeMs, setMotionTimeMs] = useState(0);
@@ -169,6 +182,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       if (!displayAssetId) return null;
       return parseAssetData(projectAssets[displayAssetId]?.data);
     }, [displayAssetId, projectAssets]);
+    const visualRevision = physicalRevisions[assetData?.source.path ?? ''] ?? 0;
     const imageSize = useMemo(
       () =>
         motion
@@ -213,7 +227,12 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     useEffect(() => {
       let cancelled = false;
       setImageUrl(null);
-      if (!projectSessionId || !displayAssetId || assetData?.kind !== 'image') return undefined;
+      if (
+        !projectSessionId ||
+        !displayAssetId ||
+        (assetData?.kind !== 'image' && assetData?.kind !== 'video')
+      )
+        return undefined;
       void window.noveltea
         .resolveProjectOriginalAssetUrl(projectSessionId, displayAssetId)
         .then((result) => {
@@ -225,14 +244,20 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       return () => {
         cancelled = true;
       };
-    }, [assetData?.kind, assetData?.source.path, displayAssetId, projectSessionId]);
+    }, [assetData?.kind, assetData?.source.path, displayAssetId, projectSessionId, visualRevision]);
 
     useEffect(() => onImageUrlChange?.(imageUrl), [imageUrl, onImageUrlChange]);
 
     useEffect(() => {
       let cancelled = false;
       setAlphaCoverage(null);
-      if (session?.mode !== 'visual-alpha' || !imageUrl || !imageSize) return undefined;
+      if (
+        session?.mode !== 'visual-alpha' ||
+        assetData?.kind !== 'image' ||
+        !imageUrl ||
+        !imageSize
+      )
+        return undefined;
       const image = new Image();
       image.onload = () => {
         if (cancelled) return;
@@ -260,7 +285,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       return () => {
         cancelled = true;
       };
-    }, [imageSize, imageUrl, session?.mode]);
+    }, [assetData?.kind, imageSize, imageUrl, session?.mode]);
 
     useEffect(() => {
       if (
@@ -346,14 +371,19 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       (item) => item.id === session.selectedHotspotId,
     )?.stageRegion;
     const selectedMaskAsset = selectedRegion?.alphaMask?.$ref.id;
-    const maskAssetRevision = selectedMaskAsset
-      ? JSON.stringify(projectAssets[selectedMaskAsset]?.data)
-      : undefined;
+    const feedbackAsset = selectedMaskAsset ?? displayAssetId;
+    const feedbackAssetData = feedbackAsset
+      ? parseAssetData(projectAssets[feedbackAsset]?.data)
+      : null;
+    const maskAssetRevision = JSON.stringify([
+      feedbackAssetData,
+      physicalRevisions[feedbackAssetData?.source.path ?? ''] ?? 0,
+    ]);
     const maskFeedback = useStageMaskFeedback(
       projectSessionId,
       selectedRegion,
       session?.stageVisual?.baseline.bounds,
-      imageUrl,
+      assetData?.kind === 'image' ? displayAssetId : null,
       maskAssetRevision,
     );
     const focusProjection = useMemo(() => {
@@ -764,7 +794,13 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
           <div className="relative z-10 flex min-h-0 flex-1 overflow-visible">
             <HotspotImageStage
               className="h-full min-h-0 min-w-0 flex-1"
-              imageUrl={imageUrl}
+              imageUrl={assetData?.kind === 'image' ? imageUrl : null}
+              videoUrl={assetData?.kind === 'video' ? imageUrl : null}
+              videoTimeMs={
+                motion?.motion.kind === 'video'
+                  ? (motion.motion.sourceRange?.startMs ?? 0) + motionTimeMs
+                  : undefined
+              }
               imageSize={imageSize}
               zoomBasis="native"
               hotspots={sampledHotspots}

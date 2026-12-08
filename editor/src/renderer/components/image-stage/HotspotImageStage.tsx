@@ -55,6 +55,8 @@ export const HOTSPOT_STAGE_GEOMETRY_CAPABILITIES = {
 
 export interface HotspotImageStageProps {
   imageUrl?: string | null;
+  videoUrl?: string | null;
+  videoTimeMs?: number;
   imageSize: StageSize;
   hotspots: readonly HotspotStageItem[];
   selectedHotspotId: string | null;
@@ -152,9 +154,21 @@ function pointInElement(element: HTMLElement | null, clientX: number, clientY: n
 
 export function HotspotImageStage(props: HotspotImageStageProps) {
   const [loadedImageUrl, setLoadedImageUrl] = useState<string | null>(null);
+  const [loadedVideoUrl, setLoadedVideoUrl] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const seekVideo = (video: HTMLVideoElement, timeMs: number) => {
+    if (video.readyState < 1) return;
+    const time = Math.min(Math.max(0, timeMs / 1000), video.duration);
+    if (Number.isFinite(time) && video.currentTime !== time) video.currentTime = time;
+  };
+  useEffect(() => {
+    if (videoRef.current) seekVideo(videoRef.current, props.videoTimeMs ?? 0);
+  }, [props.videoUrl, props.videoTimeMs]);
   const spatialLayersVisible =
     !props.deferSpatialLayersUntilImageReady ||
-    (props.imageUrl !== null && props.imageUrl !== undefined && loadedImageUrl === props.imageUrl);
+    (props.videoUrl
+      ? loadedVideoUrl === props.videoUrl
+      : Boolean(props.imageUrl && loadedImageUrl === props.imageUrl));
   const rootRef = useRef<HTMLDivElement | null>(null);
   const onViewportChange = props.onViewportChange;
   const gestureRef = useRef<Gesture | null>(null);
@@ -588,7 +602,19 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
             visibility: spatialLayersVisible ? 'visible' : 'hidden',
           }}
         >
-          {props.imageUrl ? (
+          {props.videoUrl ? (
+            <video
+              key={props.videoUrl}
+              ref={videoRef}
+              className="pointer-events-none h-full w-full select-none object-fill"
+              src={props.videoUrl}
+              muted
+              playsInline
+              preload="auto"
+              onLoadedMetadata={(event) => seekVideo(event.currentTarget, props.videoTimeMs ?? 0)}
+              onLoadedData={() => setLoadedVideoUrl(props.videoUrl ?? null)}
+            />
+          ) : props.imageUrl ? (
             <img
               className="h-full w-full select-none object-fill"
               draggable={false}

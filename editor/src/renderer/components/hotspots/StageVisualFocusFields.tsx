@@ -1,6 +1,13 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
@@ -59,11 +66,9 @@ export function StageVisualFocusFields({
         <>
           <label className="block space-y-1">
             <span>{t('hotspots.focus.maskAsset')}</span>
-            <select
-              className="w-full rounded border bg-background p-1"
+            <Select
               value={maskId || (region.sampleVisualAlpha ? '@visual' : '')}
-              onChange={(event) => {
-                const id = event.currentTarget.value;
+              onValueChange={(id) => {
                 const {
                   alphaMask: _mask,
                   alphaThreshold: _threshold,
@@ -85,28 +90,31 @@ export function StageVisualFocusFields({
                 );
               }}
             >
-              <option value="">{t('hotspots.highlight.none')}</option>
-              <option value="@visual">{t('hotspots.mode.alpha')}</option>
-              {maskId && !images.some(([id]) => id === maskId) && (
-                <option value={maskId}>{maskId}</option>
-              )}
-              {images.map(([id, record]) => (
-                <option key={id} value={id}>
-                  {record.label}
-                </option>
-              ))}
-            </select>
+              <SelectTrigger className="w-full" aria-label={t('hotspots.focus.maskAsset')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="">{t('hotspots.highlight.none')}</SelectItem>
+                <SelectItem value="@visual">{t('hotspots.mode.alpha')}</SelectItem>
+                {maskId && !images.some(([id]) => id === maskId) && (
+                  <SelectItem value={maskId}>{maskId}</SelectItem>
+                )}
+                {images.map(([id, record]) => (
+                  <SelectItem key={id} value={id}>
+                    {record.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </label>
           {maskId && (
             <label className="block space-y-1">
               <span>{t('hotspots.focus.maskMode')}</span>
-              <select
-                className="w-full rounded border bg-background p-1"
+              <Select
                 value={region.maskMode ?? 'alpha'}
-                onChange={(event) => {
-                  const mode = event.currentTarget.value as NonNullable<
-                    StageVisualRegion['maskMode']
-                  >;
+                onValueChange={(value) => {
+                  if (value === null) return;
+                  const mode = value as NonNullable<StageVisualRegion['maskMode']>;
                   const { maskIndex: _index, ...rest } = region;
                   onChange(
                     mode === 'indexed'
@@ -115,10 +123,17 @@ export function StageVisualFocusFields({
                   );
                 }}
               >
-                <option value="alpha">{t('hotspots.mode.alpha')}</option>
-                <option value="alpha-or-luminance">{t('hotspots.focus.alphaOrLuminance')}</option>
-                <option value="indexed">{t('hotspots.focus.indexed')}</option>
-              </select>
+                <SelectTrigger className="w-full" aria-label={t('hotspots.focus.maskMode')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="alpha">{t('hotspots.mode.alpha')}</SelectItem>
+                  <SelectItem value="alpha-or-luminance">
+                    {t('hotspots.focus.alphaOrLuminance')}
+                  </SelectItem>
+                  <SelectItem value="indexed">{t('hotspots.focus.indexed')}</SelectItem>
+                </SelectContent>
+              </Select>
             </label>
           )}
           {maskId && region.maskMode === 'indexed' ? (
@@ -178,11 +193,10 @@ export function StageVisualFocusFields({
           </label>
           <label className="block space-y-1">
             <span>{t('hotspots.fields.highlight')}</span>
-            <select
-              className="w-full rounded border bg-background p-1"
+            <Select
               value={region.highlight?.kind ?? 'none'}
-              onChange={(event) => {
-                const kind = event.currentTarget.value;
+              onValueChange={(kind) => {
+                if (kind === null) return;
                 if (kind === 'material') {
                   if (materials[0])
                     update({
@@ -194,12 +208,17 @@ export function StageVisualFocusFields({
                 } else update({ highlight: { kind: kind === 'none' ? 'none' : 'default' } });
               }}
             >
-              <option value="default">{t('hotspots.highlight.default')}</option>
-              <option value="none">{t('hotspots.highlight.none')}</option>
-              <option value="material" disabled={!materials.length}>
-                {t('hotspots.highlight.material')}
-              </option>
-            </select>
+              <SelectTrigger className="w-full" aria-label={t('hotspots.fields.highlight')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">{t('hotspots.highlight.default')}</SelectItem>
+                <SelectItem value="none">{t('hotspots.highlight.none')}</SelectItem>
+                <SelectItem value="material" disabled={!materials.length}>
+                  {t('hotspots.highlight.material')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </label>
           {region.highlight?.kind === 'material' && (
             <MaterialApplicationEditor

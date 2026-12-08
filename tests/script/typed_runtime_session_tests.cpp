@@ -3056,6 +3056,19 @@ TEST_CASE("Distant approach uses the ordinary Exit guard", "[reachability]")
     CHECK_FALSE(activated.publication->gameplay_ui.verb_menu_open);
 }
 
+TEST_CASE("Room-qualified Exit input cannot dispatch a sibling Room's Exit", "[reachability]")
+{
+    Fixture fixture("interaction-program.json");
+    auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    auto rejected = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit"),
+                                                  make_id<core::RoomIdTag>("hall")});
+    REQUIRE_FALSE(rejected.diagnostics.empty());
+    REQUIRE(fixture.session->presentation_state().room_visit());
+    CHECK(fixture.session->presentation_state().room_visit()->room.text() == "start");
+}
+
 TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen relocation",
           "[reachability][spatial]")
 {

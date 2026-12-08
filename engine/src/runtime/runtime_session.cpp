@@ -433,11 +433,30 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
     m_scripts.set_runtime_locale(m_runtime_locale);
     m_kernel->gateway().bind_services(this);
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
-        auto request = m_presentation.drop_move_request();
-        if (!request || !m_current_publication || !m_current_publication->presentation.stages ||
-            &request->stages != m_current_publication->presentation.stages.get())
+        if (!m_logical_stage_snapshot || m_pending_operation_publication)
             return std::nullopt;
-        return request;
+        const auto& snapshot = *m_logical_stage_snapshot;
+        auto samples = m_logical_stage_motion.sample(snapshot, m_committed_stage_clock);
+        if (!samples)
+            return std::nullopt;
+        const auto& sample = *samples.value_if();
+        std::map<core::StageOccurrenceId, core::Mat4> matrices;
+        for (const auto& stage : snapshot.stages) {
+            auto evaluated = core::evaluate_stage(stage, snapshot.desired, sample.motion_replace,
+                                                  sample.finite, sample.motion_additive, {});
+            if (!evaluated)
+                return std::nullopt;
+            for (const auto& node : *evaluated.value_if())
+                matrices.emplace(node.occurrence, node.transform.world);
+        }
+        return DropMoveRequest{
+            snapshot,
+            [matrices = std::move(matrices)](
+                core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
+                const auto found = matrices.find(occurrence);
+                return found == matrices.end() ? std::nullopt : std::optional{found->second};
+            },
+            m_presentation.drop_masks(snapshot)};
     });
     m_kernel->bind_scene_event_dependency_checker([this](const core::FlowFrameId& owner,
                                                          const core::SceneId& scene,
@@ -583,11 +602,23 @@ void RuntimeSession::queue_input(core::RuntimeInputMessage input)
     m_script_inputs.push_back(std::move(input));
 }
 
+void RuntimeSession::commit_logical_stage_sample()
+{
+    const auto snapshot = m_current_publication ? m_current_publication->stages : nullptr;
+    if (snapshot != m_logical_stage_snapshot) {
+        m_logical_stage_motion.reconcile(snapshot.get(), m_logical_clock);
+        m_logical_stage_snapshot = snapshot;
+    }
+    m_committed_stage_clock = m_logical_clock;
+}
+
 core::Result<InteractableVisibilityObservation, core::Diagnostics>
 RuntimeSession::interactable_visibility(const core::InteractableInstanceId& interactable) const
 {
     assert_owner_thread();
     if (!m_current_publication || !m_current_publication->stages || m_force_publication ||
+        m_logical_stage_snapshot != m_current_publication->stages ||
+        (m_logical_stage_motion.active() && m_logical_clock != m_committed_stage_clock) ||
         !m_script_inputs.empty() || m_pending_operation_publication ||
         m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
         m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
@@ -598,9 +629,15 @@ RuntimeSession::interactable_visibility(const core::InteractableInstanceId& inte
             {diagnostic("runtime.stale_visibility_revision",
                         "No settled authoritative camera revision")});
     const auto& reference = m_project.settings().display.reference_resolution;
+    auto samples =
+        m_logical_stage_motion.sample(*m_current_publication->stages, m_committed_stage_clock);
+    if (!samples)
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            std::move(samples.error()));
     auto visible = core::canonical_interactable_visible(
         *m_current_publication->stages, interactable,
-        {static_cast<float>(reference.width), static_cast<float>(reference.height)});
+        {static_cast<float>(reference.width), static_cast<float>(reference.height)},
+        *samples.value_if());
     if (!visible)
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
             std::move(visible.error()));
@@ -2001,6 +2038,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                                             .stages = std::move(published_stages)};
     m_next_publication_revision = *subsequent;
     m_current_publication = publication;
+    if (!m_pending_operation_publication)
+        commit_logical_stage_sample();
     result.publication = std::move(publication);
     m_force_publication = false;
     if (continue_cut_navigation) {
@@ -2026,6 +2065,7 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
     m_pending_operation_publication.reset();
     if (admitted) {
         m_kernel->commit_pending_presentation();
+        commit_logical_stage_sample();
         return true;
     }
 
@@ -2035,6 +2075,8 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
                                       rejected_completion->script.has_value();
     m_kernel->rollback_pending_presentation(preserve_script_flow);
     m_current_publication = std::move(publication.previous);
+    if (m_logical_clock != m_committed_stage_clock)
+        m_force_publication = true;
     if (publication.previous_stages)
         m_stage_occurrences = std::move(*publication.previous_stages);
     m_pending_presentation = std::move(publication.previous_completion);
@@ -2212,12 +2254,28 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_dialogue_audio_wait.reset();
                     m_session_replacement_request = core::RuntimeInputMessage{value};
                 } else if constexpr (std::is_same_v<T, core::AdvanceTimeInput>) {
+                    const auto unscaled = value.unscaled_elapsed.value_or(value.elapsed);
+                    if (value.elapsed.count() < 0 || unscaled.count() < 0 ||
+                        value.elapsed >
+                            std::chrono::microseconds::max() - m_logical_clock.gameplay_time ||
+                        unscaled > std::chrono::microseconds::max() -
+                                       m_logical_clock.unscaled_presentation_time) {
+                        result.diagnostics.push_back(
+                            diagnostic("runtime.invalid_elapsed_time",
+                                       "Invalid logical motion clock advance"));
+                        return;
+                    }
                     const auto elapsed =
                         std::chrono::duration_cast<std::chrono::milliseconds>(value.elapsed);
                     auto advanced = m_kernel->state().advance_time(elapsed);
                     if (!advanced)
                         result.diagnostics = std::move(advanced).error();
                     else {
+                        m_logical_clock.gameplay_time += value.elapsed;
+                        m_logical_clock.unscaled_presentation_time += unscaled;
+                        if (m_logical_stage_motion.active() &&
+                            m_logical_clock != m_committed_stage_clock)
+                            m_transaction_impacts.record(MutationImpact::ObservationInvalidated);
                         if (elapsed.count() > 0)
                             record_time_mutation(elapsed);
                         if (const auto* blocker =
@@ -2394,7 +2452,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         !m_kernel->state().flow_stack().empty() &&
                         std::holds_alternative<core::RoomTransitionFrame>(
                             m_kernel->state().flow_stack().back());
-                    if (room_transition_active) {
+                    const auto& visit = m_kernel->state().room_visit();
+                    if (value.owner && (!visit || visit->room != *value.owner)) {
+                        result.diagnostics.push_back(
+                            diagnostic("runtime.exit_owner_mismatch",
+                                       "Exit does not belong to the Current Room"));
+                    } else if (room_transition_active) {
                         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
                     } else {
                         auto changed = m_kernel->navigate(value.exit);
@@ -2838,8 +2901,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                 return apply_input(
                                                     core::PrimaryActivateInput{action});
                                             else
-                                                return apply_input(
-                                                    core::NavigateRoomInput{action.exit_id});
+                                                return apply_input(core::NavigateRoomInput{
+                                                    action.exit_id, action.room});
                                         },
                                         *target);
                         }

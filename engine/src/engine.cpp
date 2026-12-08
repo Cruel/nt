@@ -1322,38 +1322,24 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         // Install the package's gate first so that realization is deferred
         // until both exact revisions have their mandatory leases.
         m_game_host.runtime_presentation().bind_mandatory_asset_gate(&m_mandatory_assets);
-        m_game_host.runtime_presentation().bind_drop_move_source(
-            [this]() -> std::optional<runtime::DropMoveRequest> {
+        m_game_host.runtime_presentation().bind_drop_mask_source(
+            [this](const core::StageSnapshot& snapshot) -> core::DropMaskLookup {
                 const auto* frame = m_stage_presentation.frame();
-                if (!frame || !frame->snapshot)
-                    return std::nullopt;
-                return runtime::DropMoveRequest{
-                    *frame->snapshot,
-                    [frame](core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
-                        for (const auto& output : frame->outputs) {
-                            const auto& nodes = output.world
-                                                    ? output.world->geometry.evaluated_nodes
-                                                    : output.geometry.evaluated_nodes;
-                            const auto node = std::ranges::find(
-                                nodes, occurrence, &core::EvaluatedStageNode::occurrence);
-                            if (node != nodes.end())
-                                return node->transform.world;
-                        }
+                if (!frame || frame->snapshot.get() != &snapshot)
+                    return {};
+                return [frame](const core::AssetId& asset,
+                               bool luminance) -> std::optional<core::DropMaskView> {
+                    const auto found = frame->explicit_region_masks.find(asset);
+                    if (found == frame->explicit_region_masks.end() || !found->second.texture)
                         return std::nullopt;
-                    },
-                    [frame](const core::AssetId& asset,
-                            bool luminance) -> std::optional<core::DropMaskView> {
-                        const auto found = frame->explicit_region_masks.find(asset);
-                        if (found == frame->explicit_region_masks.end() || !found->second.texture)
-                            return std::nullopt;
-                        const auto& mask = found->second.texture->region_mask_coverage;
-                        if (!mask || !mask->valid())
-                            return std::nullopt;
-                        return core::DropMaskView{
-                            mask->width, mask->height,
-                            luminance ? std::span<const std::uint8_t>{mask->luminance}
-                                      : std::span<const std::uint8_t>{mask->coverage}};
-                    }};
+                    const auto& mask = found->second.texture->region_mask_coverage;
+                    if (!mask || !mask->valid())
+                        return std::nullopt;
+                    return core::DropMaskView{mask->width, mask->height,
+                                              luminance
+                                                  ? std::span<const std::uint8_t>{mask->luminance}
+                                                  : std::span<const std::uint8_t>{mask->coverage}};
+                };
             });
         auto snapshot_backend = m_game_host.runtime_presentation().bind_snapshot_backend(
             [this, &project](const core::RuntimePresentationSnapshot& snapshot,
@@ -1519,7 +1505,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     };
     const auto detach_resources = [this]() {
         (void)m_game_host.runtime_presentation().bind_snapshot_backend({});
-        m_game_host.runtime_presentation().bind_drop_move_source({});
+        m_game_host.runtime_presentation().bind_drop_mask_source({});
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});
         m_mandatory_assets.clear_package_on_owner();
@@ -3254,7 +3240,7 @@ void Engine::Impl::handle_events()
                                                      target, world.trigger_context}});
                             } else if (world.primary_activation) {
                                 return dispatch_target(core::RuntimeInputMessage{
-                                    core::NavigateRoomInput{target.exit_id}});
+                                    core::NavigateRoomInput{target.exit_id, target.room}});
                             } else {
                                 return true;
                             }

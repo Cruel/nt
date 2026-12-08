@@ -378,6 +378,7 @@ Object.defineProperty(window, 'noveltea', {
     }),
     observeRepairCandidate: vi.fn().mockResolvedValue(null),
     onRepairCandidateStatus: vi.fn().mockReturnValue(() => {}),
+    readProjectMaskRaster: vi.fn().mockResolvedValue(null),
     resolveProjectOriginalAssetUrl: vi.fn().mockResolvedValue({
       ok: true,
       url: 'noveltea-asset://source/session/logo',

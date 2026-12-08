@@ -58,13 +58,15 @@ class RuntimePresentationBridge final : public runtime::PresentationRuntimePort,
                                         private core::PresentationOperationBackendPort {
 public:
     explicit RuntimePresentationBridge(RuntimeAudioAdapter& audio);
-    void bind_drop_move_source(runtime::DropMoveSource source)
+    void
+    bind_drop_mask_source(std::function<core::DropMaskLookup(const core::StageSnapshot&)> source)
     {
-        m_drop_move_source = std::move(source);
+        m_drop_mask_source = std::move(source);
     }
-    [[nodiscard]] std::optional<runtime::DropMoveRequest> drop_move_request() const override
+    [[nodiscard]] core::DropMaskLookup
+    drop_masks(const core::StageSnapshot& snapshot) const override
     {
-        return m_drop_move_source ? m_drop_move_source() : std::nullopt;
+        return m_drop_mask_source ? m_drop_mask_source(snapshot) : core::DropMaskLookup{};
     }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -158,7 +160,7 @@ private:
                                   std::vector<core::RuntimeInputMessage>& inputs);
 
     RuntimeAudioAdapter& m_audio;
-    runtime::DropMoveSource m_drop_move_source;
+    std::function<core::DropMaskLookup(const core::StageSnapshot&)> m_drop_mask_source;
     core::PresentationCoordinator m_coordinator;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;

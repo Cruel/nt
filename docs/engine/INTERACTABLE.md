@@ -110,6 +110,10 @@ are zero-based; omitting the target samples the selected claim. The optional Gam
 normally in the current mounted Room; an unavailable or rejected surface leaves Inventory,
 Location, committed placement and RNG unchanged.
 
+Placement transforms are evaluated from the committed logical Stage snapshot and Motion Track
+clocks, not the renderer's latest frame. Unmasked surfaces can be sampled headlessly; masked
+surfaces require the corresponding decoded CPU mask bytes from the host.
+
 Successful drops store a self-contained Stage-root transform (normalized Stage mount identity,
 position, rotation, scale, painter order and zpos) rather than parenting the Instance to the
 surface. Save restore uses that transform directly; mask-only recompilation changes the Save

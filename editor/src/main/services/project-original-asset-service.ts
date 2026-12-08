@@ -3,6 +3,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import sharp from 'sharp';
 import type { ActiveProjectSessionService } from './active-project-session-service';
 import {
   isSafeProjectAssetPath,
@@ -14,6 +15,7 @@ import {
   projectOriginalAssetUrl,
   type ProjectOriginalAssetUrlResponse,
   type ProjectOriginalAssetFailureCode,
+  type ProjectMaskRaster,
 } from '../../shared/project-original-asset';
 
 export const PROJECT_ORIGINAL_ASSET_SCHEME = 'noveltea-asset';
@@ -174,6 +176,55 @@ export async function resolveProjectOriginalAssetUrl(
     contentHash: resolved.contentHash as `sha256:${string}`,
     byteSize: resolved.size,
   };
+}
+
+export async function readProjectMaskRaster(
+  sessions: ActiveProjectSessionService,
+  projectSessionId: string,
+  assetId: string,
+): Promise<ProjectMaskRaster | null> {
+  const resolved = await resolveContainedOriginalAsset(sessions, projectSessionId, assetId, {
+    requireKind: 'image',
+    allowDerivedMetadata: true,
+    maxBytes: 128 * 1024 * 1024,
+  });
+  if (typeof resolved === 'string') return null;
+  try {
+    const bytes = Buffer.alloc(resolved.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await resolved.handle.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    if (`sha256:${createHash('sha256').update(bytes).digest('hex')}` !== resolved.contentHash)
+      return null;
+    const { data, info } = await sharp(bytes, {
+      limitInputPixels: 16_777_216,
+      failOn: 'error',
+      ignoreIcc: true,
+    })
+      .toColourspace('srgb')
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    if (
+      !sessions.isCurrent(projectSessionId) ||
+      info.channels !== 4 ||
+      info.width * info.height > 16_777_216
+    )
+      return null;
+    return { width: info.width, height: info.height, pixels: new Uint8Array(data) };
+  } catch {
+    return null;
+  } finally {
+    await resolved.handle.close().catch(() => undefined);
+  }
 }
 
 function errorResponse(status: number, code: ProjectOriginalAssetFailureCode): Response {

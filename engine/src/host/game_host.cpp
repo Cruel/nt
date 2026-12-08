@@ -137,9 +137,10 @@ private:
 class GameHost::RunningGamePresentationPort final : public runtime::PresentationRuntimePort {
 public:
     explicit RunningGamePresentationPort(GameHost& host) noexcept : m_host(host) {}
-    [[nodiscard]] std::optional<runtime::DropMoveRequest> drop_move_request() const override
+    [[nodiscard]] core::DropMaskLookup
+    drop_masks(const core::StageSnapshot& snapshot) const override
     {
-        return m_delegate ? m_delegate->drop_move_request() : std::nullopt;
+        return m_delegate ? m_delegate->drop_masks(snapshot) : core::DropMaskLookup{};
     }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -1356,8 +1357,8 @@ bool GameHost::advance(GameHostAdvanceInput input)
         m_defer_presentation_flush = previous_defer_presentation_flush;
         return pending_accepted;
     }
-    auto clock_advance = submit_runtime_input(
-        core::RuntimeInputMessage{core::AdvanceTimeInput{input.frame_clock.gameplay_delta}});
+    auto clock_advance = submit_runtime_input(core::RuntimeInputMessage{core::AdvanceTimeInput{
+        input.frame_clock.gameplay_delta, input.frame_clock.unscaled_presentation_delta}});
     m_defer_presentation_flush = previous_defer_presentation_flush;
     return clock_advance.accepted() && pending_accepted;
 }

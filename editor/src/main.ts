@@ -206,6 +206,7 @@ import {
   createProjectOriginalAssetProtocolHandler,
   PROJECT_ORIGINAL_ASSET_SCHEME,
   resolveProjectOriginalAssetUrl,
+  readProjectMaskRaster,
 } from './main/services/project-original-asset-service';
 import { readEngineShaderSource } from './main/services/project-source-planning-helpers';
 import {
@@ -2376,6 +2377,15 @@ void app.whenReady().then(async () => {
     async (projectSessionId, assetId) => {
       await refreshNativeCandidateCapabilities(projectSessionId);
       return resolveProjectOriginalAssetUrl(activeProjectSessions, projectSessionId, assetId);
+    },
+  );
+
+  guardedIpc.handle(
+    IPC_CHANNELS.READ_PROJECT_MASK_RASTER,
+    (arguments_) => projectAssetIdentityArgumentsSchema.parse(arguments_),
+    async (projectSessionId, assetId) => {
+      await refreshNativeCandidateCapabilities(projectSessionId);
+      return readProjectMaskRaster(activeProjectSessions, projectSessionId, assetId);
     },
   );
 

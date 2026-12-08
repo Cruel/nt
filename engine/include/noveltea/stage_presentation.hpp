@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/sprite_resources.hpp"
@@ -139,22 +140,7 @@ struct StageDirectReplay;
 compose_canvas_groups(const RealizedStageOutput& output,
                       const CanvasHighlight* highlight = nullptr);
 
-struct StageMotionNodeSamples {
-    core::StageEvaluationSamples eval = {};
-    std::map<core::StageOccurrenceId, std::pair<core::MotionBlend, double>> opacity = {};
-    std::map<core::StageOccurrenceId, double> text_reveal = {};
-    struct MaterialSample {
-        core::MotionBlend blend;
-        std::string parameter;
-        core::MotionValue value;
-    };
-    std::map<core::StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
-    struct ViewportOscillation {
-        Vec2 translation{0, 0};
-        Vec2 scale{1, 1};
-    };
-    std::map<core::StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
-};
+using StageMotionNodeSamples = core::StageMotionNodeSamples;
 
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;

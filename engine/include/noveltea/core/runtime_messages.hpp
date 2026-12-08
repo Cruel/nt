@@ -37,6 +37,8 @@ struct ResetRuntimeInput {
 };
 struct AdvanceTimeInput {
     std::chrono::microseconds elapsed{0};
+    // Headless semantic advances default both clocks to the supplied logical delta.
+    std::optional<std::chrono::microseconds> unscaled_elapsed = std::nullopt;
     auto operator<=>(const AdvanceTimeInput&) const = default;
 };
 struct ContinueInput {
@@ -64,6 +66,7 @@ struct SelectDialogueChoiceInput {
 };
 struct NavigateRoomInput {
     RoomExitId exit;
+    std::optional<RoomId> owner = std::nullopt;
     auto operator<=>(const NavigateRoomInput&) const = default;
 };
 struct BlendWorldCameraInput {

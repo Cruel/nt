@@ -918,8 +918,8 @@ void RuntimeUiActionGateway::install_lua_api()
             !connection->actionable || !connection->active_exit)
             return invalid("runtime_ui.invalid_map_connection",
                            "Map connection is stale, unknown, hidden, or disabled");
-        return dispatch_layout_input(
-            core::RuntimeInputMessage{core::NavigateRoomInput{connection->active_exit->exit_id}});
+        return dispatch_layout_input(core::RuntimeInputMessage{core::NavigateRoomInput{
+            connection->active_exit->exit_id, connection->active_exit->room}});
     });
     ui.set_function("navigate_map_location", [this, require_view](std::string map_text,
                                                                   std::string location_text) {
@@ -949,8 +949,8 @@ void RuntimeUiActionGateway::install_lua_api()
         if (location == map->locations.end() || !location->visible || !location->actionable ||
             !location->convenience_exit)
             return false;
-        return dispatch_layout_input(core::RuntimeInputMessage{
-            core::NavigateRoomInput{location->convenience_exit->exit_id}});
+        return dispatch_layout_input(core::RuntimeInputMessage{core::NavigateRoomInput{
+            location->convenience_exit->exit_id, location->convenience_exit->room}});
     });
     ui.set_function("toggle_interactable", [this](std::string text) {
         return action_toggle_subject("interactable", std::move(text));

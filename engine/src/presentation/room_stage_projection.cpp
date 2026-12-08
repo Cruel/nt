@@ -687,6 +687,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::map<StageMountKey, std::vector<StageMountKey>> mount_aliases;
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
     std::map<StageNodeKey, StageSemanticBinding> bindings;
+    std::map<StageNodeKey, const StageDesiredState*> inherited_cameras;
     for (const auto& room : rooms) {
         const auto* current = std::get_if<CurrentRoomPresentationOwner>(&room.owner);
         const bool exploration = current != nullptr && room.output_visible;
@@ -1161,7 +1162,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         }
                         anchor->children.push_back(std::move(node));
                     }
-                    if (exploration && !room.reachability.empty()) {
+                    if (exploration) {
                         const auto filter = [&](const auto& self,
                                                 std::vector<StageNode>& nodes) -> void {
                             for (auto& node : nodes) {
@@ -1254,8 +1255,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                             if (primary_viewport) {
                                 if (camera)
                                     output.camera = *camera;
-                                else if (retained && i < prior->outputs.size())
+                                else if (retained && i < prior->outputs.size()) {
                                     output.camera = prior->outputs[i].camera;
+                                    inherited_cameras.emplace(StageNodeKey{key, output.camera},
+                                                              room.desired_transforms);
+                                }
                                 primary_viewport = false;
                             }
                             viewport->admits_input =
@@ -1275,6 +1279,12 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     auto candidate =
         previous.prepare_with_composition_inputs(authored, mounts, resolved, mounted_inputs);
     if (candidate) {
+        for (const auto& [camera, desired] : inherited_cameras) {
+            auto preserved = candidate.value_if()->inherit_camera_position(
+                previous, camera, desired ? *desired : previous.snapshot().desired);
+            if (!preserved)
+                return Result<StageOccurrences, Diagnostics>::failure(std::move(preserved).error());
+        }
         for (const auto& stage : candidate.value_if()->snapshot().stages) {
             const auto found = mount_aliases.find(stage.key);
             if (found == mount_aliases.end())

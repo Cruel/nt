@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vite-plus/test';
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
@@ -166,6 +166,34 @@ describe('Stage Focus transaction', () => {
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
     useHotspotFocusStore.setState({ sessionsByTabId: {}, rememberedViewsByTarget: {} });
+  });
+
+  it('rejects a changed physical mask even when its authored metadata is unchanged', async () => {
+    const project = fixture();
+    admitNativeRendererCommandFixture(project);
+    const focus = useHotspotFocusStore.getState();
+    const resolver = vi.mocked(window.noveltea.resolveProjectOriginalAssetUrl);
+    const original = resolver.getMockImplementation();
+    let changed = false;
+    resolver.mockImplementation(async (_session, assetId) => ({
+      ok: true,
+      url: `noveltea-asset://source/test/${assetId}`,
+      byteSize: 10,
+      contentHash: `sha256:${(changed && assetId === 'mask' ? 'b' : 'a').repeat(64)}`,
+    }));
+    try {
+      expect(focus.startStageVisual('stage-tab', origin)).toBe(true);
+      focus.add(
+        'stage-tab',
+        stageFocusItem(mask, captureStageVisualFocus(project, origin)!.bounds),
+      );
+      changed = true;
+      expect(await focus.commit('stage-tab')).toBe(false);
+      expect(useCommandStore.getState().history.entries).toHaveLength(0);
+    } finally {
+      if (original) resolver.mockImplementation(original);
+      else resolver.mockReset();
+    }
   });
 
   it('keeps staged mask and tolerance changes local, then commits one owning Stage undo unit', async () => {
