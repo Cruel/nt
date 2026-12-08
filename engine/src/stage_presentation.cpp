@@ -876,15 +876,26 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         "stage.region_highlight_owner_missing",
                         "Input Region has no aligned Visual");
                 std::optional<std::vector<std::array<Vec2, 3>>> triangles;
-                if (!region->polygon.empty()) {
+                const auto* visual = std::get_if<core::Visual>(&node.attachments[*owner]);
+                const Rect owner_uv = visual ? visual->source_uv : Rect{0, 0, 1, 1};
+                if (!region->polygon.empty() || region->source_uv != owner_uv) {
                     triangles = core::input_region_highlight_triangles(*region);
                     if (!triangles)
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.region_highlight_geometry_invalid",
                             "Input Region highlight polygon cannot be triangulated");
+                    for (auto& triangle : *triangles)
+                        for (auto& point : triangle) {
+                            point.x = (region->source_uv.x + point.x * region->source_uv.width -
+                                       owner_uv.x) /
+                                      owner_uv.width;
+                            point.y = (region->source_uv.y + point.y * region->source_uv.height -
+                                       owner_uv.y) /
+                                      owner_uv.height;
+                        }
                 }
                 const auto owner_index = *owner;
-                if (mask && previous && !refresh_resources) {
+                if (!region->sample_visual_alpha && previous && !refresh_resources) {
                     const auto old = previous->region_highlights.find(selection);
                     if (old != previous->region_highlights.end() &&
                         old->second.dependency == mask &&
@@ -897,8 +908,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     }
                 }
                 std::map<std::string, PreparedRegionHighlight> prepared_masks;
-                const auto add_mask = [&](const std::string& path,
-                                          const core::InputRegionMaskDependency& dependency)
+                const auto add_mask =
+                    [&](const std::string& path,
+                        const std::optional<core::InputRegionMaskDependency>& dependency)
                     -> core::Result<void, core::Diagnostics> {
                     if (prepared_masks.contains(path))
                         return core::Result<void, core::Diagnostics>::success();
@@ -910,8 +922,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     prepared_masks.emplace(path, std::move(prepared).value());
                     return core::Result<void, core::Diagnostics>::success();
                 };
-                if (mask) {
-                    auto prepared = add_mask("", *mask);
+                if (!region->sample_visual_alpha) {
+                    auto prepared = add_mask("", mask);
                     if (!prepared)
                         return Result::failure(std::move(prepared).error());
                 } else {
@@ -937,7 +949,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                             return failure<std::shared_ptr<RealizedStageFrame>>(
                                 "stage.region_visual_alpha_highlight_unavailable",
                                 "Visual-alpha highlight owner has no retained alpha");
-                        auto prepared = add_mask(resource.texture->path, {image->image, alpha});
+                        auto prepared =
+                            add_mask(resource.texture->path,
+                                     core::InputRegionMaskDependency{image->image, alpha});
                         if (!prepared)
                             return Result::failure(std::move(prepared).error());
                     } else {
@@ -946,7 +960,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 return failure<std::shared_ptr<RealizedStageFrame>>(
                                     "stage.region_visual_alpha_highlight_unavailable",
                                     "Visual-alpha highlight frame has no resident image coverage");
-                            auto prepared = add_mask(frame.texture.path, {*frame.image_id, alpha});
+                            auto prepared =
+                                add_mask(frame.texture.path,
+                                         core::InputRegionMaskDependency{*frame.image_id, alpha});
                             if (!prepared)
                                 return Result::failure(std::move(prepared).error());
                         }
@@ -960,7 +976,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 return failure<std::shared_ptr<RealizedStageFrame>>(
                                     "stage.region_visual_alpha_highlight_unavailable",
                                     "Selectable Animation frame has no retained alpha coverage");
-                            auto prepared = add_mask(texture->path, {image, alpha});
+                            auto prepared = add_mask(texture->path,
+                                                     core::InputRegionMaskDependency{image, alpha});
                             if (!prepared)
                                 return Result::failure(std::move(prepared).error());
                         }
@@ -2043,11 +2060,14 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
                    target.region.admits_input;
         };
         QuadCommand command;
+        Rect region_uv;
         std::size_t index = 0;
         if (output.world) {
             const auto& world = *output.world;
-            if (std::ranges::none_of(world.geometry.regions, region_matches))
+            const auto region = std::ranges::find_if(world.geometry.regions, region_matches);
+            if (region == world.geometry.regions.end())
                 return std::nullopt;
+            region_uv = region->region.source_uv;
             const auto draw = std::ranges::find_if(world.geometry.draws, matches);
             if (draw == world.geometry.draws.end())
                 return std::nullopt;
@@ -2065,8 +2085,10 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
             command.texture = mesh.texture;
             command.texture_sampler = mesh.texture_sampler;
         } else {
-            if (std::ranges::none_of(output.geometry.regions, region_matches))
+            const auto region = std::ranges::find_if(output.geometry.regions, region_matches);
+            if (region == output.geometry.regions.end())
                 return std::nullopt;
+            region_uv = region->region.source_uv;
             const auto draw = std::ranges::find_if(output.geometry.sprites, matches);
             if (draw == output.geometry.sprites.end())
                 return std::nullopt;
@@ -2087,7 +2109,8 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
             texture = &motion->second.texture->asset();
         if (!texture || !texture->width || !texture->height)
             return std::nullopt;
-        const auto bindings = highlight.resources.find(highlight.dependency ? "" : texture->path);
+        const auto bindings =
+            highlight.resources.find(highlight.resources.contains("") ? "" : texture->path);
         if (bindings == highlight.resources.end())
             return std::nullopt;
         command.material = bindings->second.material;
@@ -2136,13 +2159,19 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
                     command.material_uniform_overrides.push_back({parameter.name, *value});
             }
         }
-        command.hotspot_bounds = command.uv;
+        command.hotspot_bounds = region_uv;
         command.hotspot_image_dimensions = {static_cast<float>(texture->width),
                                             static_cast<float>(texture->height)};
-        const auto& mask = bindings->second.mask.asset();
-        command.hotspot_mask = Texture{mask.handle};
-        command.hotspot_mask_dimensions = {static_cast<float>(mask.width),
-                                           static_cast<float>(mask.height)};
+        if (bindings->second.mask) {
+            const auto& mask = bindings->second.mask->asset();
+            command.hotspot_mask = Texture{mask.handle};
+            command.hotspot_mask_dimensions = {static_cast<float>(mask.width),
+                                               static_cast<float>(mask.height)};
+        } else {
+            command.hotspot_mask.reset();
+            command.hotspot_unit_coverage = true;
+            command.hotspot_mask_dimensions = {1, 1};
+        }
         command.hotspot_hovered = !pressed;
         command.hotspot_pressed = pressed;
         if (highlight.triangles) {

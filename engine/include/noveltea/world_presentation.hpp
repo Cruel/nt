@@ -93,7 +93,7 @@ public:
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
     resolve_region_mask(const core::AssetId& asset, std::string_view context) override;
     [[nodiscard]] core::Result<PreparedRegionHighlight, core::Diagnostics>
-    resolve_region_highlight(const core::InputRegionMaskDependency& mask,
+    resolve_region_highlight(const std::optional<core::InputRegionMaskDependency>& mask,
                              const core::compiled::HotspotHighlight& highlight,
                              std::string_view context) override;
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>

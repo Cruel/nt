@@ -946,13 +946,39 @@ std::optional<compiled::Visual> input_region_highlight_source(const StageAttachm
     return std::nullopt;
 }
 
+namespace {
+bool aligned_region_bounds(const InputRegion& region, Rect owner, Rect uv, bool world_plane)
+{
+    const auto* bounds = std::get_if<Rect>(&region.shape);
+    if (!bounds)
+        return false;
+    // A sub-envelope may occupy any portion of the owner raster, provided
+    // its local geometry and source UVs describe the same texels.
+    const auto& source = region.source_uv;
+    const auto near = [](float a, float b) {
+        return std::abs(a - b) <= 8 * std::numeric_limits<float>::epsilon() *
+                                      std::max({1.f, std::abs(a), std::abs(b)});
+    };
+    if (!valid_source_uv(uv) || !valid_source_uv(source) || source.x < uv.x || source.y < uv.y ||
+        (!near(source.x + source.width, uv.x + uv.width) &&
+         source.x + source.width > uv.x + uv.width) ||
+        (!near(source.y + source.height, uv.y + uv.height) &&
+         source.y + source.height > uv.y + uv.height))
+        return false;
+    const float x = (source.x - uv.x) / uv.width;
+    const float y = (source.y - uv.y) / uv.height;
+    const float width = source.width / uv.width;
+    const float height = source.height / uv.height;
+    return near(bounds->x, owner.x + x * owner.width) &&
+           near(bounds->y, owner.y + (world_plane ? 1 - y - height : y) * owner.height) &&
+           near(bounds->width, width * owner.width) && near(bounds->height, height * owner.height);
+}
+} // namespace
+
 std::optional<std::size_t>
 input_region_highlight_owner(const InputRegion& region,
                              std::span<const StageAttachment> attachments)
 {
-    const auto* bounds = std::get_if<Rect>(&region.shape);
-    if (!bounds)
-        return std::nullopt;
     std::optional<std::size_t> result;
     std::size_t raster_owners = 0;
     for (std::size_t i = 0; i < attachments.size(); ++i) {
@@ -963,14 +989,16 @@ input_region_highlight_owner(const InputRegion& region,
             ++raster_owners;
         bool aligned = false;
         if (const auto* visual = std::get_if<Visual>(&attachments[i]))
-            aligned = visual->source && visual->bounds == *bounds &&
-                      visual->source_uv == region.source_uv && visual->tracks.empty() &&
-                      visual->scroll_per_second == Vec2{};
+            aligned = visual->source &&
+                      (aligned_region_bounds(region, visual->bounds, visual->source_uv, false) ||
+                       aligned_region_bounds(region, visual->bounds, visual->source_uv, true)) &&
+                      visual->tracks.empty() && visual->scroll_per_second == Vec2{};
         else if (const auto* mesh = std::get_if<Mesh>(&attachments[i]))
             aligned =
                 mesh->primitive == MeshPrimitive::Plane && mesh->texture &&
-                *bounds == Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y} &&
-                region.source_uv == Rect{0, 0, 1, 1};
+                aligned_region_bounds(
+                    region, Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y},
+                    {0, 0, 1, 1}, true);
         if (!aligned)
             continue;
         if (result)
@@ -1034,12 +1062,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 !indexed_regions.emplace(*region->alpha_mask, *region->mask_index).second)
                 return fail<void>("spatial.duplicate_mask_index",
                                   "Indexed Input Regions on one node must have distinct keys");
-            if (region->has_highlight() &&
-                ((!region->highlight_mask() && !region->sample_visual_alpha) ||
-                 !std::holds_alternative<Rect>(region->shape)))
-                return fail<void>(
-                    "spatial.invalid_region_highlight",
-                    "Region highlights require planar explicit or visual-alpha coverage");
+            if (region->has_highlight() && !std::holds_alternative<Rect>(region->shape))
+                return fail<void>("spatial.invalid_region_highlight",
+                                  "Region highlights require planar coverage");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
@@ -1084,10 +1109,18 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         const auto* region = std::get_if<InputRegion>(&attachment);
         if (!region || !region->has_highlight())
             continue;
-        if (layout_count || !input_region_highlight_owner(*region, node.attachments))
+        const auto owner = input_region_highlight_owner(*region, node.attachments);
+        if (layout_count || !owner)
             return fail<void>(
                 "spatial.invalid_region_highlight_owner",
                 "A highlighted mask must align with one raster Visual or textured Plane");
+        if (space)
+            if (const auto* visual = std::get_if<Visual>(&node.attachments[*owner]);
+                visual && !aligned_region_bounds(*region, visual->bounds, visual->source_uv,
+                                                 *space == StageSpace::World3D))
+                return fail<void>(
+                    "spatial.invalid_region_highlight_owner",
+                    "Highlight sub-envelope must use the owning Stage's UV orientation");
     }
     if (space == StageSpace::World3D && node.flatten)
         return fail<void>("spatial.cross_space_flatten", "Group flatten requires a Canvas Stage");

@@ -89,6 +89,7 @@ struct QuadCommand {
     // Exact analytic clip of an overlay, expressed in the owning quad's
     // normalized UV. Submitted as one triangle plus a degenerate triangle.
     std::optional<std::array<Vec2, 3>> overlay_triangle = std::nullopt;
+    bool hotspot_unit_coverage = false;
 };
 
 class QuadBatch {

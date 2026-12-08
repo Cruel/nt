@@ -672,26 +672,30 @@ AssetWorldPresentationResourceResolver::resolve_region_mask(const core::AssetId&
 
 core::Result<PreparedRegionHighlight, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_region_highlight(
-    const core::InputRegionMaskDependency& mask, const core::compiled::HotspotHighlight& highlight,
-    std::string_view context)
+    const std::optional<core::InputRegionMaskDependency>& mask,
+    const core::compiled::HotspotHighlight& highlight, std::string_view context)
 {
     using Result = core::Result<PreparedRegionHighlight, core::Diagnostics>;
-    const auto found = m_images.find(mask.asset.text());
-    if (found == m_images.end())
-        return Result::failure(
-            {diagnostic("stage.region_highlight_missing",
-                        "Unknown Input Region mask: " + mask.asset.text(), context)});
-    const assets::TextureAssetRequest request{.path = found->second.logical_path,
-                                              .sampler = MaterialTextureSampler::ClampNearest,
-                                              .region_highlight = mask.selection};
-    const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
-    if (!lease || lease->asset().region_highlight != mask.selection ||
-        lease->asset().handle == assets::invalid_typed_asset_handle || !lease->asset().width ||
-        !lease->asset().height)
-        return Result::failure(
-            {diagnostic("stage.region_highlight_missing",
-                        "Exact highlight mask is not resident: " + mask.asset.text(), context)});
-    lease->mark_used_on_owner();
+    std::optional<assets::AssetLease<assets::TextureAsset>> mask_lease;
+    if (mask) {
+        const auto found = m_images.find(mask->asset.text());
+        if (found == m_images.end())
+            return Result::failure(
+                {diagnostic("stage.region_highlight_missing",
+                            "Unknown Input Region mask: " + mask->asset.text(), context)});
+        const assets::TextureAssetRequest request{.path = found->second.logical_path,
+                                                  .sampler = MaterialTextureSampler::ClampNearest,
+                                                  .region_highlight = mask->selection};
+        const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+        if (!lease || lease->asset().region_highlight != mask->selection ||
+            lease->asset().handle == assets::invalid_typed_asset_handle || !lease->asset().width ||
+            !lease->asset().height)
+            return Result::failure({diagnostic(
+                "stage.region_highlight_missing",
+                "Exact highlight mask is not resident: " + mask->asset.text(), context)});
+        lease->mark_used_on_owner();
+        mask_lease = *lease;
+    }
     MaterialId material{std::string(builtin_hotspot_custom_material_id)};
     std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
     if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
@@ -716,7 +720,8 @@ AssetWorldPresentationResourceResolver::resolve_region_highlight(
         material = MaterialId(authored->material.text());
         material_lease = *resolved;
     }
-    PreparedRegionHighlight result{std::move(material), std::move(material_lease), *lease, {}, {}};
+    PreparedRegionHighlight result{
+        std::move(material), std::move(material_lease), std::move(mask_lease), {}, {}};
     if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
         for (const auto& texture : authored->material_textures) {
             auto resolved = resolve(texture.source, std::nullopt, context);

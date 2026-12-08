@@ -59,7 +59,75 @@ def assert_artifact_matches(name, reference_result, native_result):
                                  f"native={str(right)[:250]!r}")
 
 
+def check_input_region_export():
+    native = invoke([str(binary), str(source / "tests/projects/spatial-reference-a"),
+                     "--emit-native-prepared"])
+    assert native["status"] == "prepared", native.get("diagnostics", [])[:5]
+    # Isolate the Feature Contract Graph from the ordinary authoring reference
+    # inventory: none of these new assets appears in that inventory.
+    project = deepcopy(native["project"])
+    for asset_id in ("region-export-mask", "region-export-interactable-mask", "region-export-unused"):
+        record = deepcopy(project["assets"]["white"])
+        record["id"] = asset_id
+        record["label"] = asset_id
+        record["data"]["aliases"] = []
+        record["data"]["sampling"] = "nearest"
+        record["data"]["source"]["path"] = f"assets/images/{asset_id}.png"
+        project["assets"][asset_id] = record
+    def asset_ref(id):
+        return {"$ref": {"collection": "assets", "id": id}}
+
+    node = project["compositions"]["layers"]["data"]["nodes"][0]
+    node["inputRegions"] = [{
+        "id": "export-region", "shape": "bounds", "alphaMask": asset_ref("region-export-mask"),
+        "maskMode": "indexed", "maskIndex": 2, "hitTolerance": 4,
+        "highlight": {"kind": "default"},
+    }]
+    project.setdefault("interactables", {})["export-interactable"] = {
+        "id": "export-interactable", "label": "Export Interactable",
+        "archetype": None, "archetypeOverrides": {}, "traits": [], "defaultProperties": [],
+        "data": {
+            "displayName": "Export Interactable", "stackable": False, "stackLimit": None,
+            "features": [], "inventories": [],
+            "presentation": {
+                "visual": {"kind": "image", "image": asset_ref("white")},
+                "materialApplication": None, "hotspots": {"kind": "none"},
+                "inputRegions": [{
+                    "id": "export-region", "label": "Export region",
+                    "condition": {"kind": "always"}, "inputOrder": 0,
+                    "target": {"kind": "owner"}, "highlight": {"kind": "default"},
+                    "shape": {"kind": "rect", "bounds": {"x": 0, "y": 0, "width": 1, "height": 1}},
+                    "alphaMask": asset_ref("region-export-interactable-mask"),
+                    "maskMode": "indexed", "maskIndex": 2, "hitTolerance": 4,
+                }],
+            },
+        },
+    }
+    compiled = invoke([str(binary), "--compile-admitted-stdin"], json.dumps(project))
+    assert "definitions" in compiled, compiled.get("diagnostics")
+    prepared = invoke([str(binary), "--assemble-admitted-stdin"], json.dumps({
+        "project": project, "compiledProject": compiled,
+        "referencedAssetIds": native["referencedAssetIds"],
+        "materialEffectiveInputs": native["materialEffectiveInputs"],
+        "profile": {**native["artifact"]["profile"], "excludeUnusedAssets": True},
+    }))
+    assert prepared["status"] == "prepared", prepared.get("diagnostics", [])[:5]
+    artifact = prepared["artifact"]
+    retained = {asset["id"] for asset in artifact["compiledProject"]["resources"]["assets"]}
+    payload = {entry["assetId"] for entry in artifact["fileEntries"]}
+    for ids in (retained, payload):
+        assert "region-export-mask" in ids, "Input Region mask was pruned"
+        assert "region-export-interactable-mask" in ids, "Reusable Interactable mask was pruned"
+        assert "region-export-unused" not in ids, "Unreferenced control was retained"
+    verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
+    assert verified["verified"], verified.get("diagnostics", [])[:8]
+
+
 def main():
+    check_input_region_export()
+    if "--input-region-only" in sys.argv[3:]:
+        print("Input Region package mask inclusion and unused-asset pruning passed")
+        return
     for name, fixture in (("feature-lab", source / "tests/projects/feature-lab"),):
         native = invoke([str(binary), str(fixture), "--emit-native-prepared"])
         assert native["status"] == "prepared", (name, native.get("diagnostics", [])[:5])

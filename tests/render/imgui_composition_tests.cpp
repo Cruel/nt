@@ -580,6 +580,8 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     bool animated_crop = false;
     bool polygon = false;
     bool visual_alpha = false;
+    bool analytic = false;
+    bool subregion = false;
     SECTION("Canvas") {}
     SECTION("World") { world = true; }
     SECTION("Animated cropped Canvas") { animated_crop = true; }
@@ -599,6 +601,12 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
         world = true;
         visual_alpha = true;
     }
+    SECTION("Analytic Canvas rectangle on a sub-envelope") { analytic = subregion = true; }
+    SECTION("Analytic World polygon on a sub-envelope")
+    {
+        world = polygon = analytic = subregion = true;
+    }
+    SECTION("Indexed Canvas mask on a sub-envelope") { subregion = true; }
     const Rect uv = animated_crop ? Rect{.125f, 0, .75f, 1} : Rect{0, 0, 1, 1};
     const auto stage_id = StageId::create("stage").value();
     StageNode camera{.id = StageNodeId::create("camera").value()};
@@ -623,7 +631,7 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     }
     const auto first = InputRegionId::create("first").value();
     const auto second = InputRegionId::create("second").value();
-    if (!visual_alpha)
+    if (!visual_alpha && !analytic)
         visual.attachments.emplace_back(
             InputRegion{.id = first,
                         .shape = bounds,
@@ -636,18 +644,20 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
                         .highlight = compiled::DefaultHotspotHighlight{}});
     visual.attachments.emplace_back(InputRegion{
         .id = second,
-        .shape = bounds,
-        .alpha_mask = visual_alpha ? std::nullopt : std::optional{mask},
+        .shape = subregion ? Rect{bounds.x + bounds.width * .25f, bounds.y, bounds.width * .25f,
+                                  bounds.height}
+                           : bounds,
+        .alpha_mask = visual_alpha || analytic ? std::nullopt : std::optional{mask},
         .alpha_threshold = visual_alpha ? .75f : .5f,
         .sample_visual_alpha = visual_alpha,
-        .source_uv = uv,
+        .source_uv = subregion ? Rect{.25f, 0, .25f, 1} : uv,
         .polygon =
             polygon
                 ? std::vector<Vec2>{{0, 0}, {1, 0}, {1, .65f}, {.375f, .65f}, {.375f, 1}, {0, 1}}
                 : std::vector<Vec2>{},
         .hit_tolerance_px = 4,
-        .mask_mode = visual_alpha ? InputMaskMode::Alpha : InputMaskMode::Indexed,
-        .mask_index = visual_alpha ? std::nullopt : std::optional<std::uint8_t>{3},
+        .mask_mode = visual_alpha || analytic ? InputMaskMode::Alpha : InputMaskMode::Indexed,
+        .mask_index = visual_alpha || analytic ? std::nullopt : std::optional<std::uint8_t>{3},
         .highlight = compiled::MaterialHotspotHighlight{
             core::MaterialId::create("region-overlay-test").value(), {}, {}}});
     Stage definition{stage_id,
@@ -695,8 +705,9 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
         CHECK_FALSE(backend.pick({39, 64}));
     if (polygon) {
         CHECK_FALSE(backend.pick({56, 110}));
-        REQUIRE(backend.pick({44, 110}));
-        CHECK(backend.pick({44, 110})->region == second);
+        const float x = subregion ? 36.f : 44.f;
+        REQUIRE(backend.pick({x, 110}));
+        CHECK(backend.pick({x, 110})->region == second);
     }
     const auto* frame = backend.frame();
     REQUIRE(frame);
@@ -765,7 +776,8 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     }
     if (polygon) {
         CHECK(pixel(56, 110) == white);
-        CHECK(pixel(44, 110)[2] > pixel(44, 110)[0]);
+        const unsigned x = subregion ? 36 : 44;
+        CHECK(pixel(x, 110)[2] > pixel(x, 110)[0]);
         CHECK(pixel(56, 18)[2] > pixel(56, 18)[0]);
     }
     if (world)

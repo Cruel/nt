@@ -460,21 +460,12 @@ export function validateInteractableHotspotAuthoringSemantics(
           'spatial.cross_space_interactable',
         ),
       );
-    const { x, y, width, height } = region.shape.bounds;
-    if (
-      region.highlight.kind !== 'none' &&
-      ((!region.alphaMask && !region.sampleVisualAlpha) ||
-        (region.shape.motionTracks?.length ?? 0) > 0 ||
-        x !== 0 ||
-        y !== 0 ||
-        width !== 1 ||
-        height !== 1)
-    )
+    if (region.highlight.kind !== 'none' && (region.shape.motionTracks?.length ?? 0) > 0)
       diagnostics.push(
         diagnostic(
           'Interactables',
           `${path}/highlight`,
-          'Input Region highlights require a fixed, aligned planar mask.',
+          'Input Region highlights require a fixed, aligned planar region.',
           'spatial.invalid_region_highlight',
         ),
       );

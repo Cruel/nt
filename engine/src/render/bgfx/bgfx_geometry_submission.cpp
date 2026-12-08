@@ -1061,7 +1061,9 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
     if (hotspot_overlay && command.texture.valid())
         hotspot_image = bgfx::TextureHandle{command.texture.handle};
     bgfx::TextureHandle hotspot_mask = BGFX_INVALID_HANDLE;
-    if (command.hotspot_mask && command.hotspot_mask->valid())
+    if (command.hotspot_unit_coverage)
+        hotspot_mask = bgfx::TextureHandle{m_white_texture};
+    else if (command.hotspot_mask && command.hotspot_mask->valid())
         hotspot_mask = bgfx::TextureHandle{command.hotspot_mask->handle};
     const BgfxMaterialBindInputs bind_inputs{
         .role = hotspot_overlay ? ShaderRole::HotspotOverlay : ShaderRole::Engine2D,

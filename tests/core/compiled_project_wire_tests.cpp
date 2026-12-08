@@ -363,6 +363,21 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
         CHECK_FALSE(coverage.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
         return;
     }
+    SECTION("analytic highlight needs no derived Image mask")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region.erase("maskMode");
+        const auto analytic = decode_compiled_project(document);
+        REQUIRE(analytic);
+        CHECK_FALSE(
+            analytic.value()
+                .feature_contract()
+                ->package_inclusion()
+                .region_highlight_masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
+    }
     CHECK_FALSE(decode_compiled_project(document));
 }
 

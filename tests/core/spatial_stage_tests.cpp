@@ -1185,6 +1185,25 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.contains(texture));
 }
 
+TEST_CASE("Highlight sub-envelopes follow the owning Stage's UV orientation",
+          "[spatial][input-region]")
+{
+    StageNode node{.id = id<StageNodeId>("raster")};
+    node.attachments.emplace_back(Visual{.source = compiled::ImageVisual{id<AssetId>("image")},
+                                         .material = std::nullopt,
+                                         .color = std::nullopt,
+                                         .bounds = {0, 0, 100, 100}});
+    node.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
+                                              .shape = Rect{25, 0, 50, 25},
+                                              .source_uv = {.25f, 0, .5f, .25f},
+                                              .highlight = compiled::DefaultHotspotHighlight{}});
+    CHECK(validate_stage_node(node, StageSpace::Canvas2D));
+    CHECK_FALSE(validate_stage_node(node, StageSpace::World3D));
+    std::get<InputRegion>(node.attachments.back()).shape = Rect{25, 75, 50, 25};
+    CHECK(validate_stage_node(node, StageSpace::World3D));
+    CHECK_FALSE(validate_stage_node(node, StageSpace::Canvas2D));
+}
+
 TEST_CASE("Visual-alpha overlay closure includes every selectable sprite image",
           "[spatial][input-region]")
 {

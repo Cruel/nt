@@ -132,24 +132,28 @@ public:
     }
 
     Result<PreparedRegionHighlight, Diagnostics>
-    resolve_region_highlight(const InputRegionMaskDependency& mask,
+    resolve_region_highlight(const std::optional<InputRegionMaskDependency>& mask,
                              const compiled::HotspotHighlight& highlight,
                              std::string_view context) override
     {
         if (fail_hotspot_resources)
             return Result<PreparedRegionHighlight, Diagnostics>::failure(
                 {{.code = "test.region_highlight_failure", .message = std::string(context)}});
-        auto texture = m_textures.at(mask.asset.text());
-        texture.handle = static_cast<std::uint16_t>(90 + mask.selection.index.value_or(0));
-        texture.region_highlight = mask.selection;
-        auto control = std::make_shared<TextureLeaseControl>(texture);
-        control->retain_pin_on_owner();
         const auto* custom = std::get_if<compiled::MaterialHotspotHighlight>(&highlight);
+        std::optional<assets::AssetLease<assets::TextureAsset>> lease;
+        if (mask) {
+            auto texture = m_textures.at(mask->asset.text());
+            texture.handle = static_cast<std::uint16_t>(90 + mask->selection.index.value_or(0));
+            texture.region_highlight = mask->selection;
+            auto control = std::make_shared<TextureLeaseControl>(texture);
+            control->retain_pin_on_owner();
+            lease = assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control);
+        }
         return Result<PreparedRegionHighlight, Diagnostics>::success(
             {noveltea::MaterialId(custom ? custom->material.text()
                                          : std::string(builtin_hotspot_custom_material_id)),
              std::nullopt,
-             assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control),
+             std::move(lease),
              {},
              {}});
     }

@@ -148,7 +148,7 @@ Explicit coverage is retained as a separately keyed immutable asset realization;
 the Feature Contract includes it in package closure, prediction and mounted
 residency. Ordinary visual textures do not acquire the extra CPU channels.
 
-For aligned, planar masked regions, the optional `highlight` accepts
+For aligned, planar regions, the optional `highlight` accepts
 the existing `none`, `default`, and `material` HotspotOverlay forms (default
 `none`). The highlight is independently keyed by Image Asset, mask mode,
 threshold or index, and asset source generation; tolerance and occurrence are
@@ -157,7 +157,11 @@ coverage predicate as picking. Candidate preparation retains the mask and
 Material leases before publication. The owner texture remains sampler stage 0,
 and the mask is bound at stage 1. On a World plane, the overlay is a blended,
 depth-tested draw immediately following the owning geometry, without depth writes.
-Custom overlay shaders must declare the mask sampler at stage 1. Analytic
+Custom overlay shaders must declare the mask sampler at stage 1. Unmasked
+analytic regions bind the renderer-owned unit coverage texture at that stage
+without adding an Image dependency or uploading an occurrence-specific mask.
+Aligned sub-envelopes transform the exact coverage triangles into the owning
+raster's UV coordinates. Analytic
 polygons clip the overlay with exact triangulated geometry, independently of
 mask resolution. Canvas direct reservations account for all triangles, and
 World overlays use the same triangulation on depth-tested planes.
@@ -178,8 +182,8 @@ The mask and tolerance fields have the same coverage semantics as Stage regions.
 The synthetic Canvas Room Stage lowers each definition region separately for each
 live instance; an owner-relative Feature target resolves to that exact instance
 and Feature ID. A `none` target retains geometry but admits no input. Explicit
-mask and visual-alpha highlights currently require a fixed envelope aligned with
-the full raster.
+mask, visual-alpha and analytic highlights currently require a fixed envelope
+aligned with all or a portion of the raster.
 The bounded focused Room document carries the same region envelope, motion
 tracks, polygon and mask/tolerance fields as passive editor geometry, including
 regions with no target. This does not enable gameplay dispatch or hover-mask
