@@ -266,6 +266,40 @@ TEST_CASE("ActiveTextPresenter restores a locked cursor after combining marks")
     CHECK(restored.advance(&view, 0.5f));
 }
 
+TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.can_continue = true;
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[page][pause 1s lock]B",
+                                         .markup = core::TextMarkup::ActiveText}};
+    ui::rmlui::ActiveTextPresenter first(diagnostics);
+    CHECK_FALSE(first.advance(&view, 1.0f));
+    first.refresh_layout(&view, surface());
+    CHECK(first.render_snapshot().visible_text == "A");
+    const auto click = first.activate_continue(&view);
+    REQUIRE(click.input);
+    const auto* page = std::get_if<core::AdvanceDialogueRevealInput>(&*click.input);
+    REQUIRE(page);
+    CHECK(page->progress == 0.5);
+    CHECK(page->page == 1);
+    view.dialogue->reveal_page = 1;
+    ui::rmlui::ActiveTextPresenter restored(diagnostics);
+    CHECK_FALSE(restored.advance(&view, 0.1f));
+    restored.refresh_layout(&view, surface());
+    CHECK(restored.render_snapshot().page_index == 1);
+    CHECK(restored.render_snapshot().visible_text.empty());
+    CHECK_FALSE(restored.activate_continue(&view).input);
+    CHECK(restored.presentation_phase() == core::ActiveTextPresentationPhase::Stable);
+}
+
 TEST_CASE(
     "ActiveTextPresenter remaps normalized progress when markup changes but plain text does not")
 {

@@ -273,6 +273,7 @@ export const stageDataSchema = z
   .object({
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
+    continuity: z.enum(['room-local', 'continuous']).optional(),
     nodes: z.array(stageNodeSchema),
     outputs: z.array(spatialOutputSchema).optional(),
     motionTracks: z.array(motionTrackSchema).optional(),
@@ -293,6 +294,7 @@ export const roomStageMountSchema = z
   .object({
     slotId: entityIdSchema,
     stage: stageRefSchema,
+    camera: entityIdSchema.optional(),
     signalBindings: z
       .array(
         z

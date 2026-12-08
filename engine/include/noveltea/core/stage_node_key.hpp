@@ -31,6 +31,12 @@ struct StageMountKey {
     auto operator<=>(const StageMountKey&) const = default;
 };
 
+[[nodiscard]] inline StageMountKey continuous_stage_mount_key(const StageId& stage)
+{
+    return {ContinuousStagePresentationOwner{stage},
+            StageMountSlotId::create("continuous").value()};
+}
+
 struct StageNodeKey {
     StageMountKey mount;
     StageNodeAddress address;

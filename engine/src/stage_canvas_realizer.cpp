@@ -202,6 +202,7 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
     }
     if (prepared.preview_pages) {
         paint.reveal = prepared.preview_playback.state.reveal_progress;
+        paint.source_range_reveal = true;
         paint.opacity *= prepared.preview_playback.state.alpha;
     }
     for (const auto& font : prepared.fonts)

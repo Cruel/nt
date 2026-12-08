@@ -55,7 +55,7 @@ struct PendingRoomNavigationOperation {
     std::chrono::milliseconds duration{0};
     std::optional<std::string> color;
     bool skippable = true;
-    core::PresentationFlowCompletion completion;
+    std::optional<core::PresentationFlowCompletion> completion;
 };
 
 struct PendingBackgroundOperation {
@@ -367,6 +367,11 @@ public:
     }
     void commit_pending_presentation(bool retain_source = false) noexcept;
     void rollback_pending_presentation(bool preserve_flow_stack = false) noexcept;
+    [[nodiscard]] bool room_precommit_active() const noexcept
+    {
+        return m_room_precommit_state.has_value();
+    }
+    void rollback_room_precommit() noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     fail_pending_presentation(std::string code, std::string message);
 
@@ -439,6 +444,7 @@ private:
     std::function<bool(const core::FlowFrameId&, const core::SceneId&, const core::SceneStepId&)>
         m_scene_event_audio_operation_checker;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
+    std::optional<core::SessionState> m_room_precommit_state;
     std::vector<core::SceneStageRoomPresentation> m_scene_stage_presentations;
     core::Diagnostics m_room_lifecycle_diagnostics;
     core::Diagnostics m_room_presentation_diagnostics;

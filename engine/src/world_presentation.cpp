@@ -485,7 +485,7 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         base = &it->second;
     }
     if (base) {
-        const auto style = project_span_style(*base);
+        const auto style = project_span_style(*base, config.active_text_texture_sources());
         options.default_font_alias = style.font_alias;
         options.default_text_size = style.size;
         options.line_spacing = style.line_spacing;
@@ -495,6 +495,7 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         options.text_style = style.text_style;
         options.material_id = style.material_id;
         options.material_overrides = style.material_overrides;
+        options.material_texture_overrides = style.material_texture_overrides;
     }
     std::set<std::string> aliases{options.default_font_alias};
     aliases.insert(options.fallback_font_aliases.begin(), options.fallback_font_aliases.end());
@@ -504,7 +505,9 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
             if (!style)
                 return fail("stage.text_style_unknown",
                             "Unknown inline Text Style: " + run.style.style_id);
-            options.named_styles.emplace(run.style.style_id, project_span_style(*style));
+            options.named_styles.emplace(
+                run.style.style_id,
+                project_span_style(*style, config.active_text_texture_sources()));
             aliases.insert(style->font_family.text());
         }
         if (!run.style.font_alias.empty())

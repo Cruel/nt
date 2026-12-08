@@ -82,7 +82,7 @@ Commands:
                [same common options as render stage]
   render room <id> --output <path.png>
                [same common options as render stage]
-  render text-style <id> --output <path.png> [--sample-text <text>]
+  render text-style <id> --output <path.png> [--sample <text>]
                [same common options as render stage]
                Saved Project, static initialization only, Linux windowless rendering.
   daemon status

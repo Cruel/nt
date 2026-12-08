@@ -59,6 +59,7 @@ struct DialogueView {
     };
     std::vector<StageSlot> stage_slots;
     std::vector<MediaSlot> media_slots;
+    std::size_t reveal_page = 0;
 };
 
 struct RoomPlacementView {

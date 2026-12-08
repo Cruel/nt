@@ -538,14 +538,41 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     }
     for (const auto& [room, mounts] : definitions.room_mounts) {
         std::set<StageMountSlotId> slots;
+        std::set<StageId> continuous_stages;
         for (const auto& mount : mounts) {
             if (!slots.insert(mount.slot).second)
                 return graph_error<FeatureContractGraph>("spatial.duplicate_mount",
                                                          "Duplicate Stage mount slot in Room: " +
                                                              room.text());
-            if (!definitions.stages.contains(mount.stage))
+            const auto stage = definitions.stages.find(mount.stage);
+            if (stage == definitions.stages.end())
                 return graph_error<FeatureContractGraph>(
                     "spatial.missing_stage", "Unknown mounted Stage: " + mount.stage.text());
+            if (stage->second.continuity == StageContinuity::Continuous &&
+                !continuous_stages.insert(mount.stage).second)
+                return graph_error<FeatureContractGraph>("spatial.duplicate_continuous_mount",
+                                                         "Duplicate continuous Stage in Room: " +
+                                                             room.text());
+            if (mount.camera) {
+                const auto count_cameras = [&](const auto& self,
+                                               const std::vector<StageNode>& nodes) -> size_t {
+                    size_t count = 0;
+                    for (const auto& node : nodes) {
+                        if (node.id == *mount.camera &&
+                            std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                                return std::holds_alternative<Camera>(attachment);
+                            }))
+                            ++count;
+                        count += self(self, node.children);
+                    }
+                    return count;
+                };
+                if (count_cameras(count_cameras, stage->second.nodes) != 1)
+                    return graph_error<FeatureContractGraph>(
+                        "spatial.invalid_mount_camera",
+                        "Room mount Camera must identify a unique authored Camera in Stage: " +
+                            mount.stage.text());
+            }
         }
     }
 

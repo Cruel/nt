@@ -2,8 +2,10 @@
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <variant>
@@ -22,6 +24,19 @@ using RoomPresentationConditionTokenEvaluator =
     std::function<Result<bool, Diagnostics>(RoomPresentationConditionToken)>;
 using RoomPresentationTextTokenResolver =
     std::function<Result<std::string, Diagnostics>(RoomPresentationTextToken)>;
+
+struct StageNodeResolveFields {
+    std::optional<bool> visible;
+    std::optional<Vec3> position;
+};
+
+// Only public authored node paths are admitted. These values are derived on
+// every resolution, never written to SessionState or the authored definition.
+struct RoomStageResolveDraft {
+    StageId stage;
+    StageMountSlotId slot;
+    std::map<StageNodePath, StageNodeResolveFields> nodes;
+};
 
 struct RoomPresentationDefinitionView {
     struct CharacterDefaults {
@@ -115,6 +130,7 @@ struct RoomPresentationDefinitionView {
     std::vector<Environment> environments;
     std::vector<Placement> placements;
     std::vector<Exit> exits;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
 };
 
 struct RoomPresentationStateView {
@@ -238,6 +254,7 @@ struct RoomPresentationDraft {
     std::vector<ResolvedRoomProp> props;
     std::vector<ResolvedRoomEnvironment> environments;
     std::vector<RoomOverlayView> overlays;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
 };
 
 struct ResolvedRoomPresentation {
@@ -249,6 +266,7 @@ struct ResolvedRoomPresentation {
     std::vector<ResolvedRoomEnvironment> environments;
     std::vector<RoomOverlayView> overlays;
     std::vector<ResolvedPresentationHotspot> hotspots;
+    std::vector<RoomStageResolveDraft> stage_drafts = {};
 };
 
 struct RoomPresentationResolution {
@@ -289,6 +307,11 @@ struct PreparedRoomNavigationTarget {
 class RoomCompositionCallback {
 public:
     virtual ~RoomCompositionCallback() = default;
+    [[nodiscard]] virtual Result<void, Diagnostics>
+    resolve_stage(const RoomVisitContext&, const RoomStageResolveDraft&, RoomPresentationDraft&)
+    {
+        return Result<void, Diagnostics>::success();
+    }
     [[nodiscard]] virtual Result<void, Diagnostics> compose(const RoomVisitContext& visit,
                                                             RoomPresentationDraft& draft) = 0;
 };

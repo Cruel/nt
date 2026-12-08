@@ -40,6 +40,32 @@ FontAssetConfig project_font_config(const core::CompiledProject& project, std::s
     config.select_locale(std::string(locale));
     for (const auto& id : typography.fallback_font_stack)
         config.fallback_aliases.push_back(id.text());
+    // Only Text Style sampler overrides use this table. Resolve the authored
+    // IDs exactly as the locale-specific mandatory dependency index does.
+    const auto add_style_textures = [&](const std::string& style_locale,
+                                        const core::compiled::ResolvedTypography& style) {
+        if (!style.material)
+            return;
+        auto& sources = config.locale_text_texture_sources[style_locale];
+        for (const auto& texture : style.material->textures) {
+            if (sources.contains(texture.source.text()))
+                continue;
+            if (const auto* resolved = project.resolve_asset(texture.source, style_locale);
+                resolved && resolved->kind == core::compiled::AssetKind::Image &&
+                resolved->sampling)
+                sources.emplace(
+                    texture.source.text(),
+                    std::pair{"project:/" + resolved->path,
+                              *resolved->sampling == core::compiled::ImageSampling::Nearest
+                                  ? MaterialTextureSampler::ClampNearest
+                                  : MaterialTextureSampler::ClampLinear});
+        }
+    };
+    for (const auto& [style_locale, style] : config.locale_styles)
+        add_style_textures(style_locale, style);
+    for (const auto& [style_locale, styles] : config.named_styles)
+        for (const auto& [_, style] : styles)
+            add_style_textures(style_locale, style);
     // Layout dependencies still use font Asset aliases; ActiveText uses Font Families.
     for (const auto& asset : project.assets()) {
         if (asset.kind != core::compiled::AssetKind::Font || asset.id.text() == "sys")

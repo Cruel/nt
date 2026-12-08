@@ -1347,6 +1347,35 @@ StageOccurrences::recompose(const SpatialDefinitions& definitions,
     return Result<void, Diagnostics>::success();
 }
 
+const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
+                                                 const RoomId& room, const StageId& stage)
+{
+    const auto definition = spatial.stages.find(stage);
+    const auto mounts = spatial.room_mounts.find(room);
+    if (definition == spatial.stages.end() ||
+        definition->second.continuity != StageContinuity::Continuous ||
+        mounts == spatial.room_mounts.end())
+        return nullptr;
+    const auto mount = std::ranges::find(mounts->second, stage, &RoomStageMount::stage);
+    return mount == mounts->second.end() ? nullptr : &*mount;
+}
+
+StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
+                                         const PresentationOwner& owner,
+                                         const StageMountSlotId& slot)
+{
+    if (const auto* current = std::get_if<CurrentRoomPresentationOwner>(&owner)) {
+        const auto mounts = spatial.room_mounts.find(current->room);
+        if (mounts != spatial.room_mounts.end()) {
+            const auto mount = std::ranges::find(mounts->second, slot, &RoomStageMount::slot);
+            if (mount != mounts->second.end() &&
+                find_continuous_room_mount(spatial, current->room, mount->stage))
+                return continuous_stage_mount_key(mount->stage);
+        }
+    }
+    return {owner, slot};
+}
+
 const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,
                                         const StageMountSlotId& slot,
                                         const StageNodeAddress& address)
@@ -1386,6 +1415,43 @@ const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const
     }
     const auto* target = find_path(*nodes, address.terminal);
     return target && target->composition ? target : nullptr;
+}
+
+bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageNodeKey& key)
+{
+    if (normalize_room_stage_mount(spatial, key.mount.owner, key.mount.slot) != key.mount)
+        return false;
+    const auto* owner = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner);
+    if (!owner)
+        return true;
+    const auto stage = spatial.stages.find(owner->stage);
+    if (key.mount != continuous_stage_mount_key(owner->stage) || stage == spatial.stages.end() ||
+        stage->second.continuity != StageContinuity::Continuous ||
+        !valid_stage_node_address(key.address))
+        return false;
+    const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
+        const auto* nodes = &roots;
+        const StageNode* target = nullptr;
+        for (const auto& id : path) {
+            const auto node = std::ranges::find(*nodes, id, &StageNode::id);
+            if (node == nodes->end())
+                return static_cast<const StageNode*>(nullptr);
+            target = &*node;
+            nodes = &target->children;
+        }
+        return target;
+    };
+    const auto* nodes = &stage->second.nodes;
+    for (const auto& path : key.address.composition_instances) {
+        const auto* instance = find_path(*nodes, path);
+        if (!instance || !instance->composition)
+            return false;
+        const auto composition = spatial.compositions.find(*instance->composition);
+        if (composition == spatial.compositions.end())
+            return false;
+        nodes = &composition->second.nodes;
+    }
+    return find_path(*nodes, key.address.terminal) != nullptr;
 }
 
 const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,
@@ -1480,13 +1546,22 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             return fail<StageOccurrences>("spatial.missing_stage",
                                           "Unknown Stage: " + mount.stage.text());
         const auto& stage = *definition;
+        if (const auto* continuous =
+                std::get_if<ContinuousStagePresentationOwner>(&mount.key.owner);
+            continuous &&
+            (continuous->stage != stage.id || stage.continuity != StageContinuity::Continuous ||
+             mount.key != continuous_stage_mount_key(stage.id)))
+            return fail<StageOccurrences>("spatial.invalid_continuous_mount",
+                                          "Invalid continuous Stage mount identity");
         auto expanded = StageExpansion(definitions, stage.space, nullptr, &mount.key,
                                        desired.empty() ? nullptr : &desired)
                             .expand(stage);
         if (!expanded)
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
-                             stage.motion_tracks, {}};
+                             stage.motion_tracks, {},       mount.reset};
+        const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
+        const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset;
         const auto stage_index = next.stages.size();
         for (const auto& entry : expanded.value()) {
             if (const auto* comp_id = std::get_if<CompositionId>(&entry.authored.record)) {
@@ -1504,7 +1579,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             if (entry.parent_index)
                 parent = mounted.nodes[*entry.parent_index].occurrence;
             // Replacing an ancestor replaces the occurrence lineage even if a child record matches.
-            const bool retained = old && old->authored == entry.authored && old->parent == parent;
+            const bool retained =
+                retain_mount && old && old->authored == entry.authored && old->parent == parent;
             const auto occurrence =
                 retained ? std::optional{old->occurrence}
                          : allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
@@ -1640,6 +1716,28 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
         else if (owners.contains(key.mount.owner))
             missing.push_back(key);
     }
+    // Invocation-qualified inherited Scene overrides are disposable layers over
+    // the retained underlying mount, not a second Stage occurrence. Apply them
+    // after base desired state, in invocation order, without changing storage keys.
+    for (const auto& [key, value] : desired) {
+        if (!std::holds_alternative<ScenePresentationOwner>(key.mount.owner))
+            continue;
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (alias == m_snapshot.operation_aliases.end() ||
+            alias->second.mount.owner == key.mount.owner || !resolve(alias->second))
+            continue;
+        auto& target = mounted[alias->second];
+        if (value.position)
+            target.position = value.position;
+        if (value.rotation)
+            target.rotation = value.rotation;
+        if (value.scale)
+            target.scale = value.scale;
+        if (value.pivot)
+            target.pivot = value.pivot;
+        if (value.billboard)
+            target.billboard = value.billboard;
+    }
     if (mounted.empty()) {
         m_snapshot.desired.clear();
         return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
@@ -1665,7 +1763,18 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
     for (const auto& stage : m_snapshot.stages)
         owners.insert(stage.key.owner);
     std::vector<StageNodeKey> missing;
+    auto effective = desired_motion;
     for (const auto& [key, value] : desired_motion) {
+        if (!std::holds_alternative<ScenePresentationOwner>(key.mount.owner))
+            continue;
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (alias != m_snapshot.operation_aliases.end() &&
+            alias->second.mount.owner != key.mount.owner && resolve(alias->second)) {
+            effective.erase(key);
+            effective.insert_or_assign(alias->second, value);
+        }
+    }
+    for (const auto& [key, value] : effective) {
         const auto* node = resolve(key);
         if (!node) {
             if (owners.contains(key.mount.owner))
@@ -2978,16 +3087,16 @@ room_composition_signal_target(const CompiledProject& project,
                                const MountedCompositionSignal& signal,
                                const CurrentRoomPresentationOwner& current)
 {
-    if (signal.instance.mount.owner != PresentationOwner{current})
-        return std::nullopt;
     const auto* spatial = project.spatial();
     if (!spatial)
         return std::nullopt;
     const auto mounts = spatial->room_mounts.find(current.room);
     if (mounts == spatial->room_mounts.end())
         return std::nullopt;
-    const auto mount =
-        std::ranges::find(mounts->second, signal.instance.mount.slot, &RoomStageMount::slot);
+    const auto mount = std::ranges::find_if(mounts->second, [&](const auto& candidate) {
+        return normalize_room_stage_mount(*spatial, PresentationOwner{current}, candidate.slot) ==
+               signal.instance.mount;
+    });
     if (mount == mounts->second.end())
         return std::nullopt;
     const auto binding = std::ranges::find_if(mount->signal_bindings, [&](const auto& value) {

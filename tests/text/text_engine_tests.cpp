@@ -944,18 +944,20 @@ TEST_CASE(
     REQUIRE(upload.width == bitmap->width + 2);
     REQUIRE(upload.height == bitmap->height + 2);
     for (uint16_t x = 0; x < upload.width; ++x) {
-        CHECK(upload.rgba[static_cast<size_t>(x) * 4u + 3u] == 0);
-        const size_t bottom = (static_cast<size_t>(upload.height - 1u) * upload.width + x) * 4u;
-        CHECK(upload.rgba[bottom + 3u] == 0);
+        CHECK(upload.pixels[x] == 0);
+        const size_t bottom = static_cast<size_t>(upload.height - 1u) * upload.width + x;
+        CHECK(upload.pixels[bottom] == 0);
     }
     for (uint16_t y = 0; y < upload.height; ++y) {
-        CHECK(upload.rgba[(static_cast<size_t>(y) * upload.width) * 4u + 3u] == 0);
-        const size_t right = (static_cast<size_t>(y) * upload.width + upload.width - 1u) * 4u;
-        CHECK(upload.rgba[right + 3u] == 0);
+        CHECK(upload.pixels[static_cast<size_t>(y) * upload.width] == 0);
+        const size_t right = static_cast<size_t>(y) * upload.width + upload.width - 1u;
+        CHECK(upload.pixels[right] == 0);
     }
-    const size_t first_glyph_alpha =
-        (static_cast<size_t>(upload.glyph_y) * upload.width + upload.glyph_x) * 4u + 3u;
-    CHECK(upload.rgba[first_glyph_alpha] == bitmap->coverage.front());
+    REQUIRE(upload.pixels.size() == static_cast<size_t>(upload.width) * upload.height);
+    for (size_t y = 0; y < bitmap->height; ++y)
+        for (size_t x = 0; x < bitmap->width; ++x)
+            CHECK(upload.pixels[(y + upload.glyph_y) * upload.width + x + upload.glyph_x] ==
+                  bitmap->coverage[y * bitmap->width + x]);
 
     CHECK(noveltea::text::normalize_raster_pixel_size(24.4f) == 24);
     CHECK(noveltea::text::normalize_raster_pixel_size(24.6f) == 25);
@@ -1048,13 +1050,14 @@ TEST_CASE("SDF glyphs have canonical dimensions, signed coverage and a zero guar
     const auto upload = make_padded_glyph_upload(*a, kSdfGuardBand);
     REQUIRE(upload.width == a->width + 4);
     REQUIRE(upload.height == a->height + 4);
-    REQUIRE(upload.r8.size() == static_cast<size_t>(upload.width) * upload.height);
+    REQUIRE(upload.pixels.size() == static_cast<size_t>(upload.width) * upload.height);
     for (size_t y = 0; y < upload.height; ++y) {
         for (size_t x = 0; x < upload.width; ++x) {
             const size_t i = y * upload.width + x;
-            CHECK(upload.r8[i] == upload.rgba[i * 4 + 3]);
             if (x < 2 || y < 2 || x >= upload.width - 2 || y >= upload.height - 2)
-                CHECK(upload.r8[i] == 0);
+                CHECK(upload.pixels[i] == 0);
+            else
+                CHECK(upload.pixels[i] == a->coverage[(y - 2) * a->width + x - 2]);
         }
     }
 
@@ -1253,11 +1256,11 @@ TEST_CASE("Glyph atlas pins frame references, bounds overflow, and reclaims leas
 {
     using namespace noveltea::text;
     using Status = GlyphAtlasPool::Status;
-    for (size_t texel_bytes : {1, 4}) {
-        GlyphAtlasPool pool(texel_bytes);
+    {
+        GlyphAtlasPool pool;
         constexpr auto extent = GlyphAtlasPool::page_extent - 2 * GlyphAtlasPool::padding;
-        const size_t soft_pages = 8 / texel_bytes;
-        const size_t hard_pages = 16 / texel_bytes;
+        constexpr size_t soft_pages = 8;
+        constexpr size_t hard_pages = 16;
         for (size_t i = 0; i < hard_pages; ++i) {
             const auto tier = i == 0 ? GlyphRasterMode::Sdf : GlyphRasterMode::Grayscale;
             const auto allocation = pool.allocate(extent, extent, tier);

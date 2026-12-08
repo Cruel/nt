@@ -327,10 +327,9 @@ FlowExecutor::apply_dialogue_cues(const DialogueId& dialogue,
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics>
-FlowExecutor::advance_dialogue_reveal(const DialogueId& dialogue,
-                                      const DialogueFramePosition& expected_position,
-                                      std::size_t next_cue, double reveal_progress)
+Result<void, Diagnostics> FlowExecutor::advance_dialogue_reveal(
+    const DialogueId& dialogue, const DialogueFramePosition& expected_position,
+    std::size_t next_cue, double reveal_progress, std::optional<std::size_t> page)
 {
     if (m_state.m_execution_fault)
         return Result<void, Diagnostics>::failure(*m_state.m_execution_fault);
@@ -347,6 +346,8 @@ FlowExecutor::advance_dialogue_reveal(const DialogueId& dialogue,
                             "Dialogue reveal progress must be finite, normalized, and monotonic"));
     frame->position.next_cue = next_cue;
     frame->position.reveal_progress = reveal_progress;
+    if (page)
+        frame->position.reveal_page = *page;
     return Result<void, Diagnostics>::success();
 }
 

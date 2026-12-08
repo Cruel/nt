@@ -548,7 +548,8 @@
     },
     "stages/StageTextInspector.tsx": {
       "onBlur": 3,
-      "onChange": 6
+      "onChange": 6,
+      "onValueChange": 1
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4
@@ -574,13 +575,15 @@
     "typography/TypographyEditor.tsx": {
       "onAdd": 2,
       "onBlur": 1,
-      "onChange": 32,
+      "onChange": 29,
+      "onCheckedChange": 2,
       "onClick": 9,
       "onError": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onKeyDown": 1,
-      "onLease": 1
+      "onLease": 1,
+      "onValueChange": 1
     },
     "typography/TypographyPreviewControls.tsx": {
       "onChange": 2,

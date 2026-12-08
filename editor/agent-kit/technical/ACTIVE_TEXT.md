@@ -6,14 +6,14 @@ Message interpolation arguments are literal, not additional markup.
 
 ## Formatting
 
-| Span | Effect |
-| --- | --- |
-| `[b]…[/b]`, `[i]…[/i]` | Bold, italic (real faces when configured) |
-| `[u]…[/u]`, `[s]…[/s]` | Underline, strikethrough |
-| `[font=family-id]…[/font]` | Font Family ID in `typography.yaml`, or built-in `sys` |
-| `[style=style-id]…[/style]` | Text Style ID in `typography.yaml` |
-| `[size=24]…[/size]` | Integer pixel size, 4–512 |
-| `[color=#8fd8ff]…[/color]` | RGB or RGBA hex (3, 6, or 8 digits) |
+| Span                                     | Effect                                                                                                      |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `[b]…[/b]`, `[i]…[/i]`                   | Bold, italic (real faces when configured)                                                                   |
+| `[u]…[/u]`, `[s]…[/s]`                   | Underline, strikethrough                                                                                    |
+| `[font=family-id]…[/font]`               | Font Family ID in `typography.yaml`, or built-in `sys`                                                      |
+| `[style=style-id]…[/style]`              | Text Style ID in `typography.yaml`                                                                          |
+| `[size=24]…[/size]`                      | Integer pixel size, 4–512                                                                                   |
+| `[color=#8fd8ff]…[/color]`               | RGB or RGBA hex (3, 6, or 8 digits)                                                                         |
 | `[fx=material-id parameter=value]…[/fx]` | ActiveText Material, optional declared non-renderer-bound parameter operands; inner Material replaces outer |
 
 Font Family IDs are not Font Asset IDs. Declare families with Asset references to regular and
@@ -23,8 +23,8 @@ optional bold/italic/boldItalic faces. Use `[b]` and `[i]` for variants. For exa
 # typography.yaml
 fontFamilies:
   body:
-    regular: {$ref: {collection: assets, id: body-regular}}
-    bold: {$ref: {collection: assets, id: body-bold}}
+    regular: { $ref: { collection: assets, id: body-regular } }
+    bold: { $ref: { collection: assets, id: body-bold } }
 defaultFontFamily: body
 ```
 
@@ -34,16 +34,16 @@ move font configuration to `typography.yaml` rather than adding legacy aliases.
 
 ## Interactive and pacing markup
 
-| Syntax | Effect |
-| --- | --- |
-| `[obj=id]…[/obj]` | Interactable Instance link; links cannot nest |
-| `[speed 40]…[/speed]` | Absolute reveal speed (1–1000) |
-| `[speed *2]…[/speed]` | Relative reveal speed (0.1–10) |
-| `[pause 500ms]`, `[pause 1s lock]` | Timed pause, optionally locked |
-| `[wait]` | Wait for advance |
-| `[fast]` | Immediately reveal the preceding text without crossing a hard stop |
-| `[page]`, `[page 1s]` | Page break, optionally timed |
-| `[nw]` | No wait; must end the text |
+| Syntax                             | Effect                                                             |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| `[obj=id]…[/obj]`                  | Interactable Instance link; links cannot nest                      |
+| `[speed 40]…[/speed]`              | Absolute reveal speed (1–1000)                                     |
+| `[speed *2]…[/speed]`              | Relative reveal speed (0.1–10)                                     |
+| `[pause 500ms]`, `[pause 1s lock]` | Timed pause, optionally locked                                     |
+| `[wait]`                           | Wait for advance                                                   |
+| `[fast]`                           | Immediately reveal the preceding text without crossing a hard stop |
+| `[page]`, `[page 1s]`              | Page break, optionally timed                                       |
+| `[nw]`                             | No wait; must end the text                                         |
 
 Durations are positive, at most 60 seconds, with `ms` or `s` suffix. Stage Text and Text Style
 samples accept formatting and Material spans only, not dialogue pacing or object links.
@@ -54,5 +54,5 @@ Composition String content inputs are literal plain text.
 Run `noveltea validate --json` after editing. `rich_text.invalid_tag` means malformed markup,
 an invalid operand, or an unresolved reference; `rich_text.invalid_material_tag` concerns a Material
 span. Check the authored text and translations, including inline Dialogue/Scene/Stage sources.
-Use `noveltea render text-style <id> --sample-text '[b]Sample[/b]' --output /tmp/text.png` to preview
+Use `noveltea render text-style <id> --sample '[b]Sample[/b]' --output /tmp/text.png` to preview
 static styling. For structured field shapes use the generated reference, not this markup table.

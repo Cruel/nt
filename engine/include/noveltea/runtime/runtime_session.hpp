@@ -127,6 +127,7 @@ private:
         std::optional<PendingPresentationCompletion> previous_completion;
         std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
         bool composition_cut = false;
+        bool room_navigation = false;
     };
 
     struct SceneEventPresentationOperation {
@@ -148,6 +149,7 @@ private:
         core::DialogueSegmentId segment;
         double target_progress = 0.0;
         bool skipping = false;
+        std::optional<std::size_t> page = std::nullopt;
     };
     struct DialogueAudioWait : DialogueCueWait {
         core::AudioFlowBlockerHandle completion;

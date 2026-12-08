@@ -45,7 +45,10 @@ typography_parameter(const core::compiled::MaterialParameterValue& value)
 }
 } // namespace
 
-ActiveTextSpanStyle project_span_style(const core::compiled::ResolvedTypography& style, float scale)
+ActiveTextSpanStyle project_span_style(
+    const core::compiled::ResolvedTypography& style,
+    const std::map<std::string, std::pair<std::string, MaterialTextureSampler>>& textures,
+    float scale)
 {
     ActiveTextSpanStyle result;
     result.font_alias = style.font_family.text();
@@ -77,6 +80,15 @@ ActiveTextSpanStyle project_span_style(const core::compiled::ResolvedTypography&
                     &parameter.source))
                 result.material_overrides.push_back(
                     {parameter.name, typography_parameter(literal->value)});
+        for (const auto& texture : style.material->textures) {
+            const auto source = textures.find(texture.source.text());
+            // Keep an unresolved binding explicit so candidate admission fails closed.
+            result.material_texture_overrides.push_back(
+                source == textures.end()
+                    ? MaterialTextureOverride{texture.name, {}, std::nullopt}
+                    : MaterialTextureOverride{texture.name, source->second.first,
+                                              source->second.second});
+        }
     }
     return result;
 }
@@ -230,6 +242,8 @@ ActiveTextGlyphVisual make_visual(const ActiveTextGlyph& glyph,
     if (visual.material_id.empty()) {
         visual.material_id = named ? named->material_id : options.material_id;
         visual.material_overrides = named ? named->material_overrides : options.material_overrides;
+        visual.material_texture_overrides =
+            named ? named->material_texture_overrides : options.material_texture_overrides;
     }
     visual.text_style = named ? named->text_style : options.text_style;
     if (glyph.style.outline_thickness > 0.0f) {
@@ -244,17 +258,11 @@ const VisibleGlyphMetadata* metadata_for_range(const std::vector<VisibleGlyphMet
                                                uint32_t begin, uint32_t end)
 {
     const uint32_t resolved_end = std::max(end, static_cast<uint32_t>(begin + 1u));
-    for (const auto& glyph : glyphs) {
-        if (begin >= glyph.source_byte_begin && begin < glyph.source_byte_end) {
-            return &glyph;
-        }
-    }
-    for (const auto& glyph : glyphs) {
-        if (glyph.source_byte_begin < resolved_end && begin < glyph.source_byte_end) {
-            return &glyph;
-        }
-    }
-    return nullptr;
+    const auto found =
+        std::lower_bound(glyphs.begin(), glyphs.end(), begin, [](const auto& glyph, uint32_t byte) {
+            return glyph.source_byte_end <= byte;
+        });
+    return found != glyphs.end() && found->source_byte_begin < resolved_end ? &*found : nullptr;
 }
 
 void add_object_span_rect(ActiveTextLayout& layout,
@@ -346,6 +354,7 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
     text.language = options.language;
 
     text.spans.reserve(plan.glyphs.size());
+    std::optional<std::size_t> previous_run;
     for (const auto& metadata : plan.glyphs) {
         if (metadata.glyph.text == "\n") {
             continue;
@@ -367,12 +376,12 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
             span.color = named ? named->color : options.default_color;
         }
         span.alpha = std::clamp(metadata.glyph.alpha, 0.0f, 1.0f);
-        // Rendering color/reveal metadata is resolved from the original
-        // glyph plan after shaping. Adjacent runs with identical shaping
-        // inputs must remain together so HarfBuzz can form ligatures.
+        // A ligature may not consume text across an authored formatting or
+        // pacing boundary: its single glyph cannot represent both metadata sets.
         if (!text.spans.empty()) {
             auto& previous = text.spans.back();
             if (previous.source_byte_end == span.source_byte_begin &&
+                previous_run == metadata.glyph.run_index &&
                 previous.font_alias == span.font_alias && previous.font_style == span.font_style &&
                 previous.size == span.size && previous.letter_spacing == span.letter_spacing &&
                 previous.open_type_features == span.open_type_features &&
@@ -382,6 +391,7 @@ StyledText make_styled_text(const VisibleTextPlan& plan, const ActiveTextLayoutO
             }
         }
         text.spans.push_back(std::move(span));
+        previous_run = metadata.glyph.run_index;
     }
     if (text.spans.empty() && !text.value.empty()) {
         TextSpan span;
@@ -546,6 +556,7 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
             ? options.reveal_feather_glyphs
             : 1.0f;
     layout.logical_cluster_count = clusters.size();
+    layout.source_grapheme_count = full_plan.glyphs.size();
 
     std::size_t line_index = 0;
     for (const auto& line : shaped_layout.lines) {
@@ -564,11 +575,23 @@ ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document
                     static_cast<std::size_t>(std::lower_bound(clusters.begin(), clusters.end(),
                                                               positioned.source_byte_begin) -
                                              clusters.begin());
-                const float reveal = active_text_cluster_reveal(options.reveal_progress, feather,
-                                                                clusters.size(), cluster);
+                float reveal = active_text_cluster_reveal(options.reveal_progress, feather,
+                                                          clusters.size(), cluster);
+                const auto end = std::lower_bound(
+                    full_plan.glyphs.begin(), full_plan.glyphs.end(), positioned.source_byte_end,
+                    [](const auto& item, uint32_t byte) { return item.source_byte_begin < byte; });
+                const auto begin_grapheme =
+                    static_cast<std::size_t>(metadata - full_plan.glyphs.data());
+                const auto end_grapheme = static_cast<std::size_t>(end - full_plan.glyphs.begin());
+                if (options.source_range_reveal)
+                    reveal = active_text_source_reveal(options.reveal_progress,
+                                                       layout.source_grapheme_count, begin_grapheme,
+                                                       end_grapheme);
                 if (reveal <= 0.0f)
                     continue;
                 auto visual = make_visual(metadata->glyph, options);
+                visual.source_grapheme_begin = begin_grapheme;
+                visual.source_grapheme_end = end_grapheme;
                 visual.cluster_index = cluster;
                 visual.normalized_cluster_index =
                     static_cast<float>(cluster) /
@@ -606,6 +629,20 @@ float active_text_cluster_reveal(double reveal, double feather, std::size_t coun
         (reveal * (static_cast<double>(count) + feather - 1.0) - static_cast<double>(cluster)) /
             feather,
         0.0, 1.0));
+}
+
+float active_text_source_reveal(double reveal, std::size_t count, std::size_t begin,
+                                std::size_t end) noexcept
+{
+    if (!count || begin >= count || reveal <= 0.0)
+        return 0.0f;
+    if (reveal >= 1.0)
+        return 1.0f;
+    double cursor = reveal * count;
+    if (std::abs(cursor - std::round(cursor)) < 1e-5)
+        cursor = std::round(cursor);
+    const double extent = end > begin ? static_cast<double>(end - begin) : 1.0;
+    return static_cast<float>(std::clamp((cursor - begin) / extent, 0.0, 1.0));
 }
 
 ActiveTextLayout build_active_text_layout(const core::RichTextDocument& document,

@@ -29,7 +29,8 @@ namespace noveltea::runtime {
 class RuntimeWorld;
 
 enum class ProjectHookSemanticKind : std::uint8_t {
-    Room
+    Room,
+    Stage
 };
 
 enum class ProjectHookSelectorKind : std::uint8_t {
@@ -47,7 +48,8 @@ enum class ProjectHookKind : std::uint8_t {
     RoomAfterEnter,
     RoomBeforeLeave,
     RoomAfterLeave,
-    RoomCompose
+    RoomCompose,
+    StageResolve
 };
 
 enum class ProjectHookRegistrationSource : std::uint8_t {
@@ -123,6 +125,7 @@ struct ProjectHookInvocationRequest {
     std::optional<core::RoomVisitContext> active_room_context;
     std::optional<core::RoomRejectionStage> rejection_stage;
     ScriptInvocationResultKind result_kind = ScriptInvocationResultKind::None;
+    std::optional<core::StageMountSlotId> stage_slot = std::nullopt;
     bool operator==(const ProjectHookInvocationRequest&) const = default;
 };
 
@@ -253,7 +256,8 @@ public:
     resolve_staged_room(const core::CompiledProject& project, const RuntimeWorld& world,
                         const core::SessionState& state, const core::RoomId& room,
                         core::RoomPresentationConditionEvaluator evaluate,
-                        core::RoomPresentationTextResolver resolve_text) const = 0;
+                        core::RoomPresentationTextResolver resolve_text,
+                        core::RoomCompositionCallback* composition = nullptr) const = 0;
     [[nodiscard]] virtual core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>
     project(const core::CompiledProject& project, const RuntimeWorld& world,
             const core::SessionState& state,

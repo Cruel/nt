@@ -109,12 +109,12 @@ void smoke_observe(noveltea::RuntimePreviewController& preview, std::uint32_t fr
         if (const auto& dialogue = publication->gameplay_ui.dialogue)
             std::fprintf(stderr,
                          "NOVELTEA_SMOKE_TEXT frame=%u dialogue=%s segment=%s reveal=%.9f "
-                         "history=%zu paused=%d\n",
+                         "history=%zu paused=%d page=%zu\n",
                          frame, dialogue->dialogue.text().c_str(),
                          dialogue->segment ? dialogue->segment->text().c_str() : "-",
                          dialogue->reveal_progress,
                          publication->gameplay_ui.text_log.entries.size(),
-                         publication->gameplay_ui.gameplay_paused ? 1 : 0);
+                         publication->gameplay_ui.gameplay_paused ? 1 : 0, dialogue->reveal_page);
     }
     for (const auto& observation : preview.observations().values) {
         if (const auto* checkpoint =

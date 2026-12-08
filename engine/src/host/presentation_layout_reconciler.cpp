@@ -31,6 +31,8 @@ std::string presentation_layout_owner_text(const core::PresentationOwner& owner)
                 return "room/" + value.room.text();
             else if constexpr (std::is_same_v<T, core::SessionPresentationOwner>)
                 return "session/" + std::to_string(value.session.number());
+            else if constexpr (std::is_same_v<T, core::ContinuousStagePresentationOwner>)
+                return "continuous-stage/" + value.stage.text();
             else
                 return "shell/" + std::to_string(value.scope.number());
         },

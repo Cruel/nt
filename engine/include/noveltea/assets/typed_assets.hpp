@@ -71,6 +71,13 @@ struct FontAssetConfig {
     std::vector<FontFamilyAssetDesc> families;
     std::map<std::string, core::compiled::ResolvedTypography> locale_styles{};
     std::map<std::string, std::map<std::string, core::compiled::ResolvedTypography>> named_styles{};
+    std::map<std::string, std::pair<std::string, MaterialTextureSampler>> text_texture_sources{};
+    decltype(text_texture_sources) const& active_text_texture_sources() const noexcept
+    {
+        const auto found = locale_text_texture_sources.find(active_locale);
+        return found != locale_text_texture_sources.end() ? found->second : text_texture_sources;
+    }
+    std::map<std::string, decltype(text_texture_sources)> locale_text_texture_sources{};
 
     [[nodiscard]] const core::compiled::ResolvedTypography* named_style(std::string_view id) const
     {

@@ -87,6 +87,7 @@ struct ActiveTextBatchKey {
     uint16_t page = 0;
     std::string material_id;
     std::vector<MaterialUniformOverride> material_overrides;
+    std::vector<MaterialTextureOverride> material_texture_overrides;
     ActiveTextStyleVisual style{};
     bool shadow = false;
 
@@ -121,23 +122,6 @@ struct ActiveTextDrawBatch {
     std::vector<uint16_t> indices;
 };
 
-Color active_text_glow_color(Color base, float glow)
-{
-    const float intensity = std::clamp(glow, 0.0f, 1.0f);
-    if (intensity <= 0.0f) {
-        return base;
-    }
-
-    constexpr Color warm_glow = Color::from_rgba8(255, 210, 78);
-    const float mix_amount = 0.65f * intensity;
-    base.r =
-        std::clamp(base.r + (warm_glow.r - base.r) * mix_amount + 0.20f * intensity, 0.0f, 1.0f);
-    base.g =
-        std::clamp(base.g + (warm_glow.g - base.g) * mix_amount + 0.14f * intensity, 0.0f, 1.0f);
-    base.b = std::clamp(base.b + (warm_glow.b - base.b) * mix_amount, 0.0f, 1.0f);
-    return base;
-}
-
 float effective_alpha(const TextStyle& style)
 {
     return std::clamp(style.color.a * style.alpha, 0.0f, 1.0f);
@@ -160,7 +144,7 @@ Vec2 transform_point(Vec2 point, Vec2 origin, const Transform2D& transform)
 class BgfxTextRenderer {
 public:
     explicit BgfxTextRenderer(const assets::AssetManager& assets)
-        : m_assets(assets), m_text(assets), m_atlas(m_text, bgfx_backend::GlyphAtlasFormat::R8)
+        : m_assets(assets), m_text(assets), m_atlas(m_text)
     {
     }
     bool initialize();
@@ -408,14 +392,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
             }
         }
     }
-    bgfx::VertexLayout vertex_layout;
-    vertex_layout.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
-        .end();
+    const auto vertex_layout = bgfx_backend::active_text_vertex_layout();
 
     const Rect physical_bounds =
         reference_to_text_target_raster(layout.bounds, viewport_local_target);
@@ -492,6 +469,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         if (!glyph.material_id.empty()) {
             key.kind = ActiveTextBindingKind::Material;
             key.material_id = glyph.material_id;
+            key.material_texture_overrides = glyph.material_texture_overrides;
             key.material_overrides.reserve(glyph.material_overrides.size());
             for (const auto& override_value : glyph.material_overrides) {
                 key.material_overrides.push_back(MaterialUniformOverride{
@@ -516,22 +494,50 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     };
 
     const auto append_positioned_glyph = [&](const ActiveTextGlyphVisual& visual,
-                                             const PositionedGlyph& positioned) {
+                                             PositionedGlyph positioned) {
         // ActiveText shaping and rasterization use this same TextEngine, so the font handle and
         // glyph index are guaranteed to refer to the same authoritative face registry.
-        const bool requires_sdf = stage || visual.scale != 1.0f || !visual.material_id.empty() ||
-                                  has_sdf_style(visual.text_style);
-        const auto placement =
-            glyph_origin(positioned.position.x + positioned.offset.x, positioned.logical_pixel_size,
-                         requires_sdf, viewport_local_target);
+        const bool transformed =
+            stage &&
+            (stage->world_depth || std::abs(stage->transform[0] - 1.0f) > 1e-5f ||
+             std::abs(stage->transform[5] - 1.0f) > 1e-5f ||
+             std::abs(stage->transform[1]) > 1e-5f || std::abs(stage->transform[4]) > 1e-5f);
+        const bool requires_sdf = transformed || visual.scale != 1.0f ||
+                                  !visual.material_id.empty() || has_sdf_style(visual.text_style);
+        GlyphOrigin placement{positioned.position.x + positioned.offset.x, 0};
+        if (stage && !transformed) {
+            // Stage shaping is retained in reference coordinates at scale 1.
+            // Rasterize eligible labels at the actual Canvas target density,
+            // including the projected translation in the physical X phase.
+            const auto sx = static_cast<float>(m_presentation.world_raster.size.width) /
+                            m_presentation.reference.size.width;
+            const auto sy = static_cast<float>(m_presentation.world_raster.size.height) /
+                            m_presentation.reference.size.height;
+            if (std::isfinite(sx) && std::isfinite(sy) && sx > 0 && sy > 0) {
+                positioned.raster_pixel_size = static_cast<float>(text::normalize_raster_pixel_size(
+                    positioned.logical_pixel_size * std::max(sx, sy)));
+                if (text::select_glyph_raster_mode(positioned.raster_pixel_size, requires_sdf) ==
+                    text::GlyphRasterMode::Grayscale) {
+                    const float physical_x = (placement.x + stage->transform[12]) * sx;
+                    if (std::isfinite(physical_x)) {
+                        placement.phase = text::physical_subpixel_phase(physical_x);
+                        placement.x -= (physical_x - std::floor(physical_x)) / sx;
+                    }
+                }
+            }
+        } else if (!stage) {
+            placement = glyph_origin(placement.x, positioned.logical_pixel_size, requires_sdf,
+                                     viewport_local_target);
+        }
         const CachedGlyph* glyph = ensure_glyph(positioned, placement.phase, requires_sdf);
         if (!glyph && stage) {
             // Empty glyphs (spaces) need no atlas allocation. A visible glyph
             // that could not acquire coverage must reject candidate admission.
-            const auto bitmap = m_text.rasterize_glyph(positioned.font, positioned.glyph_id,
-                                                       {positioned.raster_pixel_size,
-                                                        positioned.synthetic_font_style,
-                                                        text::GlyphRasterMode::Sdf, 0});
+            const auto bitmap = m_text.rasterize_glyph(
+                positioned.font, positioned.glyph_id,
+                {positioned.raster_pixel_size, positioned.synthetic_font_style,
+                 text::select_glyph_raster_mode(positioned.raster_pixel_size, requires_sdf),
+                 placement.phase});
             missing_glyph |= !bitmap || (bitmap->width > 0 && bitmap->height > 0);
         }
         const float glyph_scale = glyph && positioned.logical_pixel_size > 0.0f
@@ -563,8 +569,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         const float y0 = pivot_y + (base_y0 - pivot_y) * visual_scale;
         const float x1 = x0 + glyph_width;
         const float y1 = y0 + glyph_height;
-        const Color color = active_text_glow_color(
-            visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
+        const Color color = visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color;
         const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
         const uint16_t base = static_cast<uint16_t>(vertices.size());
         vertices.push_back({x0, y0, glyph->u0, glyph->v0, color.r, color.g, color.b, alpha});
@@ -620,8 +625,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             auto& vertices = batch.vertices;
             if (vertices.size() > std::numeric_limits<uint16_t>::max() - 4u)
                 return;
-            const Color color = active_text_glow_color(
-                visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
+            const Color color = visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color;
             const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
             const uint16_t base = static_cast<uint16_t>(vertices.size());
             vertices.push_back({x0, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});
@@ -647,8 +651,13 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     for (const auto& original : layout.glyphs) {
         auto glyph = original;
         if (stage) {
-            glyph.glyph_reveal_progress = active_text_cluster_reveal(
-                stage->reveal, stage->feather, layout.logical_cluster_count, glyph.cluster_index);
+            glyph.glyph_reveal_progress =
+                stage->source_range_reveal
+                    ? active_text_source_reveal(stage->reveal, layout.source_grapheme_count,
+                                                glyph.source_grapheme_begin,
+                                                glyph.source_grapheme_end)
+                    : active_text_cluster_reveal(stage->reveal, stage->feather,
+                                                 layout.logical_cluster_count, glyph.cluster_index);
             glyph.alpha *= stage->opacity;
         }
         if (glyph.glyph_reveal_progress <= 0.0f)
@@ -744,6 +753,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             .role = ShaderRole::ActiveText,
             .quad_command = nullptr,
             .occurrence_uniform_overrides = batch.key.material_overrides,
+            .occurrence_texture_overrides = batch.key.material_texture_overrides,
             .glyph_atlas = atlas,
             .standard_inputs = m_standard_inputs,
             .first_texture_stage = 0,

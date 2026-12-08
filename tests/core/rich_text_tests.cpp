@@ -165,6 +165,8 @@ TEST_CASE("Rich text parser rejects removed tags, malformed operands and unbalan
                                          "[speed *0.09]x[/speed]",
                                          "[speed 1001]x[/speed]",
                                          "[speed 10 extra]x[/speed]",
+                                         "[speed *2]text",
+                                         "[speed 40]text",
                                          "[pause 0s]",
                                          "[pause 61s]",
                                          "[pause 2]",
@@ -277,10 +279,55 @@ TEST_CASE("Rich text codec keeps its named wire shape and rejects malformed coll
     legacy["runs"][0]["animation"] = nlohmann::json::object();
 
     RichTextDocument output;
+    for (const auto* field : {"style_id", "font_alias", "material_id", "object_id", "font_size",
+                              "font_style", "explicit_size", "explicit_color", "outline_thickness",
+                              "diff", "material_attributes", "material_overrides", "color"}) {
+        auto malformed = encoded;
+        malformed["runs"][0]["style"][field] = nullptr;
+        INFO(field);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
     CHECK_FALSE(decode_rich_text_document(legacy, output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json::array(), output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"runs", "not-an-array"}}, output));
     CHECK_FALSE(decode_rich_text_document(
         nlohmann::json{{"runs", nlohmann::json::array({"not-an-object"})}}, output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"page_breaks", "not-an-array"}}, output));
+}
+
+TEST_CASE("Rich text codec rejects malformed document, run and page cursor fields atomically")
+{
+    const auto encoded = encode_rich_text_document(parse_rich_text("A[page 1s]B"));
+    RichTextDocument output = parse_rich_text("Unchanged");
+    REQUIRE(encoded["page_breaks"].size() == 1);
+    for (const auto* key : {"source", "plain_text", "runs", "page_breaks"}) {
+        auto malformed = encoded;
+        malformed[key] = nullptr;
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed.erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    for (const auto* key : {"text", "new_group", "start_on_new_line"}) {
+        auto malformed = encoded;
+        malformed["runs"][0][key] = nullptr;
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed["runs"][0].erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    for (const auto* key : {"run_index", "delay_ms"}) {
+        auto malformed = encoded;
+        malformed["page_breaks"][0][key] = "invalid";
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+        malformed["page_breaks"][0].erase(key);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
+    auto malformed = encoded;
+    malformed["page_breaks"][0]["run_index"] = 999;
+    CHECK_FALSE(decode_rich_text_document(malformed, output));
+    malformed = encoded;
+    malformed["page_breaks"][0]["delay_ms"] = 60001;
+    CHECK_FALSE(decode_rich_text_document(malformed, output));
+    CHECK(output.plain_text == "Unchanged");
+    REQUIRE(decode_rich_text_document(encoded, output));
+    CHECK(output.plain_text == "AB");
 }

@@ -152,7 +152,7 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     advance_dialogue_reveal(const DialogueId& dialogue,
                             const DialogueFramePosition& expected_position, std::size_t next_cue,
-                            double reveal_progress);
+                            double reveal_progress, std::optional<std::size_t> page = std::nullopt);
     [[nodiscard]] Result<AudioFlowBlockerHandle, Diagnostics> allocate_audio_completion_handle();
     [[nodiscard]] Result<PresentationFlowBlockerHandle, Diagnostics>
     allocate_presentation_completion_handle();

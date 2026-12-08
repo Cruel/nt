@@ -130,7 +130,10 @@ in-memory validated aggregate and has no independent version.
 Save File Format owns the physical `.ntsav` envelope. The inner runtime save-state document is not
 independently versioned. `saveContract` is deliberately separate: the file-format version answers
 whether the runtime can decode the save file, while `saveContract` answers whether a particular
-compiled game can safely consume its contents.
+compiled game can safely consume its contents. The current development payload requires
+`revealPage` in every Dialogue position to distinguish the two sides of a page boundary.
+Older development payloads without that field are rejected, not migrated; the V1 envelope
+remains at the development version required by this policy.
 
 ### Player templates
 

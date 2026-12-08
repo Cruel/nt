@@ -860,6 +860,21 @@ ResolvedStageNodeWalk walk_stage_node_address(const core::SpatialDefinitions* sp
     return {find_stage_node_in_list(*scope, address.terminal), owner_comp};
 }
 
+// An inherited child inherits the nearest enclosing Scene's foreground stage,
+// not necessarily the active gameplay Room. In particular a nested inherited
+// Scene must never escape a staged-room or blank isolation boundary.
+const core::compiled::SceneDefinition*
+enclosing_isolated_scene(const core::CompiledProject& project, const core::SessionState& state)
+{
+    for (auto it = state.flow_stack().rbegin(); it != state.flow_stack().rend(); ++it) {
+        const auto* frame = std::get_if<core::SceneFrame>(&*it);
+        const auto* scene = frame ? project.find_scene(frame->scene) : nullptr;
+        if (scene && !std::holds_alternative<core::compiled::InheritedSceneStage>(scene->stage))
+            return scene;
+    }
+    return nullptr;
+}
+
 const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& project,
                                                  const core::SessionState& state,
                                                  const core::SceneFrame& frame,
@@ -875,12 +890,13 @@ const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& pr
     } else if (const auto* room_owner = std::get_if<core::RoomPresentationOwner>(&owner)) {
         room_id = room_owner->room;
     } else {
-        if (const auto* scene_def = project.find_scene(frame.scene)) {
+        if (const auto* scene_def = enclosing_isolated_scene(project, state)) {
             if (const auto* staged =
                     std::get_if<core::compiled::StagedRoomSceneStage>(&scene_def->stage))
                 room_id = staged->room;
-        }
-        if (!room_id) {
+            else
+                return nullptr;
+        } else {
             if (const auto active = state.current_room_presentation_owner())
                 room_id = active->room;
         }
@@ -1013,6 +1029,10 @@ void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
 
 void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) noexcept
 {
+    const bool room_navigation = m_pending_presentation_source_state &&
+                                 !m_pending_presentation_source_state->flow_stack().empty() &&
+                                 std::holds_alternative<core::RoomTransitionFrame>(
+                                     m_pending_presentation_source_state->flow_stack().back());
     if (m_pending_presentation_source_state) {
         auto preserved_flow =
             preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
@@ -1026,7 +1046,19 @@ void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) no
     m_room_presentation = std::move(m_pending_presentation_source_room);
     m_room_presentation_locale = std::move(m_pending_presentation_source_locale);
     m_room_presentation_dirty = m_pending_presentation_source_dirty;
+    if (room_navigation)
+        m_gateway.clear_transient_state();
     commit_pending_presentation();
+}
+
+void RuntimeExecutor::rollback_room_precommit() noexcept
+{
+    if (!m_room_precommit_state)
+        return;
+    m_state = std::move(*m_room_precommit_state);
+    m_room_precommit_state.reset();
+    m_flow.abort_unpublished_navigation();
+    m_gateway.clear_transient_state();
 }
 
 core::Result<void, core::Diagnostics>
@@ -1480,8 +1512,25 @@ RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionS
     auto owner = resolve_scene_presentation_owner(m_state, *frame, target->owner);
     if (!owner)
         return core::Result<bool, core::Diagnostics>::failure(owner.error());
-    if (!core::matches_composition_signal(signal, *owner.value_if(), target->target,
-                                          target->signal))
+    auto signal_owner = *owner.value_if();
+    auto selector = target->target;
+    if (const auto* spatial = m_project.spatial()) {
+        if (auto* instance =
+                std::get_if<core::compiled::CompositionSignalInstanceTarget>(&selector)) {
+            const auto key =
+                core::normalize_room_stage_mount(*spatial, signal_owner, instance->slot);
+            signal_owner = key.owner;
+            instance->slot = key.slot;
+        } else if (const auto* current =
+                       std::get_if<core::CurrentRoomPresentationOwner>(&signal_owner)) {
+            if (const auto* continuous = std::get_if<core::ContinuousStagePresentationOwner>(
+                    &signal.instance.mount.owner);
+                continuous &&
+                core::find_continuous_room_mount(*spatial, current->room, continuous->stage))
+                signal_owner = *continuous;
+        }
+    }
+    if (!core::matches_composition_signal(signal, signal_owner, selector, target->signal))
         return core::Result<bool, core::Diagnostics>::success(false);
     auto completed = complete(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
     return completed ? core::Result<bool, core::Diagnostics>::success(true)
@@ -2694,8 +2743,17 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)
                         return fault(owner.error());
-                    const core::StageNodeKey key{{*owner.value_if(), value.target.slot},
-                                                 value.target.address};
+                    const auto* spatial = m_project.spatial();
+                    const auto mount =
+                        spatial ? core::normalize_room_stage_mount(*spatial, *owner.value_if(),
+                                                                   value.target.slot)
+                                : core::StageMountKey{*owner.value_if(), value.target.slot};
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
+                    const core::StageNodeKey key{mount, value.target.address};
                     core::CompositionInputs next;
                     if (!value.reset_all) {
                         const auto& previous = m_state.stage_composition_inputs();
@@ -2726,7 +2784,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!resolved_owner)
                         return fault(resolved_owner.error());
                     const core::PresentationOwner owner = *resolved_owner.value_if();
-                    const core::StageMountKey mount{owner, value.target.slot};
+                    const auto* definitions = m_project.spatial();
+                    const auto mount = definitions ? core::normalize_room_stage_mount(
+                                                         *definitions, owner, value.target.slot)
+                                                   : core::StageMountKey{owner, value.target.slot};
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(mount.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot mutate the Current Room's continuous Stage"));
                     const core::StageNodeKey target_key{mount, value.target.address};
                     if (value.mode == core::compiled::StageMotionMode::Ambient) {
                         std::optional<core::DesiredStageNodeMotion> next_motion;

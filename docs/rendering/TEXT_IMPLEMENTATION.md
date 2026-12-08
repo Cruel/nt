@@ -15,7 +15,7 @@ Implemented:
 - SheenBidi paragraph and line run resolution using UTF-8 byte offsets.
 - libunibreak line, word, and grapheme boundary data for wrapping decisions, with a small ZWJ post-process so emoji ZWJ sequences are not split by NovelTea wrapping.
 - On-demand FreeType grayscale and canonical SDF glyph rasterization by shaped glyph ID, including physical quarter-pixel X phases for small untransformed grayscale text.
-- Bounded, frame-pinned grayscale/SDF atlas preparation with R8 and compatibility RGBA8 uploads; live text uses R8 with the text-specific five-attribute shader ABI.
+- Bounded, frame-pinned grayscale/SDF atlas preparation with single-channel R8 uploads and the text-specific five-attribute shader ABI.
 - bgfx coverage shader that samples alpha coverage and multiplies by vertex/style alpha.
 - CPU text tests for UTF-8 clusters, combining marks, emoji ZWJ boundary behavior, kerning, Arabic shaping, mixed bidi runs, explicit newlines, NBSP, CJK break opportunities, wrapping, alignment, overflow, stable metrics, and atlas packing.
 - Localization font-coverage validation uses `TextEngine::coverage_diagnostics` through the native tooling embedded in the `noveltea` CLI. The public `noveltea validate` command runs the check automatically, while the editor uses the private `noveltea __editor-native font-coverage` operation and caches results per locale by effective text and font content identity. Both paths shape effective locale Message text and locale display names through the Project/locale font stack plus the safe system fallback and report unresolved clusters with locale/Message/source-path/font-stack attribution.
@@ -62,9 +62,16 @@ HarfBuzz cluster values are preserved as UTF-8 byte offsets.
 
 The atlas preparation layer uses separate grayscale and SDF tiers of 1024x1024 pages with two-pixel guard bands. Grayscale keys include the concrete face, glyph ID, synthetic style, raster size, and one of four X phases. Small untransformed glyphs at up to 32 physical pixels use a fractional FreeType transform and floor-snapped placement. SDF keys use a canonical 48-pixel raster size and 8-pixel spread, independent of draw size. Unsupported SDF glyphs fall back to grayscale at the requested size, with a deduplicated diagnostic.
 
-Pages referenced during a frame are pinned. Least-recently-used unpinned pages may be recycled; each active tier keeps at least one page. The soft budget is 8 MiB, with up to 16 MiB temporary frame overflow and reclamation at the next frame boundary. Oversized or unadmittable glyphs are skipped without modifying pinned pages. Both budgets account for actual texture bytes per texel. R8 pages use one byte; the temporary RGBA8 compatibility path uses four. Existing pages receive region updates.
+Atlas upload preparation builds only single-channel R8 coverage. Authored rich-text run
+boundaries constrain shaping so a single ligature cannot consume different colors, Materials,
+interactive objects or pacing beats. Live playback and focused interactive typography preview
+map their authored grapheme cursor to shaped source ranges; static Stage reveal retains its
+cluster-index feather contract. Text Style sampler overrides use the referenced image's admitted
+texture and sampling; retained Stage bindings are keyed by Material and texture overrides.
 
-The GPU preparation class supports both formats. Live drawing uses R8 red-channel sampling and the five-attribute text vertex layout. Small untransformed unstyled text selects grayscale; larger, transformed, styled, or Material-driven glyphs select canonical SDF. Synthetic bold (including bold italic) uses FreeType's bitmap-to-SDF renderer after unhinted grayscale rasterization: emboldened outlines can self-intersect and produce holes in the outline-based distance field. Both paths retain the same canonical size and spread. The shader uses the per-glyph SDF range to distinguish the tiers. See [Shader](../engine/SHADER.md) for the text Material interface.
+Pages referenced during a frame are pinned. Least-recently-used unpinned pages may be recycled; each active tier keeps at least one page. The soft budget is 8 MiB (eight R8 pages), with up to 16 MiB (sixteen R8 pages) temporary frame overflow and reclamation at the next frame boundary. Oversized or unadmittable glyphs are skipped without modifying pinned pages. Existing pages receive region updates.
+
+Live drawing uses R8 red-channel sampling and the five-attribute text vertex layout. Small untransformed unstyled text selects grayscale; larger, transformed, styled, or Material-driven glyphs select canonical SDF. Synthetic bold (including bold italic) uses FreeType's bitmap-to-SDF renderer after unhinted grayscale rasterization: emboldened outlines can self-intersect and produce holes in the outline-based distance field. Both paths retain the same canonical size and spread. The shader uses the per-glyph SDF range to distinguish the tiers. See [Shader](../engine/SHADER.md) for the text Material interface.
 
 The Linux texture-sampling capture and verifier and the Web glyph-atlas smoke
 exercise actual R8 grayscale/SDF texels, guard bands, four distinct grayscale

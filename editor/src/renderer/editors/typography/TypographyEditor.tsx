@@ -1,12 +1,19 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { SAVE_UNIT_IDS } from '@/project/save-unit-registry';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
@@ -27,7 +34,6 @@ const emptyTypography: AuthoringTypography = {
   styles: {},
   fallbackFontStack: [],
 };
-const selectClass = 'block w-full rounded border bg-background px-2 py-1';
 
 export function eligibleStyleParents(styles: AuthoringTypography['styles'], id: string): string[] {
   return Object.keys(styles).filter((candidate) => {
@@ -47,7 +53,7 @@ function Choice({
   value,
   options,
   onChange,
-  empty = 'Inherit / default',
+  empty,
 }: {
   label: string;
   value: string | undefined;
@@ -55,22 +61,32 @@ function Choice({
   onChange: (value: string | undefined) => void;
   empty?: string | null;
 }) {
+  const { t } = useTranslation('workspace');
+  const emptyLabel = empty === undefined ? t('typographyEditor.inherit') : empty;
+  const items = [
+    ...(emptyLabel !== null ? [{ value: '', label: emptyLabel }] : []),
+    ...options.map((id) => ({ value: id, label: id })),
+  ];
   return (
-    <label className="block space-y-1">
-      {label}
-      <select
-        className={selectClass}
+    <div className="space-y-1">
+      <span>{label}</span>
+      <Select
+        items={items}
         value={value ?? ''}
-        onChange={(event) => onChange(event.target.value || undefined)}
+        onValueChange={(next) => onChange(next || undefined)}
       >
-        {empty !== null && <option value="">{empty}</option>}
-        {options.map((id) => (
-          <option key={id} value={id}>
-            {id}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger aria-label={label} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -114,6 +130,7 @@ function AddRecord({
   disabled?: boolean;
   onAdd: (id: string) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const [id, setId] = useState('');
   return (
     <div className="flex items-center gap-2">
@@ -126,7 +143,7 @@ function AddRecord({
           setId('');
         }}
       >
-        Add
+        {t('typographyEditor.add')}
       </Button>
     </div>
   );
@@ -137,14 +154,17 @@ function StyleFields({
   style,
   typography,
   project,
+  disabled,
   onChange,
 }: {
   id: string;
   style: TextStyle;
   typography: AuthoringTypography;
   project: AuthoringProject;
+  disabled: boolean;
   onChange: (patch: Partial<TextStyle>) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const families = ['sys', ...Object.keys(typography.fontFamilies)];
   const [feature, setFeature] = useState('');
   const [locale, setLocale] = useState('');
@@ -153,43 +173,43 @@ function StyleFields({
   return (
     <div className="space-y-3">
       <Choice
-        label="Extends"
+        label={t('typographyEditor.extends')}
         value={style.extends}
         options={eligibleStyleParents(typography.styles, id)}
         onChange={(value) => onChange({ extends: value })}
       />
       <Choice
-        label="Font Family"
+        label={t('typographyEditor.fontFamily')}
         value={style.fontFamily}
         options={families}
         onChange={(value) => onChange({ fontFamily: value })}
       />
       <div className="grid grid-cols-2 gap-2">
         <Field
-          label="Size (px)"
+          label={t('typographyEditor.size')}
           numeric
           value={style.size}
           onChange={(value) => numeric('size', value)}
         />
         <Field
-          label="Color"
+          label={t('typographyEditor.color')}
           value={style.color}
           onChange={(value) => onChange({ color: value || undefined })}
         />
         <Field
-          label="Line height"
+          label={t('typographyEditor.lineHeight')}
           numeric
           value={style.lineHeight}
           onChange={(value) => numeric('lineHeight', value)}
         />
         <Field
-          label="Letter spacing"
+          label={t('typographyEditor.letterSpacing')}
           numeric
           value={style.letterSpacing}
           onChange={(value) => numeric('letterSpacing', value)}
         />
       </div>
-      <h3 className="font-medium">OpenType features</h3>
+      <h3 className="font-medium">{t('typographyEditor.features')}</h3>
       {Object.entries(style.openTypeFeatures ?? {}).map(([tag, value]) => (
         <div className="flex items-end gap-2" key={tag}>
           <Field
@@ -209,13 +229,13 @@ function StyleFields({
               onChange({ openTypeFeatures: next });
             }}
           >
-            Remove
+            {t('typographyEditor.remove')}
           </Button>
         </div>
       ))}
       <div className="flex gap-2">
         <Input
-          aria-label="OpenType tag"
+          aria-label={t('typographyEditor.tag')}
           maxLength={4}
           value={feature}
           onChange={(event) => setFeature(event.target.value)}
@@ -231,35 +251,35 @@ function StyleFields({
             setFeature('');
           }}
         >
-          Add
+          {t('typographyEditor.add')}
         </Button>
       </div>
       {(['outline', 'shadow', 'glow'] as const).map((effect) => (
         <div key={effect} className="space-y-2">
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Switch
+              disabled={disabled}
               checked={!!style[effect]}
-              onChange={(event) => {
-                if (!event.target.checked) onChange({ [effect]: undefined });
+              onCheckedChange={(checked) => {
+                if (!checked) onChange({ [effect]: undefined });
                 else if (effect === 'outline') onChange({ outline: { color: '#000000', size: 1 } });
                 else if (effect === 'shadow')
                   onChange({ shadow: { color: '#000000', offset: { x: 2, y: 2 }, softness: 1 } });
                 else onChange({ glow: { color: '#ffffff', radius: 2, intensity: 1 } });
               }}
             />
-            {effect}
+            {t(`typographyEditor.${effect}`)}
           </label>
           {style[effect] && (
             <Field
-              label={effect + ' color'}
+              label={t(`typographyEditor.${effect}Color`)}
               value={style[effect].color}
               onChange={(color) => onChange({ [effect]: { ...style[effect], color } })}
             />
           )}
           {effect === 'outline' && style.outline && (
             <Field
-              label="Outline size"
+              label={t('typographyEditor.outlineSize')}
               numeric
               value={style.outline.size}
               onChange={(size) => onChange({ outline: { ...style.outline!, size: Number(size) } })}
@@ -270,7 +290,11 @@ function StyleFields({
               {(['x', 'y'] as const).map((axis) => (
                 <Field
                   key={axis}
-                  label={'Shadow offset ' + axis}
+                  label={t(
+                    axis === 'x'
+                      ? 'typographyEditor.shadowOffsetX'
+                      : 'typographyEditor.shadowOffsetY',
+                  )}
                   numeric
                   value={style.shadow!.offset[axis]}
                   onChange={(value) =>
@@ -284,7 +308,7 @@ function StyleFields({
                 />
               ))}
               <Field
-                label="Shadow softness"
+                label={t('typographyEditor.shadowSoftness')}
                 numeric
                 value={style.shadow.softness}
                 onChange={(value) =>
@@ -296,13 +320,13 @@ function StyleFields({
           {effect === 'glow' && style.glow && (
             <>
               <Field
-                label="Glow radius"
+                label={t('typographyEditor.glowRadius')}
                 numeric
                 value={style.glow.radius}
                 onChange={(value) => onChange({ glow: { ...style.glow!, radius: Number(value) } })}
               />
               <Field
-                label="Glow intensity"
+                label={t('typographyEditor.glowIntensity')}
                 numeric
                 value={style.glow.intensity}
                 onChange={(value) =>
@@ -313,14 +337,14 @@ function StyleFields({
           )}
         </div>
       ))}
-      <h3 className="font-medium">Active Text Material</h3>
+      <h3 className="font-medium">{t('typographyEditor.material')}</h3>
       <MaterialApplicationEditor
         project={project}
         value={style.material ?? null}
         expectedRole="active-text"
         onChange={(value) => onChange({ material: value ?? undefined })}
       />
-      <h3 className="font-medium">Locale overrides</h3>
+      <h3 className="font-medium">{t('typographyEditor.localeOverrides')}</h3>
       {Object.entries(style.localeOverrides ?? {}).map(([key, override]) => {
         const update = (patch: Partial<typeof override>) =>
           onChange({
@@ -339,11 +363,11 @@ function StyleFields({
                   onChange({ localeOverrides: next });
                 }}
               >
-                Remove
+                {t('typographyEditor.remove')}
               </Button>
             </div>
             <Choice
-              label="Font Family"
+              label={t('typographyEditor.fontFamily')}
               value={override.fontFamily}
               options={families}
               onChange={(value) => update({ fontFamily: value })}
@@ -351,7 +375,7 @@ function StyleFields({
             {(['sizeScale', 'lineHeight', 'letterSpacing'] as const).map((field) => (
               <Field
                 key={field}
-                label={field}
+                label={t(`typographyEditor.${field}`)}
                 numeric
                 value={override[field]}
                 onChange={(value) => update({ [field]: value === '' ? undefined : Number(value) })}
@@ -361,9 +385,9 @@ function StyleFields({
         );
       })}
       <Choice
-        label="Add locale override"
+        label={t('typographyEditor.addLocaleOverride')}
         value={locale}
-        empty="Choose locale"
+        empty={t('typographyEditor.chooseLocale')}
         options={Object.keys(project.localization.locales).filter(
           (key) => !Object.hasOwn(style.localeOverrides ?? {}, key),
         )}
@@ -377,24 +401,19 @@ function StyleFields({
           setLocale('');
         }}
       >
-        Add override
+        {t('typographyEditor.addOverride')}
       </Button>
     </div>
   );
 }
 
 export function TypographyEditor({ tab }: WorkbenchEditorProps) {
+  const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.admittedProject);
   const revision = useProjectStore((state) => state.projectRevision);
   const instanceId = useProjectStore((state) => state.projectInstanceId);
   const failure = useCommandStore((state) => state.nativeMutationFailure);
   const pending = useCommandStore((state) => state.nativeMutationPending);
-  const diagnostics = useNativeProjectDiagnostics().filter(
-    (item) =>
-      item.sourcePath === 'typography.yaml' ||
-      item.path === '/typography' ||
-      item.path?.startsWith('/typography/'),
-  );
   const typography = project?.typography ?? emptyTypography;
   const [familyId, setFamilyId] = useState('');
   const [styleId, setStyleId] = useState('');
@@ -454,13 +473,14 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
     (id) => project.assets[id]?.data.kind === 'font',
   );
   function commit(edit: (next: AuthoringTypography) => void) {
+    if (failure || pending) return;
     const before = project?.typography;
     try {
       const next = structuredClone(before ?? emptyTypography);
       edit(next);
       const parsed = authoringTypographySchema.safeParse(JSON.parse(JSON.stringify(next)));
       if (!parsed.success) {
-        setError(parsed.error.issues[0]?.message ?? 'Invalid Typography');
+        setError(parsed.error.issues[0]?.message ?? t('typographyEditor.invalid'));
         return;
       }
       void projectEdits
@@ -473,15 +493,19 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
               toJsonValue(before ?? null),
             )
           )
-            throw new Error('Typography changed before this edit was applied.');
+            throw new Error(t('typographyEditor.changed'));
           return defaultProjectFieldCommand(
-            { path: '/typography', saveUnitId: SAVE_UNIT_IDS.typography, label: 'Edit Typography' },
+            {
+              path: '/typography',
+              saveUnitId: SAVE_UNIT_IDS.typography,
+              label: t('typographyEditor.edit'),
+            },
             toJsonValue(parsed.data),
           );
         })
         .then((result) =>
           setError(
-            result.ok ? null : (result.diagnostics[0]?.message ?? 'Typography edit rejected.'),
+            result.ok ? null : (result.diagnostics[0]?.message ?? t('typographyEditor.rejected')),
           ),
         )
         .catch((reason: unknown) =>
@@ -497,17 +521,16 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
     <div className="flex h-full min-h-0 text-sm">
       <div className="w-1/2 min-w-64 overflow-auto p-4">
         <h2 className="mb-3 font-medium" data-workbench-anchor="typography">
-          Typography
+          {t('typographyEditor.title')}
         </h2>
         {error && (
           <p role="alert" className="mb-2 text-destructive">
             {error}
           </p>
         )}
-        {diagnostics.length > 0 && <DiagnosticList items={diagnostics} />}
         <fieldset disabled={!!failure || pending} className="space-y-4">
           <Choice
-            label="Default Font Family"
+            label={t('typographyEditor.defaultFamily')}
             value={typography.defaultFontFamily}
             options={['sys', ...families]}
             onChange={(value) =>
@@ -517,7 +540,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
             }
           />
           <Choice
-            label="Default Text Style"
+            label={t('typographyEditor.defaultStyle')}
             value={typography.defaultStyle}
             options={styles}
             onChange={(value) =>
@@ -526,7 +549,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
               })
             }
           />
-          <h3 className="font-medium">Fallback Font Stack</h3>
+          <h3 className="font-medium">{t('typographyEditor.fallbackStack')}</h3>
           {typography.fallbackFontStack.map((id, index) => (
             <div key={index} className="flex items-center gap-2">
               <span className="flex-1">{id}</span>
@@ -543,7 +566,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                   })
                 }
               >
-                Up
+                {t('typographyEditor.up')}
               </Button>
               <Button
                 size="sm"
@@ -554,14 +577,14 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                   })
                 }
               >
-                Remove
+                {t('typographyEditor.remove')}
               </Button>
             </div>
           ))}
           <Choice
-            label="Add fallback"
+            label={t('typographyEditor.addFallback')}
             value={undefined}
-            empty="Choose Font Family"
+            empty={t('typographyEditor.chooseFamily')}
             options={['sys', ...families].filter(
               (id) => !typography.fallbackFontStack.includes(id),
             )}
@@ -572,20 +595,20 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                 });
             }}
           />
-          <h3 className="font-medium">Font Families</h3>
+          <h3 className="font-medium">{t('typographyEditor.families')}</h3>
           <Choice
-            label="Font Family"
+            label={t('typographyEditor.fontFamily')}
             value={selectedFamily}
             options={families}
             empty={null}
             onChange={(value) => setFamilyId(value ?? '')}
           />
           <AddRecord
-            label="New Font Family ID"
+            label={t('typographyEditor.newFamily')}
             disabled={!fonts.length}
             onAdd={(id) => {
               if (id === 'sys' || typography.fontFamilies[id]) {
-                setError('Font Family ID already exists or is reserved.');
+                setError(t('typographyEditor.duplicateFamily'));
                 return;
               }
               commit((next) => {
@@ -602,10 +625,10 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
               {(['regular', 'bold', 'italic', 'boldItalic'] as const).map((face) => (
                 <Choice
                   key={face}
-                  label={face}
+                  label={t(`typographyEditor.${face}`)}
                   value={family[face]?.$ref.id}
                   options={fonts}
-                  empty={face === 'regular' ? null : 'Not assigned'}
+                  empty={face === 'regular' ? null : t('typographyEditor.unassigned')}
                   onChange={(value) =>
                     commit((next) => {
                       const entry = next.fontFamilies[selectedFamily]!;
@@ -616,17 +639,16 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                 />
               ))}
               <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
+                <Switch
+                  disabled={!!failure || pending}
                   checked={family.syntheticStyles}
-                  onChange={(event) => {
-                    const value = event.target.checked;
+                  onCheckedChange={(value) => {
                     commit((next) => {
                       next.fontFamilies[selectedFamily]!.syntheticStyles = value;
                     });
                   }}
                 />
-                Synthetic styles
+                {t('typographyEditor.synthetic')}
               </label>
               <Button
                 variant="outline"
@@ -637,23 +659,23 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                   })
                 }
               >
-                Delete family
+                {t('typographyEditor.deleteFamily')}
               </Button>
             </>
           )}
-          <h3 className="font-medium">Text Styles</h3>
+          <h3 className="font-medium">{t('typographyEditor.styles')}</h3>
           <Choice
-            label="Text Style"
+            label={t('typographyEditor.style')}
             value={selectedStyle}
             options={styles}
             empty={null}
             onChange={(value) => setStyleId(value ?? '')}
           />
           <AddRecord
-            label="New Text Style ID"
+            label={t('typographyEditor.newStyle')}
             onAdd={(id) => {
               if (typography.styles[id]) {
-                setError('Text Style already exists.');
+                setError(t('typographyEditor.duplicateStyle'));
                 return;
               }
               commit((next) => {
@@ -670,6 +692,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                 style={style}
                 typography={typography}
                 project={project}
+                disabled={!!failure || pending}
                 onChange={(patch) =>
                   commit((next) => {
                     next.styles[selectedStyle] = { ...next.styles[selectedStyle], ...patch };
@@ -685,7 +708,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                   })
                 }
               >
-                Delete style
+                {t('typographyEditor.deleteStyle')}
               </Button>
             </>
           )}
@@ -694,21 +717,21 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
       <div className="flex min-w-0 flex-1 flex-col border-l">
         <div className="space-y-2 p-3">
           <Choice
-            label="Preview style"
+            label={t('typographyEditor.previewStyle')}
             value={styleId}
             options={styles}
-            empty="Project default"
+            empty={t('typographyEditor.projectDefault')}
             onChange={(value) => setStyleId(value ?? '')}
           />
           <Choice
-            label="Preview locale"
+            label={t('typographyEditor.previewLocale')}
             value={locale}
             options={Object.keys(project.localization.locales)}
-            empty="Project preview locale"
+            empty={t('typographyEditor.projectLocale')}
             onChange={(value) => setLocale(value ?? '')}
           />
           <label className="block">
-            Sample text
+            {t('typographyEditor.sample')}
             <textarea
               className="block w-full rounded border bg-background p-2"
               maxLength={16384}
@@ -742,7 +765,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
             />
           </>
         ) : (
-          <p className="p-3 text-muted-foreground">Add a Text Style to preview it.</p>
+          <p className="p-3 text-muted-foreground">{t('typographyEditor.addStyleToPreview')}</p>
         )}
       </div>
     </div>

@@ -308,6 +308,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!visit_instance)
             return Result<SessionState, Diagnostics>::failure(visit_instance.error());
         state->m_room_visit_instance = *visit_instance.value_if();
+        state->reconcile_continuous_stages(project, save.active_room_visit->room);
     } else {
         state->m_room_visit_instance.reset();
     }

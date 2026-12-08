@@ -111,12 +111,12 @@ const core::MountedStageNode* operation_node(const RealizedStageFrame& frame,
                                              const core::MountedStage& stage,
                                              const core::StageNodeOperationTarget& target)
 {
-    if (target.mount && *target.mount != stage.key)
-        return nullptr;
-    core::StageNodeKey key{stage.key, target.address};
+    core::StageNodeKey key{target.mount.value_or(stage.key), target.address};
     if (const auto alias = frame.snapshot->operation_aliases.find(key);
         alias != frame.snapshot->operation_aliases.end())
         key = alias->second;
+    if (key.mount != stage.key)
+        return nullptr;
     const auto found =
         std::ranges::find_if(stage.nodes, [&](const auto& value) { return value.key == key; });
     return found == stage.nodes.end() ? nullptr : &*found;

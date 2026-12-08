@@ -135,14 +135,28 @@ std::optional<RichTextMaterialValue> decode_material_value(const nlohmann::json&
     return std::nullopt;
 }
 
-void decode_color(const nlohmann::json& value, RichTextColor& color)
+template<class T> bool read_optional(const nlohmann::json& object, std::string_view key, T& out)
 {
-    if (!value.is_object())
-        return;
-    color.r = static_cast<std::uint8_t>(json_access::value_or(value, "r", 0));
-    color.g = static_cast<std::uint8_t>(json_access::value_or(value, "g", 0));
-    color.b = static_cast<std::uint8_t>(json_access::value_or(value, "b", 0));
-    color.a = static_cast<std::uint8_t>(json_access::value_or(value, "a", 255));
+    const auto* value = json_access::member(object, key);
+    if (!value)
+        return true;
+    auto parsed = json_access::get<T>(*value);
+    if (!parsed)
+        return false;
+    out = std::move(*parsed);
+    return true;
+}
+
+template<class T> bool read_required(const nlohmann::json& object, std::string_view key, T& out)
+{
+    return json_access::member(object, key) != nullptr && read_optional(object, key, out);
+}
+
+bool decode_color(const nlohmann::json& value, RichTextColor& color)
+{
+    return value.is_object() && read_optional(value, "r", color.r) &&
+           read_optional(value, "g", color.g) && read_optional(value, "b", color.b) &&
+           read_optional(value, "a", color.a);
 }
 
 } // namespace
@@ -183,61 +197,79 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
         return false;
 
     RichTextDocument document;
-    document.source = json_access::value_or(value, "source", std::string());
-    document.plain_text = json_access::value_or(value, "plain_text", std::string());
+    if (!read_required(value, "source", document.source) ||
+        !read_required(value, "plain_text", document.plain_text))
+        return false;
 
     const auto runs = value.find("runs");
-    if (runs != value.end()) {
+    if (runs == value.end())
+        return false;
+    {
         if (!runs->is_array())
             return false;
         for (const auto& run_value : *runs) {
             if (!run_value.is_object())
                 return false;
             RichTextRun run;
-            run.text = json_access::value_or(run_value, "text", std::string());
-            run.new_group = json_access::value_or(run_value, "new_group", false);
-            run.start_on_new_line = json_access::value_or(run_value, "start_on_new_line", false);
+            if (!read_required(run_value, "text", run.text) ||
+                !read_required(run_value, "new_group", run.new_group) ||
+                !read_required(run_value, "start_on_new_line", run.start_on_new_line))
+                return false;
 
             const auto style_value = run_value.find("style");
-            if (style_value != run_value.end() && style_value->is_object()) {
-                run.style.style_id = style_value->value("style_id", "");
-                run.style.font_alias = style_value->value("font_alias", "");
-                run.style.material_id = style_value->value("material_id", "");
+            if (style_value != run_value.end()) {
+                if (!style_value->is_object() ||
+                    !read_optional(*style_value, "style_id", run.style.style_id) ||
+                    !read_optional(*style_value, "font_alias", run.style.font_alias) ||
+                    !read_optional(*style_value, "material_id", run.style.material_id))
+                    return false;
                 if (const auto attributes = style_value->find("material_attributes");
-                    attributes != style_value->end() && attributes->is_array()) {
+                    attributes != style_value->end()) {
+                    if (!attributes->is_array())
+                        return false;
                     for (const auto& attribute : *attributes) {
                         if (!attribute.is_object())
                             return false;
-                        run.style.material_attributes.push_back(RichTextMaterialAttribute{
-                            attribute.value("name", ""), attribute.value("value", "")});
+                        RichTextMaterialAttribute item;
+                        if (!read_optional(attribute, "name", item.name) ||
+                            !read_optional(attribute, "value", item.value))
+                            return false;
+                        run.style.material_attributes.push_back(std::move(item));
                     }
                 }
                 if (const auto overrides = style_value->find("material_overrides");
-                    overrides != style_value->end() && overrides->is_array()) {
+                    overrides != style_value->end()) {
+                    if (!overrides->is_array())
+                        return false;
                     for (const auto& override_value : *overrides) {
                         if (!override_value.is_object())
                             return false;
+                        const auto* payload = json_access::member(override_value, "value");
                         const auto decoded =
-                            decode_material_value(override_value.value("value", nlohmann::json{}));
-                        if (!decoded)
+                            payload ? decode_material_value(*payload) : std::nullopt;
+                        std::string name;
+                        if (!decoded || !read_optional(override_value, "name", name))
                             return false;
                         run.style.material_overrides.push_back(
-                            RichTextMaterialOverride{override_value.value("name", ""), *decoded});
+                            RichTextMaterialOverride{std::move(name), *decoded});
                     }
                 }
-                run.style.object_id = style_value->value("object_id", "");
-                run.style.font_size = style_value->value("font_size", 12u);
-                run.style.explicit_size = style_value->value("explicit_size", false);
-                run.style.explicit_color = style_value->value("explicit_color", false);
-                run.style.font_style = style_value->value("font_style", 0u);
-                run.style.outline_thickness = style_value->value("outline_thickness", 0.0f);
-                run.style.diff = style_value->value("diff", false);
-                if (const auto color = style_value->find("color"); color != style_value->end())
-                    decode_color(*color, run.style.color);
+                if (!read_optional(*style_value, "object_id", run.style.object_id) ||
+                    !read_optional(*style_value, "font_size", run.style.font_size) ||
+                    !read_optional(*style_value, "explicit_size", run.style.explicit_size) ||
+                    !read_optional(*style_value, "explicit_color", run.style.explicit_color) ||
+                    !read_optional(*style_value, "font_style", run.style.font_style) ||
+                    !read_optional(*style_value, "outline_thickness",
+                                   run.style.outline_thickness) ||
+                    !std::isfinite(run.style.outline_thickness) ||
+                    !read_optional(*style_value, "diff", run.style.diff))
+                    return false;
+                if (const auto color = style_value->find("color");
+                    color != style_value->end() && !decode_color(*color, run.style.color))
+                    return false;
                 if (const auto color = style_value->find("outline_color");
-                    color != style_value->end()) {
-                    decode_color(*color, run.style.outline_color);
-                }
+                    color != style_value->end() && !decode_color(*color, run.style.outline_color))
+                    return false;
             }
 
             if (run_value.contains("animation"))
@@ -271,16 +303,23 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
     }
 
     const auto page_breaks = value.find("page_breaks");
-    if (page_breaks != value.end()) {
+    if (page_breaks == value.end())
+        return false;
+    {
         if (!page_breaks->is_array())
             return false;
         for (const auto& break_value : *page_breaks) {
             if (!break_value.is_object())
                 return false;
-            document.page_breaks.push_back(RichTextPageBreak{
-                json_access::value_or(break_value, "run_index", std::size_t{}),
-                json_access::value_or(break_value, "delay_ms", 0),
-            });
+            RichTextPageBreak page;
+            if (!read_required(break_value, "run_index", page.run_index) ||
+                !read_required(break_value, "delay_ms", page.delay_ms) ||
+                page.run_index > document.runs.size() || page.delay_ms < 0 ||
+                page.delay_ms > 60000 ||
+                (!document.page_breaks.empty() &&
+                 page.run_index < document.page_breaks.back().run_index))
+                return false;
+            document.page_breaks.push_back(page);
         }
     }
 

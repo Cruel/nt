@@ -180,6 +180,30 @@ public:
     {
     }
 
+    core::Result<void, core::Diagnostics> resolve_stage(const core::RoomVisitContext& visit,
+                                                        const core::RoomStageResolveDraft& stage,
+                                                        core::RoomPresentationDraft& draft) override
+    {
+        RoomCompositionDraftAccess access(draft, stage.slot);
+        RuntimeCapabilityIssuer issuer(m_gateway, m_gateway.generation());
+        const auto capabilities = issuer.issue_room_composition(access);
+        auto invoked = m_scripts.invoke_project_hook(
+            ProjectHookInvocationRequest{.semantic_kind = ProjectHookSemanticKind::Stage,
+                                         .hook = ProjectHookKind::StageResolve,
+                                         .target = stage.stage.text(),
+                                         .room_transition = std::nullopt,
+                                         .active_room_context = visit,
+                                         .rejection_stage = std::nullopt,
+                                         .result_kind = ScriptInvocationResultKind::None,
+                                         .stage_slot = stage.slot},
+            capabilities);
+        access.close();
+        if (!invoked)
+            return core::Result<void, core::Diagnostics>::failure(
+                script_diagnostics(invoked.error()));
+        return core::Result<void, core::Diagnostics>::success();
+    }
+
     core::Result<void, core::Diagnostics> compose(const core::RoomVisitContext& visit,
                                                   core::RoomPresentationDraft& draft) override
     {
@@ -264,7 +288,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
 {
     auto fault = [this](core::Diagnostics diagnostics) -> std::optional<core::FlowRunOutcome> {
         const auto copy = diagnostics;
-        (void)m_flow.fault(std::move(diagnostics));
+        const bool precommit = room_precommit_active();
+        rollback_room_precommit();
+        if (!precommit || !std::holds_alternative<core::RoomMode>(m_state.mode()))
+            (void)m_flow.fault(std::move(diagnostics));
         return core::FlowFaultOutcome{copy};
     };
     if (m_state.flow_stack().empty())
@@ -597,6 +624,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
     case core::RoomTransitionStage::BeforeEnter:
     case core::RoomTransitionStage::AfterLeave:
     case core::RoomTransitionStage::AfterEnter: {
+        if ((transition.position.stage == core::RoomTransitionStage::BeforeLeave ||
+             transition.position.stage == core::RoomTransitionStage::BeforeEnter) &&
+            !m_room_precommit_state)
+            m_room_precommit_state = m_state;
         const auto program = lifecycle_program(transition.position.stage);
         const auto plan_size = gameplay_program_node_count(program);
         if (transition.position.next_effect < plan_size)
@@ -664,9 +695,12 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
         if (!prepared)
             return fault(prepared.error());
 
-        const core::SessionState source_state = m_state;
+        const core::SessionState source_state =
+            m_room_precommit_state ? *m_room_precommit_state : m_state;
         const auto source_room = m_room_presentation;
-        auto committed = m_world.commit_room_navigation(prepared.value_if()->resolution);
+        auto committed =
+            m_world.commit_room_navigation(prepared.value_if()->resolution,
+                                           prepared.value_if()->transition.policy.reset_continuous);
         if (!committed)
             return fault(committed.error());
         m_room_presentation = std::move(prepared.value_if()->resolution);
@@ -676,9 +710,18 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
 
         const auto policy = prepared.value_if()->transition.policy;
         if (policy.kind == core::compiled::TransitionKind::Cut) {
-            return advance({transition.source_room ? core::RoomTransitionStage::AfterLeave
-                                                   : core::RoomTransitionStage::AfterEnter,
-                            0, false});
+            if (auto advanced =
+                    advance({transition.source_room ? core::RoomTransitionStage::AfterLeave
+                                                    : core::RoomTransitionStage::AfterEnter,
+                             0, false}))
+                return advanced;
+            stage_pending_presentation(
+                PendingRoomNavigationOperation{transition.source_room, transition.target_room,
+                                               policy.kind, std::chrono::milliseconds{0},
+                                               std::nullopt, false, std::nullopt},
+                source_state, source_room);
+            m_room_precommit_state.reset();
+            return core::FlowPresentationBoundaryOutcome{};
         }
 
         auto waiting = begin(core::WaitSpec{core::PresentationCompletionWait{}});
@@ -710,6 +753,7 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
                 std::chrono::milliseconds{policy.duration_ms}, policy.color, policy.skippable,
                 core::PresentationFlowCompletion{presentation->owner, presentation->handle}},
             source_state, source_room);
+        m_room_precommit_state.reset();
         return core::FlowBlockedOutcome{*m_state.blocker()};
     }
     case core::RoomTransitionStage::Complete: {
@@ -879,6 +923,7 @@ RuntimeExecutor::refresh_scene_stage_presentations(std::string_view runtime_loca
             const auto* staged = std::get_if<core::compiled::StagedRoomSceneStage>(&scene->stage);
             if (staged == nullptr)
                 continue;
+            RuntimeRoomComposition composition(m_scripts, m_gateway);
             auto resolution = m_presentation_model.resolve_staged_room(
                 m_project, m_world, m_state, staged->room,
                 [this](const core::Condition& condition) -> core::Result<bool, core::Diagnostics> {
@@ -897,7 +942,8 @@ RuntimeExecutor::refresh_scene_stage_presentations(std::string_view runtime_loca
                         return core::Result<std::string, core::Diagnostics>::success(*value);
                     return core::Result<std::string, core::Diagnostics>::failure(
                         execution_diagnostics(result.error()));
-                });
+                },
+                &composition);
             if (!resolution)
                 return core::Result<void, RuntimeExecutionError>::failure(resolution.error());
             resolved_stages.push_back(core::SceneStageRoomPresentation{

@@ -51,6 +51,7 @@ struct AdvanceDialogueRevealInput {
     DialogueSegmentId segment;
     double progress = 0.0;
     bool skipping = false;
+    std::optional<std::size_t> page = std::nullopt;
     auto operator<=>(const AdvanceDialogueRevealInput&) const = default;
 };
 struct SelectSceneChoiceInput {

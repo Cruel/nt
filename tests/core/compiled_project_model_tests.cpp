@@ -1,6 +1,7 @@
 #include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/feature_contract_graph.hpp>
 #include <noveltea/core/presentation_contracts.hpp>
+#include <noveltea/core/session_state.hpp>
 #include <noveltea/core/spatial_stage.hpp>
 
 #include <algorithm>
@@ -123,6 +124,90 @@ TEST_CASE("compiled wire identity families remain strongly separated")
     STATIC_REQUIRE(!std::is_convertible_v<InteractionRuleId, InteractionInstructionId>);
     STATIC_REQUIRE(!std::is_convertible_v<VerbSlotId, InteractionRuleId>);
     STATIC_REQUIRE(!std::is_convertible_v<MapLocationId, MapConnectionId>);
+}
+
+TEST_CASE("Continuous Stage identity follows the Stage across Room mount aliases", "[spatial]")
+{
+    auto input = project_input();
+    const auto area = id<RoomId>("area");
+    const auto atrium = id<RoomId>("atrium");
+    const auto absent = id<RoomId>("empty");
+    const auto continuous = id<StageId>("shared");
+    const auto local = id<StageId>("local");
+    const auto a = id<StageMountSlotId>("a");
+    const auto b = id<StageMountSlotId>("b");
+    const auto local_slot = id<StageMountSlotId>("local");
+    const auto leaf = id<StageNodeId>("leaf");
+    const StageNodeAddress address{{}, {leaf}};
+    auto spatial = std::make_shared<SpatialDefinitions>();
+    spatial->stages.emplace(
+        continuous,
+        Stage{
+            continuous, StageSpace::Canvas2D, {{.id = leaf}}, {}, {}, StageContinuity::Continuous});
+    spatial->stages.emplace(local, Stage{local, StageSpace::Canvas2D, {{.id = leaf}}, {}});
+    spatial->room_mounts.emplace(area,
+                                 std::vector<RoomStageMount>{{a, continuous}, {local_slot, local}});
+    spatial->room_mounts.emplace(atrium,
+                                 std::vector<RoomStageMount>{{local_slot, local}, {b, continuous}});
+    spatial->room_mounts.emplace(absent, std::vector<RoomStageMount>{});
+    input.rooms.push_back(room(absent));
+    input.spatial = spatial;
+    auto project = CompiledProject::create(std::move(input));
+    REQUIRE(project);
+    auto state = SessionState::create(project.value());
+    REQUIRE(state);
+    REQUIRE(state.value().commit_room_entry(project.value(), area));
+    const auto first = state.value().current_room_presentation_owner();
+    REQUIRE(first);
+    const StageNodeKey shared_key{continuous_stage_mount_key(continuous), address};
+    const StageNodeKey first_local{{*first, local_slot}, address};
+    CHECK(normalize_room_stage_mount(*spatial, *first, a) == shared_key.mount);
+    CHECK(normalize_room_stage_mount(*spatial, *first, local_slot) == first_local.mount);
+    const TransformOverride transform{.position = noveltea::Vec3{10, 0, 0}};
+    REQUIRE(state.value().set_stage_node_transform(project.value(), shared_key, transform));
+    REQUIRE(state.value().set_stage_node_transform(project.value(), first_local, transform));
+    REQUIRE_FALSE(state.value().set_stage_node_transform(
+        project.value(), {{shared_key.mount.owner, a}, address}, transform));
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*spatial,
+                                  {{shared_key.mount, continuous}, {first_local.mount, local}}));
+    const auto original = occurrences.resolve(shared_key)->occurrence;
+    const auto original_local = occurrences.resolve(first_local)->occurrence;
+
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium));
+    const auto second = state.value().current_room_presentation_owner();
+    REQUIRE(second);
+    const StageNodeKey second_local{{*second, local_slot}, address};
+    CHECK(normalize_room_stage_mount(*spatial, *second, b) == shared_key.mount);
+    CHECK(state.value().stage_desired_state().contains(shared_key));
+    CHECK_FALSE(state.value().stage_desired_state().contains(first_local));
+    REQUIRE(occurrences.recompose(*spatial,
+                                  {{second_local.mount, local}, {shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == original);
+    CHECK(occurrences.resolve(second_local)->occurrence != original_local);
+
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium));
+    CHECK(state.value().stage_desired_state().contains(shared_key));
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == original);
+    REQUIRE(state.value().commit_room_entry(project.value(), atrium, std::nullopt, true));
+    CHECK_FALSE(state.value().stage_desired_state().contains(shared_key));
+    const auto reset = state.value().continuous_stage_reset();
+    REQUIRE(reset);
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous, reset}}));
+    const auto reset_occurrence = occurrences.resolve(shared_key)->occurrence;
+    CHECK(reset_occurrence != original);
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous, reset}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence == reset_occurrence);
+    REQUIRE(state.value().set_stage_node_transform(project.value(), shared_key, transform));
+
+    REQUIRE(state.value().commit_room_entry(project.value(), absent));
+    CHECK_FALSE(state.value().stage_desired_state().contains(shared_key));
+    CHECK_FALSE(state.value().presentation_owner_is_active(shared_key.mount.owner));
+    REQUIRE(occurrences.recompose(*spatial, {}));
+    REQUIRE(state.value().commit_room_entry(project.value(), area));
+    REQUIRE(occurrences.recompose(*spatial, {{shared_key.mount, continuous}}));
+    CHECK(occurrences.resolve(shared_key)->occurrence != original);
 }
 
 TEST_CASE("compiled project vocabulary exposes every closed wire family")

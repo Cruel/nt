@@ -1072,6 +1072,33 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         candidate->outputs.push_back(std::move(realized));
     }
+    // A staged Scene can hide the live continuous Room stack without unmounting it.
+    // Keep compatible leases and sprite clocks, but do not produce hidden output passes.
+    if (previous && !refresh_resources) {
+        for (const auto& stage : candidate->snapshot->stages) {
+            if (!std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner))
+                continue;
+            const auto old_stage =
+                std::ranges::find_if(previous->snapshot->stages,
+                                     [&](const auto& value) { return value.key == stage.key; });
+            if (old_stage == previous->snapshot->stages.end())
+                continue;
+            for (const auto& node : stage.nodes) {
+                const auto old_node =
+                    std::ranges::find_if(old_stage->nodes, [&](const auto& value) {
+                        return value.occurrence == node.occurrence;
+                    });
+                if (old_node == old_stage->nodes.end() || old_node->attachments != node.attachments)
+                    continue;
+                for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                    const StageSpriteKey key{node.occurrence, i};
+                    if (const auto old = previous->sprites.find(key);
+                        old != previous->sprites.end())
+                        candidate->sprites.try_emplace(key, old->second);
+                }
+            }
+        }
+    }
     prepare_dormant_motions(candidate->dormant_motions, candidate->sprites, *candidate->snapshot,
                             previous ? &previous->sprites : nullptr,
                             previous ? &previous->dormant_motions : nullptr);

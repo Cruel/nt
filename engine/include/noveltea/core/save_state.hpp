@@ -187,10 +187,14 @@ struct SavedRoomPresentationOwner {
 struct SavedSessionPresentationOwner {
     auto operator<=>(const SavedSessionPresentationOwner&) const = default;
 };
+struct SavedContinuousStagePresentationOwner {
+    StageId stage;
+    auto operator<=>(const SavedContinuousStagePresentationOwner&) const = default;
+};
 using SavedPresentationOwner =
     std::variant<SavedScenePresentationOwner, SavedDialoguePresentationOwner,
                  SavedCurrentRoomPresentationOwner, SavedRoomPresentationOwner,
-                 SavedSessionPresentationOwner>;
+                 SavedSessionPresentationOwner, SavedContinuousStagePresentationOwner>;
 
 struct SavedStageNodeKey {
     SavedPresentationOwner owner;

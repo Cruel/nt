@@ -75,6 +75,13 @@ prepare_focused_text_fonts(const core::editor::FocusedEditorDocumentRequest& req
         if (resource.kind == "font" && resource.source_kind == "authoring-asset" &&
             resource.asset_id)
             faces.emplace(*resource.asset_id, FontDesc{.asset_path = resource.logical_path});
+        else if (resource.kind == "image" && resource.source_kind == "authoring-asset" &&
+                 resource.asset_id)
+            config.text_texture_sources.emplace(
+                *resource.asset_id,
+                std::pair{resource.logical_path, resource.sampling == "nearest"
+                                                     ? MaterialTextureSampler::ClampNearest
+                                                     : MaterialTextureSampler::ClampLinear});
     const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
         if (!id)
             return std::nullopt;
@@ -1901,8 +1908,17 @@ FocusedPreviewPresenter::prepare_room_state(
         const core::SpatialDefinitions empty;
         const auto& authored = project.spatial() ? *project.spatial() : empty;
         const core::RoomStageSource source{
-            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)}, room,
-            definition, draft.value(), resolved.value().presentation.overlays};
+            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+            room,
+            definition,
+            draft.value(),
+            resolved.value().presentation.overlays,
+            {},
+            true,
+            nullptr,
+            nullptr,
+            std::nullopt,
+            resolved.value().presentation.stage_drafts};
         auto projected = core::RoomStageProjection::prepare(m_committed.occurrences, project,
                                                             executor.world(), {source}, authored);
         if (!projected)

@@ -152,9 +152,17 @@ public:
     reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
                                  core::PresentationOperationId operation) override
     {
+        // The first untimed Room entry in a completely detached startup/reset
+        // candidate is already inside the host's load transaction. Finish its
+        // lifecycle in that isolated session so stopped/title loads don't
+        // cancel the initial entry. The complete candidate snapshot still
+        // undergoes the host's mandatory asset admission before live use.
+        const bool isolated_initial_room =
+            !m_delegate && !m_snapshot && snapshot.current_room && snapshot.revision.number() == 1;
         m_snapshot = snapshot;
         if (!m_delegate) {
-            m_staged_snapshot_operation = operation;
+            m_staged_snapshot_operation =
+                isolated_initial_room ? std::nullopt : std::optional{operation};
             return core::Result<void, core::Diagnostics>::success();
         }
         return m_delegate->reconcile_operation_snapshot(snapshot, operation);

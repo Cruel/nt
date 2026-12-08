@@ -85,8 +85,7 @@ struct GlyphAtlasUpload {
     uint16_t height = 0;
     uint16_t glyph_x = 0;
     uint16_t glyph_y = 0;
-    std::vector<uint8_t> rgba;
-    std::vector<uint8_t> r8;
+    std::vector<uint8_t> pixels;
 };
 
 struct FontFaceAccess {
@@ -212,7 +211,6 @@ public:
         bool recycled = false;
     };
 
-    explicit GlyphAtlasPool(size_t bytes_per_texel = 1);
     [[nodiscard]] Allocation allocate(uint32_t width, uint32_t height, GlyphRasterMode tier);
     void pin(uint16_t page);
     [[nodiscard]] std::vector<uint16_t> begin_frame();
@@ -231,7 +229,7 @@ private:
     [[nodiscard]] std::optional<AtlasRect> place(uint16_t index, uint16_t width, uint16_t height);
     [[nodiscard]] std::optional<uint16_t>
     eviction_candidate(std::optional<GlyphRasterMode> replacing) const;
-    size_t m_page_bytes;
+    static constexpr size_t m_page_bytes = static_cast<size_t>(page_extent) * page_extent;
     uint64_t m_clock = 0;
     std::vector<Page> m_pages;
 };

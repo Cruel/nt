@@ -12,12 +12,13 @@ ActiveTextFrame build_active_text_frame(const core::RichTextDocument& document,
                                         const ActiveTextOptions& options)
 {
     ActiveTextFrame frame;
-    frame.total_glyphs = text::utf8_grapheme_count(document.plain_text);
+    for (const auto& run : document.runs)
+        frame.total_glyphs += text::utf8_grapheme_count(run.text);
     const auto reveal = std::clamp(options.reveal_progress, 0.0f, 1.0f);
-    frame.visible_glyphs =
-        reveal >= 1.0f
-            ? frame.total_glyphs
-            : static_cast<std::size_t>(std::floor(static_cast<float>(frame.total_glyphs) * reveal));
+    double cursor = static_cast<double>(frame.total_glyphs) * reveal;
+    if (std::abs(cursor - std::round(cursor)) < 1e-5)
+        cursor = std::round(cursor);
+    frame.visible_glyphs = static_cast<std::size_t>(std::floor(cursor));
 
     std::size_t emitted = 0;
     for (std::size_t run_index = 0; run_index < document.runs.size(); ++run_index) {

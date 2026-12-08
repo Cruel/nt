@@ -1,0 +1,13 @@
+id: texture-witness
+label: Text Style sampler witness
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: label
+      transform: {position: [300, 300, 0]}
+      text:
+        style: textured-red
+        bounds: {x: 0, "y": 0, width: 1320, height: 200}
+        content: {markup: active-text, source: {kind: inline, text: "Red [style=textured-green]Green[/style]"}}

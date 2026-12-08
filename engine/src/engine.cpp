@@ -160,6 +160,8 @@ std::string presentation_owner_key(const core::PresentationOwner& owner)
                 return std::string{"room/"} + value.room.text();
             else if constexpr (std::is_same_v<T, core::SessionPresentationOwner>)
                 return std::string{"session/"} + std::to_string(value.session.number());
+            else if constexpr (std::is_same_v<T, core::ContinuousStagePresentationOwner>)
+                return std::string{"continuous-stage/"} + value.stage.text();
             else
                 return std::string{"shell/"} + std::to_string(value.scope.number());
         },
@@ -5207,6 +5209,13 @@ bool EngineTooling::configure_static_stage_localization(
     fonts.active_locale = localization.default_locale;
     std::set<std::string> admitted;
     for (const auto& resource : resources) {
+        if (resource.kind == "image" && resource.source_kind == "authoring-asset" &&
+            resource.asset_id)
+            fonts.text_texture_sources.emplace(
+                *resource.asset_id,
+                std::pair{resource.logical_path, resource.sampling == "nearest"
+                                                     ? MaterialTextureSampler::ClampNearest
+                                                     : MaterialTextureSampler::ClampLinear});
         if (resource.kind != "font" || resource.source_kind != "authoring-asset" ||
             !resource.asset_id)
             continue;

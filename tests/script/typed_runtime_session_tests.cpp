@@ -239,23 +239,28 @@ core::CompiledProject make_transition_operation_wait_project(std::string source_
     return decode_document(std::move(document), std::move(source_name));
 }
 
-core::CompiledProject make_animated_room_project(std::string source_name)
+core::CompiledProject make_animated_room_project(std::string source_name, bool cut = false)
 {
     auto document = load_document("comprehensive.json");
     document["settings"]["roomNavigationTransition"] = {
-        {"kind", "fade"},
-        {"durationMs", 250},
-        {"color", "#000000"},
+        {"kind", cut ? "cut" : "fade"},
+        {"durationMs", cut ? 0 : 250},
+        {"color", cut ? nlohmann::json(nullptr) : nlohmann::json("#000000")},
         {"skippable", true},
     };
     document["resources"]["scripts"].push_back(
         {{"id", "animated-room-hooks"},
          {"source",
           {{"kind", "inline-lua"},
-           {"source", "return { after_enter_start = function() "
-                      "local ok, err = Game.set_prop('count', 7); assert(ok, err) end, "
-                      "after_enter_hall = function() "
-                      "local ok, err = Game.set_prop('count', 8); assert(ok, err) end }"}}}});
+           {"source",
+            "return { after_enter_start = function() "
+            "local ok, err = Game.set_prop('count', 7); assert(ok, err) end, "
+            "before_enter_hall = function() "
+            "local ok, err = Game.set_prop('count', 70); assert(ok, err); "
+            "ok, err = noveltea.presentation.set_background({owner='session', color='#123456'}); "
+            "assert(ok, err) end, "
+            "after_enter_hall = function() "
+            "local ok, err = Game.set_prop('count', 8); assert(ok, err) end }"}}}});
     for (auto& room : document["definitions"]["rooms"]) {
         const auto room_id = room["id"].get<std::string>();
         if (room_id != "start" && room_id != "hall")
@@ -270,6 +275,17 @@ core::CompiledProject make_animated_room_project(std::string source_name)
              {"handler",
               {{"module", {{"kind", "script"}, {"id", "animated-room-hooks"}}},
                {"export", room_id == "start" ? "after_enter_start" : "after_enter_hall"}}}});
+        if (room_id == "hall") {
+            hooks.erase(std::remove_if(hooks.begin(), hooks.end(),
+                                       [](const nlohmann::json& hook) {
+                                           return hook["hook"] == "before-enter";
+                                       }),
+                        hooks.end());
+            hooks.push_back({{"hook", "before-enter"},
+                             {"handler",
+                              {{"module", {{"kind", "script"}, {"id", "animated-room-hooks"}}},
+                               {"export", "before_enter_hall"}}}});
+        }
     }
     return decode_document(std::move(document), std::move(source_name));
 }
@@ -630,6 +646,14 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    reconcile_operation_snapshot(const core::RuntimePresentationSnapshot& snapshot,
+                                 core::PresentationOperationId operation) override
+    {
+        last_candidate_operation = operation;
+        return reconcile_snapshot(snapshot);
+    }
+    std::optional<core::PresentationOperationId> last_candidate_operation;
     [[nodiscard]] bool
     operation_publication_pending(core::PresentationOperationId) const noexcept override
     {
@@ -4352,7 +4376,6 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     prepare_project_scripts(scripts, project);
     FakePresentationRuntime presentation;
     presentation.install_barrier_on_presentation_accept = true;
-    presentation.defer_operation_publication = true;
     core::TypedMemorySaveSlotStore saves;
     auto created =
         test_support::create_runtime_session(project, scripts, presentation, saves, "en");
@@ -4367,6 +4390,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     CHECK(presentation.presentation_operations.empty());
     CHECK(entered.publication->presentation.current_room == make_id<core::RoomIdTag>("start"));
     CHECK(session->gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
+    presentation.defer_operation_publication = true;
     const auto future_hall = std::ranges::find_if(
         entered.publication->prediction_context.future_resident_rooms,
         [](const auto& resident) { return resident.room == make_id<core::RoomIdTag>("hall"); });
@@ -4424,7 +4448,11 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     REQUIRE(navigated.publication->gameplay_ui.room);
     CHECK(navigated.publication->gameplay_ui.room->room == make_id<core::RoomIdTag>("hall"));
     CHECK(navigated.publication->gameplay_ui.room->description.empty());
-    CHECK(session->gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
+    CHECK(session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{70}});
+    REQUIRE(std::ranges::distance(session->presentation_state().background_overrides()) == 1);
+    CHECK(session->presentation_state().background_overrides().front().background.color ==
+          "#123456");
     CHECK(std::none_of(navigated.publication->presentation.layouts.begin(),
                        navigated.publication->presentation.layouts.end(), [](const auto& layout) {
                            const auto* overlay =
@@ -4451,6 +4479,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
               make_id<core::RoomIdTag>("start"));
         CHECK(session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{7}});
+        CHECK(session->presentation_state().background_overrides().empty());
 
         auto retried = session->dispatch(core::RuntimeInputMessage{
             core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")}});
@@ -4487,6 +4516,83 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
               make_id<core::RoomIdTag>("hall"));
         CHECK(navigation_completed.publication->gameplay_ui.room->description == "Hall");
         CHECK(navigation_completed.publication->gameplay_ui.can_continue);
+    }
+}
+
+TEST_CASE("Cut Room navigation waits for admission and rolls back precommit writes")
+{
+    auto project = make_animated_room_project("cut-admission.json", true);
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&sources}));
+    REQUIRE(scripts.execute("function initialize_fixture() end\n"
+                            "function can_leave_start() return true end\n"
+                            "function before_leave_start() end\n"
+                            "function hall_description() return 'Hall' end\n"
+                            "function key_label() return 'Key' end\n"
+                            "function tower_open() return true end\n",
+                            "cut-admission-startup"));
+    prepare_project_scripts(scripts, project);
+    FakePresentationRuntime presentation;
+    core::TypedMemorySaveSlotStore saves;
+    auto created =
+        test_support::create_runtime_session(project, scripts, presentation, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto start = make_id<core::RoomIdTag>("start");
+    const auto hall = make_id<core::RoomIdTag>("hall");
+    const auto entered = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(entered.diagnostics.empty());
+    REQUIRE(entered.publication);
+    REQUIRE(session->gateway().global_property(count).value() ==
+            core::RuntimeValue{std::int64_t{7}});
+    presentation.defer_operation_publication = true;
+    auto navigate = [&] {
+        return session->dispatch(core::RuntimeInputMessage{
+            core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")}});
+    };
+    const auto candidate = navigate();
+    REQUIRE(candidate.diagnostics.empty());
+    REQUIRE(presentation.last_candidate_operation);
+    const auto operation = *presentation.last_candidate_operation;
+    CHECK(presentation.presentation_operations.empty());
+    CHECK_FALSE(candidate.presentation_predecessor);
+    CHECK(session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{70}});
+    REQUIRE(candidate.publication);
+    REQUIRE(std::ranges::distance(session->presentation_state().background_overrides()) == 1);
+    CHECK(session->presentation_state().background_overrides().front().background.color ==
+          "#123456");
+    CHECK(session
+              ->dispatch(
+                  core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}})
+              .disposition == runtime::RuntimeInputDisposition::Unhandled);
+    SECTION("rejected candidate restores source and permits retry")
+    {
+        REQUIRE(session->settle_presentation_publication(operation, false));
+        CHECK(std::get<core::RoomMode>(session->presentation_state().mode()).room == start);
+        CHECK(session->presentation_state().room_visits(hall) == 0);
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        CHECK(session->presentation_state().background_overrides().empty());
+        presentation.defer_operation_publication = false;
+        REQUIRE(navigate().diagnostics.empty());
+        CHECK(std::get<core::RoomMode>(session->presentation_state().mode()).room == hall);
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{8}});
+    }
+    SECTION("admission allows after-enter to execute")
+    {
+        REQUIRE(session->settle_presentation_publication(operation, true));
+        presentation.defer_operation_publication = false;
+        REQUIRE(session
+                    ->dispatch(core::RuntimeInputMessage{
+                        core::AdvanceTimeInput{std::chrono::milliseconds{0}}})
+                    .diagnostics.empty());
+        CHECK(std::get<core::RoomMode>(session->presentation_state().mode()).room == hall);
+        CHECK(session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{8}});
     }
 }
 

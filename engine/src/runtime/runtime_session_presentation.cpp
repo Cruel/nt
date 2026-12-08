@@ -273,8 +273,9 @@ core::Diagnostics RuntimeSession::complete_presentation(
         record_structural_mutation();
         if (cancel)
             return {};
-        return advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
-            wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping});
+        return advance_dialogue_reveal(
+            core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
+                                             wait.target_progress, wait.skipping, wait.page});
     }
     auto result = cancel ? m_kernel->cancel(owner, core::AnyFlowBlockerHandle{completion})
                          : m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});

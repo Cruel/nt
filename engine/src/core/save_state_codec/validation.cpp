@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <unordered_map>
@@ -646,7 +647,9 @@ bool valid_dialogue_position(const compiled::DialogueDefinition& dialogue,
           std::visit([&position](const auto& item) { return item.from_block_id != position.block; },
                      *edge))) ||
         !std::isfinite(position.reveal_progress) || position.reveal_progress < 0.0 ||
-        position.reveal_progress > 1.0)
+        position.reveal_progress > 1.0 ||
+        (position.stage != DialogueFramePosition::Stage::ApplySegmentEffects &&
+         position.reveal_page != 0))
         return false;
     switch (position.stage) {
     case DialogueFramePosition::Stage::EnterBlock:
@@ -1014,11 +1017,44 @@ bool valid_saved_owner(const CompiledProject& project, const SaveState& save,
                        resolved_room(project, save, value.room).has_value();
             } else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>) {
                 return resolved_room(project, save, value.room).has_value();
+            } else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>) {
+                const auto* spatial = project.spatial();
+                return spatial && save.active_room_visit &&
+                       find_continuous_room_mount(*spatial, save.active_room_visit->room,
+                                                  value.stage);
             } else {
                 return true;
             }
         },
         owner);
+}
+
+bool valid_saved_stage_key(const CompiledProject& project, const SaveState& save,
+                           const SavedStageNodeKey& key)
+{
+    if (!valid_saved_owner(project, save, key.owner))
+        return false;
+    if (const auto* continuous = std::get_if<SavedContinuousStagePresentationOwner>(&key.owner)) {
+        const auto* spatial = project.spatial();
+        return spatial &&
+               valid_continuous_stage_node(
+                   *spatial,
+                   {{ContinuousStagePresentationOwner{continuous->stage}, key.slot}, key.address});
+    }
+    if (const auto* room = std::get_if<SavedCurrentRoomPresentationOwner>(&key.owner)) {
+        const auto* spatial = project.spatial();
+        if (spatial) {
+            const auto mounts = spatial->room_mounts.find(room->room);
+            if (mounts != spatial->room_mounts.end()) {
+                const auto mount =
+                    std::ranges::find(mounts->second, key.slot, &RoomStageMount::slot);
+                if (mount != mounts->second.end() &&
+                    find_continuous_room_mount(*spatial, room->room, mount->stage))
+                    return false; // Room aliases are not durable continuous ownership.
+            }
+        }
+    }
+    return true;
 }
 
 std::string saved_owner_key(const SavedPresentationOwner& owner)
@@ -1036,6 +1072,8 @@ std::string saved_owner_key(const SavedPresentationOwner& owner)
                 return std::string("current-room:") + value.room.text();
             else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>)
                 return std::string("room:") + value.room.text();
+            else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>)
+                return std::string("continuous-stage:") + value.stage.text();
             else
                 return std::string("session");
         },
@@ -2297,23 +2335,22 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             require_active_provenance(frame);
 
     for (const auto& [key, value] : save.stage_desired) {
-        if (!valid_saved_owner(project, save, key.owner) ||
-            !valid_stage_node_address(key.address) || !valid_stage_transform_override(value) ||
-            value == TransformOverride{})
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            !valid_stage_transform_override(value) || value == TransformOverride{})
             error("save_codec.invalid_presentation_record",
                   "Stage Node override has a stale owner, invalid address, or invalid transform.");
     }
 
     for (const auto& [key, feature] : save.stage_features) {
-        if (!valid_saved_owner(project, save, key.owner) ||
-            !valid_stage_node_address(key.address) || key != saved_stage_feature_key(feature))
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            key != saved_stage_feature_key(feature))
             error("save_codec.invalid_presentation_record",
                   "Stage feature has a stale owner or mismatched durable node key.");
     }
 
     for (const auto& [key, motion] : save.stage_motion) {
-        if (!valid_saved_owner(project, save, key.owner) ||
-            !valid_stage_node_address(key.address) || !valid_stage_node_motion(motion)) {
+        if (!valid_saved_stage_key(project, save, key) || !valid_stage_node_address(key.address) ||
+            !valid_stage_node_motion(motion)) {
             error("save_codec.invalid_presentation_record",
                   "Stage motion override has a stale owner, invalid address, or invalid binding.");
             continue;
@@ -2334,6 +2371,9 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 if constexpr (std::is_same_v<T, SavedCurrentRoomPresentationOwner> ||
                               std::is_same_v<T, SavedRoomPresentationOwner>)
                     return owner.room;
+                else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>)
+                    return save.active_room_visit ? std::optional{save.active_room_visit->room}
+                                                  : std::nullopt;
                 else if constexpr (std::is_same_v<T, SavedScenePresentationOwner>) {
                     if (const auto* scene = project.find_scene(owner.scene))
                         if (const auto* staged =
@@ -2343,8 +2383,18 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 return std::nullopt;
             },
             key.owner);
-        if (inputs.empty() || !valid_saved_owner(project, save, key.owner) || !room ||
-            !validate_composition_mount_inputs(project, *room, key.slot, key.address, inputs))
+        auto slot = key.slot;
+        if (const auto* continuous =
+                std::get_if<SavedContinuousStagePresentationOwner>(&key.owner)) {
+            const auto* spatial = project.spatial();
+            const auto* mount = spatial && room
+                                    ? find_continuous_room_mount(*spatial, *room, continuous->stage)
+                                    : nullptr;
+            if (mount)
+                slot = mount->slot;
+        }
+        if (inputs.empty() || !valid_saved_stage_key(project, save, key) || !room ||
+            !validate_composition_mount_inputs(project, *room, slot, key.address, inputs))
             error("save_codec.invalid_presentation_record",
                   "Composition input overrides have a stale owner, invalid mount, or "
                   "value outside the declared contract.");
@@ -2535,6 +2585,17 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     if (!valid_presented_text(project, save, save.presented_text))
         error("save_codec.invalid_presentation_record",
               "Presented text has a stale speaker or invalid markup mode.");
+    if (save.presented_text && !save.flow_stack.empty()) {
+        if (const auto* dialogue = std::get_if<SavedDialogueFrame>(&save.flow_stack.back());
+            dialogue && dialogue->position.reveal_page != 0) {
+            const auto pages = save.presented_text->markup == TextMarkup::Plain
+                                   ? std::size_t{0}
+                                   : parse_rich_text(save.presented_text->text).page_breaks.size();
+            if (dialogue->position.reveal_page > pages)
+                error("save_codec.invalid_dialogue_reveal_page",
+                      "Dialogue reveal page is outside the saved presented text.");
+        }
+    }
     if (!valid_active_choice(project, save.active_choice))
         error("save_codec.invalid_presentation_record",
               "Active choice has stale or incoherent authored references.");

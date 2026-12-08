@@ -1217,14 +1217,33 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
             compiled::MaterialHotspotHighlight{id<core::MaterialId>("new-highlight"), {}, {}};
         resources.fail_hotspot_resources = true;
     }
-    SECTION("missing key")
-    region.mask_index = 4;
+    SECTION("missing key") { region.mask_index = 4; }
+    SECTION("late explicit mask asset failure")
+    {
+        region.alpha_mask = id<AssetId>("late-mask");
+        resources.add_texture("late-mask", 3, 4, 1, MaterialTextureSampler::ClampNearest);
+        auto coverage = assets::decode_region_mask_coverage(pixels, 4, 1);
+        REQUIRE(coverage);
+        resources.set_region_mask_coverage("late-mask", std::move(*coverage));
+        resources.fail_asset("late-mask");
+    }
     REQUIRE(occurrences.recompose(definitions, {mount}));
     CHECK_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
                                   PresentationSnapshotRevision::from_number(2), {100, 100}));
     CHECK(backend.generation() == generation);
     REQUIRE(backend.pick({40, 50}));
     CHECK(backend.pick({40, 50})->region == second.id);
+    REQUIRE(backend.frame()->explicit_region_masks.at(id<AssetId>("mask")).texture_lease);
+    CHECK(backend.frame()
+              ->explicit_region_masks.at(id<AssetId>("mask"))
+              .texture_lease->asset()
+              .handle == 1);
+    const auto retained =
+        backend.highlight(backend.revision().value(), backend.frame()->outputs.front(),
+                          {selected->node, selected->region}, false);
+    REQUIRE(retained);
+    REQUIRE(retained->command.hotspot_mask);
+    CHECK(retained->command.hotspot_mask->handle == 93);
 }
 
 TEST_CASE("Authored Canvas regions dispatch direct Features and nested Composition exits",

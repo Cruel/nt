@@ -28,6 +28,7 @@ struct StageTextPaint {
     bool world_depth = false;
     std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
     bool culled = false;
+    bool source_range_reveal = false;
 };
 
 enum class GameLayer : uint8_t {
@@ -53,7 +54,8 @@ struct MaterialUniformOverride {
 struct MaterialTextureOverride {
     std::string name;
     std::string source;
-    bool operator==(const MaterialTextureOverride&) const = default;
+    std::optional<MaterialTextureSampler> sampler = std::nullopt;
+    auto operator<=>(const MaterialTextureOverride&) const = default;
 };
 
 struct QuadCommand {

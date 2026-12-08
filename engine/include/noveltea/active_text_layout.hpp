@@ -5,6 +5,7 @@
 #include <noveltea/math/geometry.hpp>
 #include <noveltea/text/text.hpp>
 #include <noveltea/text/text_layout.hpp>
+#include <noveltea/render/quad_batch.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -38,10 +39,13 @@ struct ActiveTextSpanStyle {
     ActiveTextStyleVisual text_style{};
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
+    std::vector<MaterialTextureOverride> material_texture_overrides;
 };
 
-[[nodiscard]] ActiveTextSpanStyle
-project_span_style(const core::compiled::ResolvedTypography& style, float scale = 1.0f);
+[[nodiscard]] ActiveTextSpanStyle project_span_style(
+    const core::compiled::ResolvedTypography& style,
+    const std::map<std::string, std::pair<std::string, MaterialTextureSampler>>& textures,
+    float scale = 1.0f);
 
 struct ActiveTextLayoutOptions {
     Rect bounds{};
@@ -63,9 +67,12 @@ struct ActiveTextLayoutOptions {
     ActiveTextStyleVisual text_style{};
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
+    std::vector<MaterialTextureOverride> material_texture_overrides;
     std::map<std::string, ActiveTextSpanStyle> named_styles{};
     float reveal_feather_glyphs = 1.0f;
     TextWrap wrap = TextWrap::Word;
+    // Live playback advances through authored graphemes, not shaped clusters.
+    bool source_range_reveal = false;
 };
 
 struct ActiveTextGlyphVisual {
@@ -88,10 +95,13 @@ struct ActiveTextGlyphVisual {
     std::string object_id;
     std::string material_id;
     std::vector<core::RichTextMaterialOverride> material_overrides;
+    std::vector<MaterialTextureOverride> material_texture_overrides;
     bool diff = false;
     PositionedGlyph shaped_glyph{};
     bool has_shaped_glyph = false;
     ActiveTextStyleVisual text_style{};
+    std::size_t source_grapheme_begin = 0;
+    std::size_t source_grapheme_end = 0;
 };
 
 struct ActiveTextObjectSpan {
@@ -122,12 +132,15 @@ struct ActiveTextLayout {
     bool used_shaped_layout = false;
     double time_seconds = 0.0;
     std::size_t logical_cluster_count = 0;
+    std::size_t source_grapheme_count = 0;
 
     [[nodiscard]] std::optional<std::string> object_at(Vec2 logical_point) const;
 };
 
 [[nodiscard]] float active_text_cluster_reveal(double reveal, double feather, std::size_t count,
                                                std::size_t cluster) noexcept;
+[[nodiscard]] float active_text_source_reveal(double reveal, std::size_t count, std::size_t begin,
+                                              std::size_t end) noexcept;
 
 [[nodiscard]] std::size_t active_text_page_count(const core::RichTextDocument& document);
 

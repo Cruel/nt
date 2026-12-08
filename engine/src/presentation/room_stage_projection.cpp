@@ -1,5 +1,6 @@
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
+#include "noveltea/core/room_presentation_contracts.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -681,6 +682,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::vector<StageMount> mounts;
     std::map<StageMountKey, Stage> resolved;
     std::map<StageNodeKey, StageNodeKey> aliases;
+    std::map<StageMountKey, std::vector<StageMountKey>> mount_aliases;
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
     std::map<StageNodeKey, StageSemanticBinding> bindings;
     for (const auto& room : rooms) {
@@ -701,6 +703,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
         if (room.mounts.empty() && configured == authored.room_mounts.end()) {
             auto stage = lower_room(catalog, room, exploration);
             StageMountKey key{room.owner, identifier<StageMountSlotId>("default")};
+            for (const auto& overlay : room.inherited_overlays)
+                mount_aliases[key].push_back({overlay, key.slot});
             if (room.origins) {
                 for (const auto& [semantic, authored] : room.origins->actors) {
                     aliases.emplace(StageNodeKey{key, stage_actor_address(semantic)},
@@ -794,18 +798,114 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
         } else {
             const auto& slots = room.mounts.empty() ? configured->second : room.mounts;
             for (const auto& mount : slots) {
-                StageMountKey key{room.owner, mount.slot};
-                mounts.push_back({key, mount.stage});
-                if (!exploration || !room.output_visible) {
+                auto key = normalize_room_stage_mount(authored, room.owner, mount.slot);
+                if (key.owner != room.owner)
+                    mount_aliases[key].push_back({room.owner, mount.slot});
+                for (const auto& overlay : room.inherited_overlays)
+                    mount_aliases[key].push_back({overlay, mount.slot});
+                const auto reset =
+                    std::holds_alternative<ContinuousStagePresentationOwner>(key.owner)
+                        ? room.continuous_reset
+                        : std::nullopt;
+                mounts.push_back({key, mount.stage, reset});
+                const auto draft =
+                    std::ranges::find(room.stage_drafts, mount.slot, &RoomStageResolveDraft::slot);
+                if (!exploration || !room.output_visible || mount.camera ||
+                    draft != room.stage_drafts.end() ||
+                    std::holds_alternative<ContinuousStagePresentationOwner>(key.owner)) {
                     const auto found = authored.stages.find(mount.stage);
                     if (found == authored.stages.end())
                         continue;
                     auto stage = found->second;
-                    for (auto& output : stage.outputs)
+                    if (draft != room.stage_drafts.end() && draft->stage == stage.id) {
+                        const auto apply = [&](const auto& self, std::vector<StageNode>& nodes,
+                                               StageNodePath parent) -> void {
+                            for (auto& node : nodes) {
+                                auto path = parent;
+                                path.push_back(node.id);
+                                if (const auto fields = draft->nodes.find(path);
+                                    fields != draft->nodes.end()) {
+                                    if (fields->second.visible)
+                                        node.visible = *fields->second.visible;
+                                    if (fields->second.position)
+                                        node.transform.position = *fields->second.position;
+                                }
+                                self(self, node.children, std::move(path));
+                            }
+                        };
+                        apply(apply, stage.nodes, {});
+                    }
+                    std::optional<StageNodeAddress> camera;
+                    if (mount.camera) {
+                        const auto find_camera = [&](const auto& self,
+                                                     const std::vector<StageNode>& nodes,
+                                                     StageNodePath path) -> void {
+                            for (const auto& node : nodes) {
+                                auto child_path = path;
+                                child_path.push_back(node.id);
+                                if (node.id == *mount.camera &&
+                                    std::ranges::any_of(node.attachments, [](const auto& a) {
+                                        return std::holds_alternative<Camera>(a);
+                                    }))
+                                    camera = StageNodeAddress{{}, child_path};
+                                self(self, node.children, std::move(child_path));
+                            }
+                        };
+                        find_camera(find_camera, stage.nodes, {});
+                    }
+                    const auto prior =
+                        std::ranges::find(previous.snapshot().stages, key, &MountedStage::key);
+                    const bool continuous =
+                        std::holds_alternative<ContinuousStagePresentationOwner>(key.owner);
+                    const bool retained = continuous && prior != previous.snapshot().stages.end() &&
+                                          prior->stage == stage.id && prior->reset == reset;
+                    // Restore can reconstruct a saved desired Camera pose without
+                    // serializing the previously realized output or occurrence.
+                    if (!camera && continuous && !retained && room.desired_transforms) {
+                        const auto primary = std::ranges::find_if(stage.outputs, [](const auto& o) {
+                            return std::holds_alternative<ViewportOutput>(o.target);
+                        });
+                        if (primary != stage.outputs.end() &&
+                            room.desired_transforms->contains({key, primary->camera}))
+                            camera = primary->camera;
+                        const auto find_saved = [&](const auto& self,
+                                                    const std::vector<StageNode>& nodes,
+                                                    StageNodePath path) -> void {
+                            for (const auto& node : nodes) {
+                                if (camera)
+                                    return;
+                                auto child_path = path;
+                                child_path.push_back(node.id);
+                                StageNodeAddress address{{}, child_path};
+                                if (std::ranges::any_of(node.attachments,
+                                                        [](const auto& a) {
+                                                            return std::holds_alternative<Camera>(
+                                                                a);
+                                                        }) &&
+                                    room.desired_transforms->contains({key, address}))
+                                    camera = std::move(address);
+                                self(self, node.children, std::move(child_path));
+                            }
+                        };
+                        if (!camera)
+                            find_saved(find_saved, stage.nodes, {});
+                    }
+                    bool primary_viewport = true;
+                    for (std::size_t i = 0; i < stage.outputs.size(); ++i) {
+                        auto& output = stage.outputs[i];
                         if (auto* viewport = std::get_if<ViewportOutput>(&output.target)) {
-                            viewport->admits_input = false;
+                            if (primary_viewport) {
+                                if (camera)
+                                    output.camera = *camera;
+                                else if (retained && i < prior->outputs.size())
+                                    output.camera = prior->outputs[i].camera;
+                                primary_viewport = false;
+                            }
+                            viewport->admits_input =
+                                viewport->admits_input && exploration && room.output_visible;
                             viewport->visible = viewport->visible && room.output_visible;
                         }
+                    }
                     resolved.emplace(std::move(key), std::move(stage));
                 }
             }
@@ -818,6 +918,14 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     auto candidate =
         previous.prepare_with_composition_inputs(authored, mounts, resolved, mounted_inputs);
     if (candidate) {
+        for (const auto& stage : candidate.value_if()->snapshot().stages) {
+            const auto found = mount_aliases.find(stage.key);
+            if (found == mount_aliases.end())
+                continue;
+            for (const auto& alias : found->second)
+                for (const auto& node : stage.nodes)
+                    aliases.emplace(StageNodeKey{alias, node.key.address}, node.key);
+        }
         candidate.value_if()->bind_operation_aliases(std::move(aliases));
         candidate.value_if()->bind_material_selectors(std::move(selectors));
         candidate.value_if()->bind_semantic_bindings(std::move(bindings));

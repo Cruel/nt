@@ -2673,12 +2673,13 @@ RuntimeWorld::set_interactable_visible(const core::InteractableInstanceId& id, b
 }
 
 core::Result<void, core::Diagnostics>
-RuntimeWorld::commit_room_navigation(const core::RoomPresentationResolution& target)
+RuntimeWorld::commit_room_navigation(const core::RoomPresentationResolution& target,
+                                     bool reset_continuous)
 {
     if (resolved_configuration(target.view.room) == nullptr)
         return core::Result<void, core::Diagnostics>::failure(world_error(
             "runtime.unknown_room", "Navigation target Room Gameplay Instance is not live"));
-    return m_state.commit_room_navigation(m_project, target);
+    return m_state.commit_room_navigation(m_project, target, reset_continuous);
 }
 
 } // namespace noveltea::runtime

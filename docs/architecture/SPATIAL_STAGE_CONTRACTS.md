@@ -33,6 +33,16 @@ within nested Compositions.
   node pointers are invalidated by successful recomposition. Restore remaps the owner,
   resolves the durable key against the new mount and reports/drops missing keys.
 
+Standalone Stages default to `continuity: room-local`. Explicitly continuous
+Stages in the live Room stack use `ContinuousStagePresentationOwner{StageId}`
+and the canonical mount slot `continuous`; Room-local aliases and stack order do
+not form part of that identity. A Room cannot mount the same continuous Stage
+twice. Scene-owned mounts do not normalize to that owner. Continuous desired
+state is retained only while the Stage is present in successive Room stacks;
+unmounting clears that owner's desired state. The V1 save owner identifies the
+Stage, not its Room alias, and requires a canonical slot and valid node address
+on a continuous Stage mounted in the saved active Room.
+
 The desired sparse transform map is distinct from authored definitions, mounted snapshots,
 and evaluated transforms. The Phase 2 domain transform order is authored base, desired
 overrides, Motion Track replace samples, finite-operation samples, Motion Track additive

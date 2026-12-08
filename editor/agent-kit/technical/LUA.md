@@ -310,6 +310,32 @@ noveltea.room_presentation.set_interactable_visible(interactable_id, visible) ->
 
 They mutate only the admitted Room composition draft. Do not use them as a general runtime visibility API; ordinary gameplay scripts should use the appropriate persistent/runtime presentation model instead.
 
+## Stage resolution
+
+Bootstrap registers a pure Stage resolver with
+`hooks.register('stage', 'resolve', selector, module_id, export_name)`.
+The selector matches the standalone Stage record ID, using the same exact,
+qualified-prefix and catchall precedence as Room hooks. Each mounted Stage
+receives a fresh draft before Room composition. Its handler arguments are the
+context (including `target`, `room`, and the Room-local `slot`) and the draft API:
+
+```lua
+return {
+  resolve = function(ctx, draft)
+    assert(draft.set_node_visible(ctx.slot, 'door', true))
+    assert(draft.set_node_position(ctx.slot, 'props/table', 12, 20, 0))
+  end
+}
+```
+
+Paths address authored nodes in the Stage hierarchy, separated by `/`. A Stage
+resolver can only mutate its own mount's draft; Room composition can use
+`noveltea.stage_presentation.set_node_visible` and `set_node_position` to refine
+any mounted draft. Both hooks have read-only gameplay capabilities, and must
+not yield or modify persistent gameplay. Explicit desired transforms override
+the derived positions. Derived values are recomputed, not saved as persistent
+overrides or used as occurrence identities.
+
 ## Deterministic random
 
 ```text

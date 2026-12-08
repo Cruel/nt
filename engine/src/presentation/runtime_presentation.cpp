@@ -1090,6 +1090,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         PresentationLoweringDraft baseline;
         std::span<const RoomOverlayView> overlays;
         RoomStageOrigins origins = {};
+        std::span<const RoomStageResolveDraft> resolved_stages = {};
+        std::vector<ScenePresentationOwner> inherited_overlays = {};
     };
     std::vector<StageDraft> stage_drafts;
     bool scene_stage_replaced_world = false;
@@ -1129,8 +1131,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             if (stages) {
                 if (const auto owner = state.current_room_presentation_owner()) {
                     const auto room = room_presentation->visit.room;
-                    stage_drafts.push_back({*owner, room, world.resolved_configuration(room), value,
-                                            room_presentation->overlays});
+                    stage_drafts.push_back({*owner,
+                                            room,
+                                            world.resolved_configuration(room),
+                                            value,
+                                            room_presentation->overlays,
+                                            {},
+                                            room_presentation->stage_drafts});
                 }
             }
             result.background = std::move(value.background);
@@ -1152,8 +1159,11 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             continue;
         }
         const ScenePresentationOwner owner{frame->frame_id, frame->scene};
-        if (std::holds_alternative<compiled::InheritedSceneStage>(scene->stage))
+        if (std::holds_alternative<compiled::InheritedSceneStage>(scene->stage)) {
+            if (stages && !stage_drafts.empty())
+                stage_drafts.back().inherited_overlays.push_back(owner);
             continue;
+        }
 
         scene_stage_replaced_world = true;
         result.background.reset();
@@ -1208,8 +1218,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         }
         auto staged_value = std::move(*staged_snapshot.value_if());
         if (stages)
-            stage_drafts.push_back({owner, staged->room, world.resolved_configuration(staged->room),
-                                    staged_value, resolved->resolution.presentation.overlays});
+            stage_drafts.push_back({owner,
+                                    staged->room,
+                                    world.resolved_configuration(staged->room),
+                                    staged_value,
+                                    resolved->resolution.presentation.overlays,
+                                    {},
+                                    resolved->resolution.presentation.stage_drafts});
         result.background = std::move(staged_value.background);
         if (result.background)
             result.background->material_owner = PresentationOwner{owner};
@@ -2236,9 +2251,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                                                resolved->resolution));
                     if (!baseline)
                         return baseline;
-                    stage_drafts.push_back(
-                        {owner, staged->room, world.resolved_configuration(staged->room),
-                         std::move(baseline).value(), resolved->resolution.presentation.overlays});
+                    stage_drafts.push_back({owner,
+                                            staged->room,
+                                            world.resolved_configuration(staged->room),
+                                            std::move(baseline).value(),
+                                            resolved->resolution.presentation.overlays,
+                                            {},
+                                            resolved->resolution.presentation.stage_drafts});
                 }
             }
         }
@@ -2254,7 +2273,12 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                draft.overlays,
                                {},
                                visible,
-                               &draft.origins});
+                               &draft.origins,
+                               nullptr,
+                               state.continuous_stage_reset(),
+                               draft.resolved_stages,
+                               &state.stage_desired_state(),
+                               draft.inherited_overlays});
         }
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();

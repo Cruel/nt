@@ -98,7 +98,9 @@ backend-neutral text/spatial contracts, and bgfx realization:
      (`[b]`, `[i]`, `[u]`, `[s]`, `[style=]`, `[font=]`, `[size=]`, `[color=]`), single-active-
      material shader spans (`[fx=<material-id> param=val ...]`), non-nesting semantic links
      (`[obj=]`), pacing/flow beats (`[pause <dur>]`, `[pause <dur> lock]`, `[wait]`, `[page]`,
-     `[page <dur>]`, `[nw]`, `[fast]`, `[speed *<mult>]` / `[speed <cps>]`), and unconditional
+     `[page <dur>]`, `[nw]`, `[fast]`), paired pacing spans
+     (`[speed *<mult>]...[/speed]` in `[0.1, 10.0]` or `[speed <cps>]...[/speed]` in
+     `[1, 1000]` characters per second, restoring the enclosing speed at `[/speed]`), and unconditional
      `[[` / `]]` literal bracket escaping. The old link spelling `[[label|id]]` renders as
      literal `[label|id]` with no link semantics. Unknown/malformed/unclosed/retired tags and unresolved
      references fail `noveltea validate`; ICU substitution happens strictly as escaped literal

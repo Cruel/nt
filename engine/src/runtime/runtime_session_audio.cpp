@@ -169,8 +169,9 @@ core::Diagnostics RuntimeSession::complete_audio(core::AudioOperationId operatio
             record_structural_mutation();
             if (cancel)
                 return {};
-            return advance_dialogue_reveal(core::AdvanceDialogueRevealInput{
-                wait.frame, wait.dialogue, wait.segment, wait.target_progress, wait.skipping});
+            return advance_dialogue_reveal(
+                core::AdvanceDialogueRevealInput{wait.frame, wait.dialogue, wait.segment,
+                                                 wait.target_progress, wait.skipping, wait.page});
         }
     }
     m_pending_audio.reset();

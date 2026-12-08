@@ -24,6 +24,8 @@ COLORS = {
 POINTERS = {
     "d-dialogue": [(10, "move", 320, 662), (11, "down", 320, 662),
                    (12, "up", 320, 662), (16, "down", 320, 662), (17, "up", 320, 662)],
+    "d-portrait": [(20, "move", 380, 662), (21, "down", 380, 662), (22, "up", 380, 662),
+                   (35, "down", 380, 662), (36, "up", 380, 662)],
     "a-click": [(80, "move", 565, 175), (81, "down", 565, 175), (82, "up", 565, 175)],
     "b-hover": [(80, "move", 870, 165)],
     "b-click": [(80, "move", 870, 165), (81, "down", 870, 165), (82, "up", 870, 165)],
@@ -75,12 +77,15 @@ C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move"
               "c-signals-skip", "c-signals-restore", "c-signals-replacement",
               "c-reactive-replay", "c-additive-rollback")
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
-D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf")
+D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures")
 ACTIONS = {
     "d-dialogue": [(9, "observe"), (13, "observe"), (18, "observe"),
                    (20, "pause"), (21, "observe"), (59, "observe"), (60, "resume"),
                    (61, "observe"), (65, "save"), (70, "load"), (71, "observe"),
                    (75, "skip"), (76, "observe")],
+    "d-portrait": [(19, "observe"), (25, "observe"), (30, "save"), (38, "observe"),
+                   (98, "observe"), (100, "load"), (101, "observe"), (145, "observe"),
+                   (175, "observe"), (220, "observe")],
     "c-scene-restore": [(65, "save"), (80, "load"), (81, "observe")],
     "c-additive-move": [(10, "observe"), (35, "observe"), (50, "observe")],
     "c-skip": [(50, "observe"), (65, "observe")],
@@ -105,6 +110,7 @@ ACTIONS = {
 }
 CAPTURE_FRAMES = {
     "d-dialogue": (95,),
+    "d-portrait": (240,),
     "c-additive-move": (20, 60, 120),
     "c-skip": (80,),
     "c-skip-transient": (80,),
@@ -166,13 +172,19 @@ def package(output, cli, variant):
                     ignore=shutil.ignore_patterns(".noveltea"))
     if variant == "c-motion-perf":
         author_stagger_workload(source)
-    if variant in ("d-world", "d-dialogue", "d-perf"):
+    if variant in ("d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures"):
         manifest_path = source / "project.yaml"
         manifest = manifest_path.read_text()
         entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
         if manifest.count(entrypoint) != 1:
             raise RuntimeError("Fixture D entrypoint changed")
-        room = {"d-world": "world", "d-dialogue": "dialogue", "d-perf": "performance"}[variant]
+        room = {"d-world": "world", "d-dialogue": "dialogue", "d-perf": "performance",
+                "d-portrait": "portrait", "d-textures": "textures"}[variant]
+        if variant == "d-portrait":
+            hud = 'game-hud: {$ref: {collection: layouts, id: nvl}}'
+            if manifest.count(hud) != 1:
+                raise RuntimeError("Fixture D HUD selection changed")
+            manifest = manifest.replace(hud, hud.replace("id: nvl", "id: portrait"))
         manifest_path.write_text(manifest.replace(entrypoint, f"entrypoint:\n  kind: room\n  id: {room}\n"))
     if variant == "c-reactive-neutral":
         tile = source / "records/compositions/tile.yaml"
@@ -392,7 +404,7 @@ def capture(output, player, variant):
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
-    if variant == "d-dialogue":
+    if variant in ("d-dialogue", "d-portrait"):
         # Fresh data directory and identical scheduled input, not a second
         # read of the same capture. Keep the first run for comparison.
         for name in ("frame.ppm", "player-stderr.log"):
@@ -706,6 +718,44 @@ def verify_dialogue_pacing(directory):
             "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
 
 
+def verify_portrait_pages(directory):
+    pattern = re.compile(r"NOVELTEA_SMOKE_TEXT frame=(\d+) dialogue=page-boundary segment=(\S+) "
+                         r"reveal=([\d.]+) history=(\d+) paused=(\d+) page=(\d+)")
+    traces = []
+    for name in ("first-player-stderr.log", "player-stderr.log"):
+        log = (directory / name).read_text()
+        states = {int(frame): (segment, float(reveal), int(history), int(paused), int(page))
+                  for frame, segment, reveal, history, paused, page in pattern.findall(log)}
+        if len(states) != len(ACTIONS["d-portrait"]) + 1:
+            raise RuntimeError(f"Fixture D: incomplete portrait schedule: {states}")
+        if states[19] != ("pages", 0.333333333, 1, 0, 0):
+            raise RuntimeError(f"Fixture D: first page boundary not reached: {states[19]}")
+        lock = ("pages", states[19][1], 1, 0, 1)
+        for frame in (25, 30, 38, 100, 101, 145):
+            if states[frame] != lock:
+                raise RuntimeError(f"Fixture D: wrong page or reveal during page-start lock at {frame}: {states[frame]}")
+        for frame in (98, 175):
+            if states[frame][:3] != ("pages", 0.666666667, 1) or states[frame][4] != 1:
+                raise RuntimeError(f"Fixture D: timed page boundary missing at {frame}: {states[frame]}")
+        for frame in (220, 240):
+            if states[frame][0] != "history" or states[frame][2] != 2 or states[frame][4] != 0:
+                raise RuntimeError(f"Fixture D: timed page/no-wait did not advance exactly once: {states[frame]}")
+        for marker in ("NOVELTEA_SMOKE_SAVE frame=30 status=0 autosave=0",
+                       "NOVELTEA_SMOKE_SAVE frame=100 status=1 autosave=0",
+                       "NOVELTEA_SMOKE_CHECKPOINT frame=30 ready=1 distance=0"):
+            if marker + "\n" not in log:
+                raise RuntimeError(f"Fixture D: missing {marker}")
+        traces.append(states)
+    if traces[0] != traces[1] or read_ppm(directory / "first-frame.ppm") != read_ppm(directory / "frame.ppm"):
+        raise RuntimeError("Fixture D: portrait repeat changed semantic state or pixels")
+    save = read_fixture_c_save(directory, "slot-1.ntsav")
+    position = next(frame["position"] for frame in save["flowStack"] if frame["kind"] == "dialogue")
+    if position["revealPage"] != 1 or abs(position["revealProgress"] - 1 / 3) > 1e-8:
+        raise RuntimeError(f"Fixture D: save omitted exact page-boundary cursor: {position}")
+    return {"savedPage": position["revealPage"], "savedReveal": position["revealProgress"],
+            "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
+
+
 def verify(output, variant):
     directory = output / variant
     if variant in D_VARIANTS:
@@ -722,11 +772,21 @@ def verify(output, variant):
                        for i in range(3 * (y * width + x0), 3 * (y * width + x1), 3))
         white = lambda r, g, b: min(r, g, b) > 180
         red = lambda r, g, b: r > 120 and r > 1.5 * max(g, b)
+        if variant == "d-textures":
+            green = lambda r, g, b: g > 120 and g > 1.5 * max(r, b)
+            counts = [count((150, 180, 1100, 360), predicate) for predicate in (red, green)]
+            if min(counts) <= 100:
+                raise RuntimeError(f"Fixture D: real-player style texture overrides missing: {counts}")
+            metrics = {"texturePixels": counts, "pixelSha256": hashlib.sha256(pixels).hexdigest()}
+            (directory / "pixel-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+            print(f"{variant}: player pixel smoke: {metrics}")
+            return
         regions = {
             "d": ((50, 20, 1100, 90), (50, 105, 565, 240), (50, 360, 1230, 620)),
             "d-world": ((0, 0, 1280, 720),),
             "d-dialogue": ((240, 30, 1040, 680),),
             "d-perf": ((40, 40, 600, 440), (670, 40, 1230, 440)),
+            "d-portrait": ((240, 30, 1040, 320), (220, 430, 1150, 680)),
         }
         counts = [count(box, white) for box in regions[variant]]
         if min(counts) <= 100:
@@ -739,6 +799,8 @@ def verify(output, variant):
                 raise RuntimeError("Fixture D: missing World occluder")
         if variant == "d-dialogue":
             metrics.update(verify_dialogue_pacing(directory))
+        if variant == "d-portrait":
+            metrics.update(verify_portrait_pages(directory))
         (directory / "pixel-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
         print(f"{variant}: player pixel smoke: {metrics}")
         return

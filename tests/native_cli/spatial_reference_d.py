@@ -102,12 +102,30 @@ def main():
         bound("caption-invalid", {"appearance": {"kind": "text-style", "id": "effects"}}, expected=4)
         literal = bound("caption-literal", {"content": "[fx=missing]Literal[/fx]"})
         require(count(literal, (0, 0, 1280, 720), white) > 100, "Plain string input interpreted as markup")
-        style = render("style", "text-style", "effects", extra=("--sample-text", "Outline Shadow Glow"))
+        style = render("style", "text-style", "effects", extra=("--sample", "Outline Shadow Glow"))
         require(count(style, (0, 0, 1280, 720), white) > 100, "Text Style sample missing")
         sample = render("style-material", "text-style", "heading",
-                        extra=("--sample-text", "[fx=lab-text u_amount=1]Sample[/fx]"))
+                        extra=("--sample", "[fx=lab-text u_amount=1]Sample[/fx]"))
         require(count(sample, (0, 0, 1280, 720), red) > 100,
                 "Text Style sample omitted its explicit Material")
+        plain_ligature = render("ligature-plain", "text-style", "heading", ms=5000,
+                                extra=("--sample", "ffi"))
+        colored_ligature = render("ligature-colored", "text-style", "heading", ms=5000,
+                                  extra=("--sample", "f[color=#ff0000]fi[/color]"))
+        require(plain_ligature != colored_ligature and
+                count(colored_ligature, (0, 0, 1280, 720), red) > 10,
+                "Formatting inside a potential ligature disappeared")
+        # Two Text Styles share one Material but select different author samplers.
+        # Exercise both in the same draw so retained bindings cannot alias by Material ID.
+        textured = render("style-textures", "text-style", "textured-red", ms=5000,
+                          extra=("--sample", "Red [style=textured-green]Green[/style]"))
+        require(count(textured, (0, 0, 1280, 720), red) > 100 and
+                count(textured, (0, 0, 1280, 720), lambda r, g, b: g > 120 and g > 1.5 * max(r, b)) > 100,
+                "Text Style sampler override did not bind its image")
+        texture_stage = render("stage-textures", "stage", "texture-witness")
+        metrics["textureStagePixels"] = [count(texture_stage, (0, 0, 1280, 720), p) for p in
+                                          (red, lambda r, g, b: g > 120 and g > 1.5 * max(r, b))]
+        require(min(metrics["textureStagePixels"]) > 100, "Stage sampler override did not bind its image")
         render("layout", "layout", "nvl")
         # Regression: escapes and plain Stage Text must not introduce false Material edges.
         stage = root / "records/stages/gallery.yaml"

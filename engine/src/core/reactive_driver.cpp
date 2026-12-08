@@ -167,6 +167,8 @@ std::uint64_t reactive_driver_seed(const StageNodeKey& key, std::size_t index)
                 string(owner.room.text());
             } else if constexpr (requires { owner.session; })
                 number(owner.session.number());
+            else if constexpr (requires { owner.stage; })
+                string(owner.stage.text());
             else
                 number(owner.scope.number());
         },

@@ -15,6 +15,7 @@
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <unordered_map>
@@ -167,6 +168,8 @@ protected:
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
     StageDesiredState m_stage_desired;
+    std::set<StageId> m_continuous_stages;
+    std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
     CompositionDesiredInputs m_stage_composition_inputs;
@@ -276,6 +279,10 @@ public:
     }
     [[nodiscard]] std::optional<CurrentRoomPresentationOwner>
     current_room_presentation_owner() const noexcept;
+    [[nodiscard]] std::optional<RoomVisitInstanceId> continuous_stage_reset() const noexcept
+    {
+        return m_continuous_reset;
+    }
     [[nodiscard]] bool presentation_owner_is_active(const PresentationOwner& owner) const noexcept;
     [[nodiscard]] Result<void, Diagnostics>
     validate_presentation_owner(const PresentationOwner& owner) const;
@@ -491,10 +498,11 @@ public:
                                                               const RoomId& room);
     [[nodiscard]] Result<void, Diagnostics>
     commit_room_entry(const CompiledProject& project, const RoomId& room,
-                      std::optional<compiled::RoomExitRef> entry_exit = std::nullopt);
+                      std::optional<compiled::RoomExitRef> entry_exit = std::nullopt,
+                      bool reset_continuous = false);
     [[nodiscard]] Result<void, Diagnostics>
-    commit_room_navigation(const CompiledProject& project,
-                           const RoomPresentationResolution& target);
+    commit_room_navigation(const CompiledProject& project, const RoomPresentationResolution& target,
+                           bool reset_continuous = false);
     [[nodiscard]] std::uint64_t
     dialogue_line_visits(const DialogueLineHistoryKey& key) const noexcept;
     [[nodiscard]] std::uint64_t
@@ -630,6 +638,8 @@ private:
     }
 
     [[nodiscard]] static Result<RoomVisitInstanceId, Diagnostics> allocate_room_visit_instance_id();
+    void reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,
+                                     bool reset = false);
 
     void store_property_override(PropertyOverride value);
     void erase_property_override(const PropertyTargetRef& target,

@@ -83,6 +83,7 @@ private:
     std::string m_realization_key;
     double m_overall_reveal_progress = 0.0;
     double m_committed_reveal_progress = 0.0;
+    std::size_t m_committed_reveal_page = 0;
     double m_time_seconds = 0.0;
     bool m_timed_page_click_pending = false;
     bool m_timed_page_expired_this_tick = false;

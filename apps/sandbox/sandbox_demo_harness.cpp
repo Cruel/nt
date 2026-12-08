@@ -220,8 +220,7 @@ struct SandboxDemoHarness::Impl {
             if (!sampling_font)
                 sampling_font =
                     sampling_text_engine->load_font({std::string(kSystemFontProjectAsset)});
-            sampling_atlas = std::make_unique<bgfx_backend::BgfxGlyphAtlas>(
-                *sampling_text_engine, bgfx_backend::GlyphAtlasFormat::R8);
+            sampling_atlas = std::make_unique<bgfx_backend::BgfxGlyphAtlas>(*sampling_text_engine);
         }
         sampling_atlas->begin_frame();
         const auto glyph_id = sampling_text_engine->glyph_index(sampling_font, 'A');

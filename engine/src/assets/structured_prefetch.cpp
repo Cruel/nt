@@ -482,6 +482,18 @@ struct StructuredAssetDependencyIndex::Impl {
         output.add(found->second.descriptors);
     }
 
+    void append_text_style_material(DescriptorAccumulator& output,
+                                    const core::compiled::ResolvedTypography* style,
+                                    core::Diagnostics& diagnostics) const
+    {
+        if (!style || !style->material)
+            return;
+        append_material(output, style->material->material, diagnostics, "Text Style");
+        for (const auto& texture : style->material->textures)
+            append_asset(output, texture.source, core::compiled::AssetKind::Image, diagnostics,
+                         "Text Style sampler override");
+    }
+
     void append_layout(DescriptorAccumulator& output, const core::LayoutId& id,
                        core::Diagnostics& collection_diagnostics, std::string_view context) const
     {
@@ -833,7 +845,17 @@ struct StructuredAssetDependencyIndex::Impl {
             for (const auto& node : stage.nodes)
                 for (const auto& attachment : node.attachments) {
                     const auto* text = std::get_if<core::StageText>(&attachment);
-                    if (!text || text->content.markup == core::TextMarkup::Plain)
+                    if (!text)
+                        continue;
+                    if (!config)
+                        config.emplace(project_font_config(project, locale));
+                    const auto default_style = config->locale_styles.find(locale);
+                    const auto* base = text->style ? config->named_style(text->style->text())
+                                       : default_style != config->locale_styles.end()
+                                           ? &default_style->second
+                                           : nullptr;
+                    append_text_style_material(output, base, diagnostics);
+                    if (text->content.markup == core::TextMarkup::Plain)
                         continue;
                     std::string value;
                     if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
@@ -873,11 +895,8 @@ struct StructuredAssetDependencyIndex::Impl {
                             if (id)
                                 ids.insert(*id.value_if());
                         } else if (!run.style.style_id.empty()) {
-                            if (!config)
-                                config.emplace(project_font_config(project, locale));
-                            if (const auto* style = config->named_style(run.style.style_id);
-                                style && style->material)
-                                ids.insert(style->material->material);
+                            append_text_style_material(
+                                output, config->named_style(run.style.style_id), diagnostics);
                         }
                     }
                 }
@@ -1225,6 +1244,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             const auto& materials = impl.package->shader_materials();
             std::set<std::string> fonts{config.default_alias, std::string(kSystemFontAlias)};
             std::set<std::string> material_ids;
+            if (const auto base = config.locale_styles.find(locale);
+                base != config.locale_styles.end())
+                impl.append_text_style_material(current, &base->second, current_diagnostics);
             if (materials) {
                 for (const auto& diagnostic :
                      resolve_active_text_material_occurrences(*materials, document))
@@ -1239,9 +1261,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                     fonts.insert(style->font_family.text());
                 if (!run.style.material_id.empty())
                     material_ids.insert(run.style.material_id);
-                else if (const auto* style = config.named_style(run.style.style_id);
-                         style && style->material)
-                    material_ids.insert(style->material->material.text());
+                else if (const auto* style = config.named_style(run.style.style_id))
+                    impl.append_text_style_material(current, style, current_diagnostics);
             }
             for (const auto& alias : fonts) {
                 if (alias != kSystemFontAlias && alias != kSystemFontDisplayName &&

@@ -56,6 +56,11 @@ public:
     {
     }
     RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
+                               core::StageMountSlotId stage_slot) noexcept
+        : m_draft(&draft), m_stage_slot(std::move(stage_slot))
+    {
+    }
+    RoomCompositionDraftAccess(core::RoomPresentationDraft& draft,
                                std::unordered_set<std::string> character_ids,
                                std::unordered_set<std::string> interactable_ids) noexcept
         : m_draft(&draft), m_character_ids(std::move(character_ids)),
@@ -75,6 +80,11 @@ public:
     set_character_visible(const core::CharacterId& character, bool visible);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_interactable_visible(const core::InteractableInstanceId& interactable, bool visible);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_visible(const core::StageMountSlotId& slot, std::string_view path, bool visible);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_position(const core::StageMountSlotId& slot, std::string_view path,
+                            Vec3 position);
 
 private:
     core::RoomPresentationDraft* m_draft = nullptr;
@@ -82,6 +92,7 @@ private:
     std::unordered_set<std::string> m_interactable_ids;
     bool m_restricted = false;
     bool m_active = true;
+    std::optional<core::StageMountSlotId> m_stage_slot;
 };
 
 enum class RuntimeCapabilityProfile : std::uint8_t {
