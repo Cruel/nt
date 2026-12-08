@@ -1061,6 +1061,31 @@ napi_value call(napi_env env, napi_callback_info info)
                 }
             }
             const auto& preview_inputs = request.at("previewInputs");
+            if (subject == "stage" && preview_inputs.contains("hotspotFocus")) {
+                // Draft-only mask and Material dependencies must be admitted
+                // through the same graph closure as saved Stage dependencies.
+                const auto collect = [&](auto&& self, const Json& value) -> void {
+                    if (value.is_object()) {
+                        if (value.contains("$ref")) {
+                            const auto& ref = value.at("$ref");
+                            const auto family = ref.at("collection").as<std::string>();
+                            if (family != "assets" && family != "materials")
+                                throw std::runtime_error("Invalid Stage Focus resource reference.");
+                            input_owners.insert(family + "/" + ref.at("id").as<std::string>());
+                        } else {
+                            for (const auto& entry : value.object_range())
+                                self(self, entry.value());
+                        }
+                    } else if (value.is_array()) {
+                        for (const auto& entry : value.array_range())
+                            self(self, entry);
+                    }
+                };
+                for (const auto& region : preview_inputs.at("hotspotFocus").at("regions").array_range()) {
+                    if (region.contains("alphaMask")) collect(collect, region.at("alphaMask"));
+                    if (region.contains("highlight")) collect(collect, region.at("highlight"));
+                }
+            }
             const auto sample_text =
                 subject == "text-style" && preview_inputs.contains("sampleText")
                     ? preview_inputs.at("sampleText").as<std::string>()

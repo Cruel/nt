@@ -2,7 +2,7 @@ import { clampImageStageCamera, type StageSize } from './image-stage-transforms'
 
 export const HOTSPOT_VIEW_STATE_SCHEMA = 'noveltea.editor.hotspot-view' as const;
 
-export type HotspotTool = 'select' | 'draw-rect' | 'pan';
+export type HotspotTool = 'select' | 'draw-rect' | 'draw-polygon' | 'pan';
 
 export interface HotspotEditorViewState {
   schema: typeof HOTSPOT_VIEW_STATE_SCHEMA;

@@ -32,6 +32,8 @@ interface HotspotStageItemBase {
   id: string;
   label: string;
   inputOrder?: number;
+  /** Neutral logical pixel tolerance, converted through the Visual's logical bounds. */
+  hitTolerance?: { x: number; y: number };
 }
 
 export type HotspotStageGeometry =
@@ -47,7 +49,7 @@ export type HotspotStageItem = HotspotStageItemBase &
 
 export const HOTSPOT_STAGE_GEOMETRY_CAPABILITIES = {
   display: ['rect', 'polygon'],
-  edit: ['rect'],
+  edit: ['rect', 'polygon'],
 } as const;
 
 export interface HotspotImageStageProps {
@@ -68,6 +70,8 @@ export interface HotspotImageStageProps {
   onViewportChange?: (viewport: StageSize) => void;
   onImageRectChange?: (rect: StageRect) => void;
   onCreate: (bounds: ImageNormalizedRect) => void;
+  onCreatePolygon?: (vertices: readonly StagePoint[]) => void;
+  onCommitPolygon?: (id: string, vertices: readonly StagePoint[]) => void;
   onCancelCreate?: () => void;
   onCommitBounds: (id: string, bounds: ImageNormalizedRect) => void;
   onDelete: (id: string) => void;
@@ -79,6 +83,7 @@ export interface HotspotImageStageProps {
 
 type Gesture =
   | { kind: 'draw'; start: StagePoint; current: StagePoint; snapToPixels: boolean }
+  | { kind: 'polygon-vertex'; id: string; index: number; initial: readonly StagePoint[]; draft: readonly StagePoint[] }
   | {
       kind: 'move';
       id: string;
@@ -142,6 +147,20 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
   const gestureRef = useRef<Gesture | null>(null);
   const [viewport, setViewport] = useState<StageSize>({ width: 0, height: 0 });
   const [gesture, setGestureState] = useState<Gesture | null>(null);
+  const [polygonDraft, setPolygonDraftState] = useState<readonly StagePoint[]>([]);
+  const polygonDraftRef = useRef<readonly StagePoint[]>([]);
+  const setPolygonDraft = (next: readonly StagePoint[]) => {
+    polygonDraftRef.current = next;
+    setPolygonDraftState(next);
+  };
+  useEffect(() => {
+    if (props.tool !== 'draw-polygon') setPolygonDraft([]);
+  }, [props.tool]);
+  const finishPolygon = () => {
+    if (polygonDraftRef.current.length < 3) return;
+    props.onCreatePolygon?.(polygonDraftRef.current);
+    setPolygonDraft([]);
+  };
   const setGesture = (next: Gesture | null) => {
     gestureRef.current = next;
     setGestureState(next);
@@ -163,11 +182,18 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
   const handleKeyboardCommand = (event: KeyboardEvent | React.KeyboardEvent<HTMLDivElement>) => {
     if (isTextEntryKeyboardTarget(event.target)) return false;
     const keyboard = keyboardStateRef.current;
-    if (event.key === 'Escape' && (gestureRef.current || keyboard.tool === 'draw-rect')) {
+    if (event.key === 'Enter' && keyboard.tool === 'draw-polygon' && polygonDraftRef.current.length >= 3) {
+      event.preventDefault();
+      event.stopPropagation();
+      finishPolygon();
+      return true;
+    }
+    if (event.key === 'Escape' && (gestureRef.current || keyboard.tool === 'draw-rect' || keyboard.tool === 'draw-polygon')) {
       event.preventDefault();
       event.stopPropagation();
       setGesture(null);
-      if (keyboard.tool === 'draw-rect') keyboard.onCancelCreate?.();
+      setPolygonDraft([]);
+      if (keyboard.tool === 'draw-rect' || keyboard.tool === 'draw-polygon') keyboard.onCancelCreate?.();
       return true;
     }
     if (
@@ -263,6 +289,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
     onCameraChange: props.onCameraChange,
     onCreate: props.onCreate,
     onCommitBounds: props.onCommitBounds,
+    onCommitPolygon: props.onCommitPolygon,
     snapToImagePixels: props.snapToImagePixels === true,
   });
   stageStateRef.current = {
@@ -275,6 +302,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
     onCameraChange: props.onCameraChange,
     onCreate: props.onCreate,
     onCommitBounds: props.onCommitBounds,
+    onCommitPolygon: props.onCommitPolygon,
     snapToImagePixels: props.snapToImagePixels === true,
   };
 
@@ -285,6 +313,17 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
       event.preventDefault();
       const state = stageStateRef.current;
       const current = pointInElement(rootRef.current, event.clientX, event.clientY);
+      if (active.kind === 'polygon-vertex') {
+        const raw = stageToImageUv(current, state.imageRect);
+        const uv = { x: Math.max(0, Math.min(1, raw.x)), y: Math.max(0, Math.min(1, raw.y)) };
+        const snap = state.snapToImagePixels !== event.altKey;
+        const point = snap ? {
+          x: Math.round(uv.x * state.imageSize.width) / state.imageSize.width,
+          y: Math.round(uv.y * state.imageSize.height) / state.imageSize.height,
+        } : uv;
+        setGesture({ ...active, draft: active.initial.map((vertex, index) => index === active.index ? point : vertex) });
+        return;
+      }
       if (active.kind === 'draw') {
         setGesture({
           ...active,
@@ -354,6 +393,9 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
           bounds.height * state.imageRect.height >= 4
         )
           state.onCreate(bounds);
+      } else if (active.kind === 'polygon-vertex') {
+        if (active.draft.some((vertex, index) => vertex.x !== active.initial[index]?.x || vertex.y !== active.initial[index]?.y))
+          state.onCommitPolygon?.(active.id, active.draft);
       } else if (active.kind === 'pan') {
         if (active.moved)
           state.onCameraChange({ zoom: state.restoredCamera.zoom, pan: active.draft });
@@ -384,6 +426,18 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
     event.preventDefault();
     event.currentTarget.focus();
     const start = pointInElement(rootRef.current, event.clientX, event.clientY);
+    if (props.tool === 'draw-polygon') {
+      if (!props.onCreatePolygon || event.detail > 1 || polygonDraftRef.current.length >= 128) return;
+      if (start.x < imageRect.x || start.y < imageRect.y || start.x > imageRect.x + imageRect.width || start.y > imageRect.y + imageRect.height) return;
+      const uv = stageToImageUv(start, imageRect);
+      const point = Boolean(props.snapToImagePixels) !== event.altKey ? {
+        x: Math.round(uv.x * props.imageSize.width) / props.imageSize.width,
+        y: Math.round(uv.y * props.imageSize.height) / props.imageSize.height,
+      } : uv;
+      const last = polygonDraftRef.current.at(-1);
+      if (!last || last.x !== point.x || last.y !== point.y) setPolygonDraft([...polygonDraftRef.current, point]);
+      return;
+    }
     if (props.tool === 'draw-rect') {
       setGesture({
         kind: 'draw',
@@ -466,7 +520,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
       <div
         ref={rootRef}
         className={`relative min-h-64 flex-1 touch-none overflow-hidden rounded border bg-muted/30 outline-none ${
-          props.tool === 'draw-rect'
+          props.tool === 'draw-rect' || props.tool === 'draw-polygon'
             ? 'cursor-crosshair'
             : gesture?.kind === 'pan'
               ? 'cursor-grabbing'
@@ -474,6 +528,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
         }`}
         tabIndex={0}
         onMouseDown={startBackgroundGesture}
+        onDoubleClick={() => { if (props.tool === 'draw-polygon') finishPolygon(); }}
         onKeyDown={(event) => {
           if (!props.captureWindowKeyboard) handleKeyboardCommand(event);
         }}
@@ -539,8 +594,14 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
               props.onSelectionChange(item.id);
             };
             if (!itemGeometry) return null;
+            // The dashed stroke is expressed in neutral Visual logical pixels,
+            // independently of the zoomed, undilated geometry and native mask.
+            const toleranceX = (item.hitTolerance?.x ?? 0) * imageRect.width;
+            const toleranceY = (item.hitTolerance?.y ?? 0) * imageRect.height;
+            const toleranceTransform = `translate(${imageRect.x} ${imageRect.y}) scale(${toleranceX} ${toleranceY})`;
             if (itemGeometry.kind === 'polygon') {
-              const points = itemGeometry.vertices
+              const vertices = gesture?.kind === 'polygon-vertex' && gesture.id === item.id ? gesture.draft : itemGeometry.vertices;
+              const points = vertices
                 .map((vertex) => imageUvToStage(vertex, imageRect))
                 .map((vertex) => `${vertex.x},${vertex.y}`)
                 .join(' ');
@@ -555,21 +616,30 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
                   data-selected={selected ? 'true' : 'false'}
                   onMouseDown={selectOnly}
                 >
+                  {selected && toleranceX > 0 && toleranceY > 0 && (
+                    <polygon data-hit-tolerance-guide="" points={vertices.map((vertex) => `${vertex.x * imageRect.width / toleranceX},${vertex.y * imageRect.height / toleranceY}`).join(' ')} transform={toleranceTransform} className="pointer-events-none fill-none stroke-amber-400/70" strokeWidth={2} strokeLinejoin="round" strokeDasharray="1 1" />
+                  )}
                   <polygon
                     points={points}
                     className="fill-primary/15 stroke-primary"
                     strokeWidth={2}
                     vectorEffect="non-scaling-stroke"
                   />
-                  {itemGeometry.vertices.map((vertex, index) => {
+                  {vertices.map((vertex, index) => {
                     const stage = imageUvToStage(vertex, imageRect);
                     return (
                       <circle
                         key={index}
                         cx={stage.x}
                         cy={stage.y}
-                        r={2}
-                        className="pointer-events-none fill-primary"
+                        r={selected && props.onCommitPolygon ? 5 : 2}
+                        className={selected && props.onCommitPolygon ? 'pointer-events-auto cursor-move fill-primary' : 'pointer-events-none fill-primary'}
+                        onMouseDown={(event) => {
+                          if (!selected || props.tool !== 'select' || !props.onCommitPolygon || event.button !== 0) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setGesture({ kind: 'polygon-vertex', id: item.id, index, initial: vertices, draft: vertices });
+                        }}
                       />
                     );
                   })}
@@ -602,6 +672,9 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
                 data-selected={selected ? 'true' : 'false'}
                 onMouseDown={beginMove}
               >
+                {selected && toleranceX > 0 && toleranceY > 0 && (
+                  <rect data-hit-tolerance-guide="" x={(rect.x - imageRect.x) / toleranceX} y={(rect.y - imageRect.y) / toleranceY} width={rect.width / toleranceX} height={rect.height / toleranceY} transform={toleranceTransform} className="pointer-events-none fill-none stroke-amber-400/70" strokeWidth={2} strokeLinejoin="round" strokeDasharray="1 1" />
+                )}
                 <rect
                   x={rect.x}
                   y={rect.y}
@@ -621,6 +694,15 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
               </g>
             );
           })}
+          {polygonDraft.length > 0 && (
+            <g data-polygon-draft="" className="pointer-events-none">
+              <polyline points={polygonDraft.map((vertex) => imageUvToStage(vertex, imageRect)).map(({x, y}) => `${x},${y}`).join(' ')} className="fill-none stroke-primary" strokeWidth={2} />
+              {polygonDraft.map((vertex, index) => {
+                const point = imageUvToStage(vertex, imageRect);
+                return <circle key={index} cx={point.x} cy={point.y} r={4} className="fill-primary" />;
+              })}
+            </g>
+          )}
         </svg>
         <svg
           className="pointer-events-none absolute inset-0 z-20 size-full overflow-visible"

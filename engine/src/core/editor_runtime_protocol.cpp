@@ -2867,7 +2867,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography", "textStylePlayback"},
+                      "typography", "textStylePlayback", "hotspotFocus"},
                      diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") !=
         (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
@@ -2889,6 +2889,28 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     namespace wire = compiled::wire::detail;
     wire::Decoder decoder("focused-stage");
     result.definitions = wire::decode_spatial_definitions(decoder, document);
+    if (const auto* focus = json_access::member(document, "hotspotFocus")) {
+        const std::string path = "/hotspotFocus";
+        if (room_stack || composition_preview)
+            diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
+                                        "Hotspot Focus requires a standalone Stage.", path));
+        else if (decoder.object(*focus, path, {"nodePath", "regionId"})) {
+            const auto* nodes = decoder.member(*focus, "nodePath", path);
+            const auto* region = decoder.member(*focus, "regionId", path);
+            StageNodePath node_path;
+            if (!nodes || !nodes->is_array() || nodes->empty() || nodes->size() > 128)
+                diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
+                                            "Invalid Focus node path.", path));
+            else
+                for (const auto& part : *nodes)
+                    if (auto id = decoder.id<StageNodeId>(part, path + "/nodePath"))
+                        node_path.push_back(std::move(*id));
+            if (region)
+                if (auto id = decoder.id<InputRegionId>(*region, path + "/regionId"))
+                    result.hotspot_focus = TypedEditorStagePreviewDocument::HotspotFocus{
+                        std::move(node_path), std::move(*id)};
+        }
+    }
     if (composition_preview) {
         const auto* context = decoder.member(document, "compositionContext", "/");
         const std::string path = "/compositionContext";

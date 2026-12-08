@@ -165,6 +165,10 @@ public:
     {
         return m_focused_presenter->committed_owner();
     }
+    [[nodiscard]] const auto& focused_hotspot_focus() const noexcept
+    {
+        return m_focused_presenter->committed_hotspot_focus();
+    }
     [[nodiscard]] const core::editor::TypedFocusedRoomWorldDefinition*
     focused_room_world() const noexcept
     {

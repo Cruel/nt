@@ -70,6 +70,21 @@ unsupported image/mask combinations, incompatible highlight Materials, and inval
 
 ## Editor behavior
 
+Standalone Canvas Stage Visuals can open the shared Hotspot Focus workspace from the Stage
+selection inspector. The Focus draft owns only the selected authored node's `inputRegion` or
+`inputRegions`: rectangle and polygon editing, explicit Image masks (including indexed Nearest
+masks), logical-pixel tolerance, and HotspotOverlay Material bindings. Existing single-region
+storage is preserved; a new collection uses named regions. Local undo/redo does not edit the
+Project; Done reconciles the draft with the latest admitted owner and creates one Stage Save Unit
+command. Cancel discards the draft. Mask source evidence is captured when a mask is first bound.
+
+The optional native highlight preview projects the merged draft into a private focused Stage
+snapshot and admits draft-only mask and Material dependencies via the semantic graph. Selecting a
+region invokes the runtime's undilated highlight renderer without changing saved files or working
+revision. The image workspace's dashed tolerance guide describes the geometric envelope in Visual
+logical pixels, not a dilation of the raster mask. Legacy Room background and Interactable Focus
+continue to serialize their original V1 geometry until the single schema cutover (#735).
+
 Hotspot authoring separates geometry from semantics. The owning Room or Interactable editor keeps
 the Hotspot collection and semantic fields such as target, condition, cursor, highlight, input order,
 ID, and label. `Edit geometry` opens **Hotspot Focus**, a reusable temporary full-tab workspace over

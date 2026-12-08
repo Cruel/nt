@@ -372,6 +372,63 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                           (options.subject != "stage" && options.camera) ||
                           (!animation && options.motion)))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
+        // This is a private projection of the admitted working snapshot. Never
+        // apply the Focus draft to the ProjectSession or its source files.
+        if (!options.hotspot_focus.is_null()) {
+            const auto& focus = options.hotspot_focus;
+            if (!interactive || options.subject != "stage" || !focus.is_object() ||
+                focus.size() != 4 || !focus.contains("nodePath") || !focus.contains("storage") ||
+                !focus.contains("regions") || !focus.contains("selectedRegion"))
+                throw Failure(4, "Invalid Stage Hotspot Focus projection.");
+            auto& stage = project.at("stages").at(options.id).at("data");
+            const auto& path = focus.at("nodePath");
+            const auto& regions = focus.at("regions");
+            const auto storage = focus.at("storage");
+            if (stage.at("space") != "canvas-2d" || !path.is_array() || path.empty() ||
+                path.size() > 128 || !regions.is_array() || regions.size() > 128 ||
+                (storage != "single" && storage != "named"))
+                throw Failure(4, "Invalid Stage Hotspot Focus origin or regions.");
+            auto* nodes = &stage.at("nodes");
+            Json* node = nullptr;
+            for (const auto& id : path) {
+                if (!id.is_string() || !nodes || !nodes->is_array())
+                    throw Failure(4, "Invalid Stage Hotspot Focus node path.");
+                auto found = std::ranges::find_if(*nodes, [&](const auto& item) {
+                    return item.at("id") == id;
+                });
+                if (found == nodes->end())
+                    throw Failure(4, "Stage Hotspot Focus node no longer exists.");
+                node = &*found;
+                nodes = node->contains("children") ? &node->at("children") : nullptr;
+            }
+            if (!node || !node->contains("visual") || !node->contains("bounds") ||
+                node->contains("mesh") || node->contains("composition") ||
+                (node->contains("inputRegion") != (storage == "single")) ||
+                (storage == "single" && regions.size() > 1))
+                throw Failure(4, "Stage Hotspot Focus requires a standalone planar Visual.");
+            std::set<std::string> ids;
+            for (const auto& region : regions) {
+                if (!region.is_object() || region.at("shape") == "box" ||
+                    !ids.insert(region.at("id").get<std::string>()).second ||
+                    (storage == "single" && region.at("id") != node->at("id")))
+                    throw Failure(4, "Invalid Stage Hotspot Focus region.");
+            }
+            const auto& selected = focus.at("selectedRegion");
+            if (!selected.is_null() &&
+                (!selected.is_string() || !ids.contains(selected.get<std::string>())))
+                throw Failure(4, "Unknown selected Stage Hotspot Focus region.");
+            node->erase("inputRegion");
+            node->erase("inputRegions");
+            if (storage == "single") {
+                if (!regions.empty()) {
+                    auto region = regions.front();
+                    region.erase("id");
+                    (*node)["inputRegion"] = std::move(region);
+                }
+            } else {
+                (*node)["inputRegions"] = regions;
+            }
+        }
         const auto& localization = project.at("localization");
         const auto locale = options.locale.empty()
                                 ? localization.at("defaultLocale").get<std::string>()
@@ -809,6 +866,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
             data["textStylePlayback"] = true;
+        if (!options.hotspot_focus.is_null() && !options.hotspot_focus.at("selectedRegion").is_null())
+            data["hotspotFocus"] = {{"nodePath", options.hotspot_focus.at("nodePath")},
+                                    {"regionId", options.hotspot_focus.at("selectedRegion")}};
         if (interactive) {
             // Non-text spatial previews keep their existing compact payload.
             const auto contains_text = [](const auto& self, const Json& value) -> bool {
@@ -1342,6 +1402,11 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");
+        if (inputs.contains("hotspotFocus")) {
+            if (options.subject != "stage")
+                throw Failure(4, "Hotspot Focus is only supported for Stage previews.");
+            options.hotspot_focus = object(inputs, "hotspotFocus");
+        }
         if (options.subject != "layout" && options.subject != "room") {
             if (!inputs.contains("sampleTimeMs"))
                 throw Failure(4, "Focused sample time is missing.");

@@ -2600,6 +2600,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         .accessibility = document.environment.accessibility};
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
+    state.hotspot_focus = document.hotspot_focus;
     state.static_only = request.static_only;
     state.world_catalog.text_style_playback = document.text_style_playback;
     if (document.localization)

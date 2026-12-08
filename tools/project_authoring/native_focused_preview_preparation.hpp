@@ -40,6 +40,7 @@ struct FocusedStageOptions {
     std::optional<FocusedEditorDisplayPreference> editor_display;
     std::optional<std::string> sample_text = std::nullopt;
     bool text_playback = false;
+    nlohmann::json hotspot_focus = nullptr;
 };
 
 struct PreparedFocusedStage {

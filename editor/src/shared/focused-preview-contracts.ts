@@ -3,7 +3,7 @@ import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { entityIdSchema } from './project-schema/authoring-common';
-import { spatialTransformSchema } from './project-schema/authoring-spatial';
+import { spatialTransformSchema, stageNamedInputRegionSchema } from './project-schema/authoring-spatial';
 import { compositionSchemas } from './project-schema/authoring-composition-contract';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
@@ -79,15 +79,23 @@ export type RoomPreviewInputs = z.infer<typeof roomPreviewInputsSchema>;
 export const layoutPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
 });
-export const stagePreviewInputsSchema = strict({
+const spatialPreviewInputsSchema = strict({
   displayPreference: previewDisplayPreferenceSchema,
   sampleTimeMs: z.number().int().nonnegative().max(86_400_000).nullable().default(null),
 });
-export const compositionPreviewInputsSchema = stagePreviewInputsSchema.extend({
+export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
+  hotspotFocus: strict({
+    nodePath: z.array(entityIdSchema).min(1).max(128),
+    storage: z.enum(['single', 'named']),
+    regions: z.array(stageNamedInputRegionSchema).max(128),
+    selectedRegion: entityIdSchema.nullable(),
+  }).optional(),
+});
+export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
   testInputs: compositionSchemas.values.default({}),
 });
-export const textStylePreviewInputsSchema = stagePreviewInputsSchema.extend({
+export const textStylePreviewInputsSchema = spatialPreviewInputsSchema.extend({
   playback: z.boolean().optional(),
   locale: z.string().max(256).optional(),
   sampleText: z

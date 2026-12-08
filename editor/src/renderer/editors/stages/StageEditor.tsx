@@ -28,6 +28,9 @@ import {
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
+import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
+import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
+import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import {
@@ -60,6 +63,11 @@ export function StageEditor({
   const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.admittedProject);
   const stageId = tab.resource?.entityId ?? '';
+  const hotspotFocus = useHotspotFocusStore((state) => state.sessionsByTabId[tab.id]);
+  useEffect(() => {
+    if (!composition && project && stageId && !hotspotFocus)
+      useHotspotFocusStore.getState().restoreStageVisual(tab.id, stageId);
+  }, [composition, project, stageId, hotspotFocus, tab.id]);
   const collection = composition ? 'compositions' : 'stages';
   const stage = project?.[collection][stageId];
   const space = composition?.space ?? (stage?.data.kind === 'stage' ? stage.data.space : undefined);
@@ -241,7 +249,7 @@ export function StageEditor({
   const singleTool = tool === 'pivot' && !rawPivotEligible ? 'select' : tool;
   const viewportTool = canvasGroup || (multiple && singleTool === 'pivot') ? 'move' : singleTool;
   useEffect(() => {
-    if (!edit) return;
+    if (!edit || hotspotFocus) return;
     const handle = (event: Event) => {
       const { tabId, tool: requested } = (event as CustomEvent<{ tabId: string; tool: unknown }>)
         .detail;
@@ -277,7 +285,7 @@ export function StageEditor({
     };
     window.addEventListener('noveltea:stage-tool', handle);
     return () => window.removeEventListener('noveltea:stage-tool', handle);
-  }, [edit, tab.id, pivotEligible, rawPivotEligible, space]);
+  }, [edit, tab.id, pivotEligible, rawPivotEligible, space, hotspotFocus]);
   const layersRef = useRef(layers);
   layersRef.current = layers;
   const readout = selectedKey
@@ -604,6 +612,9 @@ export function StageEditor({
     pivotEnabled,
     snap,
   ]);
+  if (!composition && hotspotFocus?.stageVisual && project) {
+    return <HotspotFocusWorkspace tabId={tab.id} projectAssets={project.assets} createHotspot={() => { throw new Error('Stage Focus requires canonical Input Regions'); }} />;
+  }
   if (!stage || !space)
     return (
       <div className="p-4 text-sm text-muted-foreground">
@@ -965,6 +976,12 @@ export function StageEditor({
                     .join(', ')}
                 </dd>
               </dl>
+              {!composition && edit && selectedKeys.length === 1 && !selection.compositionId && project &&
+                captureStageVisualFocus(project, { stageId, nodePath: JSON.parse(selection.key) as string[] }) && (
+                <button type="button" className="mt-3 rounded border px-2 py-1" onClick={() => {
+                  useHotspotFocusStore.getState().startStageVisual(tab.id, { stageId, nodePath: JSON.parse(selection.key) as string[] });
+                }}>{t('hotspots.focus.editRegions')}</button>
+              )}
               {selection.node.text && project && (
                 <StageTextInspector
                   key={selection.key}

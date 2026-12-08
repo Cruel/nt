@@ -168,6 +168,7 @@ const inputRegion = z
     signal: compositionSchemas.emission.optional(),
   })
   .strict();
+export const stageNamedInputRegionSchema = inputRegion.extend({ id: entityIdSchema });
 const layoutSurface = z
   .object({
     layout: layoutRefSchema,
@@ -270,7 +271,7 @@ const nodeFields = z
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z
-      .array(inputRegion.extend({ id: entityIdSchema }))
+      .array(stageNamedInputRegionSchema)
       .max(128)
       .optional(),
     layoutSurface: layoutSurface.optional(),

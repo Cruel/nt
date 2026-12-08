@@ -41,6 +41,10 @@ import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { isTextEntryKeyboardTarget } from '@/components/image-stage/keyboard-target';
 import { useHotspotFocusStore } from './hotspot-focus-store';
 import type { EditableHotspot } from './hotspot-types';
+import { stageFocusGeometry, stageFocusItem } from './stage-visual-focus-items';
+import { StageVisualFocusFields } from './StageVisualFocusFields';
+import { projectStageVisualFocus, type StageVisualRegion } from './stage-visual-focus-session';
+import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { FocusTransitionImagePresentation } from '@/components/focus-transition/focus-transition-presentation';
 
 export interface HotspotFocusWorkspaceHandle {
@@ -86,6 +90,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     const add = useHotspotFocusStore((state) => state.add);
     const setBounds = useHotspotFocusStore((state) => state.setBounds);
     const setMotionKeyframe = useHotspotFocusStore((state) => state.setMotionKeyframe);
+    const setStageRegion = useHotspotFocusStore((state) => state.setStageRegion);
     const remove = useHotspotFocusStore((state) => state.delete);
     const undo = useHotspotFocusStore((state) => state.undo);
     const redo = useHotspotFocusStore((state) => state.redo);
@@ -99,21 +104,22 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     const [alphaCoverage, setAlphaCoverage] = useState<ImageData | null>(null);
     const [imageRect, setImageRect] = useState<StageRect | null>(null);
     const [motionTimeMs, setMotionTimeMs] = useState(0);
+    const [showNativeFocusPreview, setShowNativeFocusPreview] = useState(true);
     const [motionPlaying, setMotionPlaying] = useState(false);
     const [selectedMotionId, setSelectedMotionId] = useState<string | null>(null);
     const [motionInterpolation, setMotionInterpolation] = useState<'hold' | 'linear'>('hold');
     const workspaceRef = useRef<HTMLDivElement | null>(null);
 
     const animation = useMemo(() => {
-      if (!session || session.ownerKind !== 'interactable' || !isAuthoringProjectView(project))
+      if (!session || !isAuthoringProjectView(project))
         return null;
-      const record = project.interactables[session.ownerId];
+      const record = session.ownerKind === 'interactable' ? project.interactables[session.ownerId] : undefined;
       const interactable = record
         ? parseInteractableData(
             resolveGameplayInstanceRecord(project, 'interactable', record)?.data,
           )
         : null;
-      const visual = interactable?.presentation.visual;
+      const visual = session.stageVisual?.baseline.visual ?? interactable?.presentation.visual;
       if (visual?.kind !== 'animation') return null;
       const parsed = animationDataSchema.safeParse(
         project.animations[visual.animation.$ref.id]?.data,
@@ -319,10 +325,29 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [tabId]);
 
+    const focusProjection = useMemo(() => {
+      if (!session?.stageVisual || !isAuthoringProjectView(project)) return null;
+      return projectStageVisualFocus(project, session.stageVisual.baseline,
+        session.history.present.map((item) => item.stageRegion!), session.stageVisual.maskSources);
+    }, [project, session?.stageVisual, session?.history.present]);
+    const focusPreviewRoot = useMemo(() => ({ kind: 'stage-preview' as const, recordId: session?.stageVisual?.baseline.origin.stageId ?? '' }), [session?.stageVisual?.baseline.origin.stageId]);
+    const previewSampleTime = motionPlaying ? null : Math.round(motionTimeMs);
+    const focusPreviewInputs = useMemo(() => {
+      if (!session?.stageVisual || !focusProjection?.ok) return null;
+      return { sampleTimeMs: previewSampleTime, hotspotFocus: {
+        nodePath: session.stageVisual.baseline.origin.nodePath,
+        storage: session.stageVisual.baseline.storage,
+        regions: focusProjection.regions,
+        selectedRegion: focusProjection.regions.some((region) => region.id === session.selectedHotspotId) ? session.selectedHotspotId : null,
+      } };
+    }, [session?.stageVisual, session?.selectedHotspotId, focusProjection, previewSampleTime]);
     if (!session) return null;
     const hotspots = session.history.present;
-    const canDraw = session.mode === 'rectangles';
+    const stageVisual = session.stageVisual;
+    const canDraw = session.mode !== 'visual-alpha';
+    const canCreate = canDraw && (!stageVisual || (hotspots.length < 128 && (stageVisual.baseline.storage === 'named' || hotspots.length === 0)));
     const sampledHotspots = hotspots.flatMap((item) => {
+      if (stageVisual) return [stageFocusGeometry(item, stageVisual.baseline.bounds)];
       if (!item.shape) return [{ id: item.id, label: item.label, inputOrder: item.inputOrder }];
       const bounds = motion
         ? sampleHotspotMotionTrack(
@@ -341,6 +366,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       else void action();
     };
     const nextId = () => {
+      if (stageVisual?.baseline.storage === 'single') return stageVisual.baseline.origin.nodePath.at(-1)!;
       const ids = new Set(hotspots.map((item) => item.id));
       for (let index = 1; ; index += 1) {
         const id = index === 1 ? 'hotspot' : `hotspot-${index}`;
@@ -352,6 +378,10 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         2147483647,
         hotspots.reduce((maximum, item) => Math.max(maximum, item.inputOrder), -1) + 1,
       );
+    const addStageRegion = (region: Omit<StageVisualRegion, 'id'>) => {
+      if (!stageVisual || !canCreate) return;
+      add(tabId, stageFocusItem({ ...region, id: nextId(), inputOrder: nextInputOrder() }, stageVisual.baseline.bounds));
+    };
 
     return (
       <div
@@ -367,7 +397,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
           <div className="mr-auto min-w-0">
             <div className="truncate text-sm font-medium">{t('hotspots.focus.title')}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {canDraw ? t('hotspots.focus.rectangleHelp') : t('hotspots.focus.alphaHelp')}
+              {stageVisual ? t('hotspots.focus.regionHelp') : canDraw ? t('hotspots.focus.rectangleHelp') : t('hotspots.focus.alphaHelp')}
             </div>
           </div>
           <Button
@@ -450,23 +480,23 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               <span className="tabular-nums">
                 {Math.round(motionTimeMs)} / {motionDurationMs} ms
               </span>
-              <Button
+              {!stageVisual && <Button
                 type="button"
                 size="sm"
                 variant={motionInterpolation === 'hold' ? 'default' : 'outline'}
                 onClick={() => setMotionInterpolation('hold')}
               >
                 {t('hotspots.focus.hold')}
-              </Button>
-              <Button
+              </Button>}
+              {!stageVisual && <Button
                 type="button"
                 size="sm"
                 variant={motionInterpolation === 'linear' ? 'default' : 'outline'}
                 onClick={() => setMotionInterpolation('linear')}
               >
                 {t('hotspots.focus.linear')}
-              </Button>
-              {session.selectedHotspotId ? (
+              </Button>}
+              {!stageVisual && session.selectedHotspotId ? (
                 <>
                   <Button
                     type="button"
@@ -547,7 +577,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               </div>
             </div>
           ) : null}
-          {canDraw ? (
+          {canCreate ? (
             <Button
               type="button"
               size="sm"
@@ -558,6 +588,9 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               {t('hotspots.focus.rectangle')}
             </Button>
           ) : null}
+          {stageVisual && canCreate && <Button type="button" size="sm" variant={session.tool === 'draw-polygon' ? 'default' : 'outline'} aria-pressed={session.tool === 'draw-polygon'} onClick={() => setTool(tabId, 'draw-polygon')} title={t('hotspots.focus.polygonHelp')}>
+            {t('hotspots.focus.polygon')}
+          </Button>}
           <Button
             type="button"
             size="sm"
@@ -646,9 +679,9 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         {!imageSize ? (
           <div className="p-4 text-sm text-destructive">{t('hotspots.invalidImage')}</div>
         ) : (
-          <div className="relative z-10 min-h-0 flex-1 overflow-visible">
+          <div className="relative z-10 flex min-h-0 flex-1 overflow-visible">
             <HotspotImageStage
-              className="h-full min-h-0"
+              className="h-full min-h-0 min-w-0 flex-1"
               imageUrl={imageUrl}
               imageSize={imageSize}
               zoomBasis="native"
@@ -664,12 +697,18 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               onSelectionChange={(selectedHotspotId) => setSelection(tabId, selectedHotspotId)}
               onCameraChange={(camera) => setCamera(tabId, camera)}
               onCreate={(bounds) => {
-                if (!canDraw) return;
+                if (!canCreate) return;
+                if (stageVisual) { addStageRegion({ shape: 'normalized-rect', rect: bounds }); return; }
                 add(tabId, createHotspot(nextId(), nextInputOrder(), bounds));
               }}
+              onCreatePolygon={stageVisual ? (vertices) => addStageRegion({ shape: 'polygon', polygon: vertices.map(({ x, y }) => [x, y]) }) : undefined}
+              onCommitPolygon={stageVisual ? (id, vertices) => {
+                const region = hotspots.find((item) => item.id === id)?.stageRegion;
+                if (region?.shape === 'polygon') setStageRegion(tabId, { ...region, polygon: vertices.map(({ x, y }) => [x, y]) });
+              } : undefined}
               onCancelCreate={() => setTool(tabId, 'select')}
               onCommitBounds={(id, bounds) => {
-                if (motion)
+                if (motion && !stageVisual)
                   setMotionKeyframe(
                     tabId,
                     id,
@@ -686,6 +725,21 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               keyboardDeleteEnabled={canDraw}
               deferSpatialLayersUntilImageReady
             />
+            {stageVisual && isAuthoringProjectView(project) && <div className="flex min-h-0 w-72 shrink-0 flex-col overflow-y-auto border-l">
+              <Button variant="ghost" size="sm" aria-pressed={showNativeFocusPreview} onClick={() => setShowNativeFocusPreview((value) => !value)}>{t('hotspots.focus.nativePreview')}</Button>
+              {showNativeFocusPreview && (focusPreviewInputs ? <DerivedPreviewPane
+                ownerTabId={tabId} paneId="hotspot-focus" previewMode="stage" root={focusPreviewRoot}
+                inputs={focusPreviewInputs} className="h-44 shrink-0 bg-zinc-950" /> :
+                <p className="px-3 py-2 text-xs text-muted-foreground">{t('hotspots.focus.previewUnavailable')}</p>)}
+              <StageVisualFocusFields
+              project={project}
+              regions={hotspots.map((item) => item.stageRegion!)}
+              selectedId={session.selectedHotspotId}
+              onSelect={(id) => setSelection(tabId, id)}
+              onChange={(region) => setStageRegion(tabId, region)}
+              onDelete={(id) => remove(tabId, id)}
+              />
+            </div>}
           </div>
         )}
       </div>

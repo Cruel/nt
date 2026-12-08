@@ -269,6 +269,48 @@ int main(int argc, char** argv)
         Fixture fixture(argv[1]);
         const auto root = fixture.directory / "project";
         const auto staging = fixture.directory / "private";
+        // A real admitted standalone Stage, with a mask not referenced by its
+        // persisted Visual. Focus may add that root without touching the source.
+        {
+            Fixture focus_fixture(argv[1]);
+            const auto focus_root = focus_fixture.directory / "project";
+            const auto file = focus_root / "records/stages/layered.yaml";
+            std::ofstream(file, std::ios::trunc)
+                << "id: layered\nlabel: Focus witness\ndata:\n  space: canvas-2d\n"
+                   "  nodes:\n    - id: camera\n      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n"
+                   "    - id: visual\n      bounds: {x: 0, \"y\": 0, width: 200, height: 200}\n"
+                   "      visual: {kind: image, image: red}\n";
+            std::string focus_error;
+            const auto focus_session = authoring::ProjectSession::open_editor(focus_root, focus_error);
+            require(focus_session != nullptr, focus_error);
+            const auto admitted = focus_session->prepare_focused_working(
+                0, "stage", "layered", "", {"assets/white"}, true);
+            require(admitted.accepted && admitted.owners.contains("assets/white"), admitted.error);
+            cli::FocusedStageOptions live{.id = "layered", .request_id = "focus-witness"};
+            live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            live.hotspot_focus = {{"nodePath", {"visual"}}, {"storage", "named"},
+                {"regions", nlohmann::json::array({{{"id", "triangle"}, {"shape", "polygon"},
+                    {"polygon", {{0, 0}, {1, 0}, {0, 1}}}, {"hitTolerance", 6},
+                    {"alphaMask", {{"$ref", {{"collection", "assets"}, {"id", "white"}}}}},
+                    {"maskMode", "indexed"}, {"maskIndex", 255}, {"highlight", {{"kind", "default"}}}}})},
+                {"selectedRegion", "triangle"}};
+            const auto focused = cli::prepare_focused_stage(
+                admitted, focus_root, focus_fixture.directory / "private", live);
+            require(focused.prepared.has_value(), focused.diagnostics.empty()
+                ? "Focus draft did not prepare." : focused.diagnostics.front().message);
+            const auto& wire = focused.prepared->request_wire.at("data");
+            require(wire.at("hotspotFocus").at("regionId") == "triangle" &&
+                        wire.at("stages").at(0).at("nodes").at(1).at("inputRegions").at(0).at("maskIndex") == 255,
+                    "Draft geometry or selected highlight was lost during lowering.");
+            require(focus_session->working_revision() == 0 &&
+                        cli::verify_focused_source_revisions(admitted, focus_root),
+                    "Focus preparation mutated admitted working or disk source.");
+            const auto invalid_dir = focus_fixture.directory / "invalid";
+            fs::create_directory(invalid_dir);
+            live.hotspot_focus["nodePath"] = {"camera"};
+            require(!cli::prepare_focused_stage(admitted, focus_root, invalid_dir, live).prepared,
+                    "Focus accepted a non-Visual origin.");
+        }
         std::ofstream(root / "records/stages/layered-pan.yaml", std::ios::trunc) << "broken: [\n";
         std::string error;
         const auto session = authoring::ProjectSession::open_editor(root, error);

@@ -2823,7 +2823,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                                        : subject == "layout"      ? "layouts"
                                        : subject == "room"        ? "rooms"
                                                                   : "";
-        if (collection.empty() || id.empty() || (subject != "composition" && !input_owners.empty()))
+        if (collection.empty() || id.empty() ||
+            (subject != "composition" && subject != "stage" && !input_owners.empty()))
             return reject("Unsupported focused Project subject or empty ID.");
         const auto proof = semantic_graph_proof(expected_revision);
         if (!proof.generation)
@@ -2929,10 +2930,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto split = owner.find('/');
             const auto family = owner.substr(0, split);
             if (split == owner.npos ||
-                (family != "assets" && family != "animations" && family != "materials" &&
-                 family != "motion-tracks") ||
+                (family != "assets" && family != "materials" &&
+                 (subject != "composition" || (family != "animations" && family != "motion-tracks"))) ||
                 !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
-                return reject("Missing focused Composition input dependency: " + owner);
+                return reject("Missing focused preview input dependency: " + owner);
             result.owners.insert(owner);
         }
         std::map<std::string, std::vector<const Json*>> outgoing;

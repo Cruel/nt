@@ -590,6 +590,11 @@ struct TypedEditorStagePreviewDocument {
         CompositionInputs inputs;
     };
     std::optional<CompositionContext> composition_context;
+    struct HotspotFocus {
+        StageNodePath node_path;
+        InputRegionId region;
+    };
+    std::optional<HotspotFocus> hotspot_focus;
 };
 
 using TypedEditorPreviewDocument =

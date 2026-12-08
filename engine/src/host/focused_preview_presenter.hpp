@@ -108,6 +108,11 @@ public:
     {
         return m_committed.world ? &*m_committed.world : nullptr;
     }
+    [[nodiscard]] const std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus>&
+    committed_hotspot_focus() const noexcept
+    {
+        return m_committed.hotspot_focus;
+    }
     [[nodiscard]] const core::RoomPresentationResolution*
     committed_room_resolution_for_testing() const noexcept
     {
@@ -126,6 +131,7 @@ private:
         std::optional<core::RuntimePresentationSnapshot> snapshot;
         core::StageOccurrences occurrences;
         std::optional<std::uint64_t> sample_time_ms;
+        std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;
         std::uint64_t sample_generation = 0;
         std::uint64_t sample_request_seq = 0;

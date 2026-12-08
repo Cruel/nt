@@ -4453,16 +4453,30 @@ void Engine::Impl::render()
     const auto prepare_stage_outputs = [&](const std::vector<RealizedStageOutput>& outputs,
                                            core::PresentationSnapshotRevision revision,
                                            bool with_highlight = true) {
-        const auto selected = with_highlight && stage_backend.revision() == revision && !transition
+        auto selected = with_highlight && stage_backend.revision() == revision && !transition
                                   ? stage_input.highlighted()
                                   : std::nullopt;
+        bool focus_highlight = false;
+        if (with_highlight && !transition && &stage_backend == &m_focused_stage &&
+            stage_backend.revision() == revision) {
+            if (const auto& focus = m_preview_host.focused_hotspot_focus(); focus) {
+                focus_highlight = true;
+                selected.reset();
+                if (const auto* frame = stage_backend.frame(revision); frame && frame->snapshot)
+                    for (const auto& stage : frame->snapshot->stages)
+                        for (const auto& node : stage.nodes)
+                            if (node.key.address.composition_instances.empty() &&
+                                node.key.address.terminal == focus->node_path)
+                                selected = StageHotspotSelection{node.occurrence, focus->region};
+            }
+        }
         return make_stage_draw_plan(outputs,
                                     {static_cast<float>(m_renderer.reference_width()),
                                      static_cast<float>(m_renderer.reference_height())},
                                     [&](const auto& output) -> std::optional<CanvasHighlight> {
                                         return selected ? stage_backend.highlight(
                                                               revision, output, *selected,
-                                                              stage_input.highlight_pressed())
+                                                              !focus_highlight && stage_input.highlight_pressed())
                                                         : std::nullopt;
                                     });
     };
