@@ -377,7 +377,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!options.hotspot_focus.is_null()) {
             const auto& focus = options.hotspot_focus;
             if (!interactive || options.subject != "stage" || !focus.is_object() ||
-                focus.size() != (focus.contains("motionId") ? 5 : 4) || !focus.contains("nodePath") || !focus.contains("storage") ||
+                focus.size() != (focus.contains("motionId") ? 5 : 4) ||
+                !focus.contains("nodePath") || !focus.contains("storage") ||
                 !focus.contains("regions") || !focus.contains("selectedRegion"))
                 throw Failure(4, "Invalid Stage Hotspot Focus projection.");
             auto& stage = project.at("stages").at(options.id).at("data");
@@ -393,9 +394,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             for (const auto& id : path) {
                 if (!id.is_string() || !nodes || !nodes->is_array())
                     throw Failure(4, "Invalid Stage Hotspot Focus node path.");
-                auto found = std::ranges::find_if(*nodes, [&](const auto& item) {
-                    return item.at("id") == id;
-                });
+                auto found = std::ranges::find_if(
+                    *nodes, [&](const auto& item) { return item.at("id") == id; });
                 if (found == nodes->end())
                     throw Failure(4, "Stage Hotspot Focus node no longer exists.");
                 node = &*found;
@@ -561,8 +561,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     lower_focused_room_semantics(*room_lua_project, options.id, locale);
             }
         } else if (room)
-            initial_room_project = compile_native_compiled_project(presentation_project,
-                                                                    &staging.revisions);
+            initial_room_project =
+                compile_native_compiled_project(presentation_project, &staging.revisions);
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
             const auto motion =
@@ -874,7 +874,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
             data["textStylePlayback"] = true;
-        if (!options.hotspot_focus.is_null() && !options.hotspot_focus.at("selectedRegion").is_null())
+        if (!options.hotspot_focus.is_null() &&
+            !options.hotspot_focus.at("selectedRegion").is_null())
             data["hotspotFocus"] = {{"nodePath", options.hotspot_focus.at("nodePath")},
                                     {"regionId", options.hotspot_focus.at("selectedRegion")}};
         if (interactive) {
@@ -982,18 +983,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         region && region->uses_explicit_mask_coverage() && region->alpha_mask)
                         explicit_region_masks.insert(*region->alpha_mask);
                     if (const auto* surface = std::get_if<core::DropSurface>(&attachment))
-                        std::visit([&](const auto& geometry) {
-                            using T = std::decay_t<decltype(geometry)>;
-                            if constexpr (std::is_same_v<T, core::CanvasDropRegion>) {
-                                if (geometry.region.mask)
-                                    explicit_region_masks.insert(*geometry.region.mask);
-                                if (geometry.depth)
-                                    explicit_region_masks.insert(geometry.depth->image);
-                            } else if constexpr (std::is_same_v<T, core::WorldDropPlane>) {
-                                if (geometry.region.mask)
-                                    explicit_region_masks.insert(*geometry.region.mask);
-                            }
-                        }, surface->geometry);
+                        std::visit(
+                            [&](const auto& geometry) {
+                                using T = std::decay_t<decltype(geometry)>;
+                                if constexpr (std::is_same_v<T, core::CanvasDropRegion>) {
+                                    if (geometry.region.mask)
+                                        explicit_region_masks.insert(*geometry.region.mask);
+                                    if (geometry.depth)
+                                        explicit_region_masks.insert(geometry.depth->image);
+                                } else if constexpr (std::is_same_v<T, core::WorldDropPlane>) {
+                                    if (geometry.region.mask)
+                                        explicit_region_masks.insert(*geometry.region.mask);
+                                }
+                            },
+                            surface->geometry);
                 }
                 self(self, node.children);
             }

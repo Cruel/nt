@@ -1081,9 +1081,12 @@ napi_value call(napi_env env, napi_callback_info info)
                             self(self, entry);
                     }
                 };
-                for (const auto& region : preview_inputs.at("hotspotFocus").at("regions").array_range()) {
-                    if (region.contains("alphaMask")) collect(collect, region.at("alphaMask"));
-                    if (region.contains("highlight")) collect(collect, region.at("highlight"));
+                for (const auto& region :
+                     preview_inputs.at("hotspotFocus").at("regions").array_range()) {
+                    if (region.contains("alphaMask"))
+                        collect(collect, region.at("alphaMask"));
+                    if (region.contains("highlight"))
+                        collect(collect, region.at("highlight"));
                 }
             }
             const auto sample_text =

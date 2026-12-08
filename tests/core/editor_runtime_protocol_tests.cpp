@@ -1103,10 +1103,11 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
     auto focus = stage_data;
-    focus["stages"][0]["nodes"].push_back({
-        {"id", "visual"}, {"bounds", {{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}},
-        {"visual", {{"kind", "image"}, {"image", "image"}}},
-        {"inputRegions", nlohmann::json::array({{{"id", "hit"}, {"shape", "bounds"}}})}});
+    focus["stages"][0]["nodes"].push_back(
+        {{"id", "visual"},
+         {"bounds", {{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}},
+         {"visual", {{"kind", "image"}, {"image", "image"}}},
+         {"inputRegions", nlohmann::json::array({{{"id", "hit"}, {"shape", "bounds"}}})}});
     focus["hotspotFocus"] = {{"nodePath", {"visual"}}, {"regionId", "hit"}};
     const auto focused = decode_editor_stage_preview_document_text(focus.dump());
     REQUIRE(focused);
@@ -1114,9 +1115,10 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     CHECK(focused.value().hotspot_focus->region.text() == "hit");
     CHECK(focused.value().hotspot_focus->node_path.front().text() == "visual");
     const auto& focused_node = focused.value().definitions->stages.begin()->second.nodes.back();
-    const auto region_attachment = std::ranges::find_if(focused_node.attachments, [](const auto& attachment) {
-        return std::holds_alternative<InputRegion>(attachment);
-    });
+    const auto region_attachment =
+        std::ranges::find_if(focused_node.attachments, [](const auto& attachment) {
+            return std::holds_alternative<InputRegion>(attachment);
+        });
     REQUIRE(region_attachment != focused_node.attachments.end());
     CHECK(std::get<InputRegion>(*region_attachment).admits_input);
     CHECK_FALSE(std::get<InputRegion>(*region_attachment).target.has_value());
