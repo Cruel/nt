@@ -612,7 +612,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 !seen.emplace(claim.mount, claim.node).second)
                 return graph_error<FeatureContractGraph>(
                     "spatial.invalid_drop_claim", "Missing mount or duplicate Drop Surface claim");
-            const auto mount = std::ranges::find(mounts->second, claim.mount, &RoomStageMount::slot);
+            const auto mount =
+                std::ranges::find(mounts->second, claim.mount, &RoomStageMount::slot);
             if (mount == mounts->second.end())
                 return graph_error<FeatureContractGraph>(
                     "spatial.invalid_drop_claim", "Drop Surface claim references an unknown mount");
@@ -650,8 +651,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                     std::get_if<WorldDropSlots>(&std::get<DropSurface>(*attachment).geometry))
                 for (const auto& slot : pool->slots)
                     if (!find_node(slot.anchor))
-                        return graph_error<FeatureContractGraph>(
-                            "spatial.invalid_drop_slot", "Drop Slot anchor is unresolved");
+                        return graph_error<FeatureContractGraph>("spatial.invalid_drop_slot",
+                                                                 "Drop Slot anchor is unresolved");
         }
     }
 

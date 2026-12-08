@@ -84,7 +84,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RoomNavigationTransition } from '../../../shared/project-schema/authoring-rooms';
-import { changeRoomNavigationKind, RoomNavigationPolicyFields } from '../rooms/RoomNavigationPolicyFields';
+import {
+  changeRoomNavigationKind,
+  RoomNavigationPolicyFields,
+} from '../rooms/RoomNavigationPolicyFields';
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import {
   audioPurposeValues,
@@ -1703,9 +1706,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
     setResolutionDialogOpen(true);
   }
 
-  function setRoomNavigationTransition(
-    transition: RoomNavigationTransition,
-  ) {
+  function setRoomNavigationTransition(transition: RoomNavigationTransition) {
     if (!settings) return false;
     return commandSucceeded(
       runProjectCommand(
@@ -3165,11 +3166,13 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 />
               </div>
             ) : null}
-            {project && <RoomNavigationPolicyFields
-              project={project}
-              transition={settings.presentation.roomNavigationTransition}
-              onChange={setRoomNavigationTransition}
-            />}
+            {project && (
+              <RoomNavigationPolicyFields
+                project={project}
+                transition={settings.presentation.roomNavigationTransition}
+                onChange={setRoomNavigationTransition}
+              />
+            )}
             <label className="flex items-center gap-2">
               <ProjectFieldSwitch
                 tabId={tab.id}

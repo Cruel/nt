@@ -646,7 +646,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 : GameplayCommand::Value(SetVisibleCommand{std::move(*subject), *state})};
     }
     if (*kind == "move-instance") {
-        decoder.object(value, pointer, {"id", "kind", "location", "roomPresentation", "subject", "drop"});
+        decoder.object(value, pointer,
+                       {"id", "kind", "location", "roomPresentation", "subject", "drop"});
         auto subject = location_subject("subject");
         auto target = location("location");
         auto presentation = RoomPresentationPolicy::Resolve;
@@ -678,7 +679,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
             }
             const auto* index = decoder.member(*selection, "claimIndex", p);
             const auto claim = index ? decoder.unsigned_integer<std::uint32_t>(
-                *index, pointer_child(p, "claimIndex")) : std::nullopt;
+                                           *index, pointer_child(p, "claimIndex"))
+                                     : std::nullopt;
             if (!claim)
                 return std::nullopt;
             drop = DropSelection{*claim};
@@ -686,11 +688,13 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 const auto tp = pointer_child(p, "target");
                 const auto* kind_value = decoder.member(*selected, "kind", tp);
                 const auto kind = kind_value
-                    ? decoder.string(*kind_value, pointer_child(tp, "kind")) : std::nullopt;
+                                      ? decoder.string(*kind_value, pointer_child(tp, "kind"))
+                                      : std::nullopt;
                 const auto coordinate = [&](const char* name) -> std::optional<float> {
                     const auto* member = decoder.member(*selected, name, tp);
-                    const auto parsed = member
-                        ? decoder.finite_number(*member, pointer_child(tp, name)) : std::nullopt;
+                    const auto parsed =
+                        member ? decoder.finite_number(*member, pointer_child(tp, name))
+                               : std::nullopt;
                     if (!parsed || std::abs(*parsed) > std::numeric_limits<float>::max()) {
                         decoder.error(k_code_variant, "Invalid Drop target coordinate.",
                                       pointer_child(tp, name));
@@ -712,7 +716,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                         return std::nullopt;
                     const auto* index_value = decoder.member(*selected, "index", tp);
                     const auto slot = index_value ? decoder.unsigned_integer<std::uint32_t>(
-                        *index_value, pointer_child(tp, "index")) : std::nullopt;
+                                                        *index_value, pointer_child(tp, "index"))
+                                                  : std::nullopt;
                     const auto x = coordinate("offsetX"), y = coordinate("offsetY");
                     if (!slot || !x || !y)
                         return std::nullopt;
@@ -723,12 +728,11 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 }
             }
         }
-        return subject && target
-                   ? std::optional<GameplayCommand>(GameplayCommand{
-                         std::move(*id), MoveInstanceCommand{std::move(*subject),
-                                                             std::move(*target), presentation,
-                                                             std::move(drop)}})
-                   : std::nullopt;
+        return subject && target ? std::optional<GameplayCommand>(GameplayCommand{
+                                       std::move(*id),
+                                       MoveInstanceCommand{std::move(*subject), std::move(*target),
+                                                           presentation, std::move(drop)}})
+                                 : std::nullopt;
     }
     if (*kind == "create-room" || *kind == "create-character") {
         if (*kind == "create-room")

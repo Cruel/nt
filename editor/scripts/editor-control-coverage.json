@@ -370,7 +370,7 @@
     "project/ProjectSettingsEditor.tsx": {
       "onBlur": 2,
       "onCategoryChange": 1,
-      "onChange": 23,
+      "onChange": 24,
       "onCheckedChange": 4,
       "onClick": 23,
       "onCommit": 8,
@@ -412,7 +412,7 @@
       "onBlur": 3,
       "onBulkStackingAction": 1,
       "onCategoryChange": 1,
-      "onChange": 34,
+      "onChange": 35,
       "onClick": 34,
       "onCommit": 1,
       "onDelete": 2,
@@ -433,10 +433,10 @@
       "onRename": 2,
       "onRequestClose": 1,
       "onSelect": 4,
+      "onSelectSlot": 1,
       "onSelectedIdChange": 2,
       "onSelectedKeyChange": 4,
       "onSelectionChange": 1,
-      "onSelectSlot": 1,
       "onSemanticSelection": 1,
       "onShowUsages": 1,
       "onTraitStateChange": 1,
@@ -455,6 +455,9 @@
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onPointerDown": 1
+    },
+    "rooms/RoomNavigationPolicyFields.tsx": {
+      "onChange": 4
     },
     "rooms/RoomSemanticInputs.tsx": {
       "onBlur": 2,
@@ -551,9 +554,6 @@
       "onChange": 6,
       "onValueChange": 1
     },
-    "tests/TestSuiteEditor.tsx": {
-      "onClick": 4
-    },
     "tests/TestsEditor.tsx": {
       "onChange": 30,
       "onCheckedChange": 1,
@@ -561,6 +561,9 @@
       "onCommit": 1,
       "onDelete": 2,
       "onValueChange": 21
+    },
+    "tests/TestSuiteEditor.tsx": {
+      "onClick": 4
     },
     "traits/TraitsEditor.tsx": {
       "onChange": 6,

@@ -1237,7 +1237,8 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
                                          .assets = &fixture.assets}));
     const std::string variant = fixture.renderer.active_shader_variant();
     const auto base = "system:/shaders/bgfx/" + variant + "/transition_rule_mask";
-    fixture.replay_program = bgfx_backend::BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+    fixture.replay_program =
+        bgfx_backend::BgfxShaderLoader(fixture.assets).load_resolved_program(base);
     REQUIRE(bgfx::isValid(fixture.replay_program));
     const std::array<std::uint8_t, 8> mask{192, 192, 192, 255, 64, 64, 64, 255};
     fixture.sprite_texture = bgfx::createTexture2D(2, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
@@ -1253,13 +1254,14 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     fragment.stage = ShaderStage::Fragment;
     fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
     shader.stages = {std::move(vertex), std::move(fragment)};
-    shader.samplers = {{.name = "s_source", .stage = 0,
-                        .binding = ShaderSamplerSemantic::EngineTransitionSource},
-                       {.name = "s_target", .stage = 1,
-                        .binding = ShaderSamplerSemantic::EngineTransitionTarget},
-                       {.name = "s_rule", .stage = 2}};
-    shader.uniforms = {{.name = "u_progress", .type = ShaderUniformType::Float,
-                        .default_value = 0.0f, .binding = ShaderInputSemantic::EngineTransitionProgress}};
+    shader.samplers = {
+        {.name = "s_source", .stage = 0, .binding = ShaderSamplerSemantic::EngineTransitionSource},
+        {.name = "s_target", .stage = 1, .binding = ShaderSamplerSemantic::EngineTransitionTarget},
+        {.name = "s_rule", .stage = 2}};
+    shader.uniforms = {{.name = "u_progress",
+                        .type = ShaderUniformType::Float,
+                        .default_value = 0.0f,
+                        .binding = ShaderInputSemantic::EngineTransitionProgress}};
     MaterialDefinition material;
     material.id = noveltea::MaterialId("room-rule-mask");
     material.role = ShaderRole::Transition;
@@ -1282,8 +1284,10 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     program_pin->value.handle = fixture.replay_program.idx;
     program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
     auto mask_pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
-    mask_pin->value = {.handle = fixture.sprite_texture.idx, .path = texture_request.path,
-                       .width = 2, .height = 1};
+    mask_pin->value = {.handle = fixture.sprite_texture.idx,
+                       .path = texture_request.path,
+                       .width = 2,
+                       .height = 1};
     mask_pin->key = assets::make_texture_cache_key(texture_request, generation);
     const auto supply = [&](bool with_mask) {
         std::vector<assets::StructuredAssetLeaseRecord> records{
@@ -1297,8 +1301,8 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     supply(true);
 
     struct Resources final : SpriteResourceResolver {
-        Result<PreparedSpriteVisual, Diagnostics> resolve(std::optional<AssetId>,
-            std::optional<core::MaterialId>, std::string_view) override
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
         {
             return Result<PreparedSpriteVisual, Diagnostics>::success({});
         }
@@ -1313,37 +1317,49 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     to.attachments = from.attachments;
     to.transform.position = {0, 12, 0};
     StageNode backdrop{.id = StageNodeId::create("backdrop").value()};
-    backdrop.attachments.emplace_back(core::Visual{.color = Color{1, 0, 0, 1},
-                                                    .bounds = {-size, -size, size * 3, size * 3}});
+    backdrop.attachments.emplace_back(
+        core::Visual{.color = Color{1, 0, 0, 1}, .bounds = {-size, -size, size * 3, size * 3}});
     StageNode blue = backdrop;
     blue.id = StageNodeId::create("blue-backdrop").value();
     std::get<core::Visual>(blue.attachments.front()).color = Color{0, 0, 1, 1};
     StageNode stripe{.id = StageNodeId::create("stripe").value()};
-    stripe.attachments.emplace_back(core::Visual{.color = Color{1, 1, 1, 1},
-                                                 .bounds = {-size, 0, size * 3, 12}});
-    stripe.ambient_motion = MotionTrack{.id = MotionTrackId::create("move").value(),
-        .duration_ms = 1000, .root = MotionSegment{1000,
-            MotionKeyframes{{{}, MotionProperty::Position, {}},
-                             {{0, Vec3{0, 20, 0}}, {1000, Vec3{0, 100, 0}}}}}};
+    stripe.attachments.emplace_back(
+        core::Visual{.color = Color{1, 1, 1, 1}, .bounds = {-size, 0, size * 3, 12}});
+    stripe.ambient_motion =
+        MotionTrack{.id = MotionTrackId::create("move").value(),
+                    .duration_ms = 1000,
+                    .root = MotionSegment{
+                        1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                              {{0, Vec3{0, 20, 0}}, {1000, Vec3{0, 100, 0}}}}}};
     SpatialDefinitions definitions;
-    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D,
-        {from, to, backdrop, blue, stripe}, {{{{}, {from.id}}, ViewportOutput{}}}, {},
-        StageContinuity::Continuous});
-    definitions.room_mounts.emplace(room_a, std::vector<RoomStageMount>{{slot, stage_id, {}, from.id}});
-    definitions.room_mounts.emplace(room_b, std::vector<RoomStageMount>{{slot, stage_id, {}, to.id}});
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {from, to, backdrop, blue, stripe},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
+    definitions.room_mounts.emplace(room_a,
+                                    std::vector<RoomStageMount>{{slot, stage_id, {}, from.id}});
+    definitions.room_mounts.emplace(room_b,
+                                    std::vector<RoomStageMount>{{slot, stage_id, {}, to.id}});
     StageOccurrences occurrences;
     const RoomStageCatalog catalog{{size, size}, {}, {}, {}};
     const RoomStageGeometry geometry{};
     const PresentationLoweringDraft draft{};
     const auto project_room = [&](const RoomId& room, unsigned visit, bool show_blue) {
-        const std::array<RoomStageResolveDraft, 1> overrides{
-            RoomStageResolveDraft{stage_id, slot,
-                {{{backdrop.id}, {.visible = !show_blue, .position = std::nullopt}},
-                 {{blue.id}, {.visible = show_blue, .position = std::nullopt}}}}};
+        const std::array<RoomStageResolveDraft, 1> overrides{RoomStageResolveDraft{
+            stage_id,
+            slot,
+            {{{backdrop.id}, {.visible = !show_blue, .position = std::nullopt}},
+             {{blue.id}, {.visible = show_blue, .position = std::nullopt}}}}};
         const RoomStageSource source{
             .owner = CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(visit), room},
-            .room = room, .definition = nullptr, .presentation = draft, .overlays = {},
-            .bounded_geometry = &geometry, .stage_drafts = overrides};
+            .room = room,
+            .definition = nullptr,
+            .presentation = draft,
+            .overlays = {},
+            .bounded_geometry = &geometry,
+            .stage_drafts = overrides};
         auto projected = RoomStageProjection::prepare(occurrences, catalog, {source}, definitions);
         REQUIRE(projected);
         occurrences = std::move(projected).value();
@@ -1362,10 +1378,12 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     PresentationCoordinator coordinator(nullptr, &transitions);
     const auto operation = PresentationOperationId::from_number(1);
     REQUIRE(coordinator.accept(RoomNavigationTransitionOperation{
-        .common = {.id = operation, .duration = std::chrono::milliseconds{1000},
+        .common = {.id = operation,
+                   .duration = std::chrono::milliseconds{1000},
                    .revisions = {first, second}},
         .target = {room_a, room_b},
-        .kind = compiled::TransitionKind::Material, .color = std::nullopt,
+        .kind = compiled::TransitionKind::Material,
+        .color = std::nullopt,
         .completion = {std::bit_cast<FlowFrameId>(std::uint64_t{4}),
                        std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5})},
         .material = core::MaterialId::create("room-rule-mask").value()}));
@@ -1376,7 +1394,8 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
         std::optional<RendererScreenshotCapture> capture;
         for (unsigned frame = 0; frame < 32 && !capture; ++frame) {
             fixture.renderer.begin_frame();
-            REQUIRE(fixture.renderer.prepare_world_transition_surfaces(WorldTransitionSceneMode::Dual));
+            REQUIRE(
+                fixture.renderer.prepare_world_transition_surfaces(WorldTransitionSceneMode::Dual));
             for (const auto pass : {WorldCompositionPass::Source, WorldCompositionPass::Target}) {
                 const auto revision = pass == WorldCompositionPass::Source ? first : second;
                 auto outputs = transitions.compose(revision);
@@ -1431,17 +1450,16 @@ TEST_CASE("Room rule-mask Material composites two live retained Stage revisions"
     CHECK(sample(late, 16) != early_source);
     CHECK(sample(late, 112) != early_target);
     CHECK(fixture.renderer.world_transition_surface_diagnostics().active_native_scene_targets == 2);
-    SECTION("Skip releases the outgoing revision") {
-        transitions.skip_operation(operation);
-    }
-    SECTION("A missing author-owned rule mask fails closed") {
+    SECTION("Skip releases the outgoing revision") { transitions.skip_operation(operation); }
+    SECTION("A missing author-owned rule mask fails closed")
+    {
         supply(false);
         const auto failed = read_pixels(3, false);
         REQUIRE(failed.size() == late.size());
         CHECK(failed[4 * 16 + 2] > 220);
         CHECK(failed[4 * 112 + 2] > 220);
-        transitions.fail_operation(operation,
-            {.code = "presentation.transition_material_failed", .message = "Rule mask is not resident"});
+        transitions.fail_operation(operation, {.code = "presentation.transition_material_failed",
+                                               .message = "Rule mask is not resident"});
         const auto facts = transitions.take_acknowledgements();
         REQUIRE_FALSE(facts.empty());
         CHECK(std::holds_alternative<BackendOperationFailed>(facts.back().fact));

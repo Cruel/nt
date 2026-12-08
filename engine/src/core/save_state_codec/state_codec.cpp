@@ -8,22 +8,25 @@ namespace {
 nlohmann::json encode_dynamic_occurrence(const InteractableState::DynamicRoomOccurrence& value)
 {
     if (const auto* legacy = std::get_if<RoomPlacementId>(&value.placement))
-        return {{"room", value.room.text()}, {"kind", "room-placement"},
-                {"placement", legacy->text()}};
+        return {
+            {"room", value.room.text()}, {"kind", "room-placement"}, {"placement", legacy->text()}};
     const auto& drop = std::get<StageRootDropPlacement>(value.placement);
     const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&drop.mount_key.owner);
     const nlohmann::json owner =
-        continuous ? nlohmann::json{{"kind", "continuous-stage"}, {"stage", continuous->stage.text()}}
-                   : nlohmann::json{{"kind", "room"}, {"room", value.room.text()}};
-    return {{"room", value.room.text()},
-            {"kind", "stage-root"},
-            {"mountKey", {{"owner", owner}, {"slot", drop.mount_key.slot.text()}}},
-            {"stagePosition", {drop.stage_position.x, drop.stage_position.y, drop.stage_position.z}},
-            {"stageRotation", {drop.stage_rotation.x, drop.stage_rotation.y,
-                               drop.stage_rotation.z, drop.stage_rotation.w}},
-            {"scale", drop.scale},
-            {"painterOrder", drop.painter_order},
-            {"zpos", drop.zpos}};
+        continuous
+            ? nlohmann::json{{"kind", "continuous-stage"}, {"stage", continuous->stage.text()}}
+            : nlohmann::json{{"kind", "room"}, {"room", value.room.text()}};
+    return {
+        {"room", value.room.text()},
+        {"kind", "stage-root"},
+        {"mountKey", {{"owner", owner}, {"slot", drop.mount_key.slot.text()}}},
+        {"stagePosition", {drop.stage_position.x, drop.stage_position.y, drop.stage_position.z}},
+        {"stageRotation",
+         {drop.stage_rotation.x, drop.stage_rotation.y, drop.stage_rotation.z,
+          drop.stage_rotation.w}},
+        {"scale", drop.scale},
+        {"painterOrder", drop.painter_order},
+        {"zpos", drop.zpos}};
 }
 
 std::optional<InteractableState::DynamicRoomOccurrence>
@@ -49,8 +52,9 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
         d.error(k_variant, "Unknown dynamic Room occurrence kind.", child(pointer, "kind"));
         return std::nullopt;
     }
-    if (!d.object(value, pointer, {"room", "kind", "mountKey", "stagePosition", "stageRotation",
-                                  "scale", "painterOrder", "zpos"}))
+    if (!d.object(value, pointer,
+                  {"room", "kind", "mountKey", "stagePosition", "stageRotation", "scale",
+                   "painterOrder", "zpos"}))
         return std::nullopt;
     const auto* mount = d.member(value, "mountKey", pointer);
     const auto mp = child(pointer, "mountKey");
@@ -63,7 +67,8 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
     if (!slot || !owner_value)
         return std::nullopt;
     const auto* owner_kind_value = d.member(*owner_value, "kind", op);
-    auto owner_kind = owner_kind_value ? d.string(*owner_kind_value, child(op, "kind")) : std::nullopt;
+    auto owner_kind =
+        owner_kind_value ? d.string(*owner_kind_value, child(op, "kind")) : std::nullopt;
     std::optional<PresentationOwner> owner;
     if (owner_kind && *owner_kind == "room" && d.object(*owner_value, op, {"kind", "room"})) {
         const auto* entry = d.member(*owner_value, "room", op);
@@ -81,7 +86,8 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
         d.error(k_variant, "Invalid durable Drop Surface mount owner.", op);
         return std::nullopt;
     }
-    const auto scalar = [&](const nlohmann::json& entry, std::string_view p) -> std::optional<float> {
+    const auto scalar = [&](const nlohmann::json& entry,
+                            std::string_view p) -> std::optional<float> {
         const auto number = d.finite_number(entry, p);
         if (!number)
             return std::nullopt;
@@ -91,7 +97,8 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
         }
         return static_cast<float>(*number);
     };
-    const auto vector = [&]<std::size_t N>(std::string_view field) -> std::optional<std::array<float, N>> {
+    const auto vector =
+        [&]<std::size_t N>(std::string_view field) -> std::optional<std::array<float, N>> {
         const auto* entry = d.member(value, field, pointer);
         const auto p = child(pointer, field);
         if (!entry || !entry->is_array() || entry->size() != N) {
@@ -119,10 +126,13 @@ decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_v
     if (!position || !rotation || !scale || !zpos || !order)
         return std::nullopt;
     return InteractableState::DynamicRoomOccurrence{
-        *room, StageRootDropPlacement{{*owner, *slot},
-                                      {(*position)[0], (*position)[1], (*position)[2]},
-                                      {(*rotation)[0], (*rotation)[1], (*rotation)[2], (*rotation)[3]},
-                                      *scale, *order, *zpos}};
+        *room,
+        StageRootDropPlacement{{*owner, *slot},
+                               {(*position)[0], (*position)[1], (*position)[2]},
+                               {(*rotation)[0], (*rotation)[1], (*rotation)[2], (*rotation)[3]},
+                               *scale,
+                               *order,
+                               *zpos}};
 }
 
 nlohmann::json encode_character_location(const CharacterWorldLocation& location)

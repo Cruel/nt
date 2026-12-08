@@ -1929,9 +1929,8 @@ RuntimeWorld::resolve_interactable_room_placement(const core::InteractableInstan
         const auto* placement =
             std::get_if<core::RoomPlacementId>(&state->dynamic_room_occurrence->placement);
         if (placement && has_room_placement(core::compiled::RoomPlacementRef{room, *placement}))
-            return ResolvedInteractableRoomPlacement{*placement,
-                                                     InteractableRoomPlacementSource::Dynamic,
-                                                     std::nullopt};
+            return ResolvedInteractableRoomPlacement{
+                *placement, InteractableRoomPlacementSource::Dynamic, std::nullopt};
         if (!placement)
             return std::nullopt;
     }
@@ -2127,7 +2126,7 @@ RuntimeWorld::clone_interactable_quantity_instance(const core::InteractableInsta
         created_state->location = location;
         created_state->dynamic_room_occurrence = std::move(inherited_drop);
     } else if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location);
-        room != nullptr && inherited_room_placement) {
+               room != nullptr && inherited_room_placement) {
         auto* created_state = find_record(m_state.m_interactables, id);
         created_state->location = location;
         created_state->dynamic_room_occurrence = core::InteractableState::DynamicRoomOccurrence{
@@ -2623,8 +2622,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                                 const core::compiled::RoomLocation& location,
                                 const DropMoveRequest& drop)
 {
-    auto found = std::ranges::find(m_state.m_interactables, id,
-                                   &core::InteractableState::interactable);
+    auto found =
+        std::ranges::find(m_state.m_interactables, id, &core::InteractableState::interactable);
     const auto reject = [](std::string message) {
         return core::Result<void, core::Diagnostics>::failure(
             world_error("runtime.drop_rejected", std::move(message)));
@@ -2649,7 +2648,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
         if (drop.claim_index && *drop.claim_index != i)
             continue;
         const auto& claim = claims->second[i];
-        const auto mount = std::ranges::find(mounts->second, claim.mount, &core::RoomStageMount::slot);
+        const auto mount =
+            std::ranges::find(mounts->second, claim.mount, &core::RoomStageMount::slot);
         if (mount == mounts->second.end())
             continue;
         const auto durable_key = core::normalize_room_stage_mount(
@@ -2659,7 +2659,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                 return false;
             if (candidate.key == durable_key)
                 return true;
-            const auto* owner = std::get_if<core::CurrentRoomPresentationOwner>(&candidate.key.owner);
+            const auto* owner =
+                std::get_if<core::CurrentRoomPresentationOwner>(&candidate.key.owner);
             return owner && owner->room == location.room && candidate.key.slot == claim.mount &&
                    std::holds_alternative<core::RoomPresentationOwner>(durable_key.owner);
         });
@@ -2678,7 +2679,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
         const auto matrix = drop.evaluated_matrix(node->occurrence);
         if (!matrix)
             continue;
-        const auto anchor = [&](const core::StageNodeAddress& address) -> std::optional<core::Mat4> {
+        const auto anchor =
+            [&](const core::StageNodeAddress& address) -> std::optional<core::Mat4> {
             const auto target = std::ranges::find_if(stage->nodes, [&](const auto& candidate) {
                 return candidate.key.address == address;
             });
@@ -2686,16 +2688,17 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                 return std::nullopt;
             return drop.evaluated_matrix(target->occurrence);
         };
-        const auto sampled = core::sample_drop_surface(
-            std::get<core::DropSurface>(*surface), *matrix, node->canvas, m_state.random_state(),
-            drop.masks, anchor, drop.target);
+        const auto sampled =
+            core::sample_drop_surface(std::get<core::DropSurface>(*surface), *matrix, node->canvas,
+                                      m_state.random_state(), drop.masks, anchor, drop.target);
         if (!sampled)
             continue;
         const auto& value = sampled.value();
         found->location = location;
         found->dynamic_room_occurrence = core::InteractableState::DynamicRoomOccurrence{
-            location.room, core::StageRootDropPlacement{durable_key, value.position,
-                value.rotation, value.scale, value.painter_order, value.zpos}};
+            location.room,
+            core::StageRootDropPlacement{durable_key, value.position, value.rotation, value.scale,
+                                         value.painter_order, value.zpos}};
         m_state.seed_random(value.random_state);
         return core::Result<void, core::Diagnostics>::success();
     }
@@ -2737,8 +2740,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
             if (presentation == InteractableRoomPresentationPolicy::Drop || has_claims) {
                 auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
                 if (!request)
-                    return core::Result<void, core::Diagnostics>::failure(
-                        world_error("runtime.drop_unready", "Destination Drop Surface is not realized"));
+                    return core::Result<void, core::Diagnostics>::failure(world_error(
+                        "runtime.drop_unready", "Destination Drop Surface is not realized"));
                 if (selection) {
                     request->claim_index = selection->claim_index;
                     request->target = selection->target;

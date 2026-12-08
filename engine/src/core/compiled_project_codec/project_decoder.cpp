@@ -937,15 +937,14 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes",     "bootstrapModule", "definitions",
-                         "entrypoint",     "flowPrediction",  "interactableInstances",
-                         "inventories",    "localization",    "project",
-                         "properties",     "resources",       "saveContract",
-                         "schema",         "schemaVersion",   "settings",
-                         "traits",         "typography",      "undefinedInteractionProgram",
-                         "stages",         "compositions",    "motionTracks",
-                         "roomStageMounts",
-                         "roomDropSurfaces"}))
+                        {"archetypes",      "bootstrapModule", "definitions",
+                         "entrypoint",      "flowPrediction",  "interactableInstances",
+                         "inventories",     "localization",    "project",
+                         "properties",      "resources",       "saveContract",
+                         "schema",          "schemaVersion",   "settings",
+                         "traits",          "typography",      "undefinedInteractionProgram",
+                         "stages",          "compositions",    "motionTracks",
+                         "roomStageMounts", "roomDropSurfaces"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");
@@ -1423,7 +1422,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                 *material_interfaces_value, "/resources/materialInterfaces",
                 [&](const nlohmann::json& item,
                     const std::string& pointer) -> std::optional<MaterialInterfaceResource> {
-                    if (!decoder.object(item, pointer, {"id", "parameters", "role", "textureAssets"}))
+                    if (!decoder.object(item, pointer,
+                                        {"id", "parameters", "role", "textureAssets"}))
                         return std::nullopt;
                     const auto* id_value = decoder.member(item, "id", pointer);
                     const auto* role_value = decoder.member(item, "role", pointer);
@@ -1431,17 +1431,16 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                     auto id = id_value
                                   ? decoder.id<MaterialId>(*id_value, pointer_child(pointer, "id"))
                                   : std::nullopt;
-                    auto role = role_value
-                                    ? decoder.enumeration<MaterialRole>(
-                                          *role_value, pointer_child(pointer, "role"),
-                                          {{"engine-2d", MaterialRole::Engine2D},
-                                           {"active-text", MaterialRole::ActiveText},
-                                           {"rmlui-decorator", MaterialRole::RmlUiDecorator},
-                                           {"rmlui-filter", MaterialRole::RmlUiFilter},
-                                           {"postprocess", MaterialRole::Postprocess},
-                                           {"hotspot-overlay", MaterialRole::HotspotOverlay},
-                                           {"transition", MaterialRole::Transition}})
-                                    : std::nullopt;
+                    auto role = role_value ? decoder.enumeration<MaterialRole>(
+                                                 *role_value, pointer_child(pointer, "role"),
+                                                 {{"engine-2d", MaterialRole::Engine2D},
+                                                  {"active-text", MaterialRole::ActiveText},
+                                                  {"rmlui-decorator", MaterialRole::RmlUiDecorator},
+                                                  {"rmlui-filter", MaterialRole::RmlUiFilter},
+                                                  {"postprocess", MaterialRole::Postprocess},
+                                                  {"hotspot-overlay", MaterialRole::HotspotOverlay},
+                                                  {"transition", MaterialRole::Transition}})
+                                           : std::nullopt;
                     auto parameters =
                         parameters_value
                             ? decoder.array<MaterialParameterDeclaration>(
@@ -1515,7 +1514,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                     }
                     return id && role && parameters
                                ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
-                                     std::move(*id), *role, std::move(*parameters), std::move(textures)})
+                                     std::move(*id), *role, std::move(*parameters),
+                                     std::move(textures)})
                                : std::nullopt;
                 });
         if (scripts_value)

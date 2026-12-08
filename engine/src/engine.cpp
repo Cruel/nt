@@ -386,9 +386,8 @@ Engine::Impl::Impl()
           m_stage_presentation,
           [this](WorldTransitionVisualKind kind, const std::function<bool()>& admit) {
               return m_renderer.reserve_world_transition_surfaces(
-                  kind != WorldTransitionVisualKind::Fade
-                      ? WorldTransitionSceneMode::Dual
-                      : WorldTransitionSceneMode::SourceOnly,
+                  kind != WorldTransitionVisualKind::Fade ? WorldTransitionSceneMode::Dual
+                                                          : WorldTransitionSceneMode::SourceOnly,
                   admit);
           }),
       m_audio(make_miniaudio_backend()),
@@ -1333,8 +1332,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                     [frame](core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
                         for (const auto& output : frame->outputs) {
                             const auto& nodes = output.world
-                                ? output.world->geometry.evaluated_nodes
-                                : output.geometry.evaluated_nodes;
+                                                    ? output.world->geometry.evaluated_nodes
+                                                    : output.geometry.evaluated_nodes;
                             const auto node = std::ranges::find(
                                 nodes, occurrence, &core::EvaluatedStageNode::occurrence);
                             if (node != nodes.end())
@@ -1342,15 +1341,16 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         }
                         return std::nullopt;
                     },
-                    [frame](const core::AssetId& asset, bool luminance)
-                        -> std::optional<core::DropMaskView> {
+                    [frame](const core::AssetId& asset,
+                            bool luminance) -> std::optional<core::DropMaskView> {
                         const auto found = frame->explicit_region_masks.find(asset);
                         if (found == frame->explicit_region_masks.end() || !found->second.texture)
                             return std::nullopt;
                         const auto& mask = found->second.texture->region_mask_coverage;
                         if (!mask || !mask->valid())
                             return std::nullopt;
-                        return core::DropMaskView{mask->width, mask->height,
+                        return core::DropMaskView{
+                            mask->width, mask->height,
                             luminance ? std::span<const std::uint8_t>{mask->luminance}
                                       : std::span<const std::uint8_t>{mask->coverage}};
                     }};

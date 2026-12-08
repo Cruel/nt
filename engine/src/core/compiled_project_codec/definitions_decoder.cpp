@@ -524,14 +524,17 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
     }
     auto easing = std::optional{TransitionEasing::Linear};
     if (const auto it = value.find("easing"); it != value.end())
-        easing = decoder.enumeration<TransitionEasing>(
-            *it, pointer_child(pointer, "easing"),
-            {{"linear", TransitionEasing::Linear}, {"ease-in", TransitionEasing::EaseIn},
-             {"ease-out", TransitionEasing::EaseOut}, {"ease-in-out", TransitionEasing::EaseInOut}});
+        easing =
+            decoder.enumeration<TransitionEasing>(*it, pointer_child(pointer, "easing"),
+                                                  {{"linear", TransitionEasing::Linear},
+                                                   {"ease-in", TransitionEasing::EaseIn},
+                                                   {"ease-out", TransitionEasing::EaseOut},
+                                                   {"ease-in-out", TransitionEasing::EaseInOut}});
     if (!easing)
         return std::nullopt;
-    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, reset,
-                                    std::move(material), std::move(stage), std::move(track), *easing};
+    return RoomNavigationTransition{*kind,  *duration,           std::move(color), *skippable,
+                                    reset,  std::move(material), std::move(stage), std::move(track),
+                                    *easing};
 }
 
 std::optional<RectHotspotShape>

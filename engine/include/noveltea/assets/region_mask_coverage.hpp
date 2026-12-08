@@ -31,8 +31,8 @@ struct RegionMaskCoverage {
 
     [[nodiscard]] std::size_t retained_bytes() const noexcept
     {
-        return coverage.capacity() + indices.capacity() + luminance.capacity() + sizeof(present_indices) +
-               (spatial_index ? spatial_index->retained_bytes() : 0);
+        return coverage.capacity() + indices.capacity() + luminance.capacity() +
+               sizeof(present_indices) + (spatial_index ? spatial_index->retained_bytes() : 0);
     }
 
     [[nodiscard]] bool valid() const noexcept

@@ -1212,8 +1212,8 @@ bool GeometrySubmission::submit_transition_quad(const QuadCommand& command, std:
     std::vector<ShaderProgramDiagnostic> diagnostics;
     const auto binding = m_render_host->pass(view).bind_material(
         *m_shader_materials, command.material,
-        BgfxMaterialBindInputs{.role = ShaderRole::Transition, .standard_inputs = inputs},
-        surfaces, std::nullopt, &diagnostics);
+        BgfxMaterialBindInputs{.role = ShaderRole::Transition, .standard_inputs = inputs}, surfaces,
+        std::nullopt, &diagnostics);
     const auto state = material_pipeline_state(ShaderRole::Transition);
     if (!binding || !binding.value().ok || !bgfx::isValid(binding.value().program) || !state) {
         for (const auto& diagnostic : diagnostics)

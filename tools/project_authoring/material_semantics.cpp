@@ -392,8 +392,8 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     if (!custom && text(role, "id") == "transition") {
         for (const auto& slot : role_samplers.array_range()) {
             const auto name = text(&slot, "name");
-            if (text(&slot, "sourceOwnership") != "author" ||
-                !capabilities.contains(name) || capabilities.at(name) != "required")
+            if (text(&slot, "sourceOwnership") != "author" || !capabilities.contains(name) ||
+                capabilities.at(name) != "required")
                 continue;
             if (!textures.contains(name) || !textures.at(name).contains("source"))
                 add(result, base + "/textures/" + escape(name), "material.texture.source-missing",

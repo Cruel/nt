@@ -137,9 +137,8 @@ Json drop_mask_revisions(const Json& compiled, const Json& revisions)
         masks.erase(masks.begin());
         if (result.contains(id))
             continue;
-        const auto asset = std::ranges::find_if(assets, [&](const auto& value) {
-            return value.at("id") == id;
-        });
+        const auto asset =
+            std::ranges::find_if(assets, [&](const auto& value) { return value.at("id") == id; });
         if (asset == assets.end() || asset->at("kind") != "image")
             throw std::runtime_error("Drop Surface mask is not an Image Asset: " + id);
         const auto path = asset->at("path").get<std::string>();
@@ -161,7 +160,7 @@ Json drop_mask_revisions(const Json& compiled, const Json& revisions)
 } // namespace
 
 std::string compiled_project_save_contract(const nlohmann::json& compiled_project,
-                                            const nlohmann::json* source_revisions)
+                                           const nlohmann::json* source_revisions)
 {
     Json projection{{"bootstrapModule", compiled_project.at("bootstrapModule")},
                     {"archetypes", compiled_project.at("archetypes")},

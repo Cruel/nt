@@ -120,7 +120,10 @@ import {
   systemCursorNames,
 } from '../../shared/project-schema/authoring-cursor-vocabulary';
 import { imageAssetMetadataSchema } from '../../shared/project-schema/authoring-assets';
-import { roomHotspotDataSchema, roomNavigationTransitionSchema } from '../../shared/project-schema/authoring-rooms';
+import {
+  roomHotspotDataSchema,
+  roomNavigationTransitionSchema,
+} from '../../shared/project-schema/authoring-rooms';
 import { roomNormalizedRectSchema } from '../../shared/project-schema/authoring-rooms';
 import { interactionProgramSchema } from '../../shared/project-schema/authoring-interaction-programs';
 import {

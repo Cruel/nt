@@ -811,27 +811,28 @@ TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
     const StageNodeAddress surface_address{{}, {parent.id, surface.id}};
     const StageNodeAddress anchor_address{{}, {parent.id, anchor.id}};
     if (surface_kind == 0)
-        surface.attachments.emplace_back(DropSurface{CanvasDropRegion{
-            {{0, 0, 40, 40}, {}, mask_id},
-            DropDepthMask{mask_id, 1, 2, std::array<std::int32_t, 2>{1, 3}}}});
+        surface.attachments.emplace_back(DropSurface{
+            CanvasDropRegion{{{0, 0, 40, 40}, {}, mask_id},
+                             DropDepthMask{mask_id, 1, 2, std::array<std::int32_t, 2>{1, 3}}}});
     else if (surface_kind == 1)
-        surface.attachments.emplace_back(DropSurface{WorldDropPlane{
-            {{0, 0, 2, 1}, {}, mask_id}}});
+        surface.attachments.emplace_back(DropSurface{WorldDropPlane{{{0, 0, 2, 1}, {}, mask_id}}});
     else
         surface.attachments.emplace_back(DropSurface{WorldDropSlots{{{anchor_address, 1}}}});
     parent.children = {surface, anchor};
     SpatialDefinitions definitions;
-    definitions.stages.emplace(stage_id, Stage{stage_id,
-        world_space ? StageSpace::World3D : StageSpace::Canvas2D,
-        {camera, parent}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    definitions.stages.emplace(stage_id,
+                               Stage{stage_id,
+                                     world_space ? StageSpace::World3D : StageSpace::Canvas2D,
+                                     {camera, parent},
+                                     {{{{}, {camera.id}}, ViewportOutput{}}}});
     definitions.room_mounts.emplace(room, std::vector<RoomStageMount>{{slot, stage_id}});
-    definitions.room_drop_surfaces.emplace(room, std::vector<DropSurfaceClaim>{
-        {slot, surface_address}});
+    definitions.room_drop_surfaces.emplace(room,
+                                           std::vector<DropSurfaceClaim>{{slot, surface_address}});
     auto draft = room_draft();
     compiled::InteractablePresentation presentation{};
     if (world_space)
-        presentation.mesh = compiled::InteractableMesh{
-            MeshPrimitive::Plane, {1, 1, 1}, id<AssetId>("drop-image")};
+        presentation.mesh =
+            compiled::InteractableMesh{MeshPrimitive::Plane, {1, 1, 1}, id<AssetId>("drop-image")};
     else
         presentation.visual = compiled::ImageVisual{id<AssetId>("drop-image")};
     RoomStageCatalog catalog{
@@ -844,72 +845,75 @@ TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
     const RoomStageGeometry geometry{};
     StageOccurrences previous;
     auto initial = RoomStageProjection::prepare(
-        previous, catalog,
-        {{owner, room, nullptr, draft, {}, {}, true, nullptr, &geometry}}, definitions);
+        previous, catalog, {{owner, room, nullptr, draft, {}, {}, true, nullptr, &geometry}},
+        definitions);
     REQUIRE(initial);
     StagePresentationBackend backend(resources, {}, [](Rect viewport) {
         return Result<RenderSurfaceLease, Diagnostics>::success(
-            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
-                {1, 1}, {static_cast<std::uint16_t>(viewport.width),
-                         static_cast<std::uint16_t>(viewport.height)}}));
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{1, 1},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
     });
-    REQUIRE(backend.reconcile(
-        std::make_shared<const StageSnapshot>(initial.value().snapshot()),
-        PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(initial.value().snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
     const auto* frame = backend.frame();
     REQUIRE(frame);
     const auto& source_stage = frame->snapshot->stages.front();
     const auto& source_output = frame->outputs.front();
     const auto& evaluated = source_output.world ? source_output.world->geometry.evaluated_nodes
-                                               : source_output.geometry.evaluated_nodes;
+                                                : source_output.geometry.evaluated_nodes;
     const auto matrix = [&](const StageNodeAddress& address) -> std::optional<Mat4> {
-        const auto node = std::ranges::find_if(source_stage.nodes, [&](const auto& item) {
-            return item.key.address == address;
-        });
+        const auto node = std::ranges::find_if(
+            source_stage.nodes, [&](const auto& item) { return item.key.address == address; });
         if (node == source_stage.nodes.end())
             return std::nullopt;
-        const auto found = std::ranges::find(evaluated, node->occurrence,
-                                             &EvaluatedStageNode::occurrence);
+        const auto found =
+            std::ranges::find(evaluated, node->occurrence, &EvaluatedStageNode::occurrence);
         return found == evaluated.end() ? std::nullopt : std::optional{found->transform.world};
     };
-    const DropMaskLookup masks = [&](const AssetId& asset, bool luminance)
-        -> std::optional<DropMaskView> {
+    const DropMaskLookup masks = [&](const AssetId& asset,
+                                     bool luminance) -> std::optional<DropMaskView> {
         const auto found = frame->explicit_region_masks.find(asset);
         if (found == frame->explicit_region_masks.end() || !found->second.texture ||
             !found->second.texture->region_mask_coverage)
             return std::nullopt;
         const auto& coverage = *found->second.texture->region_mask_coverage;
         return DropMaskView{coverage.width, coverage.height,
-            luminance ? std::span<const std::uint8_t>{coverage.luminance}
-                      : std::span<const std::uint8_t>{coverage.coverage}};
+                            luminance ? std::span<const std::uint8_t>{coverage.luminance}
+                                      : std::span<const std::uint8_t>{coverage.coverage}};
     };
     const auto surface_matrix = matrix(surface_address);
     REQUIRE(surface_matrix);
     const auto& drop = std::get<DropSurface>(surface.attachments.front());
-    const DropTarget target = surface_kind == 2 ? DropTarget{DropSlotTarget{0, {-.5f, 0}}}
-                                               : DropTarget{Vec2{.75f, .5f}};
-    REQUIRE_FALSE(sample_drop_surface(drop, *surface_matrix, surface.canvas, 23,
-        masks, matrix, surface_kind == 2 ? DropTarget{DropSlotTarget{0, {2, 0}}}
-                                         : DropTarget{Vec2{.25f, .5f}}));
-    const auto sampled = sample_drop_surface(drop, *surface_matrix, surface.canvas, 23,
-                                             masks, matrix, target);
+    const DropTarget target =
+        surface_kind == 2 ? DropTarget{DropSlotTarget{0, {-.5f, 0}}} : DropTarget{Vec2{.75f, .5f}};
+    REQUIRE_FALSE(sample_drop_surface(drop, *surface_matrix, surface.canvas, 23, masks, matrix,
+                                      surface_kind == 2 ? DropTarget{DropSlotTarget{0, {2, 0}}}
+                                                        : DropTarget{Vec2{.25f, .5f}}));
+    const auto sampled =
+        sample_drop_surface(drop, *surface_matrix, surface.canvas, 23, masks, matrix, target);
     REQUIRE(sampled);
     const auto& resting = sampled.value();
-    const Vec3 position = surface_kind == 0 ? Vec3{50, 60, 0}
-        : surface_kind == 1 ? Vec3{0, 0, -4} : Vec3{.5f, 0, -4};
+    const Vec3 position = surface_kind == 0   ? Vec3{50, 60, 0}
+                          : surface_kind == 1 ? Vec3{0, 0, -4}
+                                              : Vec3{.5f, 0, -4};
     CHECK(resting.position == position);
     CHECK(resting.scale == (world_space ? 1 : 2));
-    const StageRootDropPlacement placement{
-        {RoomPresentationOwner{room}, slot}, resting.position, resting.rotation,
-        resting.scale, resting.painter_order, resting.zpos};
-    draft.stage_drops.push_back({DynamicRoomInteractableOccurrenceId{interactable},
-                                 interactable, std::nullopt, true, true, 3, placement});
+    const StageRootDropPlacement placement{{RoomPresentationOwner{room}, slot},
+                                           resting.position,
+                                           resting.rotation,
+                                           resting.scale,
+                                           resting.painter_order,
+                                           resting.zpos};
+    draft.stage_drops.push_back({DynamicRoomInteractableOccurrenceId{interactable}, interactable,
+                                 std::nullopt, true, true, 3, placement});
     // Move the original surface after sampling: the committed drop must
     // remain independent of both the surface and its parent.
     definitions.stages.find(stage_id)->second.nodes[1].transform.position.x += 7;
     auto lowered = RoomStageProjection::prepare(
-        initial.value(), catalog,
-        {{owner, room, nullptr, draft, {}, {}, true, nullptr, &geometry}}, definitions);
+        initial.value(), catalog, {{owner, room, nullptr, draft, {}, {}, true, nullptr, &geometry}},
+        definitions);
     REQUIRE(lowered);
     const auto& mounted = lowered.value().snapshot().stages.front();
     const auto node = std::ranges::find_if(mounted.nodes, [&](const auto& candidate) {
@@ -921,9 +925,8 @@ TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
     CHECK(node->authored_transform.position == position);
     CHECK(node->authored_transform.scale == Vec3{resting.scale, resting.scale, resting.scale});
     CHECK(node->canvas.painter_order == 3);
-    REQUIRE(backend.reconcile(
-        std::make_shared<const StageSnapshot>(lowered.value().snapshot()),
-        PresentationSnapshotRevision::from_number(2), {100, 100}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(lowered.value().snapshot()),
+                              PresentationSnapshotRevision::from_number(2), {100, 100}));
     REQUIRE(backend.frame()->outputs.size() == 1);
     const auto& output = backend.frame()->outputs.front();
     if (world_space) {

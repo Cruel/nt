@@ -111,9 +111,9 @@ bool invertible_canvas_projection(const Mat4& world)
 } // namespace region_coverage_detail
 
 namespace {
-using region_coverage_detail::valid_polygon;
-using region_coverage_detail::polygon_contains;
 using region_coverage_detail::invertible_canvas_projection;
+using region_coverage_detail::polygon_contains;
+using region_coverage_detail::valid_polygon;
 
 std::int32_t cross_owner_priority(const InputRegion& region)
 {

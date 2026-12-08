@@ -564,7 +564,9 @@ function buildRuntimeShader(
       const effectiveParameter = resolved.parameters[name];
       const binding =
         (resolved.role === 'transition' ? resolved.preset.standardUniforms[name] : undefined) ??
-        parameter?.binding ?? effectiveParameter?.binding ?? null;
+        parameter?.binding ??
+        effectiveParameter?.binding ??
+        null;
       const boundLogicalType = binding ? standardSemanticTypes.get(binding) : undefined;
       if (binding && boundLogicalType === undefined)
         diagnostics.push(

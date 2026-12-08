@@ -1205,7 +1205,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
         const auto& impl = *m_index.m_impl;
         if (const auto* graph = impl.package->project().feature_contract()) {
             const std::array roots{core::FeatureDependency{*context.transition_material}};
-            impl.append_spatial_resources(current, graph->runtime_demand(roots), current_diagnostics);
+            impl.append_spatial_resources(current, graph->runtime_demand(roots),
+                                          current_diagnostics);
         } else {
             impl.append_material(current, *context.transition_material, current_diagnostics,
                                  "Room transition Material");

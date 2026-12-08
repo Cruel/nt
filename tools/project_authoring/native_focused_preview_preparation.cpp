@@ -496,8 +496,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     lower_focused_room_semantics(*room_lua_project, options.id, locale);
             }
         } else if (room)
-            initial_room_project = compile_native_compiled_project(presentation_project,
-                                                                    &staging.revisions);
+            initial_room_project =
+                compile_native_compiled_project(presentation_project, &staging.revisions);
         if (animation) {
             const auto& authored = project.at("animations").at(options.id).at("data");
             const auto motion =
@@ -914,18 +914,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         region && region->uses_explicit_mask_coverage() && region->alpha_mask)
                         explicit_region_masks.insert(*region->alpha_mask);
                     if (const auto* surface = std::get_if<core::DropSurface>(&attachment))
-                        std::visit([&](const auto& geometry) {
-                            using T = std::decay_t<decltype(geometry)>;
-                            if constexpr (std::is_same_v<T, core::CanvasDropRegion>) {
-                                if (geometry.region.mask)
-                                    explicit_region_masks.insert(*geometry.region.mask);
-                                if (geometry.depth)
-                                    explicit_region_masks.insert(geometry.depth->image);
-                            } else if constexpr (std::is_same_v<T, core::WorldDropPlane>) {
-                                if (geometry.region.mask)
-                                    explicit_region_masks.insert(*geometry.region.mask);
-                            }
-                        }, surface->geometry);
+                        std::visit(
+                            [&](const auto& geometry) {
+                                using T = std::decay_t<decltype(geometry)>;
+                                if constexpr (std::is_same_v<T, core::CanvasDropRegion>) {
+                                    if (geometry.region.mask)
+                                        explicit_region_masks.insert(*geometry.region.mask);
+                                    if (geometry.depth)
+                                        explicit_region_masks.insert(geometry.depth->image);
+                                } else if constexpr (std::is_same_v<T, core::WorldDropPlane>) {
+                                    if (geometry.region.mask)
+                                        explicit_region_masks.insert(*geometry.region.mask);
+                                }
+                            },
+                            surface->geometry);
                 }
                 self(self, node.children);
             }

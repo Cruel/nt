@@ -1120,8 +1120,8 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                 }
                 for (const auto& [asset_id, record] : object(project, "assets").items()) {
                     const auto& asset = record.at("data");
-                    if (source.contains("uri") && source.at("uri") ==
-                        "project:/" + string(object(asset, "source"), "path"))
+                    if (source.contains("uri") &&
+                        source.at("uri") == "project:/" + string(object(asset, "source"), "path"))
                         texture_assets.insert(asset_id);
                     if (source.contains("alias"))
                         for (const auto& alias : asset.value("aliases", Json::array()))

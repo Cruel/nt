@@ -54,18 +54,28 @@ it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated image
         { ...image, id: 'depth', path: 'images/depth.png', aliases: [] },
       ],
     },
-    stages: [{
-      id: 'stage', space: 'canvas-2d', nodes: [{
-        id: 'parent', children: [{
-          id: 'surface', dropSurface: {
-            kind: 'canvas-region',
-            bounds: { x: 0, y: 0, width: 10, height: 10 },
-            mask: { kind: 'asset', id: 'coverage' },
-            depthMask: { image: { kind: 'asset', id: 'depth' }, minScale: 1, maxScale: 2 },
+    stages: [
+      {
+        id: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'parent',
+            children: [
+              {
+                id: 'surface',
+                dropSurface: {
+                  kind: 'canvas-region',
+                  bounds: { x: 0, y: 0, width: 10, height: 10 },
+                  mask: { kind: 'asset', id: 'coverage' },
+                  depthMask: { image: { kind: 'asset', id: 'depth' }, minScale: 1, maxScale: 2 },
+                },
+              },
+            ],
           },
-        }],
-      }],
-    }],
+        ],
+      },
+    ],
   });
   const revision = (digit: string) => `xxh3-128:${digit.repeat(32)}`;
   const revisions = {
@@ -74,15 +84,24 @@ it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated image
     'images/foyer.png': revision('3'),
   };
   const contract = computeCompiledProjectSaveContract(project, revisions);
-  expect(computeCompiledProjectSaveContract(project, {
-    ...revisions, 'images/coverage.png': revision('4'),
-  })).not.toBe(contract);
-  expect(computeCompiledProjectSaveContract(project, {
-    ...revisions, 'images/depth.png': revision('4'),
-  })).not.toBe(contract);
-  expect(computeCompiledProjectSaveContract(project, {
-    ...revisions, 'images/foyer.png': revision('4'),
-  })).toBe(contract);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/coverage.png': revision('4'),
+    }),
+  ).not.toBe(contract);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/depth.png': revision('4'),
+    }),
+  ).not.toBe(contract);
+  expect(
+    computeCompiledProjectSaveContract(project, {
+      ...revisions,
+      'images/foyer.png': revision('4'),
+    }),
+  ).toBe(contract);
   expect(() => computeCompiledProjectSaveContract(project, {})).toThrow(/pinned source revision/);
 });
 

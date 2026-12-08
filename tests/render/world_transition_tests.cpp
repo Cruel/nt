@@ -388,8 +388,8 @@ TEST_CASE("world transition scene plan completes both native scenes for dissolve
                                         .render_target = true,
                                         .blend_completed_scenes = true,
                                         .native_scene_target_count = 2};
-    for (const auto kind : {WorldTransitionVisualKind::Dissolve,
-                            WorldTransitionVisualKind::Material}) {
+    for (const auto kind :
+         {WorldTransitionVisualKind::Dissolve, WorldTransitionVisualKind::Material}) {
         const auto state = transition_render_state(kind, 0.25f);
         CHECK(make_world_transition_scene_plan(state) == plan);
     }
@@ -880,7 +880,8 @@ TEST_CASE("scene and room transitions share the whole-stage target")
           PresentationOperationRef{PresentationOperationId::from_number(41)});
 }
 
-TEST_CASE("Room Material transitions retain their exact revisions until Skip", "[spatial][stage-backend]")
+TEST_CASE("Room Material transitions retain their exact revisions until Skip",
+          "[spatial][stage-backend]")
 {
     EmptyWorldResources resources;
     StagePresentationBackend world(resources);
@@ -934,11 +935,13 @@ TEST_CASE("Retained Room Camera blends render the destination Stage once with ea
     CameraProjection first_projection = Perspective3D{40, 1, 100};
     CameraProjection second_projection = Perspective3D{80, 1, 100};
     SECTION("Perspective") {}
-    SECTION("Orthographic") {
+    SECTION("Orthographic")
+    {
         first_projection = Orthographic3D{4, 1, 100};
         second_projection = Orthographic3D{8, 1, 100};
     }
-    SECTION("Canvas") {
+    SECTION("Canvas")
+    {
         space = StageSpace::Canvas2D;
         first_projection = Canvas2D{{100, 100}, 1, 100};
         second_projection = Canvas2D{{100, 100}, 3, 100};
@@ -946,11 +949,15 @@ TEST_CASE("Retained Room Camera blends render the destination Stage once with ea
     from.attachments.emplace_back(Camera{first_projection});
     to.attachments.emplace_back(Camera{second_projection});
     to.transform.position = {8, 0, 0};
-    to.transform.rotation = euler_yxz_degrees(space == StageSpace::Canvas2D
-                                              ? Vec3{0, 0, 120} : Vec3{0, 120, 0});
+    to.transform.rotation =
+        euler_yxz_degrees(space == StageSpace::Canvas2D ? Vec3{0, 0, 120} : Vec3{0, 120, 0});
     SpatialDefinitions definitions;
-    definitions.stages.emplace(stage_id, Stage{stage_id, space, {from, to},
-        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               space,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
     StageOccurrences occurrences;
     const auto first = PresentationSnapshotRevision::from_number(1);
     const auto second = PresentationSnapshotRevision::from_number(2);
@@ -997,12 +1004,14 @@ TEST_CASE("Retained Room Camera blends render the destination Stage once with ea
     REQUIRE(sample);
     REQUIRE(sample.value().size() == 1);
     const auto& output = sample.value().front();
-    const auto& world = output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
+    const auto& world =
+        output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
     const CameraProjection projection = output.world ? output.world->geometry.projection
                                                      : CameraProjection{output.geometry.projection};
-    const auto expected = local_matrix({.position = {2, 0, 0},
-        .rotation = euler_yxz_degrees(space == StageSpace::Canvas2D
-                                      ? Vec3{0, 0, 30} : Vec3{0, 30, 0})});
+    const auto expected =
+        local_matrix({.position = {2, 0, 0},
+                      .rotation = euler_yxz_degrees(
+                          space == StageSpace::Canvas2D ? Vec3{0, 0, 30} : Vec3{0, 30, 0})});
     REQUIRE(expected);
     for (std::size_t index = 0; index < expected->size(); ++index)
         CHECK(world[index] == Catch::Approx((*expected)[index]).margin(1e-5));
@@ -1032,21 +1041,28 @@ TEST_CASE("Retained Room Camera Track owns Camera motion and Skip restores the d
     to.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
     to.transform.position = {80, 0, 0};
     const auto track_id = id<MotionTrackId>("camera-path");
-    MotionTrack track{.id = track_id, .duration_ms = 100,
+    MotionTrack track{
+        .id = track_id,
+        .duration_ms = 100,
         .root = MotionSegment{100, MotionKeyframes{{{}, MotionProperty::Position, {}},
-            {{0, Vec3{0, 0, 0}}, {100, Vec3{20, 0, 0}}}}}, .markers = {}};
+                                                   {{0, Vec3{0, 0, 0}}, {100, Vec3{20, 0, 0}}}}},
+        .markers = {}};
     REQUIRE(validate_room_camera_track(track));
     auto invalid_track = track;
     invalid_track.blend = MotionBlend::Additive;
     CHECK_FALSE(validate_room_camera_track(invalid_track));
     to.ambient_motion = track;
     to.ambient_motion->id = id<MotionTrackId>("ambient");
-    std::get<MotionKeyframes>(to.ambient_motion->root.body).frames =
-        {{0, Vec3{80, 0, 0}}, {100, Vec3{100, 0, 0}}};
+    std::get<MotionKeyframes>(to.ambient_motion->root.body).frames = {{0, Vec3{80, 0, 0}},
+                                                                      {100, Vec3{100, 0, 0}}};
     SpatialDefinitions definitions;
     definitions.motion_tracks.emplace(track_id, track);
-    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::Canvas2D, {from, to},
-        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
     StageOccurrences occurrences;
     const auto first = PresentationSnapshotRevision::from_number(1);
     const auto second = PresentationSnapshotRevision::from_number(2);
@@ -1078,13 +1094,15 @@ TEST_CASE("Retained Room Camera Track owns Camera motion and Skip restores the d
     auto sample = transitions.compose(second);
     REQUIRE(sample);
     CHECK(sample.value().front().geometry.camera_world[12] == Catch::Approx(10));
-    SECTION("Natural completion") {
+    SECTION("Natural completion")
+    {
         transitions.advance(clocks);
         facts = transitions.take_acknowledgements();
         REQUIRE(facts.size() == 1);
         CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
     }
-    SECTION("Skip") {
+    SECTION("Skip")
+    {
         transitions.skip_operation(PresentationOperationId::from_number(51));
         CHECK(transitions.take_acknowledgements().empty());
     }
@@ -1110,8 +1128,12 @@ TEST_CASE("Room Camera navigation diagnoses incompatible and ambiguous retained 
     from.attachments.emplace_back(Camera{Perspective3D{}});
     to.attachments.emplace_back(Camera{Orthographic3D{}});
     SpatialDefinitions definitions;
-    definitions.stages.emplace(stage_id, Stage{stage_id, StageSpace::World3D, {from, to},
-        {{{{}, {from.id}}, ViewportOutput{}}}, {}, StageContinuity::Continuous});
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {from, to},
+                                               {{{{}, {from.id}}, ViewportOutput{}}},
+                                               {},
+                                               StageContinuity::Continuous});
     StageOccurrences occurrences;
     const auto first = PresentationSnapshotRevision::from_number(1);
     const auto second = PresentationSnapshotRevision::from_number(2);
@@ -1130,10 +1152,10 @@ TEST_CASE("Room Camera navigation diagnoses incompatible and ambiguous retained 
     auto other = definitions.stages.find(stage_id)->second;
     other.id = other_id;
     definitions.stages.emplace(other_id, std::move(other));
-    REQUIRE(occurrences.recompose(definitions,
-        {{key, stage_id}, {continuous_stage_mount_key(other_id), other_id}}));
-    const auto ambiguous = resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(),
-                                                        std::nullopt);
+    REQUIRE(occurrences.recompose(
+        definitions, {{key, stage_id}, {continuous_stage_mount_key(other_id), other_id}}));
+    const auto ambiguous =
+        resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(), std::nullopt);
     REQUIRE_FALSE(ambiguous);
     CHECK(ambiguous.error().front().code == "room_navigation.camera_stage_ambiguous");
     REQUIRE(resolve_retained_room_camera(occurrences.snapshot(), occurrences.snapshot(), stage_id));

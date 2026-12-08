@@ -293,11 +293,10 @@ core::TransformOverride interpolate_transform(const core::Transform& from,
             .billboard = std::nullopt};
 }
 
-core::Result<void, core::Diagnostics> sample_world_camera(const RealizedStageFrame& frame,
-                                                          const core::MountedStage& stage,
-                                                          RealizedStageOutput::World& output,
-                                                          core::TransformOverride pose,
-                                                          const core::StageViewOverride* view = nullptr)
+core::Result<void, core::Diagnostics>
+sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& stage,
+                    RealizedStageOutput::World& output, core::TransformOverride pose,
+                    const core::StageViewOverride* view = nullptr)
 {
     using Result = core::Result<void, core::Diagnostics>;
     auto eval = frame.ambient_samples.eval;
@@ -508,12 +507,12 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
                                             const core::WholeStageFiniteEffect& effect) const
 {
     using Result = core::Result<RoomCameraEffect, core::Diagnostics>;
-    auto selection = core::resolve_retained_room_camera(*source.snapshot, *target.snapshot,
-                                                       effect.camera_stage);
+    auto selection =
+        core::resolve_retained_room_camera(*source.snapshot, *target.snapshot, effect.camera_stage);
     if (!selection)
         return Result::failure(std::move(selection).error());
-    const auto endpoint = [&](const RealizedStageFrame& frame, core::StageOccurrenceId camera)
-        -> const RealizedStageOutput* {
+    const auto endpoint = [&](const RealizedStageFrame& frame,
+                              core::StageOccurrenceId camera) -> const RealizedStageOutput* {
         const auto found = std::ranges::find_if(frame.outputs, [&](const auto& output) {
             return !output.surface_id && output.geometry.stage == selection.value().stage &&
                    output.geometry.camera == camera;
@@ -531,7 +530,8 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
         return {output.geometry.projection, output.geometry.camera_world};
     };
     RoomCameraEffect prepared{selection.value(), view(*from)};
-    if (!core::camera_world_pose(prepared.source.world) || !core::camera_world_pose(view(*to).world))
+    if (!core::camera_world_pose(prepared.source.world) ||
+        !core::camera_world_pose(view(*to).world))
         return Result::failure({diagnostic("room_navigation.camera_pose_invalid",
                                            "Retained Camera has an invalid world pose")});
     if (effect.kind == core::compiled::TransitionKind::CameraTrack) {
@@ -539,8 +539,9 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
                                ? target.snapshot->motion_tracks.find(*effect.camera_track)
                                : target.snapshot->motion_tracks.end();
         if (found == target.snapshot->motion_tracks.end())
-            return Result::failure({diagnostic("room_navigation.camera_track_missing",
-                                               "Camera Track is not available in the target snapshot")});
+            return Result::failure(
+                {diagnostic("room_navigation.camera_track_missing",
+                            "Camera Track is not available in the target snapshot")});
         auto valid = core::validate_room_camera_track(found->second);
         if (!valid)
             return Result::failure(std::move(valid).error());
@@ -548,8 +549,8 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
         if (!track)
             return Result::failure(std::move(track).error());
         prepared.track.emplace(std::move(track).value());
-        prepared.track_duration_ms = static_cast<double>(found->second.duration_ms) /
-                                     found->second.playback_rate;
+        prepared.track_duration_ms =
+            static_cast<double>(found->second.duration_ms) / found->second.playback_rate;
     }
     auto initial = room_camera_sample(target, *to, prepared, 0);
     if (!initial)
@@ -563,9 +564,11 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
                                            const RoomCameraEffect& effect, float t) const
 {
     using Result = core::Result<core::StageViewOverride, core::Diagnostics>;
-    const core::StageViewOverride target = output.world
-        ? core::StageViewOverride{output.world->geometry.projection, output.world->geometry.camera_world}
-        : core::StageViewOverride{output.geometry.projection, output.geometry.camera_world};
+    const core::StageViewOverride target =
+        output.world
+            ? core::StageViewOverride{output.world->geometry.projection,
+                                      output.world->geometry.camera_world}
+            : core::StageViewOverride{output.geometry.projection, output.geometry.camera_world};
     if (t >= 1)
         return Result::success(target);
     if (effect.track) {
@@ -584,15 +587,15 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
         auto sample = effect.track->sample_at(effect.track_duration_ms * t);
         if (!sample)
             return Result::failure(std::move(sample).error());
-        stage_detail::accumulate_motion_track_sample(*stage, camera,
-            core::MotionTrackRefKind::Record, sample.value(), true, samples);
-        auto evaluated = core::evaluate_stage(*stage, frame.snapshot->desired,
-            samples.eval.motion_replace, samples.eval.finite,
+        stage_detail::accumulate_motion_track_sample(
+            *stage, camera, core::MotionTrackRefKind::Record, sample.value(), true, samples);
+        auto evaluated = core::evaluate_stage(
+            *stage, frame.snapshot->desired, samples.eval.motion_replace, samples.eval.finite,
             samples.eval.motion_additive, samples.eval.disposable);
         if (!evaluated)
             return Result::failure(std::move(evaluated).error());
-        const auto pose = std::ranges::find(evaluated.value(), camera,
-                                           &core::EvaluatedStageNode::occurrence);
+        const auto pose =
+            std::ranges::find(evaluated.value(), camera, &core::EvaluatedStageNode::occurrence);
         if (pose == evaluated.value().end())
             return Result::failure({diagnostic("room_navigation.camera_pose_invalid",
                                                "Camera Track lost its Camera node")});
@@ -602,8 +605,8 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
         return Result::success(effect.source);
     const auto from = core::camera_world_pose(effect.source.world);
     const auto to = core::camera_world_pose(target.world);
-    const auto projection = core::interpolate_camera_projection(effect.source.projection,
-                                                               target.projection, t);
+    const auto projection =
+        core::interpolate_camera_projection(effect.source.projection, target.projection, t);
     if (from && to && projection) {
         auto pose = core::evaluate_transform(*from, {}, interpolate_transform(*from, *to, t), {});
         if (pose)
@@ -629,8 +632,8 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
     auto geometry = camera_geometry(frame, output, view);
     if (!geometry)
         return Result::failure(std::move(geometry).error());
-    auto items = rebuild_canvas_items(frame, geometry.value(), m_stages.m_clock,
-                                      frame.ambient_samples);
+    auto items =
+        rebuild_canvas_items(frame, geometry.value(), m_stages.m_clock, frame.ambient_samples);
     output.geometry = std::move(geometry).value();
     rebuild(output, std::move(items));
     output.input_transforms_sampled = output.geometry.admits_input;
@@ -1253,7 +1256,8 @@ void StageTransitionBackend::update_whole_stage()
                                                        active.common.revisions.target,
                                                        whole->kind,
                                                        whole->color,
-                                                       progress(active), whole->material};
+                                                       progress(active),
+                                                       whole->material};
             return;
         }
 }
@@ -1313,7 +1317,8 @@ DirectCanvasDemand StageTransitionBackend::direct_canvas_demand(
             add_frame(active.common.revisions.source);
             add_frame(active.common.revisions.target);
         }
-    const auto* whole = finite ? std::get_if<core::WholeStageFiniteEffect>(&finite->effect) : nullptr;
+    const auto* whole =
+        finite ? std::get_if<core::WholeStageFiniteEffect>(&finite->effect) : nullptr;
     if (whole && !core::compiled::is_room_camera_transition(whole->kind)) {
         add_frame(finite->common.revisions.source);
         add_frame(finite->common.revisions.target);
@@ -1417,8 +1422,8 @@ StageTransitionBackend::initial_candidate_outputs(
         return active;
     auto outputs = std::move(active).value();
     const auto* finite = std::get_if<core::FinitePresentationOperation>(&delivery.operation);
-    if (const auto* whole = finite ? std::get_if<core::WholeStageFiniteEffect>(&finite->effect)
-                                   : nullptr;
+    if (const auto* whole =
+            finite ? std::get_if<core::WholeStageFiniteEffect>(&finite->effect) : nullptr;
         whole && core::compiled::is_room_camera_transition(whole->kind)) {
         const auto* source = m_stages.frame(finite->common.revisions.source);
         if (!source)
@@ -1544,10 +1549,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 const Rect target_rect =
                     output.surface ? output.geometry.viewport
                                    : Rect{0, 0, current->viewport.width, current->viewport.height};
-                auto geometry = core::evaluate_world_output(*current_stage,
-                                                            output.world->definition, target_rect,
-                                                            effective_desired, merged_samples.eval,
-                                                            room_view ? &*room_view : nullptr);
+                auto geometry = core::evaluate_world_output(
+                    *current_stage, output.world->definition, target_rect, effective_desired,
+                    merged_samples.eval, room_view ? &*room_view : nullptr);
                 if (!geometry)
                     return Result::failure(std::move(geometry).error());
                 output.world->geometry = std::move(geometry).value();

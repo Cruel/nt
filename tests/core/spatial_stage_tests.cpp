@@ -359,10 +359,10 @@ TEST_CASE("Canonical Interactable visibility includes all committed logical Came
     const StageNodeKey target_key{mounted.key, address({"target"})};
     const StageNodeKey alternate_key{mounted.key, address({"alternate"})};
     occurrences.bind_semantic_bindings(
-        {{target_key, StageInteractableBinding{instance,
-                                               compiled::RoomPlacementRef{
-                                                   id<RoomId>("room"), id<RoomPlacementId>("slot")},
-                                               std::nullopt}}});
+        {{target_key,
+          StageInteractableBinding{
+              instance, compiled::RoomPlacementRef{id<RoomId>("room"), id<RoomPlacementId>("slot")},
+              std::nullopt}}});
     const auto visible = [&] {
         const auto result =
             canonical_interactable_visible(occurrences.snapshot(), instance, {1920, 1080});
@@ -1222,20 +1222,20 @@ TEST_CASE("Canvas drops sample coverage and depth in Stage-root coordinates", "[
     const auto depth = id<AssetId>("depth");
     const std::array<std::uint8_t, 2> coverage_texels{0, 255};
     const std::array<std::uint8_t, 2> depth_texels{0, 128};
-    const DropMaskLookup masks = [&](const AssetId& asset, bool luminance)
-        -> std::optional<DropMaskView> {
+    const DropMaskLookup masks = [&](const AssetId& asset,
+                                     bool luminance) -> std::optional<DropMaskView> {
         if (asset == coverage && !luminance)
             return DropMaskView{2, 1, coverage_texels};
         if (asset == depth && luminance)
             return DropMaskView{2, 1, depth_texels};
         return std::nullopt;
     };
-    const DropSurface surface{CanvasDropRegion{
-        {{0, 0, 100, 50}, {}, coverage},
-        DropDepthMask{depth, .5f, 1.5f, std::array<std::int32_t, 2>{10, 20},
-                      std::array<float, 2>{0, 100}}}};
-    auto parent = local_matrix(Transform{.position = {100, 200, 0},
-                                         .rotation = euler_yxz_degrees({0, 0, 90})});
+    const DropSurface surface{
+        CanvasDropRegion{{{0, 0, 100, 50}, {}, coverage},
+                         DropDepthMask{depth, .5f, 1.5f, std::array<std::int32_t, 2>{10, 20},
+                                       std::array<float, 2>{0, 100}}}};
+    auto parent = local_matrix(
+        Transform{.position = {100, 200, 0}, .rotation = euler_yxz_degrees({0, 0, 90})});
     auto child = local_matrix(Transform{.position = {5, 10, 0}, .scale = {2, 3, 1}});
     REQUIRE(parent);
     REQUIRE(child);
@@ -1278,8 +1278,8 @@ TEST_CASE("World drops resolve a masked plane and an explicit Stage anchor", "[s
         return DropMaskView{2, 1, texels};
     };
     const auto plane = DropSurface{WorldDropPlane{{{0, 0, 4, 2}, {}, image}}};
-    const auto matrix = local_matrix(Transform{.position = {2, 3, 4},
-                                                .rotation = euler_yxz_degrees({90, 0, 0})});
+    const auto matrix =
+        local_matrix(Transform{.position = {2, 3, 4}, .rotation = euler_yxz_degrees({90, 0, 0})});
     REQUIRE(matrix);
     const auto drop =
         sample_drop_surface(plane, *matrix, {}, 7, masks, {}, DropTarget{Vec2{.25f, .5f}});
@@ -1289,8 +1289,7 @@ TEST_CASE("World drops resolve a masked plane and an explicit Stage anchor", "[s
     CHECK(drop.value().position.z == Approx(5));
     REQUIRE(drop.value().normal);
     CHECK(drop.value().normal->y == Approx(-1));
-    CHECK_FALSE(
-        sample_drop_surface(plane, *matrix, {}, 7, masks, {}, DropTarget{Vec2{.75f, .5f}}));
+    CHECK_FALSE(sample_drop_surface(plane, *matrix, {}, 7, masks, {}, DropTarget{Vec2{.75f, .5f}}));
 
     const auto anchor = address({"slot"});
     const DropSurface pool{WorldDropSlots{{{anchor, 2}}}};
@@ -1318,8 +1317,7 @@ TEST_CASE("Claimed Drop Surface masks close the Stage dependency graph", "[spati
     const auto depth = id<AssetId>("depth");
     auto& target = source.stages.find(stage)->second.nodes.front();
     target.attachments.emplace_back(
-        DropSurface{CanvasDropRegion{{{0, 0, 1, 1}, {}, coverage},
-                                     DropDepthMask{depth, 1, 2}}});
+        DropSurface{CanvasDropRegion{{{0, 0, 1, 1}, {}, coverage}, DropDepthMask{depth, 1, 2}}});
     source.room_mounts[room] = {{slot, stage}};
     source.room_drop_surfaces[room] = {{slot, address({"direct-a"})}};
     const FeatureResources resources{{coverage, {}}, {depth, {}}};
@@ -1336,8 +1334,8 @@ TEST_CASE("Claimed Drop Surface masks close the Stage dependency graph", "[spati
     source.room_drop_surfaces[room].front().node = address({"direct-b"});
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
     source.room_drop_surfaces[room].front().node = address({"direct-a"});
-    auto& geometry = std::get<CanvasDropRegion>(
-        std::get<DropSurface>(target.attachments.front()).geometry);
+    auto& geometry =
+        std::get<CanvasDropRegion>(std::get<DropSurface>(target.attachments.front()).geometry);
     geometry.depth->min_scale = 3;
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
 }

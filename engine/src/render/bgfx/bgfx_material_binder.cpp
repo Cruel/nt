@@ -378,16 +378,16 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         if (!source || !target)
             return reject("transition requires s_source at stage 0 and s_target at stage 1");
         if (inputs.surface_samplers.size() != 2 ||
-            std::ranges::count_if(inputs.surface_samplers, [](const auto& sampler) {
-                return sampler.name == "s_source";
-            }) != 1 ||
-            std::ranges::count_if(inputs.surface_samplers, [](const auto& sampler) {
-                return sampler.name == "s_target";
-            }) != 1 || !inputs.occurrence_texture_overrides.empty() ||
+            std::ranges::count_if(inputs.surface_samplers,
+                                  [](const auto& sampler) { return sampler.name == "s_source"; }) !=
+                1 ||
+            std::ranges::count_if(inputs.surface_samplers,
+                                  [](const auto& sampler) { return sampler.name == "s_target"; }) !=
+                1 ||
+            !inputs.occurrence_texture_overrides.empty() ||
             !inputs.occurrence_uniform_overrides.empty() ||
-            (inputs.quad_command &&
-             (!inputs.quad_command->material_texture_overrides.empty() ||
-              !inputs.quad_command->material_uniform_overrides.empty())))
+            (inputs.quad_command && (!inputs.quad_command->material_texture_overrides.empty() ||
+                                     !inputs.quad_command->material_uniform_overrides.empty())))
             return reject("transition bindings must come from the transition pass and Material");
         const auto progress = std::ranges::find_if(resolution.uniforms, [](const auto& uniform) {
             return uniform.name == "u_progress" && uniform.type == ShaderUniformType::Float &&
@@ -470,16 +470,17 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             inputs.surface_samplers, [&](const auto& entry) { return entry.name == sampler.name; });
         if (surface != inputs.surface_samplers.end()) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
-            const bool transition_surface =
-                transition && slot && slot->source_ownership == "renderer" &&
-                (slot->semantic == "engine.transition_source" ||
-                 slot->semantic == "engine.transition_target");
+            const bool transition_surface = transition && slot &&
+                                            slot->source_ownership == "renderer" &&
+                                            (slot->semantic == "engine.transition_source" ||
+                                             slot->semantic == "engine.transition_target");
             const auto* assignment = find_texture_assignment(material, sampler.name);
             if (!bgfx::isValid(surface->texture) ||
-                (transition && (!transition_surface ||
-                    (assignment && (!assignment->source.empty() ||
-                                    assignment->filtering != MaterialTextureSampler::ClampLinear ||
-                                    assignment->inherit_filter)))) ||
+                (transition &&
+                 (!transition_surface ||
+                  (assignment && (!assignment->source.empty() ||
+                                  assignment->filtering != MaterialTextureSampler::ClampLinear ||
+                                  assignment->inherit_filter)))) ||
                 (slot && slot->source_ownership == "renderer" &&
                  slot->semantic != engine_postprocess_source_semantic &&
                  slot->semantic != engine_draw_texture_semantic && !transition_surface)) {
@@ -634,8 +635,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 : declared_sampler;
         const auto filtering = resolve_draw_texture_sampler(
             declared_sampler, assignment && assignment->inherit_filter, resident_sampler);
-        const auto texture = texture_for_source(source, resident_sampler, diagnostics,
-                                                prepared, inputs.retained_text_binding);
+        const auto texture = texture_for_source(source, resident_sampler, diagnostics, prepared,
+                                                inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {
             if (prepared)
                 return {};

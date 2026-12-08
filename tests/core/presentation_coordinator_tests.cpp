@@ -261,9 +261,9 @@ TEST_CASE("Room navigation modes preserve exact causal completion and cancellati
                        std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{201})},
         .material = id<MaterialId>("wipe"),
     };
-    const auto kind = GENERATE(compiled::TransitionKind::Material,
-                               compiled::TransitionKind::CameraBlend,
-                               compiled::TransitionKind::CameraTrack);
+    const auto kind =
+        GENERATE(compiled::TransitionKind::Material, compiled::TransitionKind::CameraBlend,
+                 compiled::TransitionKind::CameraTrack);
     if (kind == compiled::TransitionKind::CameraBlend) {
         navigation.kind = compiled::TransitionKind::CameraBlend;
         navigation.material.reset();
@@ -277,11 +277,13 @@ TEST_CASE("Room navigation modes preserve exact causal completion and cancellati
     auto accepted = coordinator.accept(PresentationOperation{navigation});
     REQUIRE(accepted);
     CHECK(accepted.value().metadata.checkpoint_class == CheckpointClass::CausalBarrier);
-    CHECK(accepted.value().metadata.completion == PresentationCompletionTarget{navigation.completion});
+    CHECK(accepted.value().metadata.completion ==
+          PresentationCompletionTarget{navigation.completion});
     REQUIRE(coordinator.checkpoint_status().active_barriers.size() == 1);
     REQUIRE(coordinator.deliver_pending());
     REQUIRE(backend.deliveries.size() == 1);
-    const auto& delivery = std::get<FinitePresentationOperation>(backend.deliveries.front().operation);
+    const auto& delivery =
+        std::get<FinitePresentationOperation>(backend.deliveries.front().operation);
     CHECK(delivery.common.revisions == navigation.common.revisions);
     const auto& effect = std::get<WholeStageFiniteEffect>(delivery.effect);
     CHECK(effect.kind == navigation.kind);
@@ -290,17 +292,19 @@ TEST_CASE("Room navigation modes preserve exact causal completion and cancellati
     CHECK(effect.camera_track == navigation.camera_track);
     REQUIRE(coordinator.acknowledge(acknowledgement(accepted.value(), BackendOperationRunning{})));
     const auto operation = accepted.value().metadata.operation;
-    SECTION("Accepted Skip completes exactly once") {
+    SECTION("Accepted Skip completes exactly once")
+    {
         REQUIRE(coordinator.skip(operation));
         CHECK(std::holds_alternative<PresentationOperationCompleted>(
             coordinator.lifecycles().front().state));
         CHECK_FALSE(coordinator.acknowledge(
             acknowledgement(accepted.value(), BackendOperationCompleted{})));
     }
-    SECTION("Cancellation stays distinct") {
+    SECTION("Cancellation stays distinct")
+    {
         REQUIRE(coordinator.cancel(operation, PresentationCancellationReason::RuntimeReset));
-        const auto* cancelled = std::get_if<PresentationOperationCancelled>(
-            &coordinator.lifecycles().front().state);
+        const auto* cancelled =
+            std::get_if<PresentationOperationCancelled>(&coordinator.lifecycles().front().state);
         REQUIRE(cancelled);
         CHECK(cancelled->reason == PresentationCancellationReason::RuntimeReset);
     }

@@ -220,8 +220,7 @@ public:
                       const std::optional<core::DropSelection>& selection = std::nullopt);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     move_interactable(const core::InteractableInstanceId& id,
-                      const core::compiled::RoomLocation& location,
-                      const DropMoveRequest& drop);
+                      const core::compiled::RoomLocation& location, const DropMoveRequest& drop);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     move_interactable_to_slot(const core::InteractableInstanceId& id, const core::RoomId& room,
                               const core::StageMountSlotId& mount, const core::StageNodePath& node);

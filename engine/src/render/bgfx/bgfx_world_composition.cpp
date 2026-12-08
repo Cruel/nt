@@ -935,7 +935,7 @@ void WorldComposition::composite_world_transition_scene(WorldCompositionPass pas
 }
 
 bool WorldComposition::composite_world_transition_material(const MaterialId& material,
-                                                             float progress)
+                                                           float progress)
 {
     if (!m_initialized || m_world_transition_scene_mode != WorldTransitionSceneMode::Dual)
         return false;

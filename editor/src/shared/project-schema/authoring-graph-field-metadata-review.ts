@@ -148,12 +148,18 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/rooms\/\*\/data\/stages\//, OWNER],
   [/^\/rooms\/\*\/data\/dropSurfaces(?:\/|$)/, OWNER],
   // Explicit Drop selection is executable Gameplay Command content.
-  [/\/(?:effects|instructions|beforeEnter|afterEnter|beforeLeave|afterLeave|onEnterRejected|onLeaveRejected|onRejected)\/\*\/drop(?:\/|$)/, OWNER],
+  [
+    /\/(?:effects|instructions|beforeEnter|afterEnter|beforeLeave|afterLeave|onEnterRejected|onLeaveRejected|onRejected)\/\*\/drop(?:\/|$)/,
+    OWNER,
+  ],
   [/^\/rooms\/\*\/data\/reachability\//, OWNER],
   [/^\/rooms\/\*\/data\/exits\/\*\/transition\/resetContinuous$/, OWNER],
   [/^\/settings\/presentation\/roomNavigationTransition\/resetContinuous$/, OWNER],
   [/^\/rooms\/\*\/data\/exits\/\*\/transition\/(?:material|stage|track|easing)(?:\/|$)/, OWNER],
-  [/^\/settings\/presentation\/roomNavigationTransition\/(?:material|stage|track|easing)(?:\/|$)/, OWNER],
+  [
+    /^\/settings\/presentation\/roomNavigationTransition\/(?:material|stage|track|easing)(?:\/|$)/,
+    OWNER,
+  ],
   // #197 replaces detached localization catalogs with canonical Message identity, locale policy,
   // and sparse target storage. Default locale preserves its prior reviewed slot; the replacement
   // leaves all participate in localization reverse impact without shifting unrelated legacy effects.

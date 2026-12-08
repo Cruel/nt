@@ -187,31 +187,34 @@ std::optional<Transform> camera_world_pose(const Mat4& world)
     return Transform{.position = column(m, 3), .rotation = *rotation};
 }
 
-std::optional<CameraProjection>
-interpolate_camera_projection(const CameraProjection& source, const CameraProjection& target,
-                              float progress)
+std::optional<CameraProjection> interpolate_camera_projection(const CameraProjection& source,
+                                                              const CameraProjection& target,
+                                                              float progress)
 {
-    if (source.index() != target.index() || !std::isfinite(progress) ||
-        !valid_projection(source) || !valid_projection(target))
+    if (source.index() != target.index() || !std::isfinite(progress) || !valid_projection(source) ||
+        !valid_projection(target))
         return std::nullopt;
     const float t = std::clamp(progress, 0.0f, 1.0f);
-    return std::visit([&](const auto& a) -> CameraProjection {
-        using T = std::decay_t<decltype(a)>;
-        const auto& b = std::get<T>(target);
-        if constexpr (std::is_same_v<T, Canvas2D>)
-            return Canvas2D{{std::lerp(a.reference_size.width, b.reference_size.width, t),
-                             std::lerp(a.reference_size.height, b.reference_size.height, t)},
-                            std::lerp(a.zoom, b.zoom, t),
-                            std::lerp(a.parallax_reference_distance, b.parallax_reference_distance, t)};
-        else if constexpr (std::is_same_v<T, Perspective3D>)
-            return Perspective3D{std::lerp(a.vertical_fov_degrees, b.vertical_fov_degrees, t),
-                                 std::lerp(a.near_clip, b.near_clip, t),
-                                 std::lerp(a.far_clip, b.far_clip, t)};
-        else
-            return Orthographic3D{std::lerp(a.vertical_size, b.vertical_size, t),
-                                  std::lerp(a.near_clip, b.near_clip, t),
-                                  std::lerp(a.far_clip, b.far_clip, t)};
-    }, source);
+    return std::visit(
+        [&](const auto& a) -> CameraProjection {
+            using T = std::decay_t<decltype(a)>;
+            const auto& b = std::get<T>(target);
+            if constexpr (std::is_same_v<T, Canvas2D>)
+                return Canvas2D{
+                    {std::lerp(a.reference_size.width, b.reference_size.width, t),
+                     std::lerp(a.reference_size.height, b.reference_size.height, t)},
+                    std::lerp(a.zoom, b.zoom, t),
+                    std::lerp(a.parallax_reference_distance, b.parallax_reference_distance, t)};
+            else if constexpr (std::is_same_v<T, Perspective3D>)
+                return Perspective3D{std::lerp(a.vertical_fov_degrees, b.vertical_fov_degrees, t),
+                                     std::lerp(a.near_clip, b.near_clip, t),
+                                     std::lerp(a.far_clip, b.far_clip, t)};
+            else
+                return Orthographic3D{std::lerp(a.vertical_size, b.vertical_size, t),
+                                      std::lerp(a.near_clip, b.near_clip, t),
+                                      std::lerp(a.far_clip, b.far_clip, t)};
+        },
+        source);
 }
 
 Vec3 transform_vector(const Mat4& m, Vec3 v)

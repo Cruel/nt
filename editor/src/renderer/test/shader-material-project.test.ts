@@ -177,9 +177,11 @@ describe('canonical Material shader lowering', () => {
       data: defaultMaterialData('Wipe', 'transition-rule-mask'),
     };
     const missing = await buildShaderMaterialProject(project);
-    expect(missing.diagnostics).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: '/materials/wipe/data/textures/s_rule/source' }),
-    ]));
+    expect(missing.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/materials/wipe/data/textures/s_rule/source' }),
+      ]),
+    );
 
     project.materials.wipe.data.textures = {
       s_rule: { source: { uri: 'project:/assets/images/noise.png' } },

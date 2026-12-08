@@ -29,8 +29,9 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
             if constexpr (std::is_same_v<T, SceneTransitionGroupOperation>)
                 return {value.common, WholeStageFiniteEffect{value.kind, value.color}};
             else if constexpr (std::is_same_v<T, RoomNavigationTransitionOperation>)
-                return {value.common, WholeStageFiniteEffect{value.kind, value.color, value.material,
-                                                             value.camera_stage, value.camera_track}};
+                return {value.common,
+                        WholeStageFiniteEffect{value.kind, value.color, value.material,
+                                               value.camera_stage, value.camera_track}};
             else if constexpr (std::is_same_v<T, BackgroundPresentationOperation>)
                 return {value.common,
                         StageNodeFiniteEffect{

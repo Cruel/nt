@@ -244,8 +244,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             std::optional<StageRootDropPlacement> stage_drop;
             if (location != nullptr && location->room == visit.room &&
                 interactable.dynamic_room_occurrence &&
-                interactable.dynamic_room_occurrence->room == visit.room)
-            {
+                interactable.dynamic_room_occurrence->room == visit.room) {
                 if (const auto* legacy = std::get_if<RoomPlacementId>(
                         &interactable.dynamic_room_occurrence->placement))
                     dynamic_placement = *legacy;
@@ -256,7 +255,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             if (shared_participant && dynamic_placement && !placement_admitted(*dynamic_placement))
                 continue;
             if (shared_participant && stage_drop &&
-                !std::holds_alternative<ContinuousStagePresentationOwner>(stage_drop->mount_key.owner))
+                !std::holds_alternative<ContinuousStagePresentationOwner>(
+                    stage_drop->mount_key.owner))
                 continue;
             if (shared_participant && !dynamic_placement && !stage_drop &&
                 std::ranges::any_of(room->interactables,
@@ -267,10 +267,10 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                     return occurrence.interactable == interactable.interactable;
                 }))
                 continue;
-            state_view.interactables.push_back({interactable.interactable, interactable.enabled,
-                                                interactable.visible,
-                                                location != nullptr && location->room == visit.room,
-                                                std::move(dynamic_placement), std::move(stage_drop)});
+            state_view.interactables.push_back(
+                {interactable.interactable, interactable.enabled, interactable.visible,
+                 location != nullptr && location->room == visit.room, std::move(dynamic_placement),
+                 std::move(stage_drop)});
         }
     }
     if (mode == RoomPresentationResolveMode::ActiveVisit)
@@ -425,8 +425,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                     continue;
                 const auto draft = std::ranges::find(presentation.stage_drafts, active_mount->slot,
                                                      &RoomStageResolveDraft::slot);
-                const auto durable = normalize_room_stage_mount(
-                    *spatial, RoomPresentationOwner{owner}, mount.slot);
+                const auto durable =
+                    normalize_room_stage_mount(*spatial, RoomPresentationOwner{owner}, mount.slot);
                 for (const auto& occurrence : interactables)
                     if (occurrence.stage_drop && occurrence.stage_drop->mount_key == durable)
                         append_interactable(occurrence, owner, std::nullopt);
@@ -733,7 +733,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
     for (const auto& interactable : presentation.interactables) {
         const auto* definition = world.resolved_configuration(interactable.interactable);
         if (definition == nullptr || (!definition->presentation.visual &&
-                                       !(interactable.stage_drop && definition->presentation.mesh)))
+                                      !(interactable.stage_drop && definition->presentation.mesh)))
             continue;
         const auto placement = std::find_if(
             room->placements.begin(), room->placements.end(),
@@ -778,10 +778,12 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                  .input_order = hotspot.input_order,
                  .highlight = hotspot.highlight,
                  .interactable_placement = interactable.placement
-                     ? std::optional{compiled::RoomPlacementRef{visit.room, *interactable.placement}}
-                     : std::nullopt,
+                                               ? std::optional{compiled::RoomPlacementRef{
+                                                     visit.room, *interactable.placement}}
+                                               : std::nullopt,
                  .interactable_bounds = placement != room->placements.end()
-                     ? std::optional{placement->bounds} : std::nullopt,
+                                            ? std::optional{placement->bounds}
+                                            : std::nullopt,
                  .owner_plane = PresentationPlane::WorldContent,
                  .owner_order = interactable.order,
                  .cursor = hotspot.cursor ? hotspot.cursor : definition->presentation.cursor,
@@ -809,9 +811,10 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             const auto* shape = std::get_if<compiled::RectHotspotShape>(&region.shape);
             if (!shape && !interactable.stage_drop)
                 continue;
-            auto added = append(behavior, shape
-                ? std::variant<std::monostate, compiled::RectHotspotShape>{*shape}
-                : std::variant<std::monostate, compiled::RectHotspotShape>{std::monostate{}});
+            auto added = append(
+                behavior,
+                shape ? std::variant<std::monostate, compiled::RectHotspotShape>{*shape}
+                      : std::variant<std::monostate, compiled::RectHotspotShape>{std::monostate{}});
             if (!added)
                 return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
         }
@@ -915,11 +918,11 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
         if (!state_interactable.room_location_matches)
             continue;
         if (state_interactable.stage_drop) {
-            draft.interactables.push_back({
-                DynamicRoomInteractableOccurrenceId{state_interactable.interactable},
-                state_interactable.interactable, std::nullopt, state_interactable.enabled,
-                state_interactable.visible, state_interactable.stage_drop->painter_order,
-                state_interactable.stage_drop});
+            draft.interactables.push_back(
+                {DynamicRoomInteractableOccurrenceId{state_interactable.interactable},
+                 state_interactable.interactable, std::nullopt, state_interactable.enabled,
+                 state_interactable.visible, state_interactable.stage_drop->painter_order,
+                 state_interactable.stage_drop});
             continue;
         }
         if (state_interactable.dynamic_placement) {

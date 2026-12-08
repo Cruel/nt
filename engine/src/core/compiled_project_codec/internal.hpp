@@ -300,8 +300,8 @@ std::optional<ProjectIdentity> decode_project_identity(Decoder&, const nlohmann:
                                                        std::string_view);
 std::optional<Entrypoint> decode_entrypoint(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<Localization> decode_localization(Decoder&, const nlohmann::json&, std::string_view);
-std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder&, const nlohmann::json&,
-                                                                   std::string_view);
+std::optional<RoomNavigationTransition>
+decode_navigation_transition(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<RuntimeSettings> decode_settings(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<PropertyDeclaration> decode_property(Decoder&, const nlohmann::json&,
                                                    std::string_view);

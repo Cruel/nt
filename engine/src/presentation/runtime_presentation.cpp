@@ -1036,10 +1036,11 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
             height = image->height.value_or(0);
         }
         const bool spatial_drop = !hotspot.interactable_placement &&
-            hotspot.interactable_occurrence &&
-            std::holds_alternative<DynamicRoomInteractableOccurrenceId>(*hotspot.interactable_occurrence);
-        if ((!spatial_drop && (width == 0 || height == 0)) ||
-            width > UINT16_MAX || height > UINT16_MAX) {
+                                  hotspot.interactable_occurrence &&
+                                  std::holds_alternative<DynamicRoomInteractableOccurrenceId>(
+                                      *hotspot.interactable_occurrence);
+        if ((!spatial_drop && (width == 0 || height == 0)) || width > UINT16_MAX ||
+            height > UINT16_MAX) {
             diagnostics.push_back(invalid("presentation.hotspot_source_image_invalid",
                                           "Presented hotspot requires a dimensioned source image"));
             continue;

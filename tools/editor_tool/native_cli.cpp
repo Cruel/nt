@@ -772,8 +772,8 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
             profile["includeShaderSources"] = true;
             profile["stripShaderSources"] = false;
         }
-        const auto compiled = compile_native_compiled_project(
-            admitted.at("project"), &admitted.at("sourceRevisions"));
+        const auto compiled = compile_native_compiled_project(admitted.at("project"),
+                                                              &admitted.at("sourceRevisions"));
         auto prepared = prepare_native_runtime_artifact(
             admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
             admitted.at("materialEffectiveInputs"), root_text);

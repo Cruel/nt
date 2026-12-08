@@ -531,7 +531,8 @@ std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
     const auto* bounds = decoder.member(value, "bounds", path);
     if (!bounds)
         return std::nullopt;
-    DropRegion region{rectangle(decoder, *bounds, pointer_child(path, "bounds")), {},
+    DropRegion region{rectangle(decoder, *bounds, pointer_child(path, "bounds")),
+                      {},
                       reference_field<AssetId>(decoder, value, path, "mask", "asset")};
     if (const auto* polygon = field(value, "polygon")) {
         const auto p = pointer_child(path, "polygon");

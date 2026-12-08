@@ -3243,8 +3243,9 @@ export function computeCompiledProjectSaveContract(
   const dropMaskRevisions: Record<string, CanonicalJson> = {};
   if (sourceRevisions !== undefined) {
     const masks = new Set<string>();
-    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])]
-      .flatMap((record) => record.nodes);
+    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])].flatMap(
+      (record) => record.nodes,
+    );
     while (pending.length) {
       const node = pending.pop()!;
       if (node.children) pending.push(...node.children);

@@ -608,15 +608,25 @@ TEST_CASE("Room Transition Material declarations retain their author sampler dep
           "[room-navigation][transition-material]")
 {
     auto document = fixture("minimal");
-    document["resources"]["assets"].push_back(
-        {{"aliases", nlohmann::json::array()}, {"id", "rule"}, {"kind", "image"},
-         {"path", "assets/rule.png"}, {"sampling", "linear"}, {"width", 2}, {"height", 1}});
+    document["resources"]["assets"].push_back({{"aliases", nlohmann::json::array()},
+                                               {"id", "rule"},
+                                               {"kind", "image"},
+                                               {"path", "assets/rule.png"},
+                                               {"sampling", "linear"},
+                                               {"width", 2},
+                                               {"height", 1}});
     document["resources"]["materialInterfaces"].push_back(
-        {{"id", "wipe"}, {"role", "transition"}, {"parameters", nlohmann::json::array()},
+        {{"id", "wipe"},
+         {"role", "transition"},
+         {"parameters", nlohmann::json::array()},
          {"textureAssets", {{{"kind", "asset"}, {"id", "rule"}}}}});
-    document["settings"]["roomNavigationTransition"] =
-        {{"kind", "material"}, {"durationMs", 300}, {"color", nullptr}, {"skippable", true},
-         {"material", {{"kind", "material"}, {"id", "wipe"}}}, {"easing", "ease-in-out"}};
+    document["settings"]["roomNavigationTransition"] = {
+        {"kind", "material"},
+        {"durationMs", 300},
+        {"color", nullptr},
+        {"skippable", true},
+        {"material", {{"kind", "material"}, {"id", "wipe"}}},
+        {"easing", "ease-in-out"}};
     const auto project = decode_compiled_project(document);
     if (!project)
         for (const auto& issue : project.error())
@@ -636,17 +646,20 @@ TEST_CASE("Room Transition Material declarations retain their author sampler dep
     const auto demand = graph.runtime_demand(roots);
     REQUIRE(demand);
     CHECK(demand.value().resources.contains(rule));
-    SECTION("Missing authored rule Asset is rejected") {
+    SECTION("Missing authored rule Asset is rejected")
+    {
         document["resources"]["assets"].clear();
         CHECK_FALSE(decode_compiled_project(document));
     }
-    SECTION("Incompatible Material role is rejected") {
+    SECTION("Incompatible Material role is rejected")
+    {
         document["resources"]["materialInterfaces"][0]["role"] = "engine-2d";
         const auto invalid = decode_compiled_project(document);
         REQUIRE_FALSE(invalid);
         CHECK(has_code(invalid.error(), "compiled_project.transition_material_role_mismatch"));
     }
-    SECTION("Material policy requires a reference") {
+    SECTION("Material policy requires a reference")
+    {
         document["settings"]["roomNavigationTransition"].erase("material");
         CHECK_FALSE(decode_compiled_project(document));
     }

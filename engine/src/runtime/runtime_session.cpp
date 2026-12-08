@@ -279,8 +279,12 @@ std::optional<core::PresentationOperation> materialize_operation(
                         {common.id, common.duration, common.skippable, common.clock,
                          common.revisions, value.easing},
                         core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                        value.kind, value.color, *value.completion, value.material,
-                        value.camera_stage, value.camera_track};
+                        value.kind,
+                        value.color,
+                        *value.completion,
+                        value.material,
+                        value.camera_stage,
+                        value.camera_track};
                 } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
                     return core::BackgroundPresentationOperation{
                         common, core::BackgroundOperationKind::CrossFade, value.completion};
@@ -928,12 +932,11 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
         [&](const auto& payload) {
             using T = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<T, runtime::MoveInteractableCommand>) {
-                auto changed =
-                    m_kernel->world().move_interactable(
-                        payload.interactable, payload.target,
-                        payload.require_drop ? InteractableRoomPresentationPolicy::Drop
-                                             : InteractableRoomPresentationPolicy::Resolve,
-                        payload.drop);
+                auto changed = m_kernel->world().move_interactable(
+                    payload.interactable, payload.target,
+                    payload.require_drop ? InteractableRoomPresentationPolicy::Drop
+                                         : InteractableRoomPresentationPolicy::Resolve,
+                    payload.drop);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::SetInteractableWorldStateCommand>) {

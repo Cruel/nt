@@ -387,12 +387,20 @@ export function compileAuthoringProjectValue(
   // semantically ordered authored array. Assembly binds the complete value to the
   // compiler-produced persistent Save Contract before publication.
   try {
-    lowered.project.saveContract = computeCompiledProjectSaveContract(lowered.project, sourceRevisions);
+    lowered.project.saveContract = computeCompiledProjectSaveContract(
+      lowered.project,
+      sourceRevisions,
+    );
   } catch (error) {
-    context.diagnostics.push(makeDiagnostic(
-      'COMPILER_DROP_MASK_SOURCE_UNPINNED', 'error', '/resources/assets',
-      error instanceof Error ? error.message : String(error), 'compiled-project',
-    ));
+    context.diagnostics.push(
+      makeDiagnostic(
+        'COMPILER_DROP_MASK_SOURCE_UNPINNED',
+        'error',
+        '/resources/assets',
+        error instanceof Error ? error.message : String(error),
+        'compiled-project',
+      ),
+    );
     addStage(context, 'assemble', 'failed');
     addSkippedStages(context, ['validate-wire', 'serialize']);
     return finish(context);

@@ -726,7 +726,12 @@ enum class TransitionKind : std::uint8_t {
     CameraBlend,
     CameraTrack
 };
-enum class TransitionEasing : std::uint8_t { Linear, EaseIn, EaseOut, EaseInOut };
+enum class TransitionEasing : std::uint8_t {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut
+};
 [[nodiscard]] constexpr bool is_room_camera_transition(TransitionKind kind) noexcept
 {
     return kind == TransitionKind::CameraBlend || kind == TransitionKind::CameraTrack;
