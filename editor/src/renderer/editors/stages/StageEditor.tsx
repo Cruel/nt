@@ -997,12 +997,10 @@ export function StageEditor({
                     type="button"
                     className="mt-3 rounded border px-2 py-1"
                     onClick={() => {
-                      useHotspotFocusStore
-                        .getState()
-                        .startStageVisual(tab.id, {
-                          stageId,
-                          nodePath: JSON.parse(selection.key) as string[],
-                        });
+                      useHotspotFocusStore.getState().startStageVisual(tab.id, {
+                        stageId,
+                        nodePath: JSON.parse(selection.key) as string[],
+                      });
                     }}
                   >
                     {t('hotspots.focus.editRegions')}
