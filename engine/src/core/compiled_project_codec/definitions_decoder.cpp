@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -416,6 +417,9 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
                                             *time, *interpolation, *active, std::move(*key_bounds)};
                                     })
                               : std::nullopt;
+                      if (keyframes && keyframes->empty())
+                          decoder.error(k_code_variant, "Hotspot motion track must have keyframes.",
+                                        pointer_child(track_pointer, "keyframes"));
                       if (!motion || !keyframes || keyframes->empty())
                           return std::nullopt;
                       for (std::size_t index = 1; index < keyframes->size(); ++index)
@@ -475,6 +479,12 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
     return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
 }
 } // namespace
+
+std::optional<RectHotspotShape>
+decode_region_envelope(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_rect_hotspot_shape(decoder, value, pointer, true);
+}
 
 std::optional<HotspotHighlight>
 decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
@@ -3073,6 +3083,12 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                                     std::move(*target), std::move(common->cursor)},
                                                    std::move(*shape)};
                     if (const auto points = item.find("polygon"); points != item.end()) {
+                        if (!points->is_array() || points->size() < 3 ||
+                            points->size() > max_input_region_polygon_vertices) {
+                            decoder.error(k_code_variant, "Invalid Input Region polygon size.",
+                                          pointer_child(p, "polygon"));
+                            return std::nullopt;
+                        }
                         auto vertices = decoder.array<Vector2>(
                             *points, pointer_child(p, "polygon"),
                             [&](const nlohmann::json& point, const std::string& path) {

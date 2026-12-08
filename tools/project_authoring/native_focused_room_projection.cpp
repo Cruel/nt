@@ -442,7 +442,8 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                      {"order", occurrence.at("order")}});
         world["interactables"].push_back(std::move(item));
         const auto& hotspots = presentation.at("hotspots");
-        if (hotspots.at("kind") == "none")
+        const auto regions = presentation.value("inputRegions", Json::array());
+        if (hotspots.at("kind") == "none" && regions.empty())
             continue;
         const auto& authored_visual = presentation.at("visual");
         Json source = nullptr, extent;
@@ -459,10 +460,24 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
         const auto cursor = nullable(presentation, "cursor");
         const auto fallback = cursor.is_null() ? default_cursor : cursor_name(cursor);
         const bool alpha = hotspots.at("kind") == "visual-alpha";
-        for (const auto& hotspot :
-             alpha ? Json::array({hotspots.at("hotspot")}) : hotspots.at("hotspots"))
+        for (const auto& hotspot : alpha ? Json::array({hotspots.at("hotspot")})
+                                         : hotspots.value("hotspots", Json::array()))
             append_hotspot(hotspot, "interactable", id, occurrence.at("id"),
                            occurrence.at("placementId"), source, extent, fallback, alpha);
+        for (const auto& region : regions) {
+            append_hotspot(region, "interactable", id, occurrence.at("id"),
+                           occurrence.at("placementId"), source, extent, fallback, false);
+            Json geometry{{"shape", region.at("shape")}};
+            if (!geometry["shape"].contains("motionTracks"))
+                geometry["shape"]["motionTracks"] = Json::array();
+            for (const auto* field : {"polygon", "alphaThreshold", "sampleVisualAlpha",
+                                      "hitTolerance", "maskMode", "maskIndex"})
+                if (region.contains(field))
+                    geometry[field] = region.at(field);
+            if (region.contains("alphaMask"))
+                geometry["alphaMask"] = ref_id(region.at("alphaMask"));
+            world["hotspots"].back()["inputRegion"] = std::move(geometry);
+        }
     }
     for (const auto& prop : room.at("props")) {
         auto item = lower_focused_material_application(prop.at("materialApplication"));

@@ -162,8 +162,11 @@ The synthetic Canvas Room Stage lowers each definition region separately for eac
 live instance; an owner-relative Feature target resolves to that exact instance
 and Feature ID. A `none` target retains geometry but admits no input. Explicit
 mask highlights currently require a fixed envelope aligned with the full raster.
-This lowering does not introduce a separate 3D Interactable placement model or
-extend the bounded focused Room preview protocol.
+The bounded focused Room document carries the same region envelope, motion
+tracks, polygon and mask/tolerance fields as passive editor geometry, including
+regions with no target. This does not enable gameplay dispatch or hover-mask
+realization in focused Room preview. The lowering does not introduce a
+separate 3D Interactable placement model.
 
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting

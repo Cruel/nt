@@ -444,6 +444,9 @@ struct TypedFocusedRoomWorldDefinition {
         std::uint16_t source_width = 0;
         std::uint16_t source_height = 0;
         std::optional<std::string> placement_id;
+        // A bounded, non-dispatching projection of the additive Interactable
+        // Input Region. Semantic target and condition stay in the fields above.
+        std::optional<compiled::InteractableInputRegion> input_region = std::nullopt;
     };
     PresentationSpace presentation_space;
     std::vector<Animation> animations;

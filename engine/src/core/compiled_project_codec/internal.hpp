@@ -95,6 +95,8 @@ std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const nlohmann::json
                                                   std::string_view);
 std::optional<Vector2> decode_vector2(Decoder&, const nlohmann::json&, std::string_view);
 std::optional<NormalizedRect> decode_rect(Decoder&, const nlohmann::json&, std::string_view);
+std::optional<RectHotspotShape> decode_region_envelope(Decoder&, const nlohmann::json&,
+                                                       std::string_view);
 std::optional<BackgroundPresentation> decode_background(Decoder&, const nlohmann::json&,
                                                         std::string_view);
 std::optional<RoomPlacementRef> decode_placement_ref(Decoder&, const nlohmann::json&,

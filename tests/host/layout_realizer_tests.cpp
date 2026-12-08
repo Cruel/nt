@@ -2097,6 +2097,37 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                     {"visible", true},
                                     {"occurrenceVisible", true},
                                     {"order", 0}}});
+        const nlohmann::json region_bounds{{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}};
+        video_room["world"]["hotspots"] = nlohmann::json::array(
+            {{{"ownerKind", "interactable"},
+              {"occurrenceId", "key-occurrence"},
+              {"ownerId", "key"},
+              {"hotspotId", "decorative-polygon"},
+              {"label", "Decorative polygon"},
+              {"condition",
+               {{"kind", "lua-predicate"},
+                {"source", "error('inert region condition must not execute')"}}},
+              {"inputOrder", 2},
+              {"shape", {{"kind", "rect"}, {"bounds", region_bounds}}},
+              {"target", {{"kind", "none"}}},
+              {"cursor", "pointer"},
+              {"sourceAssetId", nullptr},
+              {"sourceWidth", 64},
+              {"sourceHeight", 32},
+              {"placementId", "table"},
+              {"inputRegion",
+               {{"shape",
+                 {{"kind", "rect"},
+                  {"bounds", region_bounds},
+                  {"motionTracks",
+                   nlohmann::json::array(
+                       {{{"motionId", "idle"},
+                         {"keyframes", nlohmann::json::array({{{"timeMs", 50},
+                                                               {"interpolation", "hold"},
+                                                               {"active", true},
+                                                               {"bounds", region_bounds}}})}}})}}},
+                {"polygon", {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}}},
+                {"hitTolerance", 3}}}}});
         auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-video", video_room, 2);
         video_request.resources = {
@@ -2124,6 +2155,19 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         INFO(last_diagnostic);
         REQUIRE(completions.back() == std::pair<std::string, std::string>{"room-video", "applied"});
         REQUIRE(world_backend.frame()->sprites.size() == 1);
+        bool found_inert_region = false;
+        for (const auto& stage : world_backend.frame()->snapshot->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                        region && region->id.text() == "decorative-polygon") {
+                        CHECK_FALSE(region->admits_input);
+                        CHECK_FALSE(region->legacy_owner_order);
+                        CHECK(region->polygon.size() == 3);
+                        CHECK(region->hit_tolerance_px == 3);
+                        found_inert_region = true;
+                    }
+        CHECK(found_inert_region);
         const auto video_decode_count = [&] {
             return std::ranges::count_if(focused_textures.requests, [](const auto& request) {
                 return request.path.starts_with("project:/.noveltea/build/prepared-media/");

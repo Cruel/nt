@@ -1319,6 +1319,8 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                                                hotspot.bounds->width, hotspot.bounds->height},
                 {}};
         }
+        if (hotspot.input_region)
+            shape = hotspot.input_region->shape;
         resolved.value_if()->presentation.hotspots.push_back(
             {.ref = hotspot.owner_kind == "room"
                         ? core::compiled::HotspotRef{core::compiled::RoomHotspotRef{
@@ -2299,7 +2301,9 @@ FocusedPreviewPresenter::prepare_room_state(
                                                              core::compiled::NoHotspotHighlight{},
                                                              core::compiled::NoHotspotTarget{},
                                                              std::nullopt};
-        if (hotspot.alpha_shape) {
+        if (hotspot.input_region) {
+            presentation.input_regions.push_back(*hotspot.input_region);
+        } else if (hotspot.alpha_shape) {
             presentation.hotspots = core::compiled::VisualAlphaHotspots{std::move(behavior)};
         } else if (hotspot.bounds) {
             if (!std::holds_alternative<core::compiled::CustomInteractableHotspots>(
