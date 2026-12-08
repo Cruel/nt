@@ -842,6 +842,9 @@ TEST_CASE("Demand promotes an in-flight texture capability prefetch enrichment",
 TEST_CASE("Explicit mask residency retains decoded channels without upgrading visual textures",
           "[assets][region-mask]")
 {
+    bool large = false;
+    SECTION("single texel") {}
+    SECTION("retained block summaries") { large = true; }
     jobs::InlineJobExecutor executor;
     core::AssetTelemetryRecorder telemetry(128);
     auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget(), &telemetry,
@@ -850,8 +853,8 @@ TEST_CASE("Explicit mask residency retains decoded channels without upgrading vi
     probe->owner_thread = std::this_thread::get_id();
     {
         assets::AssetManager manager;
-        auto source =
-            std::make_shared<RecordingAssetSource>("textures/one.png", one_pixel_png(), probe);
+        auto source = std::make_shared<RecordingAssetSource>(
+            "textures/one.png", large ? compressible_32_pixel_png() : one_pixel_png(), probe);
         manager.mount("project", source);
         TestTextureLoader loader(manager, probe);
         manager.bind_texture_loader(&loader);
@@ -877,10 +880,11 @@ TEST_CASE("Explicit mask residency retains decoded channels without upgrading vi
         CHECK_FALSE((*visual_lease)->region_mask_coverage);
         REQUIRE((*mask_lease)->region_mask_coverage);
         CHECK((*mask_lease)->region_mask_coverage->valid());
+        CHECK(bool((*mask_lease)->region_mask_coverage->spatial_index) == large);
         CHECK(visual_lease->cache_key() != mask_lease->cache_key());
         CHECK(probe->finalizations.load(std::memory_order_relaxed) == 2);
         const auto cost = residency->accounting_on_owner().current;
-        CHECK(cost.gpu_bytes == 8);
+        CHECK(cost.gpu_bytes == (large ? 8u * 32u * 32u : 8u));
         CHECK(cost.prepared_cpu_bytes == (*mask_lease)->region_mask_coverage->retained_bytes());
     }
     shutdown(executor);

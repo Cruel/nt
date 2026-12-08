@@ -991,6 +991,106 @@ TEST_CASE("Raster tolerance measures covered cropped UV cells rather than whole 
     CHECK_FALSE(pick_world_output(world, {53, 50}, raster));
 }
 
+TEST_CASE("Minified Input Region raster lookup prunes exact empty and distant blocks",
+          "[spatial][input-region]")
+{
+    constexpr std::uint32_t size = 4096;
+    const auto node = StageOccurrenceId::from_number(1);
+    const Rect viewport{0, 0, 100, 100};
+    InputRegion region{.id = id<InputRegionId>("mask"),
+                       .shape = Rect{46, 46, 8, 8},
+                       .alpha_mask = id<AssetId>("mask"),
+                       .hit_tolerance_px = 4,
+                       .mask_mode = InputMaskMode::Indexed,
+                       .mask_index = 2};
+    CanvasStageOutputFrame canvas{
+        mount(shell(), "main", "canvas").key, node, viewport, true, {}, {}};
+    canvas.regions.push_back({node, region, identity_matrix, identity_matrix});
+    std::size_t samples = 0, blocks = 0;
+    bool checkerboard = false, empty = false, sparse = false;
+    const InputRegionRasterSampler raster =
+        [&](auto, const auto&) -> std::optional<InputRegionRasterCoverage> {
+        return InputRegionRasterCoverage{
+            size, size,
+            [&](Vec2 uv) -> std::optional<float> {
+                ++samples;
+                const auto x = std::min(size - 1, static_cast<std::uint32_t>(uv.x * size));
+                const auto y = std::min(size - 1, static_cast<std::uint32_t>(uv.y * size));
+                if (sparse)
+                    return x == size / 2 - 1 && y == size / 2 ? std::optional{1.f} : std::nullopt;
+                return !empty && x < size / 2 && (!checkerboard || (x + y) % 2 == 0)
+                           ? std::optional{1.f}
+                           : std::nullopt;
+            },
+            [&](auto x, auto y, auto side) -> std::optional<bool> {
+                ++blocks;
+                if (sparse) {
+                    const bool contains = x <= size / 2 - 1 && x + side > size / 2 - 1 &&
+                                          y <= size / 2 && y + side > size / 2;
+                    return contains ? std::nullopt : std::optional{false};
+                }
+                if (empty || x >= size / 2)
+                    return false;
+                if (!checkerboard && x + side <= size / 2)
+                    return true;
+                return std::nullopt;
+            }};
+    };
+    for (const bool mixed : {false, true}) {
+        checkerboard = mixed;
+        samples = blocks = 0;
+        const auto hit = pick_canvas_output(canvas, {53, 50}, raster);
+        REQUIRE(hit);
+        CHECK(hit->local_position.x == Approx(50).margin(.003));
+        CHECK(samples < 4096);
+        CHECK(blocks < 4096);
+        CHECK_FALSE(pick_canvas_output(canvas, {55, 50}, raster));
+    }
+    empty = true;
+    samples = blocks = 0;
+    CHECK_FALSE(pick_canvas_output(canvas, {50, 50}, raster));
+    CHECK(samples == 1);
+    CHECK(blocks == 1);
+    empty = checkerboard = false;
+    sparse = true;
+    samples = blocks = 0;
+    const auto sparse_hit = pick_canvas_output(canvas, {53, 50}, raster);
+    REQUIRE(sparse_hit);
+    CHECK(sparse_hit->local_position.x == Approx(50).margin(.003));
+    CHECK(samples <= 257);
+    CHECK(blocks < 64);
+    sparse = false;
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame world{mount(shell(), "main", "world").key,
+                                node,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto transform = identity_matrix;
+    transform[14] = -6;
+    region.shape = Rect{-.4f, -.4f, .8f, .8f};
+    world.regions.push_back({node, region, transform});
+    samples = blocks = 0;
+    const auto hit = pick_world_output(world, {53, 50}, raster);
+    REQUIRE(hit);
+    CHECK(hit->local_position.x == Approx(0).margin(1e-5));
+    CHECK(samples < 4096);
+    CHECK(blocks < 4096);
+    CHECK_FALSE(pick_world_output(world, {55, 50}, raster));
+    auto blocker = transform;
+    blocker[14] = -3;
+    world.draws.push_back({StageOccurrenceId::from_number(2), 0,
+                           Mesh{.primitive = MeshPrimitive::Plane}, blocker,
+                           Rect{.2f, -.5f, .4f, 1}, false});
+    CHECK_FALSE(pick_world_output(world, {53, 50}, raster));
+}
+
 TEST_CASE("World planar hit tolerance respects projected edges and opaque occlusion",
           "[spatial][input-region]")
 {

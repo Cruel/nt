@@ -296,11 +296,16 @@ struct StructuredAssetDependencyIndex::Impl {
                         estimate.cost.gpu_bytes =
                             request.region_highlight ? pixels : saturating_multiply(pixels, 4);
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = pixels;
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                pixels, RasterCoverageIndex::estimate_bytes(
+                                            *asset->second->width, *asset->second->height, false));
                         if (request.retain_region_mask_coverage)
                             estimate.cost.prepared_cpu_bytes = saturating_add(
                                 estimate.cost.prepared_cpu_bytes,
-                                saturating_add(saturating_multiply(pixels, 2u), 256u));
+                                saturating_add(
+                                    saturating_add(saturating_multiply(pixels, 2u), 256u),
+                                    RasterCoverageIndex::estimate_bytes(
+                                        *asset->second->width, *asset->second->height, true)));
                         estimate.kind = PrefetchCostEstimateKind::Metadata;
                     } else {
                         // Unknown image dimensions must not force decode merely to price
@@ -308,10 +313,14 @@ struct StructuredAssetDependencyIndex::Impl {
                         estimate.cost.gpu_bytes =
                             (request.region_highlight ? 4u : 16u) * 1024u * 1024u;
                         if (request.retain_alpha_coverage)
-                            estimate.cost.prepared_cpu_bytes = 4u * 1024u * 1024u;
+                            estimate.cost.prepared_cpu_bytes =
+                                4u * 1024u * 1024u +
+                                RasterCoverageIndex::estimate_bytes(2048, 2048, false);
                         if (request.retain_region_mask_coverage)
                             estimate.cost.prepared_cpu_bytes = saturating_add(
-                                estimate.cost.prepared_cpu_bytes, 8u * 1024u * 1024u + 256u);
+                                estimate.cost.prepared_cpu_bytes,
+                                8u * 1024u * 1024u + 256u +
+                                    RasterCoverageIndex::estimate_bytes(2048, 2048, true));
                     }
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
                     if (request.width != 0 && request.height != 0) {

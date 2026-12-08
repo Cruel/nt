@@ -38,13 +38,18 @@ std::optional<float> coverage_alpha(const assets::TextureAsset* texture, Vec2 uv
     return assets::sample_texture_alpha_coverage(*texture->alpha_coverage, uv.x, uv.y);
 }
 
-std::optional<core::InputRegionRasterCoverage> texture_raster(const assets::TextureAsset* texture)
+std::optional<core::InputRegionRasterCoverage> texture_raster(const assets::TextureAsset* texture,
+                                                              float threshold)
 {
     if (!texture || !texture->alpha_coverage)
         return std::nullopt;
     return core::InputRegionRasterCoverage{
         texture->alpha_coverage->width, texture->alpha_coverage->height,
-        [texture](Vec2 uv) { return coverage_alpha(texture, uv); }};
+        [texture](Vec2 uv) { return coverage_alpha(texture, uv); },
+        [index = texture->alpha_coverage->spatial_index,
+         threshold](auto x, auto y, auto side) -> std::optional<bool> {
+            return index ? index->classify(x, y, side, threshold) : std::nullopt;
+        }};
 }
 
 template<class Video> core::InputRegionRasterCoverage video_raster(const Video& video)
@@ -2432,11 +2437,18 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                                                                        threshold, key)
                                        ? std::optional{1.f}
                                        : std::nullopt;
+                        },
+                        [index = coverage->spatial_index, threshold = region.alpha_threshold,
+                         key = region.mask_index](auto x, auto y,
+                                                  auto side) -> std::optional<bool> {
+                            return index ? index->classify(x, y, side, threshold, key, true)
+                                         : std::nullopt;
                         }};
                 }
                 const auto mask = current->alpha_masks.find(*region.alpha_mask);
                 if (mask != current->alpha_masks.end() && mask->second.texture_lease)
-                    return texture_raster(&mask->second.texture_lease->asset());
+                    return texture_raster(&mask->second.texture_lease->asset(),
+                                          region.alpha_threshold);
             }
             return std::nullopt;
         };
@@ -2459,7 +2471,8 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                             video && video->has_alpha_mask())
                             return video_raster(video);
                         if (sprite.visual.source)
-                            return texture_raster(displayed_texture(sprite));
+                            return texture_raster(displayed_texture(sprite),
+                                                  region.alpha_threshold);
                     }
                     return std::nullopt;
                 });
@@ -2533,7 +2546,8 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                             if (sample.stream && sample.stream->has_alpha_mask())
                                 return video_raster(sample.stream);
                             if (sample.texture)
-                                return texture_raster(&sample.texture->asset());
+                                return texture_raster(&sample.texture->asset(),
+                                                      region.alpha_threshold);
                         }
                         const auto sprite = current->sprites.find(key);
                         if (sprite == current->sprites.end())
@@ -2541,7 +2555,8 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                         if (const auto& video = sprite->second.resource.video_stream;
                             video && video->has_alpha_mask())
                             return video_raster(video);
-                        return texture_raster(displayed_texture(sprite->second));
+                        return texture_raster(displayed_texture(sprite->second),
+                                              region.alpha_threshold);
                     }
                     return std::nullopt;
                 }

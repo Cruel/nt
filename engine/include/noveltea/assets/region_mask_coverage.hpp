@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/assets/raster_coverage_index.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,10 +25,12 @@ struct RegionMaskCoverage {
     // The red channel is the discrete index. Transparent pixels are index 0.
     std::vector<std::uint8_t> indices;
     std::array<bool, 256> present_indices{};
+    std::shared_ptr<const RasterCoverageIndex> spatial_index = nullptr;
 
     [[nodiscard]] std::size_t retained_bytes() const noexcept
     {
-        return coverage.capacity() + indices.capacity() + sizeof(present_indices);
+        return coverage.capacity() + indices.capacity() + sizeof(present_indices) +
+               (spatial_index ? spatial_index->retained_bytes() : 0);
     }
 
     [[nodiscard]] bool valid() const noexcept
@@ -44,7 +47,7 @@ struct RegionMaskCoverage {
 
 [[nodiscard]] inline std::optional<RegionMaskCoverage>
 decode_region_mask_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t width,
-                            std::uint16_t height)
+                            std::uint16_t height, bool build_index = true)
 {
     const auto count = static_cast<std::size_t>(width) * height;
     if (count == 0 || count > std::numeric_limits<std::size_t>::max() / 4 ||
@@ -72,6 +75,11 @@ decode_region_mask_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t w
         result.indices[i] = key;
         result.present_indices[key] = true;
     }
+    if (build_index)
+        result.spatial_index = RasterCoverageIndex::build(
+            width, height,
+            [&](auto x, auto y) { return result.coverage[std::size_t{y} * width + x]; },
+            [&](auto x, auto y) { return result.indices[std::size_t{y} * width + x]; }, true);
     return result;
 }
 
@@ -136,7 +144,7 @@ decode_region_highlight_bytes(std::span<const std::uint8_t> rgba8, std::uint16_t
     if (selection.mode != core::InputMaskMode::AlphaOrLuminance &&
         selection.mode != core::InputMaskMode::Indexed)
         return {};
-    const auto coverage = decode_region_mask_coverage(rgba8, width, height);
+    const auto coverage = decode_region_mask_coverage(rgba8, width, height, false);
     return coverage ? region_mask_highlight_bytes(*coverage, selection.threshold, selection.index)
                     : std::vector<std::uint8_t>{};
 }

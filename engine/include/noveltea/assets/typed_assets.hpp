@@ -114,10 +114,12 @@ struct TextureAlphaCoverage {
     std::uint32_t row_stride_bytes = 0;
     std::vector<std::uint8_t> occupancy_bits;
     std::vector<std::uint8_t> alpha_samples{};
+    std::shared_ptr<const RasterCoverageIndex> spatial_index = nullptr;
 
     [[nodiscard]] std::size_t retained_bytes() const noexcept
     {
-        return occupancy_bits.capacity() + alpha_samples.capacity();
+        return occupancy_bits.capacity() + alpha_samples.capacity() +
+               (spatial_index ? spatial_index->retained_bytes() : 0);
     }
 };
 

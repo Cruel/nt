@@ -267,6 +267,10 @@ build_alpha_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t width, s
     assets::TextureAlphaCoverage coverage;
     coverage.width = width;
     coverage.height = height;
+    coverage.spatial_index = assets::RasterCoverageIndex::build(
+        width, height,
+        [&](auto x, auto y) { return rgba8[(std::size_t{y} * width + x) * 4u + 3u]; },
+        [](auto, auto) { return std::uint8_t{0}; }, false);
     const auto pixel_count = static_cast<std::size_t>(width) * height;
     for (std::size_t index = 0; index < pixel_count; ++index) {
         const auto alpha = rgba8[index * 4u + 3u];
@@ -494,7 +498,9 @@ public:
             const std::uint64_t base_bytes =
                 saturating_multiply(saturating_multiply(dimensions->width, dimensions->height), 4u);
             const std::uint64_t alpha_bytes =
-                saturating_multiply(dimensions->width, dimensions->height);
+                saturating_add(saturating_multiply(dimensions->width, dimensions->height),
+                               assets::RasterCoverageIndex::estimate_bytes(
+                                   dimensions->width, dimensions->height, false));
             std::uint64_t peak = m_source_bytes.size();
             peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
             peak = saturating_add(peak, alpha_bytes);
@@ -734,11 +740,16 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                 : 0u;
         const std::uint64_t alpha_bytes =
             m_impl->request.retain_alpha_coverage
-                ? saturating_multiply(dimensions->width, dimensions->height)
+                ? saturating_add(saturating_multiply(dimensions->width, dimensions->height),
+                                 assets::RasterCoverageIndex::estimate_bytes(
+                                     dimensions->width, dimensions->height, false))
                 : 0u;
-        const auto mask_bytes = m_impl->request.retain_region_mask_coverage
-                                    ? saturating_add(base_bytes / 2u, 256u)
-                                    : 0u;
+        const auto mask_bytes =
+            m_impl->request.retain_region_mask_coverage
+                ? saturating_add(saturating_add(base_bytes / 2u, 256u),
+                                 assets::RasterCoverageIndex::estimate_bytes(
+                                     dimensions->width, dimensions->height, true))
+                : 0u;
         std::uint64_t peak = m_impl->source_bytes.size();
         peak = saturating_add(peak, saturating_multiply(base_bytes, 2u));
         peak = saturating_add(peak, saturating_multiply(mip_bytes, 2u));

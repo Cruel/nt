@@ -117,6 +117,12 @@ both the pointer and the closest exact point. Volumes and Layout panels do not
 support tolerance. Raster tolerance tests exact covered source cells inside the
 logical-pixel search neighborhood, intersected with the analytic shape and crop.
 Static, animated and retained video-alpha samples supply their source raster extent.
+Retained Image masks and alpha coverage carry immutable conservative block
+summaries built during asset preparation. Large source windows visit nearby
+projected blocks first, skip empty blocks, and prune distant blocks only
+after finding closer exact coverage. Mixed blocks still use original texels;
+the index is neither a resampled mask nor a tolerance dilation. Its retained
+memory is included in asset and prefetch accounting.
 Animation-keyed polygon envelopes keep their authored UV coordinates when clipped
 to the displayed source UV rectangle. Exact coverage and tolerance intersect
 the original polygon with that crop, including disconnected concave portions;
