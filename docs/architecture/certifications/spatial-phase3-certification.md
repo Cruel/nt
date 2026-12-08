@@ -254,13 +254,66 @@ the browser comparison itself has not run against a rebuilt Web binary.
 The Web editor-preview build was intentionally interrupted with reusable
 incremental objects; this is not a compilation failure or Web acceptance.
 
+## #741 live semantic replay and Web qualification implementation
+
+Source review found that a forward semantic cursor advance on the same
+Dialogue occurrence did not reconcile the presenter's local page or reveal.
+The presenter now reconstructs disposable playback from an externally
+advanced committed cursor without restarting pacing on ordinary local
+acknowledgements. A focused regression covers a page-only advance into a
+locked pause, an advance within a page, and exactly-once no-wait completion.
+
+The Debug-only `d-portrait-replay` player witness saves at the page-0 side of
+the boundary, captures the actual accepted page-1 semantic advance produced
+by one ordinary click, restores the checkpoint, and replays that input after
+moving the pointer elsewhere. The capture is admitted only after the
+RuntimeSession publishes its exact cursor, and replay requires the restored
+FlowFrame, Dialogue, segment, realized line and predecessor cursor. The
+schedule checks reconstructed lock timing, timed page progression,
+exactly-once history and repeated final framebuffer equality. It does not
+serialize pacing timers or introduce a general recorder or Rollback UI.
+
+Once the implementation is ready for a rebuild, run the native witness
+against the current Debug player and CLI:
+
+```sh
+out=build/reports/issue-741-live-replay
+python3 scripts/spatial-reference-fixtures.py package --fixture d-portrait-replay \
+  --output "$out" --cli build/issue-694-linux/tools/editor_tool/native-cli/noveltea
+python3 scripts/spatial-reference-fixtures.py readback --fixture d-portrait-replay \
+  --output "$out"
+xvfb-run -a python3 scripts/spatial-reference-fixtures.py capture --fixture d-portrait-replay \
+  --output "$out" --player build/issue-694-linux/apps/player/noveltea-player
+python3 scripts/spatial-reference-fixtures.py verify --fixture d-portrait-replay \
+  --output "$out"
+```
+
+`bash scripts/certify-spatial-phase3-web.sh` is the sequential, opt-in Web
+qualification entry point. It requires configured build trees and a clean
+unchanged checkout, builds the required native and Web targets, runs the
+Web C++ policy gate, and exercises the authored Fixture D focused comparison
+and the actual packaged native/Web player sampler witness using one package.
+It records binary/package/capture hashes and GPU metadata, uses the existing
+spatial tolerance for both comparisons, and writes a revision-qualified pass
+marker only after all stages succeed. The wrapper honors the existing build
+parallelism environment and does not run the full native/editor suites.
+The capture identity recorded outside this wrapper describes the checkout
+and the binary hash independently, rather than claiming the binary was built
+from that checkout.
+
+Source-level checks: Debug compiler syntax checks for the presenter, its
+regression, GameHost and player main passed; shell, JavaScript and Python
+syntax and synthetic RGBA/BGRA mask checks passed. No rebuild or live
+replay/Web execution was performed in this implementation pass, so the
+new witnesses are pending qualification.
+
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing
 #725 does not waive these requirements or accept ADR 0007.
 
-- Complete any remaining end-to-end recording/preview parity and verify the
-  focused native witnesses at the final accepted revision. The dedicated
+- Run the implemented live portrait replay and remaining preview parity and
+  verify the focused native witnesses at the final accepted revision. The dedicated
   native typed replay, history, physical-phase, atlas and shadow witnesses
   above are passing, but are not cross-platform acceptance.
 - Rebuild current Web player and editor preview, run Web C++ policy and

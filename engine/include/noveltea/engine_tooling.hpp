@@ -257,6 +257,8 @@ public:
     [[nodiscard]] static bool set_smoke_gameplay_paused(Engine& engine, bool paused);
     static void arm_smoke_composition_signal_capture(Engine& engine);
     [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
+    static void arm_smoke_dialogue_advance_capture(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_dialogue_advance(Engine& engine);
 #endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;

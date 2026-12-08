@@ -88,7 +88,9 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
             action.action != "skip" && action.action != "observe" &&
-            action.action != "capture-signal" && action.action != "replay-signal")
+            action.action != "capture-signal" && action.action != "replay-signal" &&
+            action.action != "capture-dialogue-advance" &&
+            action.action != "replay-dialogue-advance")
             return std::nullopt;
         actions.push_back(std::move(action));
     }
@@ -173,6 +175,10 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         EngineTooling::arm_smoke_composition_signal_capture(engine);
     else if (action.action == "replay-signal")
         ok = EngineTooling::replay_smoke_composition_signal(engine);
+    else if (action.action == "capture-dialogue-advance")
+        EngineTooling::arm_smoke_dialogue_advance_capture(engine);
+    else if (action.action == "replay-dialogue-advance")
+        ok = EngineTooling::replay_smoke_dialogue_advance(engine);
     smoke_observe(preview, action.frame);
     std::fprintf(stderr, "NOVELTEA_SMOKE_ACTION frame=%u action=%s accepted=%d\n", action.frame,
                  action.action.c_str(), ok ? 1 : 0);

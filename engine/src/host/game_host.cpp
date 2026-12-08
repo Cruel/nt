@@ -1157,6 +1157,20 @@ GameHost::submit_generation_replacement(core::RuntimeInputMessage input, bool st
 runtime::RuntimeDispatchResult
 GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool stopping)
 {
+#if !defined(NDEBUG)
+    std::optional<SmokeDialogueAdvance> captured;
+    if (m_smoke_capture_dialogue_advance && m_runtime_publication) {
+        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&input);
+        const auto& before = m_runtime_publication->gameplay_ui.dialogue;
+        if (advance && advance->page && before && before->line && before->frame == advance->frame &&
+            before->dialogue == advance->dialogue && before->segment == advance->segment &&
+            *advance->page > before->reveal_page) {
+            captured.emplace(SmokeDialogueAdvance{*advance, before->reveal_progress,
+                                                  before->reveal_page, before->line->text,
+                                                  m_session_generation});
+        }
+    }
+#endif
     auto runtime_result = m_running_game->session().dispatch(input);
     if (runtime_result.session_replacement_request && runtime_result.diagnostics.empty()) {
         auto replacement_input = std::move(*runtime_result.session_replacement_request);
@@ -1172,8 +1186,54 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
     }
 
     finalize_runtime_dispatch(runtime_result, input, stopping, false, nullptr, {});
+#if !defined(NDEBUG)
+    if (captured && runtime_result.disposition == runtime::RuntimeInputDisposition::Handled &&
+        m_runtime_publication) {
+        const auto& after = m_runtime_publication->gameplay_ui.dialogue;
+        const auto& advance = captured->input;
+        if (after && after->frame == advance.frame && after->dialogue == advance.dialogue &&
+            after->segment == advance.segment && after->reveal_progress == advance.progress &&
+            advance.page && after->reveal_page == *advance.page) {
+            m_smoke_dialogue_advance = std::move(captured);
+            m_smoke_capture_dialogue_advance = false;
+        }
+    }
+#endif
     return runtime_result;
 }
+
+#if !defined(NDEBUG)
+void GameHost::arm_smoke_dialogue_advance_capture()
+{
+    m_smoke_dialogue_advance.reset();
+    m_smoke_capture_dialogue_advance = true;
+}
+
+bool GameHost::replay_smoke_dialogue_advance()
+{
+    if (!m_smoke_dialogue_advance || !m_runtime_publication)
+        return false;
+    const auto& recorded = *m_smoke_dialogue_advance;
+    const auto& before = m_runtime_publication->gameplay_ui.dialogue;
+    if (recorded.generation == m_session_generation || !before || !before->line ||
+        before->frame != recorded.input.frame || before->dialogue != recorded.input.dialogue ||
+        before->segment != recorded.input.segment || before->line->text != recorded.realized_text ||
+        before->reveal_progress != recorded.prior_progress ||
+        before->reveal_page != recorded.prior_page)
+        return false;
+    // Checkpoint replacement changes the host generation but preserves the
+    // saved FlowFrame identity. Match that invocation and predecessor cursor.
+    auto advance = recorded.input;
+    advance.frame = before->frame;
+    const auto result = submit_runtime_input(advance);
+    if (result.disposition != runtime::RuntimeInputDisposition::Handled || !m_runtime_publication)
+        return false;
+    const auto& after = m_runtime_publication->gameplay_ui.dialogue;
+    return after && after->frame == advance.frame && after->dialogue == advance.dialogue &&
+           after->segment == advance.segment && after->reveal_progress == advance.progress &&
+           advance.page && after->reveal_page == *advance.page;
+}
+#endif
 
 #if defined(__EMSCRIPTEN__)
 // Keep this as an optimizer boundary on Web. LLVM otherwise folds dispatch finalization back into
@@ -1535,6 +1595,10 @@ void GameHost::detach_runtime_bindings() noexcept
 
 void GameHost::clear_loaded_game_state() noexcept
 {
+#if !defined(NDEBUG)
+    m_smoke_capture_dialogue_advance = false;
+    m_smoke_dialogue_advance.reset();
+#endif
     m_pending_runtime_inputs.clear();
     m_runtime_publication.reset();
     m_pending_runtime_publication.reset();

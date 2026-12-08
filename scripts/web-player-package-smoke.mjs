@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -27,6 +28,9 @@ function parseArgs(argv) {
       options.startViaTitle = true;
     } else if (argv[index] === '--imgui') {
       options.imgui = true;
+    } else if (argv[index] === '--fixture-d-textures') {
+      if (index + 1 >= argv.length) throw new Error('--fixture-d-textures requires an output directory');
+      options.fixtureDTextures = path.resolve(argv[++index]);
     } else {
       throw new Error(`unknown argument: ${argv[index]}`);
     }
@@ -34,6 +38,8 @@ function parseArgs(argv) {
   if (options.startViaTitle && !options.video) throw new Error('--start-via-title requires --video');
   if (options.alpha && !options.video) throw new Error('--alpha requires --video');
   if (options.imgui && options.video) throw new Error('--imgui and --video are separate smoke modes');
+  if (options.fixtureDTextures && (!options.packagePath || options.video || options.imgui || options.startViaTitle))
+    throw new Error('--fixture-d-textures requires an explicit package and is a separate Debug player mode');
   options.buildDir = path.resolve(root, options.buildDir);
   return options;
 }
@@ -63,6 +69,11 @@ const packageSource = options.packagePath || path.join(
 );
 const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'noveltea-web-player-smoke-'));
 const required = ['player.html', 'player.js', 'player.wasm', 'player.data'];
+const fileHash = async (file) => {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+};
 
 try {
   for (const file of required) {
@@ -131,17 +142,22 @@ try {
     headless: true,
     args: ['--autoplay-policy=no-user-gesture-required',
       ...(process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND
-        ? ['--use-gl=angle', `--use-angle=${process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND}`] : [])],
+        ? ['--use-gl=angle', `--use-angle=${process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND}`] : []),
+      ...(process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND === 'swiftshader'
+        ? ['--enable-unsafe-swiftshader'] : [])],
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
+    const page = await browser.newPage({
+      viewport: options.fixtureDTextures ? { width: 1280, height: 720 } : { width: 960, height: 540 },
+      deviceScaleFactor: 1,
+    });
     const pageErrors = [];
     const consoleErrors = [];
     page.on('pageerror', (error) => pageErrors.push(String(error)));
     page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
-    await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke }) => {
+    await page.addInitScript(({ videoSmoke, startViaTitle, alphaSmoke, fixtureDTextures }) => {
       globalThis.__novelteaStartViaTitle = startViaTitle;
       globalThis.__novelteaAlphaMode = alphaSmoke;
       globalThis.__novelteaLoadingRecords = [];
@@ -189,7 +205,8 @@ try {
         get() { return moduleValue; },
         set(value) {
           if (value && !value.__novelteaProgressCaptureInstalled) {
-            if (videoSmoke && !globalThis.__novelteaStartViaTitle) value.arguments = ['--smoke-run-runtime'];
+            if ((videoSmoke && !globalThis.__novelteaStartViaTitle) || fixtureDTextures)
+              value.arguments = ['--smoke-run-runtime'];
             const original = value.onNovelTeaLoadingProgress;
             value.onNovelTeaLoadingProgress = (record) => {
               globalThis.__novelteaLoadingRecords.push({
@@ -208,7 +225,8 @@ try {
           moduleValue = value;
         },
       });
-    }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha) });
+    }, { videoSmoke: Boolean(options.video), startViaTitle: Boolean(options.startViaTitle), alphaSmoke: Boolean(options.alpha),
+      fixtureDTextures: Boolean(options.fixtureDTextures) });
 
     await page.goto(`http://127.0.0.1:${address.port}/player.html`, { waitUntil: 'load' });
     try {
@@ -349,6 +367,73 @@ try {
           throw new Error(`Web transparent video compositing failed: R8Uploads=${uploads}, matched=${valid.filter(Boolean).length}/${valid.length}, samples=${JSON.stringify(alphaSamples.slice(-3))}`);
         console.log(`[web-player-package-smoke] transparent R8 compositing confirmed: uploads=${uploads}, matched=${valid.filter(Boolean).length}/${valid.length}`);
       }
+    }
+
+    if (options.fixtureDTextures) {
+      // This authored Room has two static, differently textured glyph spans.
+      // Compare actual browser-composited pixels rather than a second focused
+      // preview or a WebGL readback after preserveDrawingBuffer has expired.
+      await fs.mkdir(options.fixtureDTextures, { recursive: false });
+      const deadline = Date.now() + startupTimeoutMs;
+      let previous = null;
+      let stable = 0;
+      let counts = null;
+      while (Date.now() < deadline) {
+        const screenshot = await page.screenshot({ type: 'png' });
+        const sample = await page.evaluate(async (encoded) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${encoded}`)).blob());
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          if (canvas.width !== 1280 || canvas.height !== 720)
+            throw new Error('Fixture D capture dimensions differ from native target');
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let red = 0;
+          let green = 0;
+          for (let y = 180; y < 360; ++y) {
+            for (let x = 150; x < 1100; ++x) {
+              const i = (y * canvas.width + x) * 4;
+              const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+              if (r > 120 && r > 1.5 * Math.max(g, b)) ++red;
+              if (g > 120 && g > 1.5 * Math.max(r, b)) ++green;
+            }
+          }
+          // Transfer raw RGBA, not a PNG whose browser encoder may choose RGB.
+          let bytes = '';
+          for (let i = 0; i < pixels.length; i += 16384)
+            bytes += String.fromCharCode(...pixels.subarray(i, i + 16384));
+          return { red, green, rgba: btoa(bytes) };
+        }, screenshot.toString('base64'));
+        const pixels = Buffer.from(sample.rgba, 'base64');
+        counts = { red: sample.red, green: sample.green };
+        stable = previous?.equals(pixels) ? stable + 1 : 0;
+        previous = pixels;
+        if (stable >= 3 && Math.min(sample.red, sample.green) > 100) {
+          await fs.writeFile(path.join(options.fixtureDTextures, 'player.rgba'), pixels);
+          await fs.writeFile(path.join(options.fixtureDTextures, 'player.png'), screenshot);
+          break;
+        }
+        await page.waitForTimeout(100);
+      }
+      if (stable < 3 || !counts || Math.min(counts.red, counts.green) <= 100)
+        throw new Error(`Fixture D Web player did not present both stable sampler spans: ${JSON.stringify(counts)}`);
+      const cdp = await browser.newBrowserCDPSession();
+      const gpu = await cdp.send('SystemInfo.getInfo');
+      await cdp.detach();
+      const files = {};
+      for (const name of required) files[name] = await fileHash(path.join(stage, name));
+      await fs.writeFile(path.join(options.fixtureDTextures, 'renderer.json'), JSON.stringify({
+        backend: 'WebGL2',
+        requestedAngleBackend: process.env.NOVELTEA_WEB_SMOKE_ANGLE_BACKEND ?? null,
+        browser: browser.version(),
+        gpu: gpu.gpu,
+        packageSha256: checksum,
+        files,
+        counts,
+      }, null, 2) + '\n');
     }
 
     const result = await page.evaluate(() => ({

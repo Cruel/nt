@@ -236,6 +236,11 @@ public:
     {
         return m_runtime_publication;
     }
+#if !defined(NDEBUG)
+    // Certification-only capture of an actual committed page transition.
+    void arm_smoke_dialogue_advance_capture();
+    [[nodiscard]] bool replay_smoke_dialogue_advance();
+#endif
     [[nodiscard]] const std::vector<runtime::RuntimeEvent>& runtime_events() const noexcept
     {
         return m_runtime_events;
@@ -357,6 +362,17 @@ private:
     presentation::RuntimeSystemLayouts m_system_layouts;
 
     std::optional<runtime::RuntimePublication> m_runtime_publication;
+#if !defined(NDEBUG)
+    struct SmokeDialogueAdvance {
+        core::AdvanceDialogueRevealInput input;
+        double prior_progress;
+        std::size_t prior_page;
+        std::string realized_text;
+        GameSessionGeneration generation;
+    };
+    bool m_smoke_capture_dialogue_advance = false;
+    std::optional<SmokeDialogueAdvance> m_smoke_dialogue_advance;
+#endif
     std::optional<runtime::RuntimePublication> m_pending_runtime_publication;
     std::vector<runtime::RuntimeEvent> m_pending_runtime_publication_events;
     std::vector<runtime::RuntimeEvent> m_runtime_events;

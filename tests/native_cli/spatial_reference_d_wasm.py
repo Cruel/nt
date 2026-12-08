@@ -2,8 +2,8 @@
 """Compare authored Fixture D native CLI pixels with the Web editor preview.
 
 Run under xvfb-run on Linux. Keep both captures and exact binary hashes in
-the output directory, including on failure. This does not qualify Web player
-packaging or startup.
+the output directory, including on failure. Optional packaged-player parity
+uses the actual native and Web players with the same d-textures package.
 """
 import argparse
 import hashlib
@@ -28,7 +28,7 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def compare(native, wasm, box, predicate, empty_expected=False):
+def compare(native, wasm, box, predicate, empty_expected=False, wasm_bgra=True):
     x0, y0, x1, y1 = box
     require(len(native) == len(wasm) == WIDTH * HEIGHT * 4, "Unexpected capture size")
 
@@ -42,7 +42,7 @@ def compare(native, wasm, box, predicate, empty_expected=False):
                     result.add((x, y))
         return result
 
-    a, b = mask(native, False), mask(wasm, True)
+    a, b = mask(native, False), mask(wasm, wasm_bgra)
 
     def unmatched(left, right):
         return sum(not any((x + dx, y + dy) in right
@@ -62,7 +62,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cli", "worker", "preparation", "web", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--player-fixture-dir", type=Path,
+                        help="Fresh native d-textures package/capture directory")
+    parser.add_argument("--web-player-build", type=Path,
+                        help="Web Debug build root containing apps/player")
     args = parser.parse_args()
+    if bool(args.player_fixture_dir) != bool(args.web_player_build):
+        parser.error("--player-fixture-dir and --web-player-build are required together")
     source = Path(__file__).resolve().parents[2]
     cli, worker, preparation, web = (getattr(args, name).resolve(strict=True)
                                     for name in ("cli", "worker", "preparation", "web"))
@@ -72,7 +78,7 @@ def main():
     shutil.copytree(source / "tests/projects/spatial-reference-d", project,
                     ignore=shutil.ignore_patterns(".noveltea"))
     report = {
-        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip(),
+        "checkoutRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip(),
         "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=source)),
         "cliSha256": digest(cli), "workerSha256": digest(worker),
         "preparationSha256": digest(preparation),
@@ -88,6 +94,45 @@ def main():
         (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
 
     save()
+    if args.player_fixture_dir:
+        fixture = args.player_fixture_dir.resolve(strict=True)
+        build = args.web_player_build.resolve(strict=True)
+        identity = json.loads((fixture / "capture.json").read_text())
+        package = fixture / "fixture.ntpkg"
+        frame = fixture / "frame.ppm"
+        require(identity["packageSha256"] == digest(package), "Native capture package changed")
+        require(identity["frameSha256"] == digest(frame), "Native player capture changed")
+        require(identity["checkoutRevision"] == report["checkoutRevision"],
+                "Native player capture checkout differs from focused comparison")
+        with frame.open("rb") as stream:
+            require(stream.readline() == b"P6\n" and
+                    tuple(map(int, stream.readline().split())) == (WIDTH, HEIGHT) and
+                    stream.readline().strip() == b"255", "Invalid native player capture header")
+            rgb = stream.read()
+        require(len(rgb) == WIDTH * HEIGHT * 3, "Invalid native player capture payload")
+        native = bytearray(b"\xff") * (WIDTH * HEIGHT * 4)
+        for channel in range(3):
+            native[channel::4] = rgb[channel::3]
+        target = output / "packaged-player"
+        with (output / "web-player.log").open("w") as log:
+            subprocess.run(["node", str(source / "scripts/web-player-package-smoke.mjs"),
+                            "--build-dir", str(build), "--package", str(package),
+                            "--fixture-d-textures", str(target)],
+                           cwd=source, check=True, timeout=600, stdout=log, stderr=subprocess.STDOUT,
+                           env={**os.environ, "NOVELTEA_WEB_SMOKE_ANGLE_BACKEND": "swiftshader"})
+        renderer = json.loads((target / "renderer.json").read_text())
+        require(renderer["packageSha256"] == identity["packageSha256"],
+                "Web player used a different package")
+        wasm = (target / "player.rgba").read_bytes()
+        box = (150, 180, 1100, 360)
+        metrics = {name: compare(native, wasm, box, predicate, wasm_bgra=False)
+                   for name, predicate in (("red", red), ("green", GREEN))}
+        report["packagedPlayer"] = {"nativeCapture": identity, "webRenderer": renderer,
+                                    "nativePixelSha256": hashlib.sha256(native).hexdigest(),
+                                    "wasmPixelSha256": hashlib.sha256(wasm).hexdigest(),
+                                    "metrics": metrics}
+        save()
+        require(all(m["passed"] for m in metrics.values()), f"Packaged-player parity: {metrics}")
     for stage in ("gallery", "texture-witness", "world", "subpixel-witness", "subpixel-cropped"):
         transport = output / stage
         transport.mkdir()

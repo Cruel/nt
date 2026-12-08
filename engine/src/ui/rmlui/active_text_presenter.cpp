@@ -298,8 +298,16 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         (view->dialogue->reveal_progress < m_committed_reveal_progress ||
          (view->dialogue->reveal_progress == m_committed_reveal_progress &&
           view->dialogue->reveal_page < m_committed_reveal_page));
+    // A semantic replay can advance the committed cursor independently of
+    // this presenter's clock. Ordinary acknowledgements of locally emitted
+    // reveal inputs must not reset the disposable pacing state.
+    const bool cursor_advanced_externally =
+        view && same_occurrence && view->dialogue &&
+        (view->dialogue->reveal_progress > m_overall_reveal_progress + 1e-8 ||
+         (std::abs(view->dialogue->reveal_progress - m_overall_reveal_progress) <= 1e-8 &&
+          view->dialogue->reveal_page > m_page_index));
     const double preserved_progress =
-        (realization_changed || cursor_rolled_back)
+        (realization_changed || cursor_rolled_back || cursor_advanced_externally)
             ? (view->dialogue ? std::clamp(view->dialogue->reveal_progress, 0.0, 1.0)
                               : m_overall_reveal_progress)
             : 0.0;
@@ -313,7 +321,7 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
             (view->dialogue->reveal_progress > 0.0 || view->dialogue->reveal_page > 0))
             remap_active_text_progress(document, view->dialogue->reveal_progress, m_page_index,
                                        initial_progress, view->dialogue->reveal_page);
-    } else if (realization_changed || cursor_rolled_back) {
+    } else if (realization_changed || cursor_rolled_back || cursor_advanced_externally) {
         remap_active_text_progress(document, preserved_progress, m_page_index, initial_progress,
                                    view->dialogue ? view->dialogue->reveal_page : m_page_index);
         m_playback.body_key.clear();

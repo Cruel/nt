@@ -5043,6 +5043,16 @@ bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
     return running && static_cast<bool>(running->session().gateway().set_gameplay_paused(paused));
 }
 
+void EngineTooling::arm_smoke_dialogue_advance_capture(Engine& engine)
+{
+    engine.m_impl->m_game_host.arm_smoke_dialogue_advance_capture();
+}
+
+bool EngineTooling::replay_smoke_dialogue_advance(Engine& engine)
+{
+    return engine.m_impl->m_game_host.replay_smoke_dialogue_advance();
+}
+
 void EngineTooling::arm_smoke_composition_signal_capture(Engine& engine)
 {
     engine.m_impl->m_smoke_composition_signal.reset();

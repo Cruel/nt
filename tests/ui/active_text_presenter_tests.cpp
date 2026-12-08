@@ -301,6 +301,59 @@ TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary"
 }
 
 TEST_CASE(
+    "ActiveTextPresenter reconciles external semantic advances without resetting local pacing")
+{
+    using namespace noveltea;
+    core::Diagnostics diagnostics;
+    core::TypedRuntimeUIViewState view;
+    view.mode = "dialogue";
+    view.can_continue = true;
+    view.dialogue = core::DialogueView{
+        .frame = std::bit_cast<core::FlowFrameId>(std::uint64_t{1}),
+        .dialogue = core::DialogueId::create("dialogue").value(),
+        .segment = core::DialogueSegmentId::create("line").value(),
+        .reveal_progress = 0.5,
+        .line = core::PresentedTextState{.text = "A[page][pause 1s lock]B[nw]",
+                                         .markup = core::TextMarkup::ActiveText}};
+    ui::rmlui::ActiveTextPresenter presenter(diagnostics);
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    presenter.refresh_layout(&view, surface());
+    REQUIRE(presenter.render_snapshot().visible_text == "A");
+
+    // Replay of a committed page advance, with no local click or timer input.
+    view.dialogue->reveal_page = 1;
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+    presenter.refresh_layout(&view, surface());
+    CHECK(presenter.render_snapshot().page_index == 1);
+    CHECK(presenter.render_snapshot().visible_text.empty());
+    CHECK_FALSE(presenter.activate_continue(&view).input);
+    CHECK_FALSE(presenter.advance(&view, 0.6f));
+    // An unchanged publication must not restart the active lock.
+    const auto reveal = presenter.advance(&view, 0.5f);
+    REQUIRE(reveal);
+    const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+    REQUIRE(advance);
+    CHECK(advance->progress == 1.0);
+    view.dialogue->reveal_progress = advance->progress;
+    const auto continued = presenter.advance(&view, 0.0f);
+    REQUIRE(continued);
+    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK_FALSE(presenter.advance(&view, 0.0f));
+
+    // A fresh external advance within a page must also reconcile the local
+    // reveal, even when the presenter has not ticked its disposable clock.
+    view.dialogue->line->text = "ABCD";
+    view.dialogue->reveal_page = 0;
+    view.dialogue->reveal_progress = 0.0;
+    ui::rmlui::ActiveTextPresenter within_page(diagnostics);
+    (void)within_page.advance(&view, 0.0f);
+    view.dialogue->reveal_progress = 0.75;
+    CHECK_FALSE(within_page.advance(&view, 0.0f));
+    within_page.refresh_layout(&view, surface());
+    CHECK(within_page.render_snapshot().visible_text == "ABC");
+}
+
+TEST_CASE(
     "ActiveTextPresenter remaps normalized progress when markup changes but plain text does not")
 {
     noveltea::core::Diagnostics diagnostics;
