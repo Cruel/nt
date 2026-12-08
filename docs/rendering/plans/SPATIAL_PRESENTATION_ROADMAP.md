@@ -195,7 +195,7 @@ flowchart LR
 
 ### Phase 3 — Expressive Typography (`TextEngine` Upgrades), Per-Glyph Shaders, Modern BBCode v1 & Stage `Text` Attachment (`Cruel/nt#718`)
 
-**Status:** Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md` (proposed). Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
+**Status:** Implementation through `#724` completed; `#725` [certification in progress](../../architecture/certifications/spatial-phase3-certification.md). Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md` (proposed). Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
 
 **Primary Goals:**
 1. Upgrade NovelTea's engine-owned `TextEngine` to crisp, publication-grade typography across DPI scales, scripts, and dialogue effects.

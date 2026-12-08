@@ -72,6 +72,7 @@ C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move"
               "c-signals-skip", "c-signals-restore", "c-signals-replacement",
               "c-reactive-replay", "c-additive-rollback")
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
+D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf")
 ACTIONS = {
     "c-scene-restore": [(65, "save"), (80, "load"), (81, "observe")],
     "c-additive-move": [(10, "observe"), (35, "observe"), (50, "observe")],
@@ -157,6 +158,14 @@ def package(output, cli, variant):
                     ignore=shutil.ignore_patterns(".noveltea"))
     if variant == "c-motion-perf":
         author_stagger_workload(source)
+    if variant in ("d-world", "d-dialogue", "d-perf"):
+        manifest_path = source / "project.yaml"
+        manifest = manifest_path.read_text()
+        entrypoint = "entrypoint:\n  kind: room\n  id: hall\n"
+        if manifest.count(entrypoint) != 1:
+            raise RuntimeError("Fixture D entrypoint changed")
+        room = {"d-world": "world", "d-dialogue": "dialogue", "d-perf": "performance"}[variant]
+        manifest_path.write_text(manifest.replace(entrypoint, f"entrypoint:\n  kind: room\n  id: {room}\n"))
     if variant == "c-reactive-neutral":
         tile = source / "records/compositions/tile.yaml"
         original = tile.read_text()
@@ -287,6 +296,25 @@ def readback(output, variant):
             raise RuntimeError(f"{variant}: unexpected feature requirements: {manifest}")
         if not game["saveContract"].startswith("sc2:"):
             raise RuntimeError(f"{variant}: unexpected Save Contract")
+        if family == "d":
+            typography = game["typography"]
+            if not {"body", "heading", "effects", "alternate"} <= typography["styles"].keys():
+                raise RuntimeError(f"{variant}: incomplete exported Text Styles")
+            if not {"dejavusans", "synthetic", "ipag"} <= typography["fontFamilies"].keys():
+                raise RuntimeError(f"{variant}: incomplete exported Font Families")
+            for font in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf", "ipag.ttf"):
+                if f"assets/fonts/{font}" not in archive.namelist():
+                    raise RuntimeError(f"{variant}: missing font face {font}")
+            materials = json.loads(archive.read("shader-materials.json"))["materials"]
+            presets = {"typewriter-fade", "fade-across", "wave", "shake", "tremble", "nod", "pop",
+                       "glow-pulse", "glitch", "dissolve", "lab-text"}
+            if not presets <= materials.keys():
+                raise RuntimeError(f"{variant}: missing text Materials {presets - materials.keys()}")
+            caption = next(c for c in game["compositions"] if c["id"] == "caption")
+            if set(caption["inputs"]["appearance"]["allowedStyles"]) != {"heading", "alternate"}:
+                raise RuntimeError(f"{variant}: lost closed Composition style domain")
+            print(f"{variant}: archive hash, features, Save Contract, Typography and Materials: pass")
+            return
         room = "hall-pan" if variant == "a-pan" else "hall"
         mounts = game["roomStageMounts"][room]
         expected_stages = (["foreground"] if variant == "c-motion-perf" else
@@ -364,7 +392,7 @@ def capture_at(directory, player, variant, frame_limit, multiple):
     screenshot.unlink(missing_ok=True)
     data_root = directory / f"data{suffix}"
     # Save/replay witnesses must never accidentally load an earlier run.
-    if variant.startswith("c-") and data_root.exists():
+    if (variant.startswith("c-") or variant in D_VARIANTS) and data_root.exists():
         shutil.rmtree(data_root)
     env = {**os.environ, "XDG_DATA_HOME": str(data_root),
            "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
@@ -626,6 +654,33 @@ def verify_fixture_c_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant in D_VARIANTS:
+        width, pixels = read_ppm(directory / "frame.ppm")
+        def count(box, predicate):
+            x0, y0, x1, y1 = box
+            return sum(predicate(*pixels[i:i + 3])
+                       for y in range(y0, y1)
+                       for i in range(3 * (y * width + x0), 3 * (y * width + x1), 3))
+        white = lambda r, g, b: min(r, g, b) > 180
+        red = lambda r, g, b: r > 120 and r > 1.5 * max(g, b)
+        regions = {
+            "d": ((50, 20, 1100, 90), (50, 105, 565, 240), (50, 360, 1230, 620)),
+            "d-world": ((0, 0, 1280, 720),),
+            "d-dialogue": ((240, 30, 1040, 680),),
+            "d-perf": ((40, 40, 600, 440), (670, 40, 1230, 440)),
+        }
+        counts = [count(box, white) for box in regions[variant]]
+        if min(counts) <= 100:
+            raise RuntimeError(f"{variant}: missing expected text pixels: {counts}")
+        metrics = {"whitePixels": counts,
+                   "pixelSha256": hashlib.sha256(pixels).hexdigest()}
+        if variant == "d-world":
+            metrics["redPixels"] = count((0, 0, 1280, 720), red)
+            if metrics["redPixels"] <= 500:
+                raise RuntimeError("Fixture D: missing World occluder")
+        (directory / "pixel-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
+        print(f"{variant}: player pixel smoke: {metrics}")
+        return
     if variant in ("c-additive-move", "c-skip", "c-skip-transient"):
         verify_fixture_c_motion(directory, variant)
         return
@@ -833,7 +888,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, "both", "all", "c", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, "both", "all", "c", "typography", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
@@ -851,7 +906,8 @@ def main():
         return
     variants = (PHASE1_VARIANTS if args.fixture == "both" else
                 VARIANTS if args.fixture == "all" else
-                C_VARIANTS if args.fixture == "c" else (args.fixture,))
+                C_VARIANTS if args.fixture == "c" else
+                D_VARIANTS if args.fixture == "typography" else (args.fixture,))
     for variant in variants:
         if args.phase == "package":
             package(args.output.resolve(), args.cli.resolve(strict=True), variant)

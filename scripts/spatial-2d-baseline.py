@@ -15,6 +15,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_REVISION = "c1c7a9667812106ca9ae496bea812ad50d6c01b7"
 FIXTURE_PATH = "tests/projects/feature-lab"
+# Pin the three atomic authoring migrations, not the evolving Feature Lab tree.
+TYPOGRAPHY_REVISION = "d3b027336697e3541ecfededf1953e3ae649b1d9"
+PREPARATION_REVISION = "8b56e5107d7ef8db510d324576a605e87a58cac1"
+PREPARATION_PATHS = (
+    "project.yaml", "typography.yaml",
+    "records/dialogues/active-text.yaml", "records/dialogues/stress-text.yaml",
+    "records/scenes/presentation-effects.yaml", "shaders/lab-text.fs.sc",
+)
+PRESET_MATERIALS = ("fade-across", "fade", "glow-pulse", "nod", "pop", "shake", "tremble")
 ENTRYPOINT = "entrypoint:\n  kind: room\n  id: feature-lab-home\n"
 SCENE = """id: spatial-benchmark
 label: Spatial benchmark
@@ -79,6 +88,63 @@ def run(*command):
     subprocess.run([str(arg) for arg in command], cwd=ROOT, check=True)
 
 
+def fixture_blob(revision, path):
+    return subprocess.check_output(
+        ["git", "show", f"{revision}:{FIXTURE_PATH}/{path}"], cwd=ROOT)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def prepare_current_schema(source, revision):
+    """Apply only the pinned typography cutover to an exact historical archive.
+
+    The migrated blobs are the reviewed #720–722 conversion, including the
+    retired effects' Material equivalents and custom R8 shader ABI. No current
+    working-tree records or assets can leak into the measured workload.
+    """
+    current = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", TYPOGRAPHY_REVISION, revision], cwd=ROOT)
+    if current.returncode == 1:
+        return {"mode": "historical", "files": []}
+    current.check_returncode()
+    migrated = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", PREPARATION_REVISION, revision], cwd=ROOT)
+    if migrated.returncode == 1:
+        raise RuntimeError("Intermediate typography revision is not a supported benchmark candidate")
+    migrated.check_returncode()
+    paths = PREPARATION_PATHS + tuple(
+        f"records/materials/lab-{name}.yaml" for name in PRESET_MATERIALS)
+    changes = []
+    for path in paths:
+        target = source / path
+        before = (fixture_blob(FIXTURE_REVISION, path)
+                  if path in PREPARATION_PATHS and path != "typography.yaml" else None)
+        after = fixture_blob(PREPARATION_REVISION, path)
+        actual = target.read_bytes() if target.exists() else None
+        if actual != before or before == after:
+            raise RuntimeError(f"Pinned schema preparation precondition failed: {path}")
+        changes.append((target, before, after))
+    # Check every precondition before making any change.
+    for target, before, after in changes:
+        target.write_bytes(after)
+    return {
+        "mode": "typography-bbcode-v1",
+        "revision": PREPARATION_REVISION,
+        "files": [{"path": str(target.relative_to(source)),
+                   "before_sha256": digest(before) if before is not None else None,
+                   "after_sha256": digest(after)} for target, before, after in changes],
+        "modified_count": sum(before is not None for _, before, _ in changes),
+        "added_count": sum(before is None for _, before, _ in changes),
+        "font_stack": ["dejavusans", "ipag"],
+        "measured_room": "dialogue-presentation-stage",
+        "measured_dialogue": "Spatial benchmark.",
+        "measured_dialogue_markup": "plain",
+        "measured_content_changed": False,
+    }
+
+
 def make_fixture(source, destination, active):
     if destination.exists():
         raise RuntimeError(f"fixture directory already exists: {destination}")
@@ -101,12 +167,14 @@ def main():
     parser.add_argument("--revision", default="HEAD", help="Expected benchmark build revision")
     parser.add_argument("--frames", type=int, default=300)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--workload", choices=["baseline", "motion", "all"], default="baseline",
-                        help="Pinned #653 workloads, Phase 2 64-node stagger, or both")
+    parser.add_argument("--workload", choices=["baseline", "motion", "all", "text", "phase3"], default="baseline",
+                        help="Pinned #653, Phase 2 stagger, Fixture D text, or Phase 3 baseline + text")
     parser.add_argument("--require-clean", action="store_true",
                         help="Reject dirty benchmark builds for final certification")
     parser.add_argument("--check-phase2-gates", action="store_true",
                         help="Enforce #653 timing/counter thresholds on the matched host")
+    parser.add_argument("--check-phase3-gates", action="store_true",
+                        help="Require Phase 3 spatial parity and text frame budget")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if not args.prepare_only and args.benchmark is None:
@@ -117,6 +185,10 @@ def main():
                                    args.frames != 300 or args.repeats != 3 or
                                    not args.require_clean):
         parser.error("Phase 2 gates require --workload all --frames 300 --repeats 3 --require-clean")
+    if args.check_phase3_gates and (args.prepare_only or args.workload != "phase3" or
+                                   args.frames != 300 or args.repeats != 3 or
+                                   not args.require_clean):
+        parser.error("Phase 3 gates require --workload phase3 --frames 300 --repeats 3 --require-clean")
     cli = args.cli.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -132,13 +204,19 @@ def main():
                 "vsync": False, "warmup_seconds": 0, "preparation_frames": 4,
                 "sample_frames": args.frames, "repeats": args.repeats,
                 "packages": {}, "reports": {}}
-    if args.workload != "motion":
+    if args.workload in ("baseline", "all", "phase3"):
         with tempfile.TemporaryDirectory(prefix="noveltea-spatial-baseline-") as tmp:
             archive = Path(tmp) / "fixture.tar"
             run("git", "archive", "--format=tar", "-o", archive, fixture_tree)
             source = Path(tmp) / "source"
             with tarfile.open(archive) as tar:
                 tar.extractall(source)
+            manifest["schema_preparation"] = prepare_current_schema(source, revision)
+            manifest["static_dialogue_sha256"] = digest(DIALOGUE.encode())
+            manifest["active_dialogue_sha256"] = digest((DIALOGUE + CUE).encode())
+            manifest["scene_sha256"] = digest(SCENE.encode())
+            # Preserve the provenance even when candidate package admission fails.
+            (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
             for name in ("static", "active"):
                 package = output / f"{name}.ntpkg"
                 fixture = output / name
@@ -150,7 +228,7 @@ def main():
                     "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
                 }
 
-    if args.workload != "baseline":
+    if args.workload in ("motion", "all"):
         run("python3", ROOT / "scripts/spatial-reference-fixtures.py", "package",
             "--fixture", "c-motion-perf", "--output", output, "--cli", cli)
         run("python3", ROOT / "scripts/spatial-reference-fixtures.py", "readback",
@@ -160,6 +238,20 @@ def main():
             "path": str(package.relative_to(output)),
             "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
             "fixture": "64 Canvas2D nodes, staggered additive ping-pong, two markers",
+        }
+
+    if args.workload in ("text", "phase3"):
+        for phase in ("package", "readback"):
+            command = ["python3", ROOT / "scripts/spatial-reference-fixtures.py", phase,
+                       "--fixture", "d-perf", "--output", output]
+            if phase == "package":
+                command.extend(("--cli", cli))
+            run(*command)
+        package = output / "d-perf" / "fixture.ntpkg"
+        manifest["packages"]["text"] = {
+            "path": str(package.relative_to(output)),
+            "sha256": digest(package.read_bytes()),
+            "fixture": "Fixture D dense multilingual text and animated glyph effects",
         }
 
     manifest_path = output / "manifest.json"
@@ -185,6 +277,8 @@ def main():
             manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if args.check_phase2_gates:
         check_phase2_gates(output, manifest)
+    if args.check_phase3_gates:
+        check_phase3_gates(output, manifest)
 
 
 def check_phase2_gates(output, manifest):
@@ -250,6 +344,47 @@ def check_phase2_gates(output, manifest):
     if failures:
         raise RuntimeError("Phase 2 performance gate failed")
 
+
+
+def check_phase3_gates(output, manifest):
+    """Keep spatial counters separate from the text workload's wall-time budget."""
+    failures = []
+    workloads = {}
+    for name in ("static", "active", "text"):
+        workloads[name] = {}
+        for profile in ("clean", "diagnostic"):
+            report = json.loads((output / f"{name}-{profile}.json").read_text())
+            trials = report["scenarios"][0]["trials"]
+            if len(trials) != 3 or any(t["outcome"] != "complete" or
+                                      t["measured_frames"] != 300 or len(t["raw_samples"]) != 300
+                                      for t in trials):
+                failures.append(f"{name}/{profile}: incomplete trials")
+                continue
+            metrics = {"p50_ms": statistics.median(t["frame_wall_ms"]["p50_ms"] for t in trials),
+                       "p95_ms": statistics.median(t["frame_wall_ms"]["p95_ms"] for t in trials)}
+            workloads[name][profile] = metrics
+            if name == "text" and profile == "clean":
+                if metrics["p95_ms"] > 16.67:
+                    failures.append("text: median trial p95 exceeds 16.67 ms")
+            if name != "text" and profile == "diagnostic":
+                expected = {"spatial_passes": 4, "spatial_depth_allocations": 0,
+                            "unchanged_structure_rebuilds": 0, "unchanged_batch_rebuilds": 0}
+                counters = {}
+                for key, value in expected.items():
+                    samples = [t["diagnostic"][key] for t in trials]
+                    counters[key] = {"min": min(v["min"] for v in samples),
+                                     "max": max(v["max"] for v in samples)}
+                    if any(v["snapshots"] != 300 or v["min"] != value or v["max"] != value
+                           for v in samples):
+                        failures.append(f"{name}: expected {key}={value} throughout")
+                metrics["counters"] = counters
+    evidence = {"revision": manifest["revision"], "workloads": workloads,
+                "failures": failures, "passed": not failures,
+                "qualification": "1920x1080 authored, 1280x720 viewport; text budget is median trial p95."}
+    (output / "phase3-gates.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(json.dumps(evidence, indent=2))
+    if failures:
+        raise RuntimeError("Phase 3 performance gate failed")
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,21 @@
+id: caption
+label: Bound caption
+data:
+  inputs:
+    appearance:
+      type: text-style
+      allowedStyles: [heading, alternate]
+      default: {kind: text-style, id: heading}
+    content:
+      type: string
+      default: Bound composition caption
+    amount:
+      type: number
+      default: 1
+  nodes:
+    - id: caption
+      text:
+        style: heading
+        bounds: {x: 0, "y": 0, width: 850, height: 100}
+        content: {markup: active-text, source: {kind: inline, text: "Bound composition caption"}}
+      bindings: {text.style: appearance, text.content: content, text.reveal: amount}

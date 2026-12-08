@@ -1,0 +1,15 @@
+id: hall
+label: Typography gallery
+data:
+  displayName: Typography gallery
+  description: {markup: plain, source: {kind: inline, text: "Typography samples in Canvas2D."}}
+  background: {color: "#101018"}
+  presentationSpace:
+    size: {width: 1920, height: 1080}
+    defaultView: {center: {x: 960, "y": 540}}
+  stages:
+    - {slotId: gallery, stage: gallery}
+  exits:
+    - {id: world, label: World text, direction: east, target: world}
+    - {id: dialogue, label: Dialogue, direction: west, target: dialogue}
+    - {id: performance, label: Text load, direction: south, target: performance}

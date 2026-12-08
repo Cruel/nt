@@ -1,0 +1,22 @@
+id: notice
+label: Notice
+archetype: null
+archetypeOverrides: {}
+traits: []
+defaultProperties: []
+data:
+  displayName: Notice
+  stackable: false
+  stackLimit: null
+  presentation:
+    visual: {kind: image, image: red}
+    hotspots:
+      kind: visual-alpha
+      hotspot:
+        id: notice
+        label: Notice
+        condition: always
+        inputOrder: 0
+        highlight: {kind: default}
+        target: {kind: owner}
+  features: []

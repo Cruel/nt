@@ -1,0 +1,6 @@
+id: glow-pulse
+label: glow-pulse
+data:
+  base: {kind: preset, preset: glow-pulse}
+  parameters: {}
+  textures: {}

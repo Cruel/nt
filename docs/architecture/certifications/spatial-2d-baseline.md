@@ -49,6 +49,23 @@ frames per trial, three independent repeats, clean and diagnostic profiles,
 and raw frame samples. The report manifest records the build, graphics
 metadata and package hashes; no timing samples are discarded.
 
+## Phase 3 candidate preparation
+
+For candidate revisions after the typography/BBCode cutover, the script
+applies the exact reviewed #720–722 file blobs to the archived Feature Lab
+copy before creating the benchmark entrypoints. It checks every input blob
+before writing, records each before/after SHA-256, and leaves the measured
+Room, plain dialogue and camera cue unchanged. The original historical
+revision is not converted. Intermediate cutover revisions are rejected.
+The production CLI remains current-schema-only.
+
+Use `--workload phase3 --require-clean --check-phase3-gates` for the
+pinned static/active counters plus the authored dense text fixture.
+The gate requires four spatial passes, no depth allocations or unchanged
+rebuilds, and a median trial p95 text frame time of at most 16.67 ms.
+See the [Phase 3 ledger](spatial-phase3-certification.md) for qualification
+status. The historical Phase 2 gate and evidence are unchanged.
+
 ## Original measurements
 
 Debug, GNU 12.2.0, Linux, OpenGL 4.3, SDL X11 under Xvfb. bgfx reports zero

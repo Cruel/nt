@@ -1,0 +1,48 @@
+id: performance
+label: Dense text and effects
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: body-left
+      transform: {position: [60, 60, 0]}
+      text:
+        style: body
+        bounds: {x: 0, "y": 0, width: 850, height: 620}
+        content:
+          markup: active-text
+          source:
+            kind: inline
+            text: |
+              The office opens at dawn. Every sentence has a rhythm. A reader sees letters, words, and lines, not individual textures. The quick brown fox jumps over the lazy dog.
+              [b]Bold[/b], [i]italic[/i], [u]underlined[/u] and [s]struck[/s] text must retain their rhythm. A ligature in office and an acute accent é are shaped together.
+              [font=ipag]日本語 中文 日本語 中文 日本語 中文 日本語 中文[/font]. English العربية 123 עברית English. Text reflows within a fixed width.
+              The office opens at dawn. Every sentence has a rhythm. A reader sees letters, words, and lines, not individual textures. The quick brown fox jumps over the lazy dog.
+              The office opens at dawn. Every sentence has a rhythm. A reader sees letters, words, and lines, not individual textures.
+    - id: body-right
+      transform: {position: [1000, 60, 0]}
+      text:
+        style: body
+        bounds: {x: 0, "y": 0, width: 850, height: 620}
+        content:
+          markup: active-text
+          source:
+            kind: inline
+            text: |
+              [fx=wave]The quick brown fox jumps over the lazy dog. Each glyph follows the owning clock.[/fx]
+              [fx=shake]The office opens at dawn. Every sentence has a rhythm.[/fx] [fx=glow-pulse]Light travels along the sentence.[/fx]
+              [style=effects]SDF outlines, shadows and glow stay inside their own tiles.[/style]
+              [fx=tremble]The quick brown fox jumps over the lazy dog.[/fx] [fx=nod]Letters and words retain their advance.[/fx]
+              [fx=glitch]English العربية 123 עברית English.[/fx] [font=ipag]日本語 中文 日本語 中文 日本語 中文[/font]
+              [fx=lab-text u_amount=1]A custom Material uses the same five-attribute interface.[/fx]
+    - id: effects
+      transform: {position: [60, 740, 0]}
+      text:
+        style: effects
+        bounds: {x: 0, "y": 0, width: 1800, height: 280}
+        content:
+          markup: active-text
+          source:
+            kind: inline
+            text: "[fx=wave]Outline, offset shadow and glow across many glyphs.[/fx] [fx=glow-pulse]The frame clock advances while all text remains visible.[/fx]"

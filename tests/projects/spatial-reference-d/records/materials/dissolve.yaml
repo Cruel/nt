@@ -1,0 +1,6 @@
+id: dissolve
+label: dissolve
+data:
+  base: {kind: preset, preset: dissolve}
+  parameters: {}
+  textures: {}

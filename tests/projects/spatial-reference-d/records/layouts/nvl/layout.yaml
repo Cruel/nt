@@ -1,0 +1,8 @@
+id: nvl
+label: NVL text and history
+data:
+  displayName: NVL text and history
+  lua: {sourceMode: none}
+  rml: {sourceMode: file}
+  rcss: {sourceMode: file}
+  script: {enabled: false}

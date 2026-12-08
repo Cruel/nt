@@ -57,6 +57,40 @@ std::string member_string(const Json& value, std::string_view key)
                : std::string{};
 }
 
+// Discover explicit BBCode dependencies without interpreting playback or
+// formatting. The native content compiler owns grammar validation; the
+// standalone authoring host must not link the runtime to pin these sources.
+template<class Visitor> void visit_rich_text_references(std::string_view text, Visitor&& visit)
+{
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] != '[') {
+            ++i;
+            continue;
+        }
+        if (i + 1 < text.size() && text[i + 1] == '[') {
+            i += 2;
+            continue;
+        }
+        const auto end = text.find(']', i + 1);
+        if (end == std::string_view::npos)
+            break;
+        const auto tag = text.substr(i + 1, end - i - 1);
+        const auto equals = tag.find('=');
+        if (equals != std::string_view::npos) {
+            const auto name = tag.substr(0, equals);
+            auto id = tag.substr(equals + 1);
+            if (name == "fx") {
+                const auto start = id.find_first_not_of(" \t");
+                id = start == std::string_view::npos ? std::string_view{} : id.substr(start);
+                id = id.substr(0, id.find_first_of(" \t"));
+            }
+            if (!id.empty() && (name == "fx" || name == "font" || name == "style"))
+                visit(name, id);
+        }
+        i = end + 1;
+    }
+}
+
 // Initial-world queries need identity, traits, property contracts, features,
 // inventories and locations, not the presentation of every entity in the
 // Project. Use the generated canonical configuration defaults for the latter;
@@ -392,7 +426,8 @@ struct Builder {
             selected_role == "character-expression-visual" ||
             selected_role == "interactable-visual" || selected_role == "room-background-material" ||
             selected_role == "room-prop-material" || selected_role == "room-environment-material" ||
-            selected_role == "material-base" || selected_role == "room-cast-character")
+            selected_role == "material-base" || selected_role == "room-cast-character" ||
+            selected_role == "stage-text-material")
             item["facets"].push_back("preview-visual");
         if (selected_role == "system-layout" || selected_role == "room-overlay-layout" ||
             selected_role == "room-placement-layout" || selected_role.starts_with("layout-") ||
@@ -402,7 +437,7 @@ struct Builder {
             item["facets"].push_back("preview-ui");
         if (selected_role == "room-background" || selected_role.starts_with("layout-") ||
             selected_role == "material-texture" || selected_role == "default-font" ||
-            selected_role == "font-stack")
+            selected_role == "font-stack" || selected_role == "stage-text-material")
             item["facets"].push_back("resource");
         item["targetImpactPaths"] = Json::array();
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);
@@ -692,6 +727,27 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
         if ((collection == "stages" || collection == "compositions") && path.ends_with("/text") &&
             value.contains("content"))
             add_style_edge(member_string(value, "style"), path + "/style");
+        if ((collection == "stages" || collection == "compositions") &&
+            path.ends_with("/text/content") && member_string(value, "markup") == "active-text" &&
+            value.contains("source") && member_string(value.at("source"), "kind") == "inline") {
+            const auto& source = value.at("source");
+            const auto source_path = path + "/source/text";
+            visit_rich_text_references(
+                member_string(source, "text"),
+                [&](std::string_view tag, std::string_view reference) {
+                    const std::string id(reference);
+                    if (tag == "fx")
+                        graph.edge(owner, record_key("materials", id), source_path,
+                                   "/materials/" + escape_pointer(id), "stage-text-material");
+                    else if (tag == "style")
+                        add_style_edge(id, source_path);
+                    else if (tag == "font" && id != "sys") {
+                        const auto target = "/typography/fontFamilies/" + escape_pointer(id);
+                        graph.edge(owner, project_key(target), source_path, target,
+                                   "typography-family");
+                    }
+                });
+        }
         if (collection == "compositions" && member_string(value, "type") == "text-style" &&
             value.contains("allowedStyles") && value.at("allowedStyles").is_array()) {
             std::size_t index = 0;

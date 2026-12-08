@@ -1,0 +1,6 @@
+id: glitch
+label: glitch
+data:
+  base: {kind: preset, preset: glitch}
+  parameters: {}
+  textures: {}

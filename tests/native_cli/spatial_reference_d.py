@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Rendered-pixel witnesses for the permanent Phase 3 reference project."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+
+from focused_render import decode_png, require
+
+
+def count(frame, box, predicate):
+    width, height, pixels = frame
+    x0, y0, x1, y1 = box
+    require(0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height, "Invalid sample box")
+    return sum(predicate(*pixels[i:i + 3])
+               for y in range(y0, y1)
+               for i in range(4 * (y * width + x0), 4 * (y * width + x1), 4))
+
+
+def white(r, g, b):
+    return min(r, g, b) > 180
+
+
+def red(r, g, b):
+    return r > 120 and r > 1.5 * max(g, b)
+
+
+def blue(r, g, b):
+    return b > 120 and b > 1.5 * max(r, g)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--backend", default="software")
+    args = parser.parse_args()
+    cli = args.cli.resolve(strict=True)
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    root = output / "project"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "projects/spatial-reference-d", root,
+                    ignore=shutil.ignore_patterns(".noveltea"))
+    report = {"cliSha256": hashlib.sha256(cli.read_bytes()).hexdigest(), "captures": {}, "metrics": {}}
+
+    def render(name, subject, ident, ms=1000, extra=(), expected=0):
+        path = output / (name + ".png")
+        result = subprocess.run([str(cli), "--no-daemon", "--json", "--project", str(root),
+                                 "render", subject, ident, "--backend", args.backend,
+                                 "--width", "1280", "--height", "720", "--time-ms", str(ms),
+                                 "--output", str(path), *extra], capture_output=True, text=True,
+                                timeout=90)
+        require(result.returncode == expected, f"{name}: {result.stdout} {result.stderr}")
+        response = json.loads(result.stdout)
+        if expected:
+            require(not path.exists(), "Rejected render created an image")
+            return None
+        frame = decode_png(path)
+        require(frame[:2] == (1280, 720), f"{name}: wrong dimensions")
+        report["captures"][name] = {**response["render"],
+                                   "pixelSha256": hashlib.sha256(frame[2]).hexdigest()}
+        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        return frame
+
+    metrics = report["metrics"]
+    try:
+        early, middle, full = [render(f"gallery-{t}", "stage", "gallery", t)
+                               for t in (0, 500, 1000)]
+        repeat = render("gallery-repeat", "stage", "gallery")
+        require(full == repeat, "Repeated same-backend Stage sample differs")
+        heading = (50, 20, 1100, 90)
+        metrics["headingWhitePixels"] = reveal = [count(f, heading, white) for f in (early, middle, full)]
+        require(reveal[0] == 0 and 100 < reveal[1] < reveal[2], "Reveal track did not expose text")
+        for name, region in (("scripts", (50, 105, 565, 240)), ("parallax", (30, 220, 575, 320)),
+                             ("caption", (625, 245, 1230, 325)), ("presets", (50, 360, 1230, 620))):
+            metrics[name + "WhitePixels"] = count(full, region, white)
+            require(metrics[name + "WhitePixels"] > 500, f"Missing {name} glyphs")
+        effects = (625, 105, 1190, 240)
+        metrics["effectPixels"] = [count(full, effects, p) for p in (white, red, blue)]
+        require(min(metrics["effectPixels"]) > 100, "Flattened SDF fill/outline/shadow missing")
+        room = render("room", "room", "hall")
+        metrics["roomHeadingWhitePixels"] = count(room, heading, white)
+        require(metrics["roomHeadingWhitePixels"] > 500, "Room Stage text missing")
+        world = render("world", "stage", "world")
+        metrics["worldWhitePixels"] = count(world, (0, 0, 1280, 720), white)
+        metrics["worldRedPixels"] = count(world, (0, 0, 1280, 720), red)
+        require(min(metrics["worldWhitePixels"], metrics["worldRedPixels"]) > 500,
+                "World text or occluding geometry missing")
+        default = render("caption", "composition", "caption")
+        inputs = output / "inputs.json"
+
+        def bound(name, value, expected=0):
+            inputs.write_text(json.dumps(value))
+            return render(name, "composition", "caption", extra=("--inputs", str(inputs)), expected=expected)
+
+        alternate = bound("caption-alternate", {"appearance": {"kind": "text-style", "id": "alternate"}})
+        require(default != alternate, "Closed style binding did not affect pixels")
+        hidden = bound("caption-hidden", {"amount": 0})
+        require(count(hidden, (0, 0, 1280, 720), white) == 0, "Zero reveal binding drew text")
+        bound("caption-invalid", {"appearance": {"kind": "text-style", "id": "effects"}}, expected=4)
+        literal = bound("caption-literal", {"content": "[fx=missing]Literal[/fx]"})
+        require(count(literal, (0, 0, 1280, 720), white) > 100, "Plain string input interpreted as markup")
+        style = render("style", "text-style", "effects", extra=("--sample-text", "Outline Shadow Glow"))
+        require(count(style, (0, 0, 1280, 720), white) > 100, "Text Style sample missing")
+        render("layout", "layout", "nvl")
+        # Regression: escapes and plain Stage Text must not introduce false Material edges.
+        stage = root / "records/stages/gallery.yaml"
+        before = stage.read_text()
+        stage.write_text(before.replace("Typography / office é Å", "Escaped [[fx=missing]]"))
+        render("escaped", "stage", "gallery")
+        stage.write_text(before.replace('markup: active-text, source: {kind: inline, text: "Typography / office é Å"}',
+                                        'markup: plain, source: {kind: inline, text: "[fx=missing]Literal[/fx]"}'))
+        render("plain", "stage", "gallery")
+        report["passed"] = True
+    finally:
+        (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(metrics, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,6 @@
+id: wave
+label: wave
+data:
+  base: {kind: preset, preset: wave}
+  parameters: {}
+  textures: {}

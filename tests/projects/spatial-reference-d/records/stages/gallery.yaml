@@ -1,0 +1,54 @@
+id: gallery
+label: Typography gallery
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], parallaxReferenceDistance: 1000}
+    - id: heading
+      transform: {position: [80, 40, 0]}
+      text:
+        style: heading
+        bounds: {x: 0, "y": 0, width: 1760, height: 100}
+        content: {markup: active-text, source: {kind: inline, text: "Typography / office é Å"}}
+      motion: {track: reveal}
+    - id: scripts
+      transform: {position: [80, 160, 0]}
+      text:
+        style: body
+        bounds: {x: 0, "y": 0, width: 770, height: 170}
+        content:
+          markup: active-text
+          source:
+            kind: inline
+            text: "Latin office é Å. English العربية 123 עברית English. [font=ipag]日本語 中文 日本語 中文 日本語 中文[/font]. [b]Real bold[/b] [i]real italic[/i] [font=synthetic][b]synthetic bold[/b] [i]synthetic italic[/i][/font] [u]Underline[/u] [s]strike[/s]."
+    - id: flat
+      transform: {position: [940, 160, 0]}
+      flatten: true
+      children:
+        - id: effect
+          text:
+            style: effects
+            bounds: {x: 0, "y": 0, width: 800, height: 130}
+            content: {markup: plain, source: {kind: inline, text: "Outline / Shadow / Glow"}}
+    - id: ztext
+      transform: {position: [80, 370, 0]}
+      zpos: 200
+      zzoom: true
+      text:
+        style: heading
+        bounds: {x: 0, "y": 0, width: 850, height: 100}
+        content: {markup: plain, source: {kind: inline, text: "Parallax text"}}
+    - id: caption
+      transform: {position: [940, 370, 0]}
+      composition: caption
+    - id: presets
+      transform: {position: [80, 550, 0]}
+      text:
+        style: heading
+        bounds: {x: 0, "y": 0, width: 1760, height: 360}
+        content:
+          markup: active-text
+          source:
+            kind: inline
+            text: "[fx=typewriter-fade]Fade[/fx] [fx=fade-across]Across[/fx] [fx=wave]Wave[/fx] [fx=shake]Shake[/fx] [fx=tremble]Tremble[/fx] [fx=nod]Nod[/fx] [fx=pop]Pop[/fx] [fx=glow-pulse]Glow[/fx] [fx=glitch]Glitch[/fx] [fx=dissolve]Dissolve[/fx] [fx=lab-text u_amount=1]Custom[/fx]"
