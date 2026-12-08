@@ -252,7 +252,10 @@ import { editorI18nResources } from './renderer/i18n/resources';
 import { resolveEditorShortcutCommand } from './shared/editor-shortcuts';
 import type { CreateProjectRequest } from './shared/editor-tooling';
 import { IPC_CHANNELS } from './shared/ipc-channels';
-import { setNovelTeaNativeOperationObserver } from './shared/noveltea-cli-subprocess';
+import {
+  resolveNovelTeaCliPath,
+  setNovelTeaNativeOperationObserver,
+} from './shared/noveltea-cli-subprocess';
 import { NOVELTEA_VERSION } from './shared/product-version';
 import {
   normalizeDesktopProjectImportArgument,
@@ -500,6 +503,7 @@ const terminalService = new TerminalService({
   resolveFallbackCwd: resolveConfiguredTerminalFallbackCwd,
   resolveDefaultProjectDirectory: resolveEffectiveDefaultProjectDirectory,
   resolveShell: resolveDefaultTerminalShell,
+  resolveCliExecutable: resolveNovelTeaCliPath,
   emit: (event) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.TERMINAL_EVENT, event);

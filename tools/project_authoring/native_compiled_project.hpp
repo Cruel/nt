@@ -14,6 +14,7 @@ class NativeCompileDiagnostic : public std::runtime_error {
 public:
     NativeCompileDiagnostic(std::string path, std::string code, std::string message);
     const std::string path;
+    const std::string code;
 };
 
 // Compiles a single already-admitted native Project generation. This does not

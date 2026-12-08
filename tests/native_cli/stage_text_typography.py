@@ -169,6 +169,14 @@ data:
         invalid = validate(4)
         assert any("Dialogue-flow tags are not permitted in static text" in d["message"]
                    for d in invalid["diagnostics"]), invalid
+        caption.write_text(caption_source.replace("[b]Sample[/b]", "[f=caption-accent-family]Sample[/f]"))
+        invalid = validate(4)
+        assert any(d["code"] == "rich_text.invalid_tag"
+                   and d["sourceUrl"] == "project:/records/compositions/caption.yaml"
+                   and d["path"].endswith("/text/content/source/text")
+                   and d["line"] > 1
+                   and "technical/ACTIVE_TEXT.md" in d["message"]
+                   for d in invalid["diagnostics"]), invalid
         print("Stage Text Typography export, Save Contract, and alternative font coverage passed.")
 
 

@@ -39,6 +39,16 @@ The selected Material role defines renderer-owned inputs and pipeline expectatio
 reference and shader/material technical documentation when exact roles, parameters, sampler rules, or
 output conventions matter.
 
+## Typography controls text appearance
+
+`typography.yaml` owns **Font Families** (regular and optional bold/italic Asset faces) and
+reusable **Text Styles**. Default and fallback stacks reference families, not font Assets.
+Text Styles can inherit other styles and override appearance by locale. Inline ActiveText spans
+can select a named family or style; Stage Text uses the same formatting without dialogue pacing
+or object links. Typography is separate from `project.yaml`; `settings.text` is not a current field.
+Use the generated Typography reference for declarations and the ActiveText technical reference for
+the markup language.
+
 ## Localization preserves semantic identity
 
 NovelTea localization is based on stable **Message** identity rather than on matching source prose.

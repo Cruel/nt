@@ -16,7 +16,8 @@ between, or after the command arguments (for example,
 command prefix in any non-raw position (for example, `noveltea narrative --help`,
 `noveltea platform template --help`, or `noveltea --help narrative validate`) to
 print scoped usage, matching commands, and global options in plain text or
-`--json` mode; `--version` still rejects command paths, and raw
+`--json` mode; `--version` still rejects command paths. `--version --json` includes
+the configured `buildIdentity`. Raw
 `shaderc`/`texturec` continue forwarding trailing `--help` directly to the
 embedded tool. The editor invokes
 this installed binary for headless operations. The old
@@ -115,11 +116,11 @@ for the installed-archive gates and current certification status.
 
 ```sh
 noveltea render status --backend software --json
-noveltea --project . render stage layered --output /tmp/stage.png --width 1280 --json
-noveltea --project . render composition tile --output /tmp/composition.png --json
-noveltea --project . render animation custom-board-loop --output /tmp/animation.png --motion rest --json
-noveltea --project . render layout effects-panel --output /tmp/layout.png --json
-noveltea --project . render room hall --output /tmp/room.png --time-ms 250 --json
+noveltea render stage layered --output /tmp/stage.png --width 1280 --json
+noveltea render composition tile --output /tmp/composition.png --json
+noveltea render animation custom-board-loop --output /tmp/animation.png --motion rest --json
+noveltea render layout effects-panel --output /tmp/layout.png --json
+noveltea render room hall --output /tmp/room.png --time-ms 250 --json
 ```
 
 The status probe initializes OpenGL (Linux/Windows) or Metal (macOS) and performs an offscreen readback without a

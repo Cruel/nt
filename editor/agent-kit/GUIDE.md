@@ -37,6 +37,8 @@ reference.
   `.noveltea/agent/workflows/AUTHORING.md`.
 - Layout/RmlUi/Lua/shader authoring surfaces that are not Project-schema concepts:
   `.noveltea/agent/technical/`.
+- ActiveText markup (including font/style/Material spans, pacing and static-text restrictions):
+  `.noveltea/agent/technical/ACTIVE_TEXT.md`.
 - Exact built-in system Layout roles, baseline cascade, and source paths:
   `.noveltea/agent/system-layouts/manifest.json` and `.noveltea/agent/system-layouts/ui/`.
 - Raw workspace-v1 JSON Schemas: `.noveltea/agent/schemas/`.
@@ -61,7 +63,7 @@ Structural and behavioral validation is the agent's responsibility. Visual judgm
 a sprite or hotspot is positioned attractively or precisely remains a user decision.
 
 For static Stage visual evidence on Linux, use `noveltea render status --json` to
-probe the renderer, then `noveltea --project . render stage <id> --output /tmp/stage.png --json`.
+probe the renderer, then `noveltea render stage <id> --output /tmp/stage.png --json`.
 Select an authored camera with `--camera <node-path>`, sample motion with `--time-ms`,
 and fit the output with `--width` / `--height`. The image uses saved source and
 restricted initialization only; it does not simulate gameplay or validate unrelated
@@ -84,7 +86,7 @@ When the editor is open, continue editing tracked Project source normally unless
 source is explicitly identified in the publication manifest. This also works after the editor closes:
 its native checkpoint and working files remain on disk. Working-file edits are proposals to the
 editor, not saved Project content; let normal conflict reconciliation import them.
-Run `noveltea --project . validate --working --json` to validate the composed working sources
+Run `noveltea validate --working --json` to validate the composed working sources
 read-only, including references to unchanged saved files. Failures can indicate malformed input,
 incomplete publication, stale source evidence or pending editor values. Ordinary `noveltea validate`
 checks saved source only; it is not proof that a working-file repair is valid. Neither mode Saves.

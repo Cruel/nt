@@ -742,8 +742,14 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
             ordered.push_back(id);
     }
     ordered.insert(ordered.end(), settings_ids.begin(), settings_ids.end());
-    NativeMessageProjection output{Json::object(), Json::array(),  Json::object(), Json::object(),
-                                   project,        Json::object(), Json::object()};
+    NativeMessageProjection output{.ids = Json::object(),
+                                   .source_entries = Json::array(),
+                                   .translated_entries = Json::object(),
+                                   .compiled_texts = Json::object(),
+                                   .source_text_paths = Json::object(),
+                                   .lowered_project = project,
+                                   .rewritten_sources = Json::object(),
+                                   .rewritten_rml = Json::object()};
     for (const auto& source : rml_sources) {
         std::size_t ordinal = 0;
         for (const auto& occurrence : source.analyzed.messages) {
@@ -769,6 +775,8 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                                : std::nullopt;
         const auto number = fixed ? *fixed : next_id++;
         output.ids[id] = number;
+        if (!message.path.empty() && message.markup == "active-text")
+            output.source_text_paths[id] = message.path + "/source/text";
 
         Json entry{{"messageId", number}, {"value", message.source}};
         Json args = Json::array();

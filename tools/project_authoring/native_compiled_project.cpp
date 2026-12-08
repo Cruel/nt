@@ -27,7 +27,7 @@ NativeCompileDiagnostic::NativeCompileDiagnostic(std::string path, std::string c
                                                  std::string message)
     : std::runtime_error("at " + path + ": Engine rejected native Compiled Project (" + code +
                          "): " + message),
-      path(std::move(path))
+      path(std::move(path)), code(std::move(code))
 {
 }
 
@@ -44,8 +44,47 @@ const Json& object(const Json& value, std::string_view key)
 }
 
 // Compiled spatial records are arrays; authoring diagnostics identify records by ID.
-std::string authoring_diagnostic_path(const Json& wire, const std::string& path)
+std::string authoring_diagnostic_path(const Json& wire, const Json& project,
+                                      const NativeMessageProjection& messages,
+                                      const std::string& path, const std::string& code)
 {
+    static const std::regex catalog_entry(
+        R"(^/localization/catalogs/([0-9]+)/entries/([0-9]+)/(value|pattern)(/.*)?$)");
+    std::smatch entry_match;
+    if (code.starts_with("rich_text.") && std::regex_match(path, entry_match, catalog_entry)) {
+        const auto& catalog =
+            wire.at("localization").at("catalogs").at(std::stoull(entry_match[1].str()));
+        const auto& entry = catalog.at("entries").at(std::stoull(entry_match[2].str()));
+        const auto numeric = entry.at("messageId");
+        const auto& localization = project.at("localization");
+        const auto source_locale = localization.at("sourceLocale").get<std::string>();
+        auto locale = catalog.at("locale").get<std::string>();
+        for (const auto& [stable_id, id] : messages.ids.items()) {
+            if (id != numeric)
+                continue;
+            // A catalog may contain an inherited translation. Identify the
+            // authored locale that supplied it, not its compiled consumer.
+            if (locale != source_locale) {
+                std::set<std::string> visited;
+                while (locale != source_locale && visited.insert(locale).second) {
+                    if (object(object(localization, "translations"), locale).contains(stable_id))
+                        return "/localization/translations/" + locale + "/" + stable_id + "/text";
+                    const auto& parent = object(object(localization, "locales"), locale);
+                    if (!parent.contains("parentLocale") || parent.at("parentLocale").is_null())
+                        break;
+                    locale = parent.at("parentLocale").get<std::string>();
+                }
+                return path;
+            }
+            if (messages.source_text_paths.contains(stable_id))
+                return messages.source_text_paths.at(stable_id).get<std::string>();
+            if (object(localization, "messages").contains(stable_id))
+                return "/localization/messages/" + stable_id +
+                       (entry_match[3].str() == "pattern" ? "/pattern" : "/source");
+            break;
+        }
+        return path;
+    }
     static const std::regex spatial_record(
         R"(^/(stages|compositions|motionTracks)/([0-9]+)(/.*)?$)");
     std::smatch match;
@@ -378,7 +417,8 @@ Json compile_native_compiled_project(const Json& project)
         if (problems.empty())
             throw std::runtime_error("at /compiler: Engine rejected native Compiled Project wire.");
         const auto& [path, code, message] = problems.front();
-        throw NativeCompileDiagnostic(authoring_diagnostic_path(wire, path), code, message);
+        throw NativeCompileDiagnostic(
+            authoring_diagnostic_path(wire, project, messages, path, code), code, message);
     }
     return wire;
 }

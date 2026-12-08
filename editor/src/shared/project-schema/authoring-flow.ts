@@ -100,7 +100,12 @@ export const textContentSchema = withSchemaDocumentation(
     source: textSourceSchema,
     markup: z.enum(['plain', 'active-text']),
   }),
-  { name: 'TextContent' },
+  {
+    name: 'TextContent',
+    notes: [
+      'plain is literal text; active-text uses strict BBCode v1. See technical/ACTIVE_TEXT.md for tags, operands, escaping and reference constraints.',
+    ],
+  },
 );
 
 export const valueComparisonOperatorSchema = z.enum([

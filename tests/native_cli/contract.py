@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     assert envelope('--help')['help'] == help_text
     assert run('--version').stdout == version + '\n'
     assert envelope('--version')['version'] == version
+    assert envelope('--version')['buildIdentity']
 
     help_header = help_text.split('\nCommands:\n', 1)[0] + '\nCommands:\n'
     help_global = '\nGlobal options:\n' + help_text.split('\nGlobal options:\n', 1)[1].split('\n\n', 1)[0] + '\n'

@@ -1,5 +1,10 @@
 {
   "sources": {
+    "noveltea-active-text-v1": {
+      "kind": "repository",
+      "repository": "https://github.com/Cruel/nt.git",
+      "revision": "cd668349084c63a7e2e48a94771ea4f5570e0391"
+    },
     "noveltea-motion-policy-397": {
       "kind": "repository",
       "repository": "https://github.com/Cruel/nt.git",
@@ -68,9 +73,16 @@
   },
   "documents": {
     "GUIDE.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-07",
       "strategy": "Route agents through shared concepts, generated compact reference, one agent-only workflow, and focused technical authoring references without restoring a parallel domain manual.",
       "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "tools/editor_tool/native_cli_agent.cpp",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
+          ]
+        },
         {
           "source": "noveltea-agent-kit-composition",
           "areas": [
@@ -144,9 +156,16 @@
       ]
     },
     "concepts/presentation-and-localization.md": {
-      "reviewed": "2026-10-02",
+      "reviewed": "2026-12-07",
       "strategy": "Share the stable public boundaries among Layout presentation, Assets/Materials, and localization identity while leaving RmlUi, shader, and localization workflow details to focused references.",
       "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
+          ]
+        },
         {
           "source": "noveltea-shared-concepts",
           "areas": [
@@ -204,6 +223,20 @@
             "docs/engine/MAP.md",
             "editor/src/shared/project-schema/authoring-rooms.ts",
             "editor/src/shared/project-schema/authoring-inventories.ts"
+          ]
+        }
+      ]
+    },
+    "technical/ACTIVE_TEXT.md": {
+      "reviewed": "2026-12-07",
+      "strategy": "Document the strict author-visible markup grammar and reference constraints not expressible by YAML schemas.",
+      "sources": [
+        {
+          "source": "noveltea-active-text-v1",
+          "areas": [
+            "engine/src/core/rich_text.cpp",
+            "engine/src/core/compiled_project_validation.cpp",
+            "docs/rendering/TEXT_IMPLEMENTATION.md"
           ]
         }
       ]

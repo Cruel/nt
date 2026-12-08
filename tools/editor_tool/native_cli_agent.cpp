@@ -38,15 +38,18 @@ constexpr std::string_view managed_block = R"(<!-- noveltea:managed-agent-bootst
 <!-- DO NOT EDIT THIS BLOCK. -->
 Before editing NovelTea project content:
 
-1. Run `noveltea agent sync`.
-2. Read `.noveltea/agent/GUIDE.md` and follow its routing to the focused generated docs for the task.
+1. Resolve `noveltea` to the executable in `NOVELTEA_CLI` if set and nonempty, otherwise use PATH.
+   Apply this rule to every invocation and documentation example, using your shell's quoting syntax.
+   Do not rely on an alias persisting across shell calls.
+2. Run `noveltea agent sync` using the resolved executable.
+3. Read `.noveltea/agent/GUIDE.md` and follow its routing to the focused generated docs for the task.
 
 `.noveltea/agent/GUIDE.md` is the authoritative entrypoint for NovelTea authoring guidance.
 `.noveltea/` is generated, ignored local state. Do not edit its internal recovery
 files. For an explicitly diagnosed unsaved editor source, the only editable
 exception is `.noveltea/editor/working/files/<Project-relative-source-path>`;
 see the generated Guide before changing working-source files. For projected
-working repairs run `noveltea --project . validate --working --json`;
+working repairs run `noveltea validate --working --json`;
 ordinary `validate` checks saved Project files only.
 <!-- noveltea:managed-agent-bootstrap:end -->)";
 

@@ -14,6 +14,7 @@ struct NativeMessageProjection {
     nlohmann::json source_entries;
     nlohmann::json translated_entries;
     nlohmann::json compiled_texts;
+    nlohmann::json source_text_paths = nlohmann::json::object();
     nlohmann::json lowered_project;
     nlohmann::json rewritten_sources;
     nlohmann::json rewritten_rml;

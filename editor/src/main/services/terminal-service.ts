@@ -13,7 +13,11 @@ import {
   type TerminalProjectOrigin,
   type TerminalSessionSnapshot,
 } from '../../shared/terminal';
-import { prepareTerminalShell, type PreparedTerminalShell } from './terminal-shell-integration';
+import {
+  prepareTerminalShell,
+  prependTerminalPath,
+  type PreparedTerminalShell,
+} from './terminal-shell-integration';
 
 export interface TerminalPtyProcess {
   readonly pid: number;
@@ -65,6 +69,7 @@ export interface TerminalServiceOptions {
   resolveFallbackCwd(): Promise<string | null>;
   resolveDefaultProjectDirectory(): string | Promise<string>;
   resolveShell(): string;
+  resolveCliExecutable?(): string;
   env?: NodeJS.ProcessEnv;
   emit(event: TerminalEvent): void;
   terminateProcessTree?: (pid: number) => void;
@@ -281,9 +286,22 @@ export class TerminalService {
       // Launch with the same shell-resolved PATH that admitted the executable,
       // including its interpreter, even when the GUI inherited a smaller PATH.
       if (session.launchCommand && session.launchPath) env.PATH = session.launchPath;
+      const cliExecutable = this.options.resolveCliExecutable
+        ? path.resolve(this.options.resolveCliExecutable())
+        : undefined;
+      const cliDirectory = cliExecutable ? path.dirname(cliExecutable) : undefined;
+      if (cliExecutable) {
+        if (process.platform === 'win32') {
+          for (const name of Object.keys(env)) {
+            if (name.toUpperCase() === 'NOVELTEA_CLI') delete env[name];
+          }
+        }
+        env.NOVELTEA_CLI = cliExecutable;
+      }
+      if (session.launchCommand && cliDirectory) prependTerminalPath(env, cliDirectory);
       const preparedShell = session.launchCommand
         ? { args: session.launchCommand.args, env, integrationExpected: false, dispose() {} }
-        : prepareTerminalShell(shell, env);
+        : prepareTerminalShell(shell, env, cliDirectory);
       session.preparedShell = preparedShell;
       session.parser = new TerminalOutputParser(preparedShell.integrationExpected, {
         onPrompt: () => this.handlePrompt(session),
@@ -292,7 +310,7 @@ export class TerminalService {
         onCwd: (nextCwd) => this.handleCwd(session, nextCwd),
         onBell: () => this.handleBell(session),
       });
-      const process = await this.options.pty.spawn({
+      const ptyProcess = await this.options.pty.spawn({
         shell,
         cwd,
         env: preparedShell.env,
@@ -300,14 +318,14 @@ export class TerminalService {
         columns: 80,
         rows: 24,
       });
-      session.process = process;
+      session.process = ptyProcess;
       session.disposables.push(
-        process.onData((data) => {
+        ptyProcess.onData((data) => {
           const visibleData = session.parser?.push(data) ?? data;
           if (!visibleData) return;
           this.options.emit({ kind: 'output', sessionId: session.id, data: visibleData });
         }),
-        process.onExit(({ exitCode }) => {
+        ptyProcess.onExit(({ exitCode }) => {
           if (session.launchCommand) this.handleCommandComplete(session, exitCode);
           session.status = 'exited';
           session.commandState = 'idle';

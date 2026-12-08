@@ -56,7 +56,7 @@ Release builds embed the checked-in agent-only source, canonical shared concepts
 
 ## Project bootstrap and sync
 
-New projects contain a root `AGENTS.md` with a clearly marked NovelTea-managed bootstrap block that tells agents to run `noveltea agent sync` before relying on generated guidance. Users own all content outside that block. Project creation also creates a root `.gitignore` containing `/.noveltea/` and `/dist/` when the file is absent; it never rewrites an existing `.gitignore`.
+New projects contain a root `AGENTS.md` with a clearly marked NovelTea-managed bootstrap block that tells agents to resolve the executable from `NOVELTEA_CLI` when set, otherwise PATH, before running `noveltea agent sync`. That rule applies to every command example and invocation. Users own all content outside that block. Project creation also creates a root `.gitignore` containing `/.noveltea/` and `/dist/` when the file is absent; it never rewrites an existing `.gitignore`.
 
 `noveltea agent sync` atomically and idempotently refreshes `.noveltea/agent/` as one complete generated directory. Candidate validation compares the complete file inventory as well as content, so obsolete files from a previous layout force regeneration and disappear when the candidate replaces the old kit. It also inspects the managed root bootstrap and reports missing, outdated, or malformed blocks without failing ordinary sync. `noveltea agent sync --fix` explicitly creates a missing `AGENTS.md`, inserts a missing block after an initial H1 (or at the start otherwise), or replaces only a valid outdated block. Malformed or duplicate markers require manual repair and make `--fix` fail without guessing. Content outside a valid block is preserved byte-for-byte.
 

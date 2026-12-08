@@ -31,6 +31,36 @@ namespace {
 using Json = nlohmann::json;
 using namespace noveltea::authoring;
 
+// Structured Message paths address array entries by stable ID. YAML source
+// locations address physical sequence indices, so resolve against that source.
+std::string physical_diagnostic_pointer(const Json& source, const std::string& path)
+{
+    const Json* value = &source;
+    std::string physical;
+    for (std::size_t start = 0; start < path.size();) {
+        const auto end = path.find('/', start + 1);
+        auto token = path.substr(start + 1, end - start - 1);
+        if (value->is_array() && token.starts_with('@')) {
+            const auto found = std::find_if(value->begin(), value->end(), [&](const Json& item) {
+                return item.is_object() && item.contains("id") && item.at("id").is_string() &&
+                       item.at("id") == token.substr(1);
+            });
+            if (found == value->end())
+                return physical;
+            token = std::to_string(std::distance(value->begin(), found));
+        }
+        const auto pointer = Json::json_pointer("/" + token);
+        if (!value->contains(pointer))
+            return physical;
+        value = &value->at(pointer);
+        physical += "/" + token;
+        if (end == std::string::npos)
+            break;
+        start = end;
+    }
+    return physical;
+}
+
 Json provenance(const Json& effective, const Json* explicit_source)
 {
     if (effective.is_array()) {
@@ -201,6 +231,19 @@ Json operate(const Json& request)
                 } else if (family == "localization") {
                     relative = "i18n/project.yaml";
                     local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                    if (local.starts_with("/messages/") ||
+                        local.starts_with("/structuredMessageIds/")) {
+                        relative = "i18n/messages.yaml";
+                    } else if (local.starts_with("/translations/")) {
+                        const auto begin = sizeof("/translations/") - 1;
+                        const auto end = local.find('/', begin);
+                        const auto locale = local.substr(begin, end - begin);
+                        static const std::regex safe_locale(R"([A-Za-z0-9]+(-[A-Za-z0-9]+)*)");
+                        if (std::regex_match(locale, safe_locale)) {
+                            relative = "i18n/locales/" + locale + ".yaml";
+                            local = end == std::string::npos ? "" : local.substr(end);
+                        }
+                    }
                 } else if (first_end != std::string::npos) {
                     const auto id_end = pointer.find('/', first_end + 1);
                     const auto id = pointer.substr(first_end + 1, id_end - first_end - 1);
@@ -230,7 +273,10 @@ Json operate(const Json& request)
                 if (input && !input.bad()) {
                     const auto opened = open_yaml_source(bytes);
                     if (opened.accepted) {
-                        auto nearest = local;
+                        auto nearest = local.find("/@") != std::string::npos
+                                           ? physical_diagnostic_pointer(
+                                                 Json::parse(opened.source_json), local)
+                                           : local;
                         for (;;) {
                             const auto found =
                                 std::find_if(opened.locations.begin(), opened.locations.end(),

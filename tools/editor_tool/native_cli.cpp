@@ -1967,8 +1967,13 @@ int project_read(const Arguments& args, std::string action,
             try {
                 (void)compile_native_compiled_project(response.at("spatialProject"));
             } catch (const NativeCompileDiagnostic& error) {
+                const bool markup = error.code.starts_with("rich_text.");
                 diagnostics.push_back(
-                    diagnostic("compiler.spatial.invalid", error.path, error.what()));
+                    diagnostic(markup ? error.code : "compiler.spatial.invalid", error.path,
+                               std::string(error.what()) +
+                                   (markup ? ". See .noveltea/agent/technical/ACTIVE_TEXT.md "
+                                             "(noveltea agent sync)."
+                                           : "")));
                 valid = false;
             } catch (const std::exception& error) {
                 diagnostics.push_back(
@@ -2772,7 +2777,9 @@ int run(const std::vector<std::string>& argv)
         return emit({{"success", true},
                      {"exitCode", 0},
                      {"diagnostics", Json::array()},
-                     {"version", version}},
+                     {"version", version},
+                     {"buildIdentity",
+                      build_identity.empty() ? "native-cli-dev" : std::string(build_identity)}},
                     args.json, std::string(version));
     if (args.command.empty())
         return usage(args.json, "A command is required.");
