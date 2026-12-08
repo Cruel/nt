@@ -72,8 +72,7 @@ decode_region_mask_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t w
                    a = rgba8[i * 4 + 3];
         // Integer Rec.709 luma approximation in authored (not linearized)
         // channel space; white maps exactly to 255 and black to zero.
-        result.luminance[i] =
-            static_cast<std::uint8_t>((54u * r + 183u * g + 19u * b + 128u) / 256u);
+        result.luminance[i] = core::mask_luminance(r, g, b);
         result.coverage[i] = opaque ? result.luminance[i] : a;
         const auto key = a == 0 ? std::uint8_t{0} : r;
         result.indices[i] = key;

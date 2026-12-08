@@ -36,6 +36,7 @@ struct MoveInteractableCommand {
     core::InteractableInstanceId interactable;
     core::compiled::InteractableLocation target;
     bool require_drop = false;
+    std::optional<core::DropSelection> drop = std::nullopt;
     bool operator==(const MoveInteractableCommand&) const = default;
 };
 

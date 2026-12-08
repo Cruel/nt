@@ -1,4 +1,5 @@
 #include "tooling_native_c.h"
+#include "tooling_native_project_asset.hpp"
 #include "native_authoring_resources.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_shared.hpp"
@@ -119,8 +120,11 @@ int main(int argc, char** argv)
         if (argc == 2 && std::string_view(argv[1]) == "--compile-admitted-stdin") {
             const std::string input{std::istreambuf_iterator<char>(std::cin),
                                     std::istreambuf_iterator<char>()};
-            const auto compiled =
-                noveltea::cli::compile_native_compiled_project(Json::parse(input));
+            const auto admitted = Json::parse(input);
+            const auto compiled = admitted.contains("admittedProject")
+                ? noveltea::cli::compile_native_compiled_project(
+                      admitted.at("admittedProject"), &admitted.at("sourceRevisions"))
+                : noveltea::cli::compile_native_compiled_project(admitted);
             std::cout << compiled.dump() << '\n';
             return 0;
         }
@@ -640,6 +644,40 @@ int main(int argc, char** argv)
         require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) ==
                     drop_contract,
                 "An unrelated image-only change must not invalidate the Drop Save Contract.");
+        // Actual physical raster evidence: 1x1 uncompressed RGBA TGA. The
+        // opaque black region has zero coverage, but is a valid depth image.
+        std::string raster(22, '\0');
+        raster[2] = 2;   // true-color
+        raster[12] = 1;  // width
+        raster[14] = 1;  // height
+        raster[16] = 32; // bits per pixel
+        raster[17] = 8;  // alpha bits
+        raster[21] = static_cast<char>(255);
+        const auto mask_path = "assets/certify-drop-mask.tga";
+        write(root / mask_path, raster);
+        auto mask_project = Json::parse(R"json({
+          "assets":{"mask":{"data":{"kind":"image","source":{"path":"assets/certify-drop-mask.tga"}}}},
+          "stages":{"stage":{"data":{"nodes":[{"id":"surface","dropSurface":{
+            "kind":"canvas-region","mask":{"$ref":{"collection":"assets","id":"mask"}}
+          }}]}}}
+        })json");
+        std::map<std::string, std::string> mask_revisions{
+            {mask_path, noveltea::authoring::exact_source_revision(raster)}};
+        DropMaskInspectionCache mask_cache;
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).size() == 1, "Opaque black coverage must fail static inspection.");
+        auto& drop_surface = mask_project["stages"]["stage"]["data"]["nodes"][0]["dropSurface"];
+        drop_surface["depthMask"] = {{"image", drop_surface.at("mask")}};
+        drop_surface.erase("mask");
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).empty(), "Uniform black depth must remain valid.");
+        drop_surface["mask"] = drop_surface.at("depthMask").at("image");
+        raster[18] = raster[19] = raster[20] = static_cast<char>(255);
+        write(root / mask_path, raster);
+        mask_revisions[mask_path] = noveltea::authoring::exact_source_revision(raster);
+        require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
+                    &mask_cache).empty(), "Changed positive coverage must invalidate the mask proof.");
+        std::filesystem::remove(root / mask_path);
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));
         auto changed_presentation = artifact.at("compiledProject");

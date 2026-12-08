@@ -4,7 +4,9 @@
 #include "noveltea/core/gameplay_references.hpp"
 #include "noveltea/core/runtime_value.hpp"
 #include "noveltea/core/text_content.hpp"
+#include "noveltea/math/geometry.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -182,10 +184,24 @@ enum class RoomPresentationPolicy : std::uint8_t {
     None,
     Drop,
 };
+struct DropSlotTarget {
+    std::size_t index = 0;
+    Vec2 offset{};
+    bool operator==(const DropSlotTarget&) const = default;
+};
+using DropTarget = std::variant<Vec2, DropSlotTarget>;
+// Ordered Room claim and optional surface-local target; absent target samples
+// the selected claim using the session RNG.
+struct DropSelection {
+    std::size_t claim_index;
+    std::optional<DropTarget> target = std::nullopt;
+    bool operator==(const DropSelection&) const = default;
+};
 struct MoveInstanceCommand {
     LocationSubjectOperand subject;
     LocationOperand location;
     RoomPresentationPolicy room_presentation = RoomPresentationPolicy::Resolve;
+    std::optional<DropSelection> drop = std::nullopt;
 };
 struct CreateRoomCommand {
     GameplayConfigurationSource source;

@@ -606,7 +606,8 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                                 ? InteractableRoomPresentationPolicy::None
                                 : value.room_presentation == core::RoomPresentationPolicy::Drop
                                       ? InteractableRoomPresentationPolicy::Drop
-                                      : InteractableRoomPresentationPolicy::Resolve);
+                                      : InteractableRoomPresentationPolicy::Resolve,
+                            value.drop);
                 } else if constexpr (std::is_same_v<T, core::SetEnabledCommand>) {
                     if (const auto* character = std::get_if<core::CharacterId>(subject.value_if()))
                         return world.set_character_enabled(*character, value.enabled);

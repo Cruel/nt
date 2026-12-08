@@ -145,7 +145,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_location(core::InteractableInstanceId interactable,
                                   core::compiled::InteractableLocation target,
-                                  bool require_drop = false);
+                                  bool require_drop = false,
+                                  std::optional<core::DropSelection> drop = std::nullopt);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_state(core::InteractableInstanceId interactable,
                                std::optional<core::compiled::InteractableLocation> location,

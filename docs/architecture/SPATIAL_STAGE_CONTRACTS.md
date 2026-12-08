@@ -259,13 +259,22 @@ finite transform without reading or sampling the mask.
 The typed `RuntimeWorld::move_interactable` overload accepts explicit UV/slot
 targets. Ordinary resolved Room moves use claimed surfaces when present;
 `move-instance` with `roomPresentation: drop` and
-`noveltea.interactables.drop(id, roomId)` require a claimed surface. The
+`noveltea.interactables.drop(id, roomId)` require a claimed surface. An
+optional `drop: { claimIndex, target }` on a Gameplay Command or third
+argument to Lua `drop` selects a zero-based Room claim. Omit `target` to
+sample that claim, or supply `{kind: "uv", u, v}` (normalized top-left
+coordinates) or `{kind: "slot", index, offsetX, offsetY}` (zero-based
+slot and local offset). The
 production provider borrows the current admitted presentation's evaluated
 matrices and resident CPU coverage/luminance. A stale or unavailable frame
 rejects the drop. Committed occurrences project as independent Stage roots,
 with no invented legacy Room placement ID. Native runnable compilation folds
 the pinned source revisions of mask assets and their localized variants into
 the Save Contract. End-to-end rendered-placement certification remains required.
+Native public validation and runtime-package admission inspect pinned physical
+mask images for valid raster dimensions and positive region coverage. A fully
+black depth map is valid; unchanged resident mask revisions reuse the prior
+inspection result.
 
 ## Shared Feature Contract graph
 

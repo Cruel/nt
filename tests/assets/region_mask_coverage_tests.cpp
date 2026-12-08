@@ -11,6 +11,7 @@ TEST_CASE("Explicit masks use luminance only for wholly opaque images", "[region
     auto mask = decode_region_mask_coverage(rgba, 2, 2);
     REQUIRE(mask);
     CHECK(mask->coverage == std::vector<std::uint8_t>{0, 255, 128, 54});
+    CHECK(mask->luminance == std::vector<std::uint8_t>{0, 255, 128, 54});
     CHECK_FALSE(sample_region_mask_coverage(*mask, 0, 0, 0));
     CHECK(sample_region_mask_coverage(*mask, .9f, 0, .5f));
     CHECK(sample_region_mask_coverage(*mask, 0, .9f, .5f));
@@ -23,6 +24,7 @@ TEST_CASE("Explicit masks use luminance only for wholly opaque images", "[region
     mask = decode_region_mask_coverage(transparent, 2, 2);
     REQUIRE(mask);
     CHECK(mask->coverage == std::vector<std::uint8_t>{128, 0, 255, 255});
+    CHECK(mask->luminance == std::vector<std::uint8_t>{0, 255, 128, 54});
     CHECK(sample_region_mask_coverage(*mask, 0, 0, .5f));
     CHECK_FALSE(sample_region_mask_coverage(*mask, .9f, 0, 0));
 }

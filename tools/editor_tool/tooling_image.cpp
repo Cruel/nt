@@ -1,5 +1,7 @@
 #include "tooling_native_c.h"
 
+#include <noveltea/core/fingerprint.hpp>
+#include <noveltea/core/input_region_mask.hpp>
 #include <bimg/decode.h>
 #include <bimg/encode.h>
 #include <bx/allocator.h>
@@ -100,11 +102,17 @@ std::optional<std::vector<std::uint8_t>> read_bytes(const std::filesystem::path&
     return bytes;
 }
 
-bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error)
+bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error,
+                  std::string_view expected_revision = {})
 {
     auto bytes = read_bytes(path);
     if (!bytes) {
         error = "Cannot read image source '" + filesystem_path_to_utf8(path) + "'.";
+        return false;
+    }
+    if (!expected_revision.empty() &&
+        noveltea::core::xxh3_128_revision(std::as_bytes(std::span(*bytes))) != expected_revision) {
+        error = "Image source changed after admission.";
         return false;
     }
     decoded.container = bimg::imageParse(&decoded.allocator, bytes->data(),
@@ -152,7 +160,8 @@ nlohmann::json inspect_image(const nlohmann::json& request)
         return {{"ok", false}, {"error", "Image inspection requires sourcePath."}};
     DecodedImage decoded;
     std::string error;
-    if (!decode_image(filesystem_path_from_utf8(source), decoded, error))
+    const auto expected_revision = request.value("expectedSourceRevision", std::string{});
+    if (!decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision))
         return {{"ok", false}, {"error", std::move(error)}};
 
     const auto width = static_cast<std::uint32_t>(decoded.mip.m_width);
@@ -163,9 +172,22 @@ nlohmann::json inspect_image(const nlohmann::json& request)
     std::uint32_t right = 0;
     std::uint32_t bottom = 0;
     bool visible = false;
+    const bool inspect_mask = request.value("inspectDropMask", false);
+    bool opaque = true, positive_alpha = false, positive_luminance = false;
+    if (inspect_mask &&
+        (width > UINT16_MAX || height > UINT16_MAX ||
+         std::uint64_t{width} * height * 4 != decoded.mip.m_size))
+        return {{"ok", false}, {"error", "Drop mask has unsupported dimensions or raster data."}};
     for (std::uint32_t y = 0; y < height; ++y) {
         for (std::uint32_t x = 0; x < width; ++x) {
-            if (pixels[(static_cast<std::size_t>(y) * width + x) * 4u + 3u] <= 8u)
+            const auto* rgba = pixels + (static_cast<std::size_t>(y) * width + x) * 4u;
+            if (inspect_mask) {
+                opaque = opaque && rgba[3] == 255;
+                positive_alpha = positive_alpha || rgba[3] != 0;
+                positive_luminance = positive_luminance ||
+                    noveltea::core::mask_luminance(rgba[0], rgba[1], rgba[2]) != 0;
+            }
+            if (rgba[3] <= 8u)
                 continue;
             visible = true;
             left = std::min(left, x);
@@ -183,6 +205,8 @@ nlohmann::json inspect_image(const nlohmann::json& request)
     if (visible)
         response["alphaBounds"] =
             {{"left", left}, {"top", top}, {"right", right}, {"bottom", bottom}};
+    if (inspect_mask)
+        response["hasRegionCoverage"] = opaque ? positive_luminance : positive_alpha;
     return response;
 }
 

@@ -650,7 +650,7 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     document["roomDropSurfaces"] = nlohmann::json::parse(R"json(
         {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}]}
     )json");
-    const auto project = decode_fixture(std::move(document), "drop-world.json");
+    const auto project = decode_fixture(document, "drop-world.json");
     REQUIRE(project.spatial());
     auto state_result = core::SessionState::create(project);
     REQUIRE(state_result);
@@ -711,8 +711,34 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     CHECK(restored_world.interactable_state(key)->dynamic_room_occurrence ==
           world.interactable_state(key)->dynamic_room_occurrence);
     CHECK(restored.value().random_state() == state.random_state());
+    // A changed mask-content Save Contract must reject a previously committed
+    // placement, even though its complete transform is still present.
+    document["saveContract"] = "sc2:ffffffffffffffffffffffffffffffff";
+    const auto recompiled = decode_fixture(std::move(document), "drop-world-recompiled.json");
+    CHECK_FALSE(core::decode_save_state(recompiled, encoded.value(), "drop-world-save.json"));
+    const auto before_failed_drop = *world.interactable_state(key);
+    const auto before_failed_rng = state.random_state();
+    const auto empty_masks = [](const core::AssetId&, bool) -> std::optional<core::DropMaskView> {
+        static constexpr std::array<std::uint8_t, 2> zero{0, 0};
+        return core::DropMaskView{2, 1, zero};
+    };
+    world.bind_drop_move_source([&]() -> std::optional<DropMoveRequest> {
+        return DropMoveRequest{snapshot, matrix, empty_masks};
+    });
+    CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall},
+                                       InteractableRoomPresentationPolicy::Drop));
+    CHECK(world.interactable_state(key)->location == before_failed_drop.location);
+    CHECK(world.interactable_state(key)->quantity == before_failed_drop.quantity);
+    CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
+          before_failed_drop.dynamic_room_occurrence);
+    CHECK(state.random_state() == before_failed_rng);
+    world.bind_drop_move_source([&]() -> std::optional<DropMoveRequest> {
+        return DropMoveRequest{snapshot, matrix, masks};
+    });
     request.target = std::nullopt;
-    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
+    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall},
+                                   InteractableRoomPresentationPolicy::Drop,
+                                   core::DropSelection{0}));
     REQUIRE(restored_world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
     CHECK(restored_world.interactable_state(key)->dynamic_room_occurrence ==
           world.interactable_state(key)->dynamic_room_occurrence);

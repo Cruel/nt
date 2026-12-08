@@ -265,12 +265,6 @@ struct DropSurfaceClaim {
     bool operator==(const DropSurfaceClaim&) const = default;
 };
 
-struct DropSlotTarget {
-    std::size_t index = 0;
-    Vec2 offset{};
-};
-using DropTarget = std::variant<Vec2, DropSlotTarget>;
-
 // Borrowed CPU texels. Region masks use coverage, depth masks use luminance.
 struct DropMaskView {
     std::uint32_t width = 0;

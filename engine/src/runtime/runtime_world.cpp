@@ -2704,7 +2704,8 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
 core::Result<void, core::Diagnostics>
 RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                                 core::compiled::InteractableLocation location,
-                                InteractableRoomPresentationPolicy presentation)
+                                InteractableRoomPresentationPolicy presentation,
+                                const std::optional<core::DropSelection>& selection)
 {
     auto found = std::find_if(m_state.m_interactables.begin(), m_state.m_interactables.end(),
                               [&](const auto& value) { return value.interactable == id; });
@@ -2712,6 +2713,9 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
         return core::Result<void, core::Diagnostics>::failure(world_error(
             "runtime.unknown_interactable", "Interactable Gameplay Instance is not live"));
     std::optional<core::InteractableState::DynamicRoomOccurrence> dynamic_occurrence;
+    if (selection && presentation != InteractableRoomPresentationPolicy::Drop)
+        return core::Result<void, core::Diagnostics>::failure(
+            world_error("runtime.invalid_drop_selection", "Explicit target requires Drop policy"));
     if (presentation == InteractableRoomPresentationPolicy::Drop &&
         !std::holds_alternative<core::compiled::RoomLocation>(location))
         return core::Result<void, core::Diagnostics>::failure(
@@ -2725,10 +2729,14 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
             if (const auto* spatial = m_project.spatial();
                 presentation == InteractableRoomPresentationPolicy::Drop ||
                 (spatial && spatial->room_drop_surfaces.contains(room->room))) {
-                const auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
+                auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
                 if (!request)
                     return core::Result<void, core::Diagnostics>::failure(
                         world_error("runtime.drop_unready", "Destination Drop Surface is not realized"));
+                if (selection) {
+                    request->claim_index = selection->claim_index;
+                    request->target = selection->target;
+                }
                 return move_interactable(id, *room, *request);
             }
             const auto resolved = resolve_interactable_room_placement(id, room->room);

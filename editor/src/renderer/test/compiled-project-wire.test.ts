@@ -41,6 +41,51 @@ it('hashes authored motion tracks and omits empty motion collections', () => {
   ).toBe(computeCompiledProjectSaveContract({ ...baseline, stages: [stage] }));
 });
 
+it('hashes pinned Drop Surface coverage and depth bytes, but not unrelated images', () => {
+  const fixture = representativeWireFixture();
+  const image = fixture.resources.assets[0]!;
+  const project = parseCompiledProjectWire({
+    ...fixture,
+    resources: {
+      ...fixture.resources,
+      assets: [
+        image,
+        { ...image, id: 'coverage', path: 'images/coverage.png', aliases: [] },
+        { ...image, id: 'depth', path: 'images/depth.png', aliases: [] },
+      ],
+    },
+    stages: [{
+      id: 'stage', space: 'canvas-2d', nodes: [{
+        id: 'parent', children: [{
+          id: 'surface', dropSurface: {
+            kind: 'canvas-region',
+            bounds: { x: 0, y: 0, width: 10, height: 10 },
+            mask: { kind: 'asset', id: 'coverage' },
+            depthMask: { image: { kind: 'asset', id: 'depth' }, minScale: 1, maxScale: 2 },
+          },
+        }],
+      }],
+    }],
+  });
+  const revision = (digit: string) => `xxh3-128:${digit.repeat(32)}`;
+  const revisions = {
+    'images/coverage.png': revision('1'),
+    'images/depth.png': revision('2'),
+    'images/foyer.png': revision('3'),
+  };
+  const contract = computeCompiledProjectSaveContract(project, revisions);
+  expect(computeCompiledProjectSaveContract(project, {
+    ...revisions, 'images/coverage.png': revision('4'),
+  })).not.toBe(contract);
+  expect(computeCompiledProjectSaveContract(project, {
+    ...revisions, 'images/depth.png': revision('4'),
+  })).not.toBe(contract);
+  expect(computeCompiledProjectSaveContract(project, {
+    ...revisions, 'images/foyer.png': revision('4'),
+  })).toBe(contract);
+  expect(() => computeCompiledProjectSaveContract(project, {})).toThrow(/pinned source revision/);
+});
+
 it('accepts Stage Text in both spaces and rejects dynamic script sources and invalid reveal', () => {
   const baseline = parseCompiledProjectWire(representativeWireFixture());
   const text = {

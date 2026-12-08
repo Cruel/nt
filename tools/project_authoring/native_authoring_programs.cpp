@@ -632,7 +632,8 @@ Json lower_gameplay_command(const Json& project, const NativeMessageProjection& 
                                    "coexist",
                                    "value",
                                    "propertyId",
-                                   "roomPresentation"});
+                                   "roomPresentation",
+                                   "drop"});
     if (kind == "set-global-property" || kind == "unset-global-property") {
         result["property"] = ref(command.at("variable"), "property");
     } else if (kind == "set-property" || kind == "unset-property") {

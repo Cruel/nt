@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -25,3 +26,12 @@ nlohmann::json native_project_asset_import(const nlohmann::json& request,
                                            noveltea::authoring::ProjectSession& session,
                                            const std::filesystem::path& root);
 std::optional<std::string> native_project_asset_recover(const std::filesystem::path& root);
+
+// One read-only physical inspection per admitted mask source revision. Cache
+// entries are scoped to a resident Project and contain no source bytes.
+using DropMaskInspectionCache =
+    std::map<std::string, std::pair<std::string, nlohmann::json>>;
+nlohmann::json native_project_drop_mask_diagnostics(
+    const nlohmann::json& project, const std::filesystem::path& root,
+    const std::map<std::string, std::string>& revisions,
+    DropMaskInspectionCache* cache = nullptr);

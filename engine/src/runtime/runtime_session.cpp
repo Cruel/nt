@@ -905,7 +905,8 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                     m_kernel->world().move_interactable(
                         payload.interactable, payload.target,
                         payload.require_drop ? InteractableRoomPresentationPolicy::Drop
-                                             : InteractableRoomPresentationPolicy::Resolve);
+                                             : InteractableRoomPresentationPolicy::Resolve,
+                        payload.drop);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::SetInteractableWorldStateCommand>) {

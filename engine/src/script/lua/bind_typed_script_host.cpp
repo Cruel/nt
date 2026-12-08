@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -981,6 +982,7 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
         });
     interactables.set_function(
         "drop", [binding](std::string id, std::string room_id,
+                         sol::optional<sol::table> options,
                          sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
@@ -990,13 +992,64 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                                           interactable.error()));
             if (!room)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
+            std::optional<core::DropSelection> drop;
+            if (options) {
+                const auto reject = [&](std::string message) {
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                              location_error(std::move(message))));
+                };
+                const auto number = [](const sol::table& table, const char* key)
+                    -> std::optional<double> {
+                    const sol::object value = table[key];
+                    if (value.get_type() != sol::type::number)
+                        return std::nullopt;
+                    const auto parsed = value.as<double>();
+                    return std::isfinite(parsed) ? std::optional{parsed} : std::nullopt;
+                };
+                const auto index = [&](const sol::table& table, const char* key)
+                    -> std::optional<std::size_t> {
+                    const auto n = number(table, key);
+                    if (!n || *n < 0 || *n > UINT32_MAX || std::floor(*n) != *n)
+                        return std::nullopt;
+                    return static_cast<std::size_t>(*n);
+                };
+                const auto claim = index(*options, "claimIndex");
+                if (!claim)
+                    return reject("Drop requires a zero-based claimIndex");
+                drop = core::DropSelection{*claim};
+                const sol::object target = (*options)["target"];
+                if (target.valid() && target.get_type() != sol::type::nil) {
+                    if (!target.is<sol::table>())
+                        return reject("Drop target requires a table");
+                    const auto table = target.as<sol::table>();
+                    const sol::object kind = table["kind"];
+                    if (!kind.is<std::string>())
+                        return reject("Drop target requires a kind");
+                    if (kind.as<std::string>() == "uv") {
+                        const auto u = number(table, "u"), v = number(table, "v");
+                        if (!u || !v || *u < 0 || *u > 1 || *v < 0 || *v > 1)
+                            return reject("Drop UV must be normalized");
+                        drop->target = Vec2{static_cast<float>(*u), static_cast<float>(*v)};
+                    } else if (kind.as<std::string>() == "slot") {
+                        const auto slot = index(table, "index");
+                        const auto x = number(table, "offsetX"), y = number(table, "offsetY");
+                        if (!slot || !x || !y || std::abs(*x) > std::numeric_limits<float>::max() ||
+                            std::abs(*y) > std::numeric_limits<float>::max())
+                            return reject("Drop slot requires a zero-based index and finite offset");
+                        drop->target = core::DropSlotTarget{
+                            *slot, {static_cast<float>(*x), static_cast<float>(*y)}};
+                    } else {
+                        return reject("Unknown Drop target kind");
+                    }
+                }
+            }
             return mutation(view, with_capabilities(
                                       binding, [&](const runtime::RuntimeCapabilitySet& caps) {
                                           return caps.request_interactable_location(
                                               std::move(*interactable.value_if()),
                                               core::compiled::RoomLocation{
                                                   std::move(*room.value_if())},
-                                              true);
+                                              true, std::move(drop));
                                       }));
         });
     interactables.set_function(

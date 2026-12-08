@@ -216,7 +216,8 @@ public:
     move_interactable(const core::InteractableInstanceId& id,
                       core::compiled::InteractableLocation location,
                       InteractableRoomPresentationPolicy presentation =
-                          InteractableRoomPresentationPolicy::Resolve);
+                          InteractableRoomPresentationPolicy::Resolve,
+                      const std::optional<core::DropSelection>& selection = std::nullopt);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     move_interactable(const core::InteractableInstanceId& id,
                       const core::compiled::RoomLocation& location,

@@ -169,6 +169,8 @@ export interface PrepareRuntimeArtifactOptions {
   admittedAuthoringDiagnostics?: readonly ProjectValidationDiagnostic[];
   /** Native semantic Asset-reference closure pinned to the admitted Project generation. */
   admittedRuntimeAssetReferences?: readonly string[];
+  /** Exact physical revisions from the same native admission. */
+  admittedSourceRevisions?: Readonly<Record<string, string>>;
   projectRoot: string | null;
   profile: ExportProfileData;
   intent: RuntimeArtifactPreparationIntent;
@@ -186,6 +188,7 @@ export interface VerifyPreparedRuntimeArtifactOptions {
   recoveryFingerprint?: unknown;
   paths: RuntimeArtifactPathAdapter;
   admittedRuntimeAssetReferences?: readonly string[];
+  admittedSourceRevisions?: Readonly<Record<string, string>>;
 }
 
 export type PrepareRuntimeArtifactResult =
@@ -549,7 +552,7 @@ function compileRuntimeArtifact(options: PrepareRuntimeArtifactOptions) {
   )
     throw new Error('Runtime preparation requires complete native admission.');
   const authoringDiagnostics = options.admittedAuthoringDiagnostics;
-  const published = compileAuthoringProjectValue(runtimeProject);
+  const published = compileAuthoringProjectValue(runtimeProject, options.admittedSourceRevisions ?? {});
   return { authoringDiagnostics, runtimeProject, published };
 }
 
@@ -1668,7 +1671,9 @@ export async function verifyPreparedRuntimeArtifact(
       '/artifact/gameplayJson',
     );
   const expectedRuntimeProject = runtimeCompilationProject(options.project);
-  const freshlyCompiled = compileAuthoringProjectValue(expectedRuntimeProject);
+  const freshlyCompiled = compileAuthoringProjectValue(
+    expectedRuntimeProject, options.admittedSourceRevisions ?? {},
+  );
   if (!freshlyCompiled?.ok)
     return rejectedEvidence(
       'Current Project cannot be freshly compiled while verifying the prepared runtime artifact.',

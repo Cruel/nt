@@ -208,6 +208,7 @@ struct OwnerValidation {
     // cannot change this YAML projection, but still recheck their own bytes.
     std::optional<Json> complete_project;
     std::map<std::string, std::string> complete_project_sources;
+    DropMaskInspectionCache drop_mask_inspections;
     Json material_programs = Json::object();
     Json material_effective = Json::object();
     noveltea::tooling::MaterialShaderValidationCache shader_cache;
@@ -217,6 +218,7 @@ struct OwnerValidation {
     {
         complete_project.reset();
         complete_project_sources.clear();
+        drop_mask_inspections.clear();
         font_inputs.reset();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
@@ -2180,6 +2182,25 @@ Json validate(std::string_view request_text)
         }
         if (!fence_resident_sources(*state.session))
             return preparation_conflict();
+        // Physical mask inspection is keyed by admitted byte identity, not by
+        // mtime, and does not repeat decoding unchanged masks on warm validation.
+        const auto* mask_project = result.contains("spatialProject")
+            ? &result.at("spatialProject") : state.complete_project ? &*state.complete_project : nullptr;
+        if (mask_project) {
+            const auto masks = native_project_drop_mask_diagnostics(
+                *mask_project, root, post_revisions, &state.drop_mask_inspections);
+            for (const auto& diagnostic : masks) {
+                result["cliDiagnostics"].push_back(diagnostic);
+                if (result.contains("diagnostics"))
+                    result["diagnostics"].push_back(diagnostic);
+            }
+            if (!masks.empty()) {
+                result["valid"] = false;
+                result["exitCode"] = 1;
+            }
+            if (!fence_resident_sources(*state.session))
+                return preparation_conflict();
+        }
         // The Project session owns the exact generation and elected quiet-window
         // publication. Its callback references resident, already-certified stage
         // inputs rather than building and serializing the ledger on every edit.

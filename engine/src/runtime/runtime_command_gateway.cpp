@@ -660,7 +660,8 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_stage_node_
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::request_interactable_location(core::InteractableInstanceId interactable,
                                                      core::compiled::InteractableLocation target,
-                                                     bool require_drop)
+                                                     bool require_drop,
+                                                     std::optional<core::DropSelection> drop)
 {
     if (m_world.resolved_configuration(interactable) == nullptr)
         return core::Result<void, core::Diagnostics>::failure(
@@ -673,11 +674,15 @@ RuntimeCommandGateway::request_interactable_location(core::InteractableInstanceI
         inventory && !m_world.has_inventory(inventory->inventory))
         return core::Result<void, core::Diagnostics>::failure(gateway_error(
             "runtime.invalid_interactable_location", "Inventory Location is unresolved"));
+    if (drop && !require_drop)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_drop_selection", "Explicit target requires Drop policy"));
     if (require_drop) {
         if (!std::holds_alternative<core::compiled::RoomLocation>(target))
             return core::Result<void, core::Diagnostics>::failure(
                 gateway_error("runtime.invalid_drop_location", "Drop requires a Room Location"));
-        return enqueue(MoveInteractableCommand{std::move(interactable), std::move(target), true});
+        return enqueue(MoveInteractableCommand{std::move(interactable), std::move(target), true,
+                                               std::move(drop)});
     }
     return enqueue(SetInteractableWorldStateCommand{std::move(interactable), std::move(target),
                                                     std::nullopt, std::nullopt});
