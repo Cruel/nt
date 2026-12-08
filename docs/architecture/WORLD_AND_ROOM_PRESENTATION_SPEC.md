@@ -288,9 +288,9 @@ struct CharacterWorldState {
 
 Character Location never includes Inventory or Room placement. A Character with `Unplaced` Location
 remains valid for Dialogue and Scene presentation but is not a persistent occupant of a Room. A
-Character with `RoomLocation` is semantically present in that Room; an explicit Room cast occurrence
-controls any Room-local visual placement, and multiple cast occurrences may reference the same
-Character identity.
+Character with `RoomLocation` has a tracked gameplay Location in that Room. An explicit conditional
+Room cast occurrence controls Room-local visual presence independently of tracked Location,
+including Unplaced Characters. Multiple cast occurrences may reference the same Character identity.
 
 The initial world state is declared with the Character authoring record and compiled into
 `CharacterDefinition` as one explicit `CharacterInitialWorldState`, analogous to an Interactable's

@@ -3,6 +3,8 @@ import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
+  characterRefSchema,
+  conditionSchema,
   compositionRefSchema,
   layoutRefSchema,
   roomRefSchema,
@@ -174,6 +176,51 @@ const layoutSurface = z
   })
   .strict();
 
+const dropNodeAddressSchema = z
+  .object({
+    compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+    terminal: z.array(entityIdSchema).min(1).max(128),
+  })
+  .strict();
+
+export const roomDropSurfaceClaimSchema = z
+  .object({ slotId: entityIdSchema, node: dropNodeAddressSchema })
+  .strict();
+
+export const dropSurfaceSchemaFor = <T extends z.ZodType>(asset: T) => {
+  const region = { bounds: rect, mask: asset.optional() };
+  const uv = finite.min(0).max(1);
+  const order = z.number().int().min(-2147483648).max(2147483647);
+  return z.discriminatedUnion('kind', [
+    z
+      .object({
+        kind: z.literal('canvas-region'),
+        ...region,
+        polygon: z.array(z.tuple([uv, uv])).min(3).max(128).optional(),
+        depthMask: z
+          .object({
+            image: asset,
+            minScale: positive,
+            maxScale: positive,
+            painterOrder: z.tuple([order, order]).optional(),
+            zpos: z.tuple([finite, finite]).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
+    z.object({ kind: z.literal('world-plane'), ...region }).strict(),
+    z
+      .object({
+        kind: z.literal('world-slots'),
+        slots: z
+          .array(z.object({ anchor: dropNodeAddressSchema, radius: nonnegative.optional() }).strict())
+          .min(1),
+      })
+      .strict(),
+  ]);
+};
+
 export const stageTextSchema = withSchemaDocumentation(
   z
     .object({
@@ -227,6 +274,7 @@ const nodeFields = z
       .max(128)
       .optional(),
     layoutSurface: layoutSurface.optional(),
+    dropSurface: dropSurfaceSchemaFor(assetRefSchema).optional(),
     text: stageTextSchema.optional(),
     composition: compositionRefSchema.optional(),
     inputs: compositionSchemas.values.optional(),
@@ -285,6 +333,19 @@ export const stageDataSchema = z
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
     continuity: z.enum(['room-local', 'continuous']).optional(),
+    cast: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            node: z.array(entityIdSchema).min(1).max(128),
+            character: characterRefSchema,
+            condition: conditionSchema,
+            visible: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     nodes: z.array(stageNodeSchema),
     outputs: z.array(spatialOutputSchema).optional(),
     motionTracks: z.array(motionTrackSchema).optional(),
@@ -306,6 +367,17 @@ export const roomStageMountSchema = z
     slotId: entityIdSchema,
     stage: stageRefSchema,
     camera: entityIdSchema.optional(),
+    slotClaims: z
+      .array(
+        z
+          .object({
+            node: z.array(entityIdSchema).min(1).max(128),
+            placementId: entityIdSchema,
+            group: entityIdSchema.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     signalBindings: z
       .array(
         z

@@ -748,6 +748,19 @@ Json room_data(const Json& project, const NativeMessageProjection& messages,
         {"presentationSpace", data.at("presentationSpace")},
         {"anchors", array(data, "anchors")},
         {"fallbackInteractablePlacementId", optional(data, "fallbackInteractablePlacementId")}};
+    if (data.contains("reachability")) {
+        result["reachability"] = map_array(data.at("reachability"), [](const Json& rule) {
+            auto lowered = rule;
+            if (rule.at("match").contains("subject"))
+                lowered["match"]["subject"] = operand(rule.at("match").at("subject"));
+            if (rule.at("match").contains("room"))
+                lowered["match"]["room"] = reference(rule.at("match").at("room"), "room");
+            if (rule.contains("verbs"))
+                lowered["verbs"] = map_array(
+                    rule.at("verbs"), [](const Json& verb) { return reference(verb, "verb"); });
+            return lowered;
+        });
+    }
     Json overlays = Json::array();
     for (const auto& entry : array(data, "overlays"))
         overlays.push_back({{"id", entry.at("id")},
@@ -1857,6 +1870,14 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             surface["layout"] = reference(surface.at("layout"), "layout");
             lower_application(surface);
         }
+        if (node.contains("dropSurface")) {
+            auto& surface = node["dropSurface"];
+            if (surface.contains("mask"))
+                surface["mask"] = reference(surface.at("mask"), "asset");
+            if (surface.contains("depthMask"))
+                surface["depthMask"]["image"] =
+                    reference(surface["depthMask"].at("image"), "asset");
+        }
         const auto lower_region = [&](Json& region) {
             if (region.contains("alphaMask"))
                 region["alphaMask"] = reference(region.at("alphaMask"), "asset");
@@ -1889,6 +1910,11 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             Json lowered = record.at("data");
             lowered.erase("kind");
             lowered["id"] = id;
+            if (lowered.contains("cast"))
+                for (auto& entry : lowered["cast"]) {
+                    entry["character"] = reference(entry.at("character"), "character");
+                    entry["condition"] = condition(entry.at("condition"));
+                }
             if (lowered.contains("motionTracks") && lowered.at("motionTracks").empty())
                 lowered.erase("motionTracks");
             if (lowered.contains("motionTracks"))
@@ -1922,6 +1948,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
     for (const auto& [id, record] : object(project, "rooms").items()) {
         (void)record;
         const auto data = effective_room_authoring_data(project, id, false);
+        if (data.contains("dropSurfaces"))
+            result["roomDropSurfaces"][id] = data.at("dropSurfaces");
         if (!data.contains("stages"))
             continue;
         auto mounts = data.at("stages");

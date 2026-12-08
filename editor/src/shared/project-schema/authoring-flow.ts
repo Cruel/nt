@@ -6,6 +6,19 @@ import { namedMessageKeySchema } from './authoring-localization';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
+export const dropSelectionSchema = strict({
+  claimIndex: z.number().int().min(0).max(0xffffffff),
+  target: z.discriminatedUnion('kind', [
+    strict({ kind: z.literal('uv'), u: z.number().min(0).max(1), v: z.number().min(0).max(1) }),
+    strict({
+      kind: z.literal('slot'),
+      index: z.number().int().min(0).max(0xffffffff),
+      offsetX: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+      offsetY: z.number().finite().min(-3.4028234663852886e38).max(3.4028234663852886e38),
+    }),
+  ]).optional(),
+});
+
 const typedRef = <Collection extends string>(collection: Collection) =>
   withSchemaDocumentation(
     strict({
@@ -399,7 +412,8 @@ export type GameplayCommand =
       kind: 'move-instance';
       subject: z.infer<typeof locationSubjectOperandSchema>;
       location: z.infer<typeof locationOperandSchema>;
-      roomPresentation?: 'resolve' | 'none';
+      roomPresentation?: 'resolve' | 'none' | 'drop';
+      drop?: z.infer<typeof dropSelectionSchema>;
     }
   | {
       id: string;
@@ -565,7 +579,8 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
         kind: z.literal('move-instance'),
         subject: locationSubjectOperandSchema,
         location: locationOperandSchema,
-        roomPresentation: z.enum(['resolve', 'none']).optional(),
+        roomPresentation: z.enum(['resolve', 'none', 'drop']).optional(),
+        drop: dropSelectionSchema.optional(),
       }),
       strict({
         id: entityIdSchema,

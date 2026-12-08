@@ -24,6 +24,31 @@ the flattened `RoomDefinition`; Archetypes never become runtime Room identities 
 state, and sparse Property overrides addressed by exact Room identity plus Property key. Categories,
 tags, selections, graph coordinates, and preview state are editor-only metadata.
 
+## Shared Stage presence and Reachability
+
+A continuous Stage is a shared spatial presentation, not a shared Room identity. Mounts on
+participating Rooms may declare `slotClaims`: each claim contains a public Stage Node `node`
+path, an owner-local `placementId`, and an optional `group`. This additive bridge uses the
+Room placement for the entity's authored visual bounds and the Stage Node for its spatial
+anchor. Different Rooms cannot claim the same node on one continuous Stage. The Stage's
+mounted occurrence persists when navigation changes the Current Room; visible Interactables
+from sibling Rooms with claimed placements remain present. A Stage may also declare `cast`
+entries with `id`, `node`, `character`, `condition`, and optional `visible`. These use the
+Character's default appearance; an overlapping Room cast declaration for the same Character
+and claimed node replaces the Stage declaration, even when the Room condition is false.
+Character Location does not control these appearances.
+
+The Current Room's optional `reachability` rules have exactly one match (`subject`,
+`slotGroup`, or `room`) and a `mode`: `full`, `visual-only`, or `distant`. A distant rule must
+specify either a nonempty `verbs` allowlist or `approachExit`, the ID of an Exit owned by the
+Current Room. Exact subjects (including owner-qualified Features) outrank slot groups, which
+outrank sibling Room rules. Within a specificity tier, the first applicable declaration wins.
+Current-Room presence defaults to full; shared sibling presence defaults to visual-only.
+Visual-only regions do not intercept Canvas input, but visible opaque 3D geometry still
+occludes. Reachability applies to Verb Offers and all bindings of player-submitted commands;
+explicit script and Scene commands use their own authority. Approaching an Exit performs
+ordinary guarded navigation, not a teleport or a Verb invocation.
+
 ## Navigation and lifecycle
 
 The current Room-transition path is `FlowExecutor`. It validates the source/target and executes the
@@ -117,10 +142,49 @@ have zero, one, or multiple authored occurrences without duplicating the gamepla
 Runtime-created or dynamically moved Interactables may own at most one current dynamic occurrence in
 addition to authored occurrences. Each Room may also select zero or one generic fallback Interactable
 placement. Placement resolution is deterministic: dynamic occurrence, authored exact occurrence,
-fallback placement, then none. Ordinary Room moves resolve this presentation transaction before
-committing semantic Location; a missing presentation path rejects the move atomically. An explicit
+fallback placement, then none, for Rooms without Drop Surface claims. Ordinary Room moves into a
+Room with claims instead sample a claimed surface before committing semantic Location. A missing
+presentation path or rejected Drop rejects the move atomically. An explicit
 advanced no-presentation policy is the only way to leave an Instance semantically in a Room without a
 current occurrence. Dynamic occurrence identity and placement round-trip through SaveState.
+
+### Drop Surfaces
+
+A Room claims Drop Surfaces on its mounted Stages in authored order. For example, for a mount
+with slot ID `main` and a Stage Node named `table` under `furniture`, the Room data contains:
+
+```yaml
+dropSurfaces:
+  - slotId: main
+    node:
+      compositionInstances: []
+      terminal: [furniture, table]
+```
+
+On the Stage Node, a Canvas Drop Surface can use rectangular local bounds, an optional normalized
+polygon or coverage Image Asset, and an independent luminance depth mask:
+
+```yaml
+dropSurface:
+  kind: canvas-region
+  bounds: { x: 0, y: 0, width: 400, height: 120 }
+  mask: table-coverage
+  depthMask:
+    image: table-depth
+    minScale: 0.6
+    maxScale: 1.0
+    painterOrder: [10, 30]
+    zpos: [0, 20]
+```
+
+Omit the mask and polygon for a rectangular region. The optional depth mask interpolates the
+resting scale and supplied order/depth ranges from black to white. An opaque region mask uses
+luminance; a non-opaque region mask uses alpha. A World Stage may instead declare a
+`world-plane` with local XY bounds and optional UV coverage mask, or `world-slots` with ordered
+entries containing an `anchor` node address and optional local-plane `radius` in meters.
+Stage records do not name their claiming Rooms. See
+[Spatial Stage Contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md#drop-surface-domain-contract-730)
+for the sampling and persistence contract.
 
 Character and declarative Room-cast occupants are resolved through the same Room-presentation
 resolver, but Interactable occurrence identity remains distinct from semantic Instance identity.

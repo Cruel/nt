@@ -337,8 +337,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
             std::move(*invoked.value_if()));
     };
     auto record_directed_guard = [this](std::string message) {
-        m_room_lifecycle_diagnostics.push_back(core::Diagnostic{
-            .code = "execution.directed_room_guard_false", .message = std::move(message)});
+        m_room_lifecycle_diagnostics.push_back(
+            core::Diagnostic{.code = "execution.directed_room_guard_false",
+                             .message = std::move(message),
+                             .severity = core::ErrorSeverity::Warning});
     };
     auto guard_result = [](const core::Result<bool, RuntimeExecutionError>& evaluated)
         -> core::Result<bool, core::Diagnostics> {

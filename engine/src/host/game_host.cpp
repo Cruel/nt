@@ -137,6 +137,10 @@ private:
 class GameHost::RunningGamePresentationPort final : public runtime::PresentationRuntimePort {
 public:
     explicit RunningGamePresentationPort(GameHost& host) noexcept : m_host(host) {}
+    [[nodiscard]] std::optional<runtime::DropMoveRequest> drop_move_request() const override
+    {
+        return m_delegate ? m_delegate->drop_move_request() : std::nullopt;
+    }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override

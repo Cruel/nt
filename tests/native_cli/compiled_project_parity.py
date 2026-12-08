@@ -348,7 +348,8 @@ def main():
             assert not (target / ".noveltea/cache/runtime").exists(), (
                 f"{name}: cold parity may not create or consume runtime cache")
 
-        admitted_cases = [{"name": name, "project": data["project"]}
+        admitted_cases = [{"name": name, "project": data["project"],
+                           "sourceRevisions": data.get("sourceRevisions", {})}
                           for name, data in cases.items()
                           if "project" in data and (data["ok"] or name == "missing-entrypoint")]
         required = {"feature-lab", "unicode-label", "ordering", "missing-entrypoint"}
@@ -431,7 +432,9 @@ def main():
             # or reference-provided gameplay families, must match the complete
             # canonical wire including prediction graphs and Save Contract.
             compiled = invoke(binary, "--compile-admitted-stdin",
-                              stdin=json.dumps(data["project"], ensure_ascii=False))
+                              stdin=json.dumps({"admittedProject": data["project"],
+                                                "sourceRevisions": data.get("sourceRevisions", {})},
+                                               ensure_ascii=False))
             compare(name, "compiledProject", wire, compiled)
             if name == "prediction-hints":
                 assert len(compiled["flowPrediction"]["supplementalHints"]) == 4

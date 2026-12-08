@@ -8,6 +8,7 @@ import {
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import { imageSamplingValues } from './authoring-assets';
+import { dropSelectionSchema } from './authoring-flow';
 import {
   authoringTypographySchema,
   fontFamilySchema,
@@ -17,6 +18,8 @@ import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-a
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 import {
   spatialCameraSchema,
+  dropSurfaceSchemaFor,
+  roomDropSurfaceClaimSchema,
   reactiveDriverSchema,
   spatialGridMeshSchema,
   spatialOutputSchema,
@@ -432,7 +435,8 @@ export type CompiledGameplayCommand =
       kind: 'move-instance';
       subject: z.infer<typeof compiledLocationSubjectOperandSchema>;
       location: z.infer<typeof compiledLocationOperandSchema>;
-      roomPresentation?: 'resolve' | 'none';
+      roomPresentation?: 'resolve' | 'none' | 'drop';
+      drop?: z.infer<typeof dropSelectionSchema>;
     }
   | {
       id: string;
@@ -593,7 +597,8 @@ export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> =
       kind: z.literal('move-instance'),
       subject: compiledLocationSubjectOperandSchema,
       location: compiledLocationOperandSchema,
-      roomPresentation: z.enum(['resolve', 'none']).optional(),
+      roomPresentation: z.enum(['resolve', 'none', 'drop']).optional(),
+      drop: dropSelectionSchema.optional(),
     }),
     strict({
       id,
@@ -1354,9 +1359,24 @@ const roomScriptHookMappingSchema = strict({
     export: z.string().check(z.trim(), z.minLength(1)),
   }),
 });
+const compiledReachabilityMatchSchema = z.union([
+  strict({ subject: compiledInteractionSubjectSchema }),
+  strict({ slotGroup: id }),
+  strict({ room: roomReferenceSchema }),
+]);
+const compiledReachabilityRuleSchema = z.union([
+  strict({ match: compiledReachabilityMatchSchema, mode: z.enum(['full', 'visual-only']) }),
+  strict({
+    match: compiledReachabilityMatchSchema,
+    mode: z.literal('distant'),
+    verbs: z.array(verbReferenceSchema).min(1),
+  }),
+  strict({ match: compiledReachabilityMatchSchema, mode: z.literal('distant'), approachExit: id }),
+]);
 const roomDefinitionSchema = strict({
   ...propertyBearingDefinition,
   properties: z.array(ownerPropertyContractSchema),
+  reachability: z.array(compiledReachabilityRuleSchema).optional(),
   background: strict({
     asset: assetReferenceSchema.nullable(),
     color: z.string().nullable(),
@@ -2859,6 +2879,7 @@ const stageNodeWireFields = strict({
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
+  dropSurface: dropSurfaceSchemaFor(assetReferenceSchema).optional(),
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,
@@ -2910,6 +2931,17 @@ export const compiledProjectWireSchema = strict({
         id,
         space: z.enum(['canvas-2d', 'world-3d']),
         continuity: z.enum(['room-local', 'continuous']).optional(),
+        cast: z
+          .array(
+            strict({
+              id,
+              node: z.array(id).min(1).max(128),
+              character: typedReference('character'),
+              condition: compiledConditionSchema,
+              visible: z.boolean().optional(),
+            }),
+          )
+          .optional(),
         nodes: z.array(stageNodeWireSchema),
         outputs: z.array(spatialOutputSchema).optional(),
         motionTracks: z.array(compiledMotionTrackSchema).optional(),
@@ -2936,6 +2968,15 @@ export const compiledProjectWireSchema = strict({
           slotId: id,
           stage: typedReference('stage'),
           camera: id.optional(),
+          slotClaims: z
+            .array(
+              strict({
+                node: z.array(id).min(1).max(128),
+                placementId: id,
+                group: id.optional(),
+              }),
+            )
+            .optional(),
           signalBindings: z
             .array(
               strict({
@@ -2958,6 +2999,7 @@ export const compiledProjectWireSchema = strict({
       ),
     )
     .optional(),
+  roomDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
     characters: z.array(characterDefinitionSchema),
@@ -3192,7 +3234,42 @@ function fnv1a32(value: string, seed: number): string {
  * deliberately excluded; persistent declarations, executable checkpoint-addressable definitions,
  * Bootstrap/module code, and referenced resource identities are included.
  */
-export function computeCompiledProjectSaveContract(project: CompiledProjectWire): `sc2:${string}` {
+export function computeCompiledProjectSaveContract(
+  project: CompiledProjectWire,
+  sourceRevisions?: Readonly<Record<string, string>>,
+): `sc2:${string}` {
+  // Shape-only compiler probes may omit physical evidence. Runnable
+  // artifact preparation must provide an admitted revision inventory.
+  const dropMaskRevisions: Record<string, CanonicalJson> = {};
+  if (sourceRevisions !== undefined) {
+    const masks = new Set<string>();
+    const pending = [...(project.stages ?? []), ...(project.compositions ?? [])]
+      .flatMap((record) => record.nodes);
+    while (pending.length) {
+      const node = pending.pop()!;
+      if (node.children) pending.push(...node.children);
+      const surface = node.dropSurface;
+      if (!surface || surface.kind === 'world-slots') continue;
+      if (surface.mask) masks.add(surface.mask.id);
+      if (surface.kind === 'canvas-region' && surface.depthMask)
+        masks.add(surface.depthMask.image.id);
+    }
+    const assets = new Map(project.resources.assets.map((asset) => [asset.id, asset]));
+    for (const mask of masks) {
+      const asset = assets.get(mask);
+      if (!asset || asset.kind !== 'image')
+        throw new Error(`Drop Surface mask is not an Image Asset: ${mask}`);
+      const revision = sourceRevisions[asset.path];
+      if (typeof revision !== 'string' || !/^xxh3-128:[0-9a-f]{32}$/u.test(revision))
+        throw new Error(`Drop Surface mask has no pinned source revision: ${asset.path}`);
+      dropMaskRevisions[mask] = {
+        revision,
+        ...(asset.localized ? { localized: asset.localized as CanonicalJson } : {}),
+      };
+      for (const realization of asset.localized ?? [])
+        if (realization.state === 'variant') masks.add(realization.asset.id);
+    }
+  }
   const canonicalStyleDomain = <T extends { type: string; allowedStyles?: string[] }>(type: T): T =>
     type.type === 'text-style' && type.allowedStyles
       ? { ...type, allowedStyles: [...type.allowedStyles].sort() }
@@ -3279,6 +3356,10 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
     ...(project.roomStageMounts !== undefined
       ? { roomStageMounts: project.roomStageMounts as CanonicalJson }
       : {}),
+    ...(project.roomDropSurfaces !== undefined
+      ? { roomDropSurfaces: project.roomDropSurfaces as CanonicalJson }
+      : {}),
+    ...(Object.keys(dropMaskRevisions).length ? { dropMaskRevisions } : {}),
   };
   const canonical = JSON.stringify(canonicalizeJson(projection));
   const digest = [2166136261, 2246822507, 3266489909, 668265263]

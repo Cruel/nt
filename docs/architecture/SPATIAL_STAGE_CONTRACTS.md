@@ -231,6 +231,53 @@ downward. Only opaque draws contribute occlusion; transparent and billboard draw
 are sorted back-to-front. Visible Region hits use descending input priority, then
 distance and stable authored order. Missing alpha samples fail closed.
 
+## Drop Surface domain contract (#730)
+
+A Stage Node may declare one Drop Surface compatible with its Stage space.
+Canvas regions describe local XY bounds with an optional normalized polygon or
+coverage Image Asset. A separate luminance Image Asset can interpolate scale
+and optional painter-order and zpos ranges. World planes use local XY and
+top-left UV coordinates; World slot pools name ordered node addresses with
+optional disk jitter. Rooms claim surfaces through an ordered list of mount
+slots and node addresses; the Stage does not name its claiming Rooms.
+
+The sampling seam accepts the evaluated Stage-root matrix, borrowed CPU mask
+bytes and a copy of the session random state. A rejected candidate does not
+consume the authoritative random stream. Explicit UV/slot targets consume no
+random draws. A successful RuntimeWorld drop commits the semantic Room Location,
+durable mount key, Stage-root position and rotation, resting scale, painter
+order, zpos and updated RNG together. The resulting occurrence has no parent
+relationship to the surface. Room-local keys use the durable Room owner;
+continuous Stage keys use the normalized Stage owner and slot.
+
+The current V1 save-state occurrence is discriminated by `kind`:
+`stage-root` contains the committed placement, and `room-placement` describes
+the still-supported authored Room-placement fallback pending #735. The old
+undiscriminated wire shape is not admitted. Restore validates the mount and
+finite transform without reading or sampling the mask.
+
+The typed `RuntimeWorld::move_interactable` overload accepts explicit UV/slot
+targets. Ordinary resolved Room moves use claimed surfaces when present;
+`move-instance` with `roomPresentation: drop` and
+`noveltea.interactables.drop(id, roomId)` require a claimed surface. An
+optional `drop: { claimIndex, target }` on a Gameplay Command or third
+argument to Lua `drop` selects a zero-based Room claim. Omit `target` to
+sample that claim, or supply `{kind: "uv", u, v}` (normalized top-left
+coordinates) or `{kind: "slot", index, offsetX, offsetY}` (zero-based
+slot and local offset). The
+production provider borrows the current admitted presentation's evaluated
+matrices and resident CPU coverage/luminance. A stale or unavailable frame
+rejects the drop. Committed occurrences project as independent Stage roots,
+with no invented legacy Room placement ID. Native runnable compilation folds
+the pinned source revisions of mask assets and their localized variants into
+the Save Contract. Render-backend witnesses sample the retained masks and
+evaluated surface/anchor matrices, realize the committed Canvas and World
+placements, and verify that subsequent surface transforms do not move them.
+Native public validation and runtime-package admission inspect pinned physical
+mask images for valid raster dimensions and positive region coverage. A fully
+black depth map is valid; unchanged resident mask revisions reuse the prior
+inspection result.
+
 ## Shared Feature Contract graph
 
 `FeatureContractGraph::compile` builds one typed dependency graph of Stage, Composition,

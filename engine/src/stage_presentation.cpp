@@ -721,6 +721,52 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (stage == candidate->snapshot->stages.end())
             return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
                                                                 "Output has no mounted Stage");
+        // Drop masks are mandatory CPU samples, not rendered Input Regions.
+        const auto retain_drop_mask = [&](const core::AssetId& asset, bool depth)
+            -> core::Result<void, core::Diagnostics> {
+            auto& masks = candidate->explicit_region_masks;
+            auto found = masks.find(asset);
+            if (found == masks.end() && previous && !refresh_resources) {
+                const auto old = previous->explicit_region_masks.find(asset);
+                if (old != previous->explicit_region_masks.end())
+                    found = masks.emplace(old->first, old->second).first;
+            }
+            if (found == masks.end()) {
+                auto resolved = m_resources.resolve_region_mask(asset, "stage/drop-mask");
+                if (!resolved)
+                    return core::Result<void, core::Diagnostics>::failure(resolved.error());
+                found = masks.emplace(asset, std::move(resolved).value()).first;
+            }
+            const auto& resource = found->second;
+            const auto coverage = resource.texture ? resource.texture->region_mask_coverage : nullptr;
+            if (!resource.texture_lease || !coverage || !coverage->valid() ||
+                (depth && coverage->luminance.size() != coverage->coverage.size()))
+                return core::Result<void, core::Diagnostics>::failure(
+                    {core::Diagnostic{.code = "stage.invalid_drop_mask",
+                                      .message = "Drop Surface mask has no valid CPU samples"}});
+            return core::Result<void, core::Diagnostics>::success();
+        };
+        for (const auto& node : stage->nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* drop = std::get_if<core::DropSurface>(&attachment)) {
+                    auto retained = std::visit([&](const auto& geometry) {
+                        using T = std::decay_t<decltype(geometry)>;
+                        if constexpr (std::is_same_v<T, core::CanvasDropRegion> ||
+                                      std::is_same_v<T, core::WorldDropPlane>) {
+                            if (geometry.region.mask) {
+                                auto result = retain_drop_mask(*geometry.region.mask, false);
+                                if (!result)
+                                    return result;
+                            }
+                        }
+                        if constexpr (std::is_same_v<T, core::CanvasDropRegion>)
+                            if (geometry.depth)
+                                return retain_drop_mask(geometry.depth->image, true);
+                        return core::Result<void, core::Diagnostics>::success();
+                    }, drop->geometry);
+                    if (!retained)
+                        return Result::failure(retained.error());
+                }
         std::optional<core::WorldStageOutputFrame> world;
         core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
                                               {}};

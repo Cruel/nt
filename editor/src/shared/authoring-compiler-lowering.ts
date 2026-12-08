@@ -325,6 +325,7 @@ export function preflightAdmittedAuthoringProject(
 /** Validated compiler output for consumers that finalize the value before serializing it. */
 export function compileAuthoringProjectValue(
   project: AuthoringProject,
+  sourceRevisions?: Readonly<Record<string, string>>,
 ): CompileValueResult<CompiledProjectWire> {
   const context: CompilerContext = { diagnostics: [], stages: [] };
 
@@ -385,7 +386,17 @@ export function compileAuthoringProjectValue(
   // Lowerers sort definition/resource tables by stable ID and preserve every
   // semantically ordered authored array. Assembly binds the complete value to the
   // compiler-produced persistent Save Contract before publication.
-  lowered.project.saveContract = computeCompiledProjectSaveContract(lowered.project);
+  try {
+    lowered.project.saveContract = computeCompiledProjectSaveContract(lowered.project, sourceRevisions);
+  } catch (error) {
+    context.diagnostics.push(makeDiagnostic(
+      'COMPILER_DROP_MASK_SOURCE_UNPINNED', 'error', '/resources/assets',
+      error instanceof Error ? error.message : String(error), 'compiled-project',
+    ));
+    addStage(context, 'assemble', 'failed');
+    addSkippedStages(context, ['validate-wire', 'serialize']);
+    return finish(context);
+  }
   addStage(context, 'assemble', 'completed');
   const validated = compiledProjectWireSchema.safeParse(lowered.project);
   if (!validated.success) {

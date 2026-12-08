@@ -646,7 +646,7 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 : GameplayCommand::Value(SetVisibleCommand{std::move(*subject), *state})};
     }
     if (*kind == "move-instance") {
-        decoder.object(value, pointer, {"id", "kind", "location", "roomPresentation", "subject"});
+        decoder.object(value, pointer, {"id", "kind", "location", "roomPresentation", "subject", "drop"});
         auto subject = location_subject("subject");
         auto target = location("location");
         auto presentation = RoomPresentationPolicy::Resolve;
@@ -659,17 +659,75 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 presentation = RoomPresentationPolicy::Resolve;
             else if (*text == "none")
                 presentation = RoomPresentationPolicy::None;
+            else if (*text == "drop")
+                presentation = RoomPresentationPolicy::Drop;
             else {
                 decoder.error(k_code_variant,
-                              "Room presentation policy must be 'resolve' or 'none'.",
+                              "Room presentation policy must be 'resolve', 'none', or 'drop'.",
                               pointer_child(pointer, "roomPresentation"));
                 return std::nullopt;
+            }
+        }
+        std::optional<DropSelection> drop;
+        if (const auto* selection = json_access::member(value, "drop")) {
+            const auto p = pointer_child(pointer, "drop");
+            if (presentation != RoomPresentationPolicy::Drop ||
+                !decoder.object(*selection, p, {"claimIndex", "target"})) {
+                decoder.error(k_code_variant, "Drop selection requires Drop policy.", p);
+                return std::nullopt;
+            }
+            const auto* index = decoder.member(*selection, "claimIndex", p);
+            const auto claim = index ? decoder.unsigned_integer<std::uint32_t>(
+                *index, pointer_child(p, "claimIndex")) : std::nullopt;
+            if (!claim)
+                return std::nullopt;
+            drop = DropSelection{*claim};
+            if (const auto* selected = json_access::member(*selection, "target")) {
+                const auto tp = pointer_child(p, "target");
+                const auto* kind_value = decoder.member(*selected, "kind", tp);
+                const auto kind = kind_value
+                    ? decoder.string(*kind_value, pointer_child(tp, "kind")) : std::nullopt;
+                const auto coordinate = [&](const char* name) -> std::optional<float> {
+                    const auto* member = decoder.member(*selected, name, tp);
+                    const auto parsed = member
+                        ? decoder.finite_number(*member, pointer_child(tp, name)) : std::nullopt;
+                    if (!parsed || std::abs(*parsed) > std::numeric_limits<float>::max()) {
+                        decoder.error(k_code_variant, "Invalid Drop target coordinate.",
+                                      pointer_child(tp, name));
+                        return std::nullopt;
+                    }
+                    return static_cast<float>(*parsed);
+                };
+                if (kind == "uv") {
+                    if (!decoder.object(*selected, tp, {"kind", "u", "v"}))
+                        return std::nullopt;
+                    const auto u = coordinate("u"), v = coordinate("v");
+                    if (!u || !v || *u < 0 || *u > 1 || *v < 0 || *v > 1) {
+                        decoder.error(k_code_variant, "Drop UV must be normalized.", tp);
+                        return std::nullopt;
+                    }
+                    drop->target = Vec2{*u, *v};
+                } else if (kind == "slot") {
+                    if (!decoder.object(*selected, tp, {"kind", "index", "offsetX", "offsetY"}))
+                        return std::nullopt;
+                    const auto* index_value = decoder.member(*selected, "index", tp);
+                    const auto slot = index_value ? decoder.unsigned_integer<std::uint32_t>(
+                        *index_value, pointer_child(tp, "index")) : std::nullopt;
+                    const auto x = coordinate("offsetX"), y = coordinate("offsetY");
+                    if (!slot || !x || !y)
+                        return std::nullopt;
+                    drop->target = DropSlotTarget{*slot, {*x, *y}};
+                } else {
+                    decoder.error(k_code_variant, "Unknown Drop target kind.", tp);
+                    return std::nullopt;
+                }
             }
         }
         return subject && target
                    ? std::optional<GameplayCommand>(GameplayCommand{
                          std::move(*id), MoveInstanceCommand{std::move(*subject),
-                                                             std::move(*target), presentation}})
+                                                             std::move(*target), presentation,
+                                                             std::move(drop)}})
                    : std::nullopt;
     }
     if (*kind == "create-room" || *kind == "create-character") {

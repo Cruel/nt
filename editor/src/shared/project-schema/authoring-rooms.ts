@@ -17,6 +17,7 @@ import {
   roomRefSchema,
   scriptRefSchema,
   textContentSchema,
+  verbRefSchema,
 } from './authoring-flow';
 import { parseLayoutData } from './authoring-layouts';
 import { materialApplicationSchema } from './authoring-material-applications';
@@ -25,12 +26,16 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';
 import { hotspotCommonShape, rectHotspotShapeSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
-import { featureDataSchema, roomHotspotTargetSchema } from './authoring-features';
+import {
+  featureDataSchema,
+  interactionSubjectSchema,
+  roomHotspotTargetSchema,
+} from './authoring-features';
 import { parseCharacterData } from './authoring-characters';
 import { interactableInstanceRefSchema, parseInteractableData } from './authoring-interactables';
 import { resolveGameplayInstanceRecord } from './authoring-archetypes';
 import { visualSchema } from './authoring-animations';
-import { roomStageMountSchema } from './authoring-spatial';
+import { roomDropSurfaceClaimSchema, roomStageMountSchema } from './authoring-spatial';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -264,9 +269,29 @@ export const roomLifecycleDataSchema = withSchemaDocumentation(
     ],
   },
 );
+const reachabilityMatchSchema = z.union([
+  strict({ subject: interactionSubjectSchema }),
+  strict({ slotGroup: entityIdSchema }),
+  strict({ room: roomRefSchema }),
+]);
+const reachabilityRuleSchema = z.union([
+  strict({ match: reachabilityMatchSchema, mode: z.enum(['full', 'visual-only']) }),
+  strict({
+    match: reachabilityMatchSchema,
+    mode: z.literal('distant'),
+    verbs: z.array(verbRefSchema).min(1),
+  }),
+  strict({
+    match: reachabilityMatchSchema,
+    mode: z.literal('distant'),
+    approachExit: entityIdSchema,
+  }),
+]);
 export const roomDataSchema = strict({
   kind: z.literal('room'),
   stages: z.array(roomStageMountSchema).optional(),
+  dropSurfaces: z.array(roomDropSurfaceClaimSchema).optional(),
+  reachability: z.array(reachabilityRuleSchema).optional(),
   displayName: z.string(),
   background: roomBackgroundDataSchema,
   description: textContentSchema,

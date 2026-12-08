@@ -772,7 +772,8 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
             profile["includeShaderSources"] = true;
             profile["stripShaderSources"] = false;
         }
-        const auto compiled = compile_native_compiled_project(admitted.at("project"));
+        const auto compiled = compile_native_compiled_project(
+            admitted.at("project"), &admitted.at("sourceRevisions"));
         auto prepared = prepare_native_runtime_artifact(
             admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
             admitted.at("materialEffectiveInputs"), root_text);
@@ -1963,23 +1964,10 @@ int project_read(const Arguments& args, std::string action,
                 valid = false;
             }
         }
-        if (valid && response.contains("spatialProject")) {
-            try {
-                (void)compile_native_compiled_project(response.at("spatialProject"));
-            } catch (const NativeCompileDiagnostic& error) {
-                const bool markup = error.code.starts_with("rich_text.");
-                diagnostics.push_back(
-                    diagnostic(markup ? error.code : "compiler.spatial.invalid", error.path,
-                               std::string(error.what()) +
-                                   (markup ? ". See .noveltea/agent/technical/ACTIVE_TEXT.md "
-                                             "(noveltea agent sync)."
-                                           : "")));
-                valid = false;
-            } catch (const std::exception& error) {
-                diagnostics.push_back(
-                    diagnostic("compiler.spatial.invalid", "/compiler", error.what()));
-                valid = false;
-            }
+        if (valid && response.contains("spatialDiagnostics")) {
+            for (const auto& item : response.at("spatialDiagnostics"))
+                diagnostics.push_back(item);
+            valid = response.at("spatialDiagnostics").empty();
         }
         if (response.at("valid").get<bool>()) {
             if (response.contains("noticeValidationFailure") &&
@@ -3623,7 +3611,8 @@ int run(const std::vector<std::string>& argv)
             platform_tools.check_runtime = [&](const Json& admitted,
                                                const Json& native_profile) -> Json {
                 try {
-                    const auto compiled = compile_native_compiled_project(admitted.at("project"));
+                    const auto compiled = compile_native_compiled_project(
+                        admitted.at("project"), &admitted.at("sourceRevisions"));
                     const auto checked = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         native_profile, admitted.at("materialEffectiveInputs"),
@@ -3654,7 +3643,8 @@ int run(const std::vector<std::string>& argv)
                             {"ok", false},
                             {"code", "WORKSPACE_REVISION_CONFLICT"},
                             {"error", "Platform source generation changed before compilation."}};
-                    const auto compiled = compile_native_compiled_project(admitted.at("project"));
+                    const auto compiled = compile_native_compiled_project(
+                        admitted.at("project"), &admitted.at("sourceRevisions"));
                     auto prepared = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         runtime_profile, admitted.at("materialEffectiveInputs"), root_text);

@@ -25,12 +25,6 @@ struct BoundStageNodeMotion {
 };
 using DesiredStageNodeMotion = std::variant<DisabledStageNodeMotion, BoundStageNodeMotion>;
 
-struct StageMountKey {
-    PresentationOwner owner;
-    StageMountSlotId slot;
-    auto operator<=>(const StageMountKey&) const = default;
-};
-
 [[nodiscard]] inline StageMountKey continuous_stage_mount_key(const StageId& stage)
 {
     return {ContinuousStagePresentationOwner{stage},

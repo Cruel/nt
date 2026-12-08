@@ -249,6 +249,7 @@ export function compileGameplayCommand(
         subject: compileLocationSubjectOperand(command.subject),
         location: compileLocationOperand(command.location),
         ...(command.roomPresentation ? { roomPresentation: command.roomPresentation } : {}),
+        ...(command.drop ? { drop: command.drop } : {}),
       };
     case 'create-room':
     case 'create-character': {

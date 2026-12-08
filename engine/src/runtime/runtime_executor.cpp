@@ -581,6 +581,9 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                         return core::Result<void, core::Diagnostics>::failure(location.error());
                     if (const auto* character =
                             std::get_if<core::CharacterId>(subject.value_if())) {
+                        if (value.room_presentation == core::RoomPresentationPolicy::Drop)
+                            return core::Result<void, core::Diagnostics>::failure(execution_error(
+                                "execution.invalid_drop_subject", "Drop requires an Interactable"));
                         if (std::holds_alternative<core::compiled::InventoryLocation>(
                                 *location.value_if()))
                             return core::Result<void, core::Diagnostics>::failure(execution_error(
@@ -601,7 +604,10 @@ core::Result<void, core::Diagnostics> RuntimeExecutor::apply_immediate_gameplay_
                             *interactable, *location.value_if(),
                             value.room_presentation == core::RoomPresentationPolicy::None
                                 ? InteractableRoomPresentationPolicy::None
-                                : InteractableRoomPresentationPolicy::Resolve);
+                                : value.room_presentation == core::RoomPresentationPolicy::Drop
+                                      ? InteractableRoomPresentationPolicy::Drop
+                                      : InteractableRoomPresentationPolicy::Resolve,
+                            value.drop);
                 } else if constexpr (std::is_same_v<T, core::SetEnabledCommand>) {
                     if (const auto* character = std::get_if<core::CharacterId>(subject.value_if()))
                         return world.set_character_enabled(*character, value.enabled);
@@ -970,6 +976,7 @@ core::Result<std::size_t, core::Diagnostics> RuntimeExecutor::apply_immediate_ga
     core::FlowExecutor staged_flow(m_project, staged_state);
     core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
     RuntimeWorld staged_world(m_project, staged_state);
+    staged_world.bind_drop_move_source(m_world.drop_move_source());
     auto staged_results = command_results;
     for (std::size_t index = 0; index < count; ++index) {
         auto applied = apply_immediate_gameplay_command(commands[index], staged_state, staged_world,
@@ -2183,6 +2190,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     const core::SceneId scene_id = frame->scene;
                     core::SessionState staged_state = m_state;
                     RuntimeWorld staged_world(m_project, staged_state);
+                    staged_world.bind_drop_move_source(m_world.drop_move_source());
                     RuntimeCommandGateway staged_gateway(m_project, staged_state, staged_world,
                                                          m_gateway.generation());
                     for (const auto& operation : value.operations) {

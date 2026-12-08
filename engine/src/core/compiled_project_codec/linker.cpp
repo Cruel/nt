@@ -487,21 +487,31 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         if (!display_name)
             continue;
         rooms.push_back(compiled::RoomDefinition{
-            std::move(*identity), std::move(*display_name), std::move(*property_contracts),
-            std::move(value.description), std::move(value.background),
-            std::move(value.presentation_space), std::move(value.anchors),
+            std::move(*identity),
+            std::move(*display_name),
+            std::move(*property_contracts),
+            std::move(value.description),
+            std::move(value.background),
+            std::move(value.presentation_space),
+            std::move(value.anchors),
             compiled::RoomLifecycle{
                 std::move(value.lifecycle.can_enter), std::move(value.lifecycle.can_leave),
                 std::move(value.lifecycle.before_enter), std::move(value.lifecycle.after_enter),
                 std::move(value.lifecycle.before_leave), std::move(value.lifecycle.after_leave),
                 std::move(value.lifecycle.on_enter_rejected),
                 std::move(value.lifecycle.on_leave_rejected)},
-            std::move(value.overlays), std::move(value.cast), std::move(value.interactables),
-            std::move(value.fallback_interactable_placement), std::move(value.props),
-            std::move(value.environments), std::move(value.script_hooks),
-            std::move(value.placements), std::move(value.exits),
+            std::move(value.overlays),
+            std::move(value.cast),
+            std::move(value.interactables),
+            std::move(value.fallback_interactable_placement),
+            std::move(value.props),
+            std::move(value.environments),
+            std::move(value.script_hooks),
+            std::move(value.placements),
+            std::move(value.exits),
             link_features(std::move(value.features), path + "/features"),
-            std::move(value.hotspots)});
+            std::move(value.hotspots),
+            std::move(value.reachability)});
     }
 
     std::vector<compiled::InteractableDefinition> interactables;
@@ -766,7 +776,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
                     std::move(room->placements),
                     std::move(room->exits),
                     link_features(std::move(room->features), path + "/features"),
-                    std::move(room->hotspots)};
+                    std::move(room->hotspots),
+                    std::move(room->reachability)};
         } else if (auto* character =
                        std::get_if<compiled::wire::CharacterDefinition>(&archetype.configuration)) {
             auto property_contracts = link_owner_property_contracts(

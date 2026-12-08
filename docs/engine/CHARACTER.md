@@ -188,6 +188,10 @@ axes. Room, Scene, persistent Character, and scoped actor occurrences all resolv
 typed actor target while retaining independent stable presentation identity and sharing the semantic
 Character's gameplay state.
 
+Conditional Room cast appearances are independent of the Character's tracked Location. Moving a
+Character to another Room or to Unplaced does not remove an otherwise admitted cast appearance;
+the declaration's condition and visibility and the Character's enabled/visible state govern it.
+
 ### Current files and retained gaps
 
 ```text

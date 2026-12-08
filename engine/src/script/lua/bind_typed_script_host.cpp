@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -948,6 +949,68 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
 
     sol::table interactables = lua.create_table();
     interactables.set_function(
+        "canonical_visibility", [binding](std::string id, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            if (!instance)
+                return failure(view, instance.error());
+            auto observed =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.interactable_visibility(*instance.value_if());
+                });
+            if (!observed)
+                return failure(view, observed.error());
+            auto result = view.create_table();
+            result["visible"] = observed.value_if()->visible;
+            result["revision"] = observed.value_if()->revision.number();
+            return {sol::make_object(view, result), nil(view)};
+        });
+    interactables.set_function(
+        "move_offscreen",
+        [binding](std::string id, std::string room_id, std::string mount_id, sol::table node,
+                  std::uint64_t revision, sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto instance = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            auto mount = parse_id<core::StageMountSlotId>(std::move(mount_id));
+            if (!instance)
+                return mutation(view, Result::failure(instance.error()));
+            if (!room)
+                return mutation(view, Result::failure(room.error()));
+            if (!mount)
+                return mutation(view, Result::failure(mount.error()));
+            const auto token = runtime::RuntimePublicationRevision::from_number(revision);
+            if (!token || node.size() == 0 || node.size() > 128)
+                return mutation(view, Result::failure(location_error(
+                                          "Invalid visibility revision or slot path")));
+            core::StageNodePath path;
+            std::size_t count = 0;
+            for (const auto& [key, value] : node) {
+                if (!key.is<std::int64_t>() || key.as<std::int64_t>() <= 0 ||
+                    static_cast<std::uint64_t>(key.as<std::int64_t>()) > node.size() ||
+                    value.get_type() != sol::type::string)
+                    return mutation(view, Result::failure(location_error(
+                                              "Slot path must be a dense string array")));
+                ++count;
+            }
+            if (count != node.size())
+                return mutation(view, Result::failure(location_error(
+                                          "Slot path must be a dense string array")));
+            for (std::size_t i = 1; i <= count; ++i) {
+                const sol::object value = node[i];
+                auto segment = parse_id<core::StageNodeId>(value.as<std::string>());
+                if (!segment)
+                    return mutation(view, Result::failure(segment.error()));
+                path.push_back(std::move(*segment.value_if()));
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.move_interactable_offscreen(*instance.value_if(), *room.value_if(),
+                                                            *mount.value_if(), path, *token);
+                }));
+        });
+    interactables.set_function(
         "location", [binding](std::string id, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::InteractableInstanceId>(std::move(id));
@@ -978,6 +1041,81 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                     return caps.request_interactable_location(std::move(*interactable.value_if()),
                                                               std::move(*location.value_if()));
                 }));
+        });
+    interactables.set_function(
+        "drop", [binding](std::string id, std::string room_id,
+                         sol::optional<sol::object> options,
+                         sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            if (!interactable)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          interactable.error()));
+            if (!room)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
+            std::optional<core::DropSelection> drop;
+            if (options && options->valid() && options->get_type() != sol::type::nil) {
+                const auto reject = [&](std::string message) {
+                    return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                              location_error(std::move(message))));
+                };
+                if (options->get_type() != sol::type::table)
+                    return reject("Drop options require a table");
+                const auto selection = options->as<sol::table>();
+                const auto number = [](const sol::table& table, const char* key)
+                    -> std::optional<double> {
+                    const sol::object value = table[key];
+                    if (value.get_type() != sol::type::number)
+                        return std::nullopt;
+                    const auto parsed = value.as<double>();
+                    return std::isfinite(parsed) ? std::optional{parsed} : std::nullopt;
+                };
+                const auto index = [&](const sol::table& table, const char* key)
+                    -> std::optional<std::size_t> {
+                    const auto n = number(table, key);
+                    if (!n || *n < 0 || *n > UINT32_MAX || std::floor(*n) != *n)
+                        return std::nullopt;
+                    return static_cast<std::size_t>(*n);
+                };
+                const auto claim = index(selection, "claimIndex");
+                if (!claim)
+                    return reject("Drop requires a zero-based claimIndex");
+                drop = core::DropSelection{*claim};
+                const sol::object target = selection["target"];
+                if (target.valid() && target.get_type() != sol::type::nil) {
+                    if (!target.is<sol::table>())
+                        return reject("Drop target requires a table");
+                    const auto table = target.as<sol::table>();
+                    const sol::object kind = table["kind"];
+                    if (!kind.is<std::string>())
+                        return reject("Drop target requires a kind");
+                    if (kind.as<std::string>() == "uv") {
+                        const auto u = number(table, "u"), v = number(table, "v");
+                        if (!u || !v || *u < 0 || *u > 1 || *v < 0 || *v > 1)
+                            return reject("Drop UV must be normalized");
+                        drop->target = Vec2{static_cast<float>(*u), static_cast<float>(*v)};
+                    } else if (kind.as<std::string>() == "slot") {
+                        const auto slot = index(table, "index");
+                        const auto x = number(table, "offsetX"), y = number(table, "offsetY");
+                        if (!slot || !x || !y || std::abs(*x) > std::numeric_limits<float>::max() ||
+                            std::abs(*y) > std::numeric_limits<float>::max())
+                            return reject("Drop slot requires a zero-based index and finite offset");
+                        drop->target = core::DropSlotTarget{
+                            *slot, {static_cast<float>(*x), static_cast<float>(*y)}};
+                    } else {
+                        return reject("Unknown Drop target kind");
+                    }
+                }
+            }
+            return mutation(view, with_capabilities(
+                                      binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                                          return caps.request_interactable_location(
+                                              std::move(*interactable.value_if()),
+                                              core::compiled::RoomLocation{
+                                                  std::move(*room.value_if())},
+                                              true, std::move(drop));
+                                      }));
         });
     interactables.set_function(
         "quantity", [binding](std::string id, sol::this_state state) -> ObjectResult {

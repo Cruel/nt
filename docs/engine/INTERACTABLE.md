@@ -90,12 +90,30 @@ Runtime state may additionally hold at most one dynamic Room occurrence for an I
 declare one optional fallback Interactable placement for semantically present Instances that do not
 have an exact occurrence.
 
-Presentation placement resolves in this order: the Instance's current dynamic occurrence, authored
-exact occurrence, Room fallback placement, then no presentation. An ordinary move to a Room resolves
+Without Drop Surface claims, presentation placement resolves in this order: the Instance's current
+dynamic occurrence, authored exact occurrence, Room fallback placement, then no presentation.
+An ordinary move to a Room resolves
 the required presentation before committing either Location or dynamic occurrence, so failure leaves
 both unchanged. The explicit advanced `None` presentation policy permits semantic Room presence with
 no occurrence. Moving out of a Room clears the dynamic occurrence. Moving an Interactable never
 rewrites its Definition or authored Room occurrences.
+
+For a Room with ordered Drop Surface claims, ordinary resolved moves sample a claimed surface
+instead. The explicit `roomPresentation: drop` Gameplay Command policy requires a claimed
+surface. In Lua, `noveltea.interactables.drop(instanceId, roomId)` requests the same atomic
+operation. Supply a third argument such as
+`{ claimIndex = 0, target = { kind = "uv", u = 0.75, v = 0.5 } }` to validate a normalized
+point rather than draw from session RNG. A World slot pool accepts
+`{ kind = "slot", index = 0, offsetX = 0, offsetY = 0 }` as its target. Claim and slot indices
+are zero-based; omitting the target samples the selected claim. The optional Gameplay Command
+`drop` field uses the same shape. Drops require an admitted evaluated destination surface,
+normally in the current mounted Room; an unavailable or rejected surface leaves Inventory,
+Location, committed placement and RNG unchanged.
+
+Successful drops store a self-contained Stage-root transform (normalized Stage mount identity,
+position, rotation, scale, painter order and zpos) rather than parenting the Instance to the
+surface. Save restore uses that transform directly; mask-only recompilation changes the Save
+Contract. See [Room Drop Surfaces](ROOM.md#drop-surfaces) for authoring examples.
 
 Quantity mutations preserve exact identity semantics. Create-with-quantity always creates the minimum
 number of new limit-respecting identities and never coalesces an existing identity. Split keeps the

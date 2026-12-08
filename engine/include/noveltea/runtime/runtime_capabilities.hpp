@@ -276,7 +276,16 @@ public:
     character_location(const core::CharacterId& character) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_location(core::InteractableInstanceId interactable,
-                                  core::compiled::InteractableLocation target) const;
+                                  core::compiled::InteractableLocation target,
+                                  bool require_drop = false,
+                                  std::optional<core::DropSelection> drop = std::nullopt) const;
+    [[nodiscard]] core::Result<InteractableVisibilityObservation, core::Diagnostics>
+    interactable_visibility(const core::InteractableInstanceId& interactable) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    move_interactable_offscreen(const core::InteractableInstanceId& interactable,
+                                const core::RoomId& room, const core::StageMountSlotId& mount,
+                                const core::StageNodePath& node,
+                                RuntimePublicationRevision revision) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_character_location(core::CharacterId character,
                                core::CharacterWorldLocation target) const;

@@ -114,6 +114,7 @@ struct RoomDefinition {
     std::vector<RoomExit> exits;
     std::vector<FeatureDefinition> features;
     std::vector<RoomHotspot> hotspots;
+    std::vector<ReachabilityRule> reachability = {};
 };
 
 struct InteractableDefinition {

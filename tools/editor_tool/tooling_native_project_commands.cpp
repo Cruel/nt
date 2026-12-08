@@ -631,6 +631,14 @@ Json operate(const Json& request)
                     {"sourceOverlays", std::move(overlays)},
                     {"referencedAssetIds", referenced_assets}};
         if (action == "runtime-package-preparation" || action == "platform-export-preparation") {
+            auto masks = native_project_drop_mask_diagnostics(
+                prepared_project, root,
+                source_revisions.get<std::map<std::string, std::string>>());
+            if (!masks.empty()) {
+                auto blocked = with_diagnostics(failure("Drop Surface mask validation failed."));
+                blocked["projectDiagnostics"] = std::move(masks);
+                return blocked;
+            }
             if (!prepared_project.contains("export") ||
                 !prepared_project.at("export").is_object() ||
                 !prepared_project.at("export").contains("runtime") ||

@@ -303,7 +303,7 @@ struct StructuredAssetDependencyIndex::Impl {
                             estimate.cost.prepared_cpu_bytes = saturating_add(
                                 estimate.cost.prepared_cpu_bytes,
                                 saturating_add(
-                                    saturating_add(saturating_multiply(pixels, 2u), 256u),
+                                    saturating_add(saturating_multiply(pixels, 3u), 256u),
                                     RasterCoverageIndex::estimate_bytes(
                                         *asset->second->width, *asset->second->height, true)));
                         estimate.kind = PrefetchCostEstimateKind::Metadata;
@@ -319,7 +319,7 @@ struct StructuredAssetDependencyIndex::Impl {
                         if (request.retain_region_mask_coverage)
                             estimate.cost.prepared_cpu_bytes = saturating_add(
                                 estimate.cost.prepared_cpu_bytes,
-                                8u * 1024u * 1024u + 256u +
+                                12u * 1024u * 1024u + 256u +
                                     RasterCoverageIndex::estimate_bytes(2048, 2048, true));
                     }
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {

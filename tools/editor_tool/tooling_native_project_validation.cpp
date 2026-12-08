@@ -7,6 +7,7 @@
 #include "tooling_native_project_shader_validation.hpp"
 
 #include "../project_authoring/room_session.hpp"
+#include "../project_authoring/native_compiled_project.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 #include "../project_authoring/material_semantics.hpp"
 
@@ -94,6 +95,18 @@ complete_project_source_revisions(const std::map<std::string, std::string>* revi
         if (revision != "absent" && (path.ends_with(".yaml") || path.ends_with(".yml") ||
                                      (path.starts_with("i18n/") && path.ends_with(".json"))))
             inputs.emplace(path, revision);
+    return inputs;
+}
+
+std::map<std::string, std::string>
+compiled_semantic_source_revisions(const std::map<std::string, std::string>* revisions)
+{
+    auto inputs = complete_project_source_revisions(revisions);
+    if (revisions)
+        for (const auto& [path, revision] : *revisions)
+            if (revision != "absent" &&
+                (path.ends_with(".lua") || path.ends_with(".rml") || path.ends_with(".rcss")))
+                inputs.emplace(path, revision);
     return inputs;
 }
 
@@ -208,6 +221,15 @@ struct OwnerValidation {
     // cannot change this YAML projection, but still recheck their own bytes.
     std::optional<Json> complete_project;
     std::map<std::string, std::string> complete_project_sources;
+    DropMaskInspectionCache drop_mask_inspections;
+    std::map<std::string, std::string> complete_project_compiler_sources;
+    // The result, not the complete compiled Project, crosses the CLI boundary.
+    // Keep independent source evidence: restoring other stages cannot stamp
+    // an unvalidated compiler result with a new generation.
+    std::optional<Json> spatial_diagnostics;
+    std::optional<Json> spatial_mask_inputs;
+    std::map<std::string, std::string> spatial_sources;
+    std::map<std::string, Json> spatial_label_independent_records;
     Json material_programs = Json::object();
     Json material_effective = Json::object();
     noveltea::tooling::MaterialShaderValidationCache shader_cache;
@@ -217,6 +239,12 @@ struct OwnerValidation {
     {
         complete_project.reset();
         complete_project_sources.clear();
+        drop_mask_inspections.clear();
+        complete_project_compiler_sources.clear();
+        spatial_diagnostics.reset();
+        spatial_mask_inputs.reset();
+        spatial_sources.clear();
+        spatial_label_independent_records.clear();
         font_inputs.reset();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
@@ -1833,6 +1861,8 @@ Json validate(std::string_view request_text)
                 state.complete_project = Json::parse(prepared.complete_project_json);
                 state.complete_project_sources = complete_project_source_revisions(
                     state.session->verified_source_revisions_view());
+                state.complete_project_compiler_sources = compiled_semantic_source_revisions(
+                    state.session->verified_source_revisions_view());
             }
             result["work"]["completeProjectInputReuses"] = reuse_complete ? 1 : 0;
             const auto& admitted = *state.complete_project;
@@ -2128,12 +2158,109 @@ Json validate(std::string_view request_text)
                                                  });
             if (has_records("records/stages/") || has_records("records/compositions/") ||
                 has_records("records/motion-tracks/") || has_active_text) {
-                const auto prepared = state.session->prepare_complete_working(
-                    state.session->working_revision(), {}, true, true);
-                if (!prepared.accepted)
-                    throw std::runtime_error("Native Stage validation preparation failed: " +
-                                             prepared.error);
-                result["spatialProject"] = Json::parse(prepared.complete_project_json);
+                // Physical text may change the localization projection even
+                // when the YAML owner itself has not changed.
+                auto sources = compiled_semantic_source_revisions(&revisions);
+                const auto label_independent =
+                    [&](const std::string& path,
+                        const std::string& revision) -> std::optional<Json> {
+                    if (!path.starts_with("records/rooms/") && !path.starts_with("records/maps/"))
+                        return std::nullopt;
+                    const auto* observed = state.session->verified_observed_source(path);
+                    if (!observed || observed->revision != revision || !observed->yaml ||
+                        !observed->yaml->accepted)
+                        return std::nullopt;
+                    auto record = Json::parse(observed->yaml->source_json);
+                    if (!record.is_object())
+                        return std::nullopt;
+                    // Top-level Explorer labels are not runtime text.
+                    // DisplayName/description and nested labels remain inputs.
+                    record.erase("label");
+                    return record;
+                };
+                bool reuse =
+                    state.spatial_diagnostics.has_value() && state.spatial_sources == sources;
+                if (!reuse && state.spatial_diagnostics && state.spatial_diagnostics->empty() &&
+                    state.spatial_sources.size() == sources.size()) {
+                    reuse = true;
+                    for (const auto& [path, revision] : sources) {
+                        const auto old = state.spatial_sources.find(path);
+                        if (old != state.spatial_sources.end() && old->second == revision)
+                            continue;
+                        const auto proof = state.spatial_label_independent_records.find(path);
+                        const auto current = label_independent(path, revision);
+                        if (old == state.spatial_sources.end() ||
+                            proof == state.spatial_label_independent_records.end() || !current ||
+                            *current != proof->second) {
+                            reuse = false;
+                            break;
+                        }
+                    }
+                }
+                if (!reuse) {
+                    if (!state.complete_project ||
+                        state.complete_project_compiler_sources != sources) {
+                        ScopedPhysicalValidationStage physical(work_counts, physical_stages,
+                                                               "completePreparation");
+                        noveltea::authoring::ScopedValidationStageTime<
+                            noveltea::authoring::WorkCounter::CompleteProjectPreparationMicros>
+                            timed;
+                        const auto prepared = state.session->prepare_complete_working(
+                            state.session->working_revision(), {}, true, true);
+                        if (!prepared.accepted)
+                            throw std::runtime_error(
+                                "Native Stage validation preparation failed: " + prepared.error);
+                        state.complete_project = Json::parse(prepared.complete_project_json);
+                        state.complete_project_sources =
+                            complete_project_source_revisions(&revisions);
+                        state.complete_project_compiler_sources = sources;
+                        const auto [reused, projected] =
+                            state.session->complete_project_assembly_work();
+                        result["work"]["completeProjectReused"] = reused;
+                        result["work"]["completeProjectProjected"] = projected;
+                        result["work"]["completeProjectSnapshotReads"] =
+                            state.session->complete_project_snapshot_reads();
+                    }
+                    Json diagnostics = Json::array();
+                    const auto add = [&](std::string code, std::string path, std::string message) {
+                        diagnostics.push_back({{"code", std::move(code)},
+                                               {"severity", "error"},
+                                               {"path", std::move(path)},
+                                               {"message", std::move(message)}});
+                    };
+                    try {
+                        (void)noveltea::cli::compile_native_compiled_project(
+                            *state.complete_project);
+                    } catch (const noveltea::cli::NativeCompileDiagnostic& error) {
+                        const bool markup = error.code.starts_with("rich_text.");
+                        add(markup ? error.code : "compiler.spatial.invalid", error.path,
+                            std::string(error.what()) +
+                                (markup ? ". See .noveltea/agent/technical/ACTIVE_TEXT.md "
+                                          "(noveltea agent sync)."
+                                        : ""));
+                    } catch (const std::exception& error) {
+                        add("compiler.spatial.invalid", "/compiler", error.what());
+                    }
+                    state.spatial_diagnostics = std::move(diagnostics);
+                    // Mask inspection depends on these semantic inputs and
+                    // independently pinned image bytes, not Room/Map labels.
+                    state.spatial_mask_inputs = Json::object();
+                    for (const auto* field : {"stages", "compositions", "assets"})
+                        if (state.complete_project->contains(field))
+                            (*state.spatial_mask_inputs)[field] = state.complete_project->at(field);
+                    if (state.complete_project->contains("localization"))
+                        (*state.spatial_mask_inputs)["localization"] = {
+                            {"assets", state.complete_project->at("localization")
+                                           .value("assets", Json::object())}};
+                    state.spatial_label_independent_records.clear();
+                    for (const auto& [path, revision] : sources)
+                        if (auto record = label_independent(path, revision))
+                            state.spatial_label_independent_records.emplace(path,
+                                                                            std::move(*record));
+                }
+                state.spatial_sources = std::move(sources);
+                result["spatialDiagnostics"] = *state.spatial_diagnostics;
+                result["work"]["spatialCompilerReuses"] = reuse ? 1 : 0;
             }
         }
         // Bind a successful diagnostic graph to the exact physical generation
@@ -2180,6 +2307,27 @@ Json validate(std::string_view request_text)
         }
         if (!fence_resident_sources(*state.session))
             return preparation_conflict();
+        // Physical mask inspection is keyed by admitted byte identity, not by
+        // mtime, and does not repeat decoding unchanged masks on warm validation.
+        const auto* mask_project =
+            result.contains("spatialDiagnostics") && state.spatial_mask_inputs
+                ? &*state.spatial_mask_inputs
+                : state.complete_project ? &*state.complete_project : nullptr;
+        if (mask_project) {
+            const auto masks = native_project_drop_mask_diagnostics(
+                *mask_project, root, post_revisions, &state.drop_mask_inspections);
+            for (const auto& diagnostic : masks) {
+                result["cliDiagnostics"].push_back(diagnostic);
+                if (result.contains("diagnostics"))
+                    result["diagnostics"].push_back(diagnostic);
+            }
+            if (!masks.empty()) {
+                result["valid"] = false;
+                result["exitCode"] = 1;
+            }
+            if (!fence_resident_sources(*state.session))
+                return preparation_conflict();
+        }
         // The Project session owns the exact generation and elected quiet-window
         // publication. Its callback references resident, already-certified stage
         // inputs rather than building and serializing the ledger on every edit.

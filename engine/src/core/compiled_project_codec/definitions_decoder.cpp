@@ -1681,6 +1681,67 @@ std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nloh
         std::move(*idles),       std::move(*inventories), std::move(*initial_world)};
 }
 
+static std::optional<ReachabilityRule>
+decode_reachability_rule(Decoder& decoder, const nlohmann::json& value, const std::string& pointer)
+{
+    if (!decoder.object(value, pointer, {"match", "mode", "verbs", "approachExit"}))
+        return std::nullopt;
+    const auto* match_value = decoder.member(value, "match", pointer);
+    const auto* mode_value = decoder.member(value, "mode", pointer);
+    const auto match_path = pointer_child(pointer, "match");
+    if (!match_value || !mode_value ||
+        !decoder.object(*match_value, match_path, {"subject", "slotGroup", "room"}))
+        return std::nullopt;
+    std::optional<ReachabilityMatch> match;
+    if (match_value->size() == 1) {
+        if (const auto* subject = json_access::member(*match_value, "subject")) {
+            if (auto decoded = decode_interaction_subject(decoder, *subject,
+                                                          pointer_child(match_path, "subject")))
+                match = std::move(*decoded);
+        } else if (const auto* group = json_access::member(*match_value, "slotGroup")) {
+            if (auto decoded = decoder.string(*group, pointer_child(match_path, "slotGroup"));
+                decoded && !decoded->empty())
+                match = SlotGroupReachabilityMatch{std::move(*decoded)};
+        } else if (const auto* room = json_access::member(*match_value, "room")) {
+            if (auto decoded = decode_reference<RoomId>(decoder, *room,
+                                                        pointer_child(match_path, "room"), "room"))
+                match = std::move(*decoded);
+        }
+    }
+    if (!match) {
+        decoder.error(k_code_variant, "Reachability requires exactly one valid match.", match_path);
+        return std::nullopt;
+    }
+    auto mode = decoder.string(*mode_value, pointer_child(pointer, "mode"));
+    const auto* verbs = json_access::member(value, "verbs");
+    const auto* exit = json_access::member(value, "approachExit");
+    if (mode && *mode == "full" && !verbs && !exit)
+        return ReachabilityRule{std::move(*match), FullReachability{}};
+    if (mode && *mode == "visual-only" && !verbs && !exit)
+        return ReachabilityRule{std::move(*match), VisualOnlyReachability{}};
+    if (mode && *mode == "distant") {
+        if (verbs && !exit) {
+            auto decoded = decoder.array<VerbId>(
+                *verbs, pointer_child(pointer, "verbs"),
+                [&](const nlohmann::json& verb, const std::string& path) {
+                    return decode_reference<VerbId>(decoder, verb, path, "verb");
+                });
+            if (decoded && !decoded->empty()) {
+                decoder.duplicate_ids(*decoded, pointer_child(pointer, "verbs"),
+                                      [](const VerbId& verb) -> const VerbId& { return verb; });
+                return ReachabilityRule{std::move(*match),
+                                        DistantVerbReachability{std::move(*decoded)}};
+            }
+        } else if (exit && !verbs) {
+            if (auto decoded =
+                    decoder.id<RoomExitId>(*exit, pointer_child(pointer, "approachExit")))
+                return ReachabilityRule{std::move(*match), ApproachExitReachability{*decoded}};
+        }
+    }
+    decoder.error(k_code_variant, "Invalid Reachability mode or distant policy.", pointer);
+    return std::nullopt;
+}
+
 std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json& value,
                                           std::string_view pointer)
 {
@@ -1704,6 +1765,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                          "props",
                          "properties",
                          "propertyAssignments",
+                         "reachability",
                          "scriptHooks",
                          "traits"}))
         return std::nullopt;
@@ -2656,6 +2718,17 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
         !features || !hotspots || !cast || !interactables || !props || !environments ||
         !script_hooks || !fallback_interactable_placement_ok)
         return std::nullopt;
+    std::vector<ReachabilityRule> reachability;
+    if (const auto* rules = json_access::member(value, "reachability")) {
+        auto decoded = decoder.array<ReachabilityRule>(
+            *rules, pointer_child(pointer, "reachability"),
+            [&](const nlohmann::json& rule, const std::string& path) {
+                return decode_reachability_rule(decoder, rule, path);
+            });
+        if (!decoded)
+            return std::nullopt;
+        reachability = std::move(*decoded);
+    }
     return RoomDefinition{std::move(*identity),      std::move(*display),
                           std::move(*properties),    std::move(*description),
                           std::move(*background),    std::move(*presentation_space),
@@ -2665,7 +2738,7 @@ std::optional<RoomDefinition> decode_room(Decoder& decoder, const nlohmann::json
                           std::move(*props),         std::move(*environments),
                           std::move(*script_hooks),  std::move(*placements),
                           std::move(*exits),         std::move(*features),
-                          std::move(*hotspots)};
+                          std::move(*hotspots),      std::move(reachability)};
 }
 
 std::optional<MaterialParameterType>

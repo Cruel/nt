@@ -5,6 +5,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/spatial_math.hpp"
 
 #include <chrono>
 #include <array>
@@ -69,6 +70,12 @@ using PresentationOwner =
     std::variant<ScenePresentationOwner, DialoguePresentationOwner, CurrentRoomPresentationOwner,
                  RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner,
                  ContinuousStagePresentationOwner>;
+
+struct StageMountKey {
+    PresentationOwner owner;
+    StageMountSlotId slot;
+    auto operator<=>(const StageMountKey&) const = default;
+};
 
 enum class PresentationAuthority : std::uint8_t {
     Gameplay,
@@ -495,10 +502,22 @@ struct DesiredAudioInstance {
     bool operator==(const DesiredAudioInstance&) const = default;
 };
 
+// A committed drop is independent of the Drop Surface node's subsequent motion.
+// Room-local mounts use the durable Room owner, continuous mounts the Stage owner.
+struct StageRootDropPlacement {
+    StageMountKey mount_key;
+    Vec3 stage_position;
+    Quaternion stage_rotation;
+    float scale = 1;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    bool operator==(const StageRootDropPlacement&) const = default;
+};
+
 struct InteractableState {
     struct DynamicRoomOccurrence {
         RoomId room;
-        RoomPlacementId placement;
+        std::variant<RoomPlacementId, StageRootDropPlacement> placement;
         bool operator==(const DynamicRoomOccurrence&) const = default;
     };
 

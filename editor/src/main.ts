@@ -1966,6 +1966,7 @@ void app.whenReady().then(async () => {
           project: admission.project,
           diagnostics: admission.diagnostics,
           runtimeAssetReferences: admission.runtimeAssetReferences,
+          sourceRevisions: admission.sourceRevisions,
         },
       );
     },

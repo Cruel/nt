@@ -58,6 +58,14 @@ class RuntimePresentationBridge final : public runtime::PresentationRuntimePort,
                                         private core::PresentationOperationBackendPort {
 public:
     explicit RuntimePresentationBridge(RuntimeAudioAdapter& audio);
+    void bind_drop_move_source(runtime::DropMoveSource source)
+    {
+        m_drop_move_source = std::move(source);
+    }
+    [[nodiscard]] std::optional<runtime::DropMoveRequest> drop_move_request() const override
+    {
+        return m_drop_move_source ? m_drop_move_source() : std::nullopt;
+    }
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) override;
@@ -150,6 +158,7 @@ private:
                                   std::vector<core::RuntimeInputMessage>& inputs);
 
     RuntimeAudioAdapter& m_audio;
+    runtime::DropMoveSource m_drop_move_source;
     core::PresentationCoordinator m_coordinator;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;

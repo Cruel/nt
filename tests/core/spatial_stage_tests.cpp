@@ -201,6 +201,8 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
                                            .material = std::nullopt,
                                            .color = Color{1, 1, 1, 1},
                                            .bounds = {0, 0, 20, 20}});
+    sprite.attachments.emplace_back(
+        StageText{.content = {InlineText{"label"}, TextMarkup::Plain}, .bounds = {0, 0, 20, 20}});
     sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
                                                 .shape = Rect{0, 0, 20, 20},
                                                 .alpha_mask = std::nullopt,
@@ -223,7 +225,7 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
                                               {0, 0, 100, 100}, snapshot.desired);
     REQUIRE(frame);
-    REQUIRE(frame.value().sprites.size() == 1);
+    REQUIRE(frame.value().sprites.size() == 2);
     REQUIRE(frame.value().regions.size() == 1);
     const auto& draw = frame.value().sprites.front();
     // At z=100, d=100: pan=10, zoom=0.5. World (30,10) maps to (35,30).
@@ -233,20 +235,24 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     CHECK(draw.corners[2].y == Approx(40));
     StageEvaluationSamples padded;
     padded.text_effect_padding.emplace(draw.node, 4.0f);
-    const auto padded_canvas = evaluate_canvas_output(
-        snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100}, {}, padded);
+    const auto padded_canvas =
+        evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100},
+                               snapshot.desired, padded);
     REQUIRE(padded_canvas);
-    const auto& padded_draw = padded_canvas.value().sprites.front();
+    REQUIRE(padded_canvas.value().sprites.size() == 2);
+    CHECK(padded_canvas.value().sprites.front().visual.bounds == Rect{0, 0, 20, 20});
+    const auto& padded_draw = padded_canvas.value().sprites[1];
     CHECK(padded_draw.visual.bounds == Rect{-4, -4, 28, 28});
     CHECK(padded_draw.corners[0].x == Approx(33));
     CHECK(padded_draw.corners[2].y == Approx(42));
     CHECK_FALSE(padded_draw.text_culled);
     padded.disposable[draw.node].position = Vec3{1000, 0, 0};
     const auto offscreen = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
-                                                  {0, 0, 100, 100}, {}, padded);
+                                                  {0, 0, 100, 100}, snapshot.desired, padded);
     REQUIRE(offscreen);
-    REQUIRE(offscreen.value().sprites.size() == 1);
-    CHECK(offscreen.value().sprites.front().text_culled);
+    REQUIRE(offscreen.value().sprites.size() == 2);
+    CHECK_FALSE(offscreen.value().sprites.front().text_culled);
+    CHECK(offscreen.value().sprites[1].text_culled);
     CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
     CHECK_FALSE(
         pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
@@ -325,6 +331,51 @@ TEST_CASE("World output evaluates camera, billboards, draw order and occluded ra
     REQUIRE(frame);
     CHECK_FALSE(
         pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
+TEST_CASE("Canonical Interactable visibility includes all committed logical Cameras",
+          "[spatial][reachability]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto alternate = node("alternate");
+    alternate.transform.position = {100, 0, 0};
+    alternate.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto target = node("target");
+    target.transform.position = {100, 0, -6};
+    target.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 2}});
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::World3D,
+                                {camera, alternate, target},
+                                {{address({"camera"}), ViewportOutput{{0, 0, .5f, 1}}},
+                                 {address({"alternate"}), ViewportOutput{{.5f, 0, .5f, 1}}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto instance = id<InteractableInstanceId>("target");
+    const StageNodeKey target_key{mounted.key, address({"target"})};
+    const StageNodeKey alternate_key{mounted.key, address({"alternate"})};
+    occurrences.bind_semantic_bindings(
+        {{target_key, StageInteractableBinding{instance,
+                                               compiled::RoomPlacementRef{
+                                                   id<RoomId>("room"), id<RoomPlacementId>("slot")},
+                                               std::nullopt}}});
+    const auto visible = [&] {
+        const auto result =
+            canonical_interactable_visible(occurrences.snapshot(), instance, {1920, 1080});
+        REQUIRE(result);
+        return result.value();
+    };
+    CHECK(visible());
+    REQUIRE(occurrences.bind_desired({{alternate_key, {.position = Vec3{0, 0, 0}}}}));
+    CHECK_FALSE(visible());
+    REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -6}}}}));
+    CHECK(visible());
+    REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -100}}}}));
+    CHECK_FALSE(visible());
 }
 
 TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
@@ -1163,6 +1214,132 @@ TEST_CASE("Canvas painter and World depth order are explicit and deterministic",
     auto world = stage_draw_order(StageSpace::World3D, draws);
     REQUIRE(world);
     CHECK(world.value() == std::vector<std::size_t>{1, 0, 2, 3});
+}
+
+TEST_CASE("Canvas drops sample coverage and depth in Stage-root coordinates", "[spatial][drop]")
+{
+    const auto coverage = id<AssetId>("coverage");
+    const auto depth = id<AssetId>("depth");
+    const std::array<std::uint8_t, 2> coverage_texels{0, 255};
+    const std::array<std::uint8_t, 2> depth_texels{0, 128};
+    const DropMaskLookup masks = [&](const AssetId& asset, bool luminance)
+        -> std::optional<DropMaskView> {
+        if (asset == coverage && !luminance)
+            return DropMaskView{2, 1, coverage_texels};
+        if (asset == depth && luminance)
+            return DropMaskView{2, 1, depth_texels};
+        return std::nullopt;
+    };
+    const DropSurface surface{CanvasDropRegion{
+        {{0, 0, 100, 50}, {}, coverage},
+        DropDepthMask{depth, .5f, 1.5f, std::array<std::int32_t, 2>{10, 20},
+                      std::array<float, 2>{0, 100}}}};
+    auto parent = local_matrix(Transform{.position = {100, 200, 0},
+                                         .rotation = euler_yxz_degrees({0, 0, 90})});
+    auto child = local_matrix(Transform{.position = {5, 10, 0}, .scale = {2, 3, 1}});
+    REQUIRE(parent);
+    REQUIRE(child);
+    const auto matrix = multiply(*parent, *child);
+    constexpr std::uint64_t seed = 421;
+    const auto rejected =
+        sample_drop_surface(surface, matrix, {}, seed, masks, {}, DropTarget{Vec2{.25f, .5f}});
+    CHECK_FALSE(rejected);
+    const auto accepted =
+        sample_drop_surface(surface, matrix, {}, seed, masks, {}, DropTarget{Vec2{.75f, .5f}});
+    REQUIRE(accepted);
+    CHECK(accepted.value().position.x == Approx(15));
+    CHECK(accepted.value().position.y == Approx(355));
+    CHECK(accepted.value().scale == Approx(.5 + 128.0 / 255));
+    CHECK(accepted.value().painter_order == 15);
+    CHECK(accepted.value().zpos == Approx(100 * 128.0 / 255));
+    CHECK(accepted.value().random_state == seed);
+    CHECK(accepted.value().rotation.z == Approx(std::sqrt(.5)));
+    const auto random = sample_drop_surface(surface, matrix, {}, seed, masks, {});
+    REQUIRE(random);
+    const auto replay = sample_drop_surface(surface, matrix, {}, seed, masks, {});
+    REQUIRE(replay);
+    CHECK(random.value().position == replay.value().position);
+    CHECK(random.value().random_state == replay.value().random_state);
+    CHECK(random.value().random_state != seed);
+
+    const std::array<std::uint8_t, 2> empty{0, 0};
+    CHECK_FALSE(sample_drop_surface(surface, matrix, {}, seed,
+                                    [&](const AssetId&, bool) -> std::optional<DropMaskView> {
+                                        return DropMaskView{2, 1, empty};
+                                    },
+                                    {}));
+}
+
+TEST_CASE("World drops resolve a masked plane and an explicit Stage anchor", "[spatial][drop]")
+{
+    const auto image = id<AssetId>("mask");
+    const std::array<std::uint8_t, 2> texels{255, 0};
+    const DropMaskLookup masks = [&](const AssetId&, bool) -> std::optional<DropMaskView> {
+        return DropMaskView{2, 1, texels};
+    };
+    const auto plane = DropSurface{WorldDropPlane{{{0, 0, 4, 2}, {}, image}}};
+    const auto matrix = local_matrix(Transform{.position = {2, 3, 4},
+                                                .rotation = euler_yxz_degrees({90, 0, 0})});
+    REQUIRE(matrix);
+    const auto drop =
+        sample_drop_surface(plane, *matrix, {}, 7, masks, {}, DropTarget{Vec2{.25f, .5f}});
+    REQUIRE(drop);
+    CHECK(drop.value().position.x == Approx(3));
+    CHECK(drop.value().position.y == Approx(3).margin(.0001));
+    CHECK(drop.value().position.z == Approx(5));
+    REQUIRE(drop.value().normal);
+    CHECK(drop.value().normal->y == Approx(-1));
+    CHECK_FALSE(
+        sample_drop_surface(plane, *matrix, {}, 7, masks, {}, DropTarget{Vec2{.75f, .5f}}));
+
+    const auto anchor = address({"slot"});
+    const DropSurface pool{WorldDropSlots{{{anchor, 2}}}};
+    const DropAnchorLookup anchors = [&](const StageNodeAddress& node) -> std::optional<Mat4> {
+        return node == anchor ? matrix : std::nullopt;
+    };
+    const auto slot = sample_drop_surface(pool, identity_matrix, {}, 7, {}, anchors,
+                                          DropTarget{DropSlotTarget{0, {1, 0}}});
+    REQUIRE(slot);
+    CHECK(slot.value().position.x == Approx(3));
+    CHECK(slot.value().random_state == 7);
+    CHECK_FALSE(sample_drop_surface(pool, identity_matrix, {}, 7, {}, anchors,
+                                    DropTarget{DropSlotTarget{0, {3, 0}}}));
+    CHECK_FALSE(sample_drop_surface(pool, identity_matrix, {}, 7, {}, anchors,
+                                    DropTarget{DropSlotTarget{1, {0, 0}}}));
+}
+
+TEST_CASE("Claimed Drop Surface masks close the Stage dependency graph", "[spatial][drop]")
+{
+    auto source = definitions();
+    const auto room = id<RoomId>("room");
+    const auto slot = id<StageMountSlotId>("main");
+    const auto stage = id<StageId>("canvas");
+    const auto coverage = id<AssetId>("coverage");
+    const auto depth = id<AssetId>("depth");
+    auto& target = source.stages.find(stage)->second.nodes.front();
+    target.attachments.emplace_back(
+        DropSurface{CanvasDropRegion{{{0, 0, 1, 1}, {}, coverage},
+                                     DropDepthMask{depth, 1, 2}}});
+    source.room_mounts[room] = {{slot, stage}};
+    source.room_drop_surfaces[room] = {{slot, address({"direct-a"})}};
+    const FeatureResources resources{{coverage, {}}, {depth, {}}};
+    const auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().package_inclusion().resources.contains(coverage));
+    CHECK(graph.value().package_inclusion().resources.contains(depth));
+    StageOccurrences mounted;
+    REQUIRE(mounted.recompose(source, {mount(shell(), "main", "canvas")}));
+    const auto ready = graph.value().mounted_readiness(mounted.snapshot());
+    REQUIRE(ready);
+    CHECK(ready.value().resources.contains(coverage));
+    CHECK(ready.value().resources.contains(depth));
+    source.room_drop_surfaces[room].front().node = address({"direct-b"});
+    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    source.room_drop_surfaces[room].front().node = address({"direct-a"});
+    auto& geometry = std::get<CanvasDropRegion>(
+        std::get<DropSurface>(target.attachments.front()).geometry);
+    geometry.depth->min_scale = 3;
+    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
 }
 
 TEST_CASE("Animation and Material application dependencies share the spatial graph", "[spatial]")

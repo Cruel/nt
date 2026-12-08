@@ -428,6 +428,13 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
 {
     m_scripts.set_runtime_locale(m_runtime_locale);
     m_kernel->gateway().bind_services(this);
+    m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
+        auto request = m_presentation.drop_move_request();
+        if (!request || !m_current_publication || !m_current_publication->presentation.stages ||
+            &request->stages != m_current_publication->presentation.stages.get())
+            return std::nullopt;
+        return request;
+    });
     m_kernel->bind_scene_event_dependency_checker([this](const core::FlowFrameId& owner,
                                                          const core::SceneId& scene,
                                                          const core::SceneStepId& event) {
@@ -570,6 +577,31 @@ core::Diagnostics RuntimeSession::settle_transaction()
 void RuntimeSession::queue_input(core::RuntimeInputMessage input)
 {
     m_script_inputs.push_back(std::move(input));
+}
+
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeSession::interactable_visibility(const core::InteractableInstanceId& interactable) const
+{
+    assert_owner_thread();
+    if (!m_current_publication || !m_current_publication->stages || m_force_publication ||
+        !m_script_inputs.empty() || m_pending_operation_publication ||
+        m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
+        m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
+        m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
+        m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
+        m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated))
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            {diagnostic("runtime.stale_visibility_revision",
+                        "No settled authoritative camera revision")});
+    const auto& reference = m_project.settings().display.reference_resolution;
+    auto visible = core::canonical_interactable_visible(
+        *m_current_publication->stages, interactable,
+        {static_cast<float>(reference.width), static_cast<float>(reference.height)});
+    if (!visible)
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            std::move(visible.error()));
+    return core::Result<InteractableVisibilityObservation, core::Diagnostics>::success(
+        {m_current_publication->revision, *visible.value_if()});
 }
 
 core::Diagnostic RuntimeSession::diagnostic(std::string code, std::string message) const
@@ -718,7 +750,7 @@ void RuntimeSession::drain_script_inputs(std::vector<runtime::RuntimeEvent>& eve
                 break;
             }
             ++processed;
-            auto applied = apply_input(pending[index]);
+            auto applied = apply_input(pending[index], true);
             events.insert(events.end(), std::make_move_iterator(applied.events.begin()),
                           std::make_move_iterator(applied.events.end()));
             observations.insert(observations.end(),
@@ -897,7 +929,11 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
             using T = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<T, runtime::MoveInteractableCommand>) {
                 auto changed =
-                    m_kernel->world().move_interactable(payload.interactable, payload.target);
+                    m_kernel->world().move_interactable(
+                        payload.interactable, payload.target,
+                        payload.require_drop ? InteractableRoomPresentationPolicy::Drop
+                                             : InteractableRoomPresentationPolicy::Resolve,
+                        payload.drop);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::SetInteractableWorldStateCommand>) {
@@ -1261,6 +1297,19 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     auto gameplay_ui = std::move(*view.value_if());
     std::optional<std::string> required_room_description;
     auto room_diagnostics = m_kernel->take_room_presentation_diagnostics();
+    // Directed Room Changes deliberately bypass false guards. Their warning
+    // is observable but is not a failed Room presentation or a rollback.
+    core::Diagnostics room_warnings;
+    std::erase_if(room_diagnostics, [&](const core::Diagnostic& diagnostic) {
+        if (diagnostic.severity != core::ErrorSeverity::Warning &&
+            diagnostic.severity != core::ErrorSeverity::Info)
+            return false;
+        room_warnings.push_back(diagnostic);
+        return true;
+    });
+    if (!room_warnings.empty() && m_kernel->state().room_visit())
+        work.observations.emplace_back(core::RoomPresentationDiagnosticObservation{
+            m_kernel->state().room_visit()->room, std::move(room_warnings)});
     const bool retain_previous_presentation = !room_diagnostics.empty();
     if (!room_diagnostics.empty()) {
         const auto& pending = m_kernel->pending_presentation_operation();
@@ -2056,6 +2105,11 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     if (has_blocking_diagnostic(result.diagnostics)) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         m_session_replacement_request.reset();
+        if (m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
+            m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
+            m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
+            m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated))
+            m_force_publication = true;
     } else {
         result.session_replacement_request = std::move(m_session_replacement_request);
     }
@@ -2106,7 +2160,8 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
     return result;
 }
 
-RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputMessage& input)
+RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputMessage& input,
+                                                       bool scripted)
 {
     WorkResult result;
     const bool externally_paused =
@@ -2376,6 +2431,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!offers) {
                             result.diagnostics = as_diagnostics(std::move(offers).error());
                         } else {
+                            const auto policy = m_kernel->exploration_reachability(value.subject);
+                            if (!policy ||
+                                std::holds_alternative<core::compiled::VisualOnlyReachability>(
+                                    *policy) ||
+                                std::holds_alternative<core::compiled::ApproachExitReachability>(
+                                    *policy)) {
+                                result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+                                return;
+                            }
                             auto presented =
                                 m_kernel->present_verb_menu(value.subject, value.trigger_context);
                             if (!presented) {
@@ -2398,6 +2462,24 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!offers) {
                             result.diagnostics = as_diagnostics(std::move(offers).error());
                         } else {
+                            const auto policy = m_kernel->exploration_reachability(value.subject);
+                            if (!policy ||
+                                std::holds_alternative<core::compiled::VisualOnlyReachability>(
+                                    *policy)) {
+                                result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+                                return;
+                            }
+                            if (const auto* approach =
+                                    std::get_if<core::compiled::ApproachExitReachability>(
+                                        &*policy)) {
+                                auto changed = m_kernel->navigate(approach->exit);
+                                if (!changed)
+                                    result.diagnostics = std::move(changed).error();
+                                else
+                                    result.diagnostics =
+                                        run_kernel(result.events, result.observations);
+                                return;
+                            }
                             m_selection = {value.subject};
                             const auto& values = *offers.value_if();
                             std::vector<const core::VerbOfferView*> primary;
@@ -2458,7 +2540,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     }
                     m_kernel->set_trigger_context(m_interaction_trigger_context);
                     m_kernel->set_trigger_presentation_parent(m_interaction_presentation_parent);
-                    auto invoked = m_kernel->interact(value.verb, std::move(bindings));
+                    auto invoked =
+                        scripted ? m_kernel->interact_scripted(value.verb, std::move(bindings))
+                                 : m_kernel->interact(value.verb, std::move(bindings));
                     if (!invoked)
                         result.diagnostics = as_diagnostics(std::move(invoked).error());
                     else {

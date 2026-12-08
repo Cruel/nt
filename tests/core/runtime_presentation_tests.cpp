@@ -529,6 +529,63 @@ struct CountingRoomComposition final : RoomCompositionCallback {
 };
 } // namespace
 
+TEST_CASE("conditional Room cast does not depend on tracked Character Location")
+{
+    const auto project = fixture();
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    const auto room = id<RoomId>("start");
+    const auto hero = id<CharacterId>("hero");
+    REQUIRE(state.commit_room_entry(project, room, std::nullopt));
+    RuntimeWorld world(project, state);
+    const auto check_cast = [&](bool enabled, bool visible) {
+        const auto resolved = resolve_room(project, state);
+        REQUIRE(resolved.actors.size() == 1);
+        CHECK(resolved.actors.front().character == hero);
+        CHECK(resolved.actors.front().enabled == enabled);
+        CHECK(resolved.actors.front().visible == visible);
+    };
+
+    REQUIRE(state.move_character(project, hero, compiled::RoomLocation{room}));
+    check_cast(true, true);
+    REQUIRE(state.move_character(project, hero, compiled::RoomLocation{id<RoomId>("hall")}));
+    check_cast(true, true);
+    CHECK(world.effective_room(hero) == id<RoomId>("hall"));
+    REQUIRE(state.move_character(project, hero, compiled::UnplacedLocation{}));
+    check_cast(true, true);
+    CHECK_FALSE(world.effective_room(hero));
+    REQUIRE(state.set_character_enabled(project, hero, false));
+    REQUIRE(state.set_character_visible(project, hero, false));
+    check_cast(false, false);
+}
+
+TEST_CASE("Reachability specificity is independent of rule declaration order", "[reachability]")
+{
+    const auto current = id<RoomId>("start");
+    const auto sibling = id<RoomId>("hall");
+    const compiled::InteractionSubject key =
+        compiled::InteractableInteractionSubject{id<InteractableInstanceId>("key")};
+    const compiled::InteractionSubject coin =
+        compiled::InteractableInteractionSubject{id<InteractableInstanceId>("coin")};
+    const auto inspect = id<VerbId>("inspect");
+    const std::vector<compiled::ReachabilityRule> rules{
+        {sibling, compiled::FullReachability{}},
+        {compiled::SlotGroupReachabilityMatch{"far"}, compiled::VisualOnlyReachability{}},
+        {key, compiled::DistantVerbReachability{{inspect}}}};
+    CHECK(std::holds_alternative<compiled::VisualOnlyReachability>(
+        compiled::resolve_reachability({}, key, current, sibling)));
+    CHECK(std::holds_alternative<compiled::FullReachability>(
+        compiled::resolve_reachability({}, key, current, current)));
+    CHECK(std::holds_alternative<compiled::FullReachability>(
+        compiled::resolve_reachability(rules, coin, current, sibling)));
+    CHECK(std::holds_alternative<compiled::VisualOnlyReachability>(
+        compiled::resolve_reachability(rules, coin, current, sibling, {"far"})));
+    const auto exact = compiled::resolve_reachability(rules, key, current, sibling, {"far"});
+    CHECK(compiled::reachability_allows(exact, inspect));
+    CHECK_FALSE(compiled::reachability_allows(exact, id<VerbId>("use")));
+}
+
 TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind restores caller")
 {
     const auto project = staged_scene_fixture();
@@ -554,7 +611,8 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
         },
         &composition, RoomPresentationResolveMode::StagedScene);
     REQUIRE(staged);
-    CHECK(composition.calls == 0);
+    // Staged Rooms resolve visual composition but never admit exploration input.
+    CHECK(composition.calls == 1);
     CHECK(staged.value().presentation.visit.room == id<RoomId>("hall"));
     CHECK(staged.value().eligible_subjects.empty());
     CHECK(staged.value().presentation.hotspots.empty());

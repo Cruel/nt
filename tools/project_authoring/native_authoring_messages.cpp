@@ -99,7 +99,7 @@ struct Message {
     std::string path;
     Json authored;
     Json markup = "plain";
-    Json cues;
+    Json cues = nullptr;
 };
 
 void register_message(std::map<std::string, Message>& messages, const Json& localization,

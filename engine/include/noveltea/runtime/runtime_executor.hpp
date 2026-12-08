@@ -257,6 +257,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> navigate(const core::RoomExitId& exit);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);
+    [[nodiscard]] core::Result<void, RuntimeExecutionError>
+    interact_scripted(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings);
+    [[nodiscard]] std::optional<core::compiled::Reachability>
+    exploration_reachability(const core::compiled::InteractionSubject& subject) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> start_transient(const core::SceneId& scene);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     start_transient(const core::DialogueId& dialogue);
@@ -401,9 +405,13 @@ private:
     run_interaction_unit(std::string_view runtime_locale);
     [[nodiscard]] core::Result<void, RuntimeExecutionError>
     interact_in_context(core::VerbId verb, std::vector<core::InteractionSubjectBinding> bindings,
-                        std::optional<core::SceneFramePosition> scene_next_position);
+                        std::optional<core::SceneFramePosition> scene_next_position,
+                        bool scripted = false);
     [[nodiscard]] bool
-    interaction_subject_available(const core::compiled::InteractionSubject& subject) const;
+    interaction_subject_available(const core::compiled::InteractionSubject& subject,
+                                  const core::VerbId* verb = nullptr) const;
+    [[nodiscard]] bool
+    interaction_subject_exists(const core::compiled::InteractionSubject& subject) const;
     [[nodiscard]] bool gameplay_command_is_immediate(const core::GameplayCommand& command) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> apply_immediate_gameplay_command(
         const core::GameplayCommand& command, core::SessionState& state, RuntimeWorld& world,

@@ -180,6 +180,7 @@ export async function exportProjectToPlatform(
     project: AuthoringProject;
     diagnostics: readonly ProjectValidationDiagnostic[];
     runtimeAssetReferences?: readonly string[];
+    sourceRevisions?: Readonly<Record<string, string>>;
   }>,
 ): Promise<PlatformStageResult> {
   let request: ProjectPlatformExportRequest;
@@ -289,6 +290,9 @@ export async function exportProjectToPlatform(
         ...(reusableAdmission?.runtimeAssetReferences
           ? { admittedRuntimeAssetReferences: reusableAdmission.runtimeAssetReferences }
           : {}),
+        ...(reusableAdmission?.sourceRevisions
+          ? { admittedSourceRevisions: reusableAdmission.sourceRevisions }
+          : {}),
       });
       if (verified.status === 'rejected')
         return failure(operationId, collectProjectValidationDiagnostics(verified.diagnostics));
@@ -304,6 +308,9 @@ export async function exportProjectToPlatform(
         ...(reusableAdmission
           ? {
               admittedAuthoringDiagnostics: reusableAdmission.diagnostics,
+              ...(reusableAdmission.sourceRevisions
+                ? { admittedSourceRevisions: reusableAdmission.sourceRevisions }
+                : {}),
               ...(reusableAdmission.runtimeAssetReferences
                 ? { admittedRuntimeAssetReferences: reusableAdmission.runtimeAssetReferences }
                 : {}),

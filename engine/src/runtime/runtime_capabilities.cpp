@@ -407,13 +407,15 @@ RuntimeCapabilitySet::character_location(const core::CharacterId& character) con
 }
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_interactable_location(
-    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target) const
+    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+    bool require_drop, std::optional<core::DropSelection> drop) const
 {
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable move"),
         [&](RuntimeCommandGateway* gateway) {
             return gateway->request_interactable_location(std::move(interactable),
-                                                          std::move(target));
+                                                          std::move(target), require_drop,
+                                                          std::move(drop));
         });
 }
 
@@ -427,6 +429,29 @@ RuntimeCapabilitySet::request_character_location(core::CharacterId character,
                                   std::move(character), std::move(target), std::nullopt,
                                   std::nullopt);
                           });
+}
+
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeCapabilitySet::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Interactable, "Canonical Interactable visibility"),
+        [&](const RuntimeCommandGateway* gateway) {
+            return gateway->interactable_visibility(interactable);
+        });
+}
+
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::move_interactable_offscreen(
+    const core::InteractableInstanceId& interactable, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node,
+    RuntimePublicationRevision revision) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Interactable, "Off-screen Interactable relocation"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->move_interactable_offscreen(interactable, room, mount, node, revision);
+        });
 }
 
 core::Result<void, core::Diagnostics>

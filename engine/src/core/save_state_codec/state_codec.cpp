@@ -1,7 +1,129 @@
 #include "internal.hpp"
 
+#include <limits>
+
 namespace noveltea::core::save_state_codec {
 namespace {
+
+nlohmann::json encode_dynamic_occurrence(const InteractableState::DynamicRoomOccurrence& value)
+{
+    if (const auto* legacy = std::get_if<RoomPlacementId>(&value.placement))
+        return {{"room", value.room.text()}, {"kind", "room-placement"},
+                {"placement", legacy->text()}};
+    const auto& drop = std::get<StageRootDropPlacement>(value.placement);
+    const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&drop.mount_key.owner);
+    const nlohmann::json owner =
+        continuous ? nlohmann::json{{"kind", "continuous-stage"}, {"stage", continuous->stage.text()}}
+                   : nlohmann::json{{"kind", "room"}, {"room", value.room.text()}};
+    return {{"room", value.room.text()},
+            {"kind", "stage-root"},
+            {"mountKey", {{"owner", owner}, {"slot", drop.mount_key.slot.text()}}},
+            {"stagePosition", {drop.stage_position.x, drop.stage_position.y, drop.stage_position.z}},
+            {"stageRotation", {drop.stage_rotation.x, drop.stage_rotation.y,
+                               drop.stage_rotation.z, drop.stage_rotation.w}},
+            {"scale", drop.scale},
+            {"painterOrder", drop.painter_order},
+            {"zpos", drop.zpos}};
+}
+
+std::optional<InteractableState::DynamicRoomOccurrence>
+decode_dynamic_occurrence(Decoder& d, const nlohmann::json& value, std::string_view pointer)
+{
+    const auto* kind_value = d.member(value, "kind", pointer);
+    const auto* room_value = d.member(value, "room", pointer);
+    auto kind = kind_value ? d.string(*kind_value, child(pointer, "kind")) : std::nullopt;
+    auto room = room_value ? d.id<RoomId>(*room_value, child(pointer, "room")) : std::nullopt;
+    if (!kind || !room)
+        return std::nullopt;
+    if (*kind == "room-placement") {
+        if (!d.object(value, pointer, {"room", "kind", "placement"}))
+            return std::nullopt;
+        const auto* placement = d.member(value, "placement", pointer);
+        auto id = placement ? d.id<RoomPlacementId>(*placement, child(pointer, "placement"))
+                            : std::nullopt;
+        if (id)
+            return InteractableState::DynamicRoomOccurrence{*room, *id};
+        return std::nullopt;
+    }
+    if (*kind != "stage-root") {
+        d.error(k_variant, "Unknown dynamic Room occurrence kind.", child(pointer, "kind"));
+        return std::nullopt;
+    }
+    if (!d.object(value, pointer, {"room", "kind", "mountKey", "stagePosition", "stageRotation",
+                                  "scale", "painterOrder", "zpos"}))
+        return std::nullopt;
+    const auto* mount = d.member(value, "mountKey", pointer);
+    const auto mp = child(pointer, "mountKey");
+    if (!mount || !d.object(*mount, mp, {"owner", "slot"}))
+        return std::nullopt;
+    const auto* slot_value = d.member(*mount, "slot", mp);
+    auto slot = slot_value ? d.id<StageMountSlotId>(*slot_value, child(mp, "slot")) : std::nullopt;
+    const auto* owner_value = d.member(*mount, "owner", mp);
+    const auto op = child(mp, "owner");
+    if (!slot || !owner_value)
+        return std::nullopt;
+    const auto* owner_kind_value = d.member(*owner_value, "kind", op);
+    auto owner_kind = owner_kind_value ? d.string(*owner_kind_value, child(op, "kind")) : std::nullopt;
+    std::optional<PresentationOwner> owner;
+    if (owner_kind && *owner_kind == "room" && d.object(*owner_value, op, {"kind", "room"})) {
+        const auto* entry = d.member(*owner_value, "room", op);
+        if (entry)
+            if (auto id = d.id<RoomId>(*entry, child(op, "room")))
+                owner = RoomPresentationOwner{*id};
+    } else if (owner_kind && *owner_kind == "continuous-stage" &&
+               d.object(*owner_value, op, {"kind", "stage"})) {
+        const auto* entry = d.member(*owner_value, "stage", op);
+        if (entry)
+            if (auto id = d.id<StageId>(*entry, child(op, "stage")))
+                owner = ContinuousStagePresentationOwner{*id};
+    }
+    if (!owner) {
+        d.error(k_variant, "Invalid durable Drop Surface mount owner.", op);
+        return std::nullopt;
+    }
+    const auto scalar = [&](const nlohmann::json& entry, std::string_view p) -> std::optional<float> {
+        const auto number = d.finite_number(entry, p);
+        if (!number)
+            return std::nullopt;
+        if (std::abs(*number) > std::numeric_limits<float>::max()) {
+            d.error(k_value, "Drop placement number exceeds finite float range.", std::string(p));
+            return std::nullopt;
+        }
+        return static_cast<float>(*number);
+    };
+    const auto vector = [&]<std::size_t N>(std::string_view field) -> std::optional<std::array<float, N>> {
+        const auto* entry = d.member(value, field, pointer);
+        const auto p = child(pointer, field);
+        if (!entry || !entry->is_array() || entry->size() != N) {
+            d.error(k_value, "Invalid drop placement vector length.", p);
+            return std::nullopt;
+        }
+        std::array<float, N> result{};
+        for (std::size_t i = 0; i < N; ++i) {
+            auto number = scalar((*entry)[i], child(p, std::to_string(i)));
+            if (!number)
+                return std::nullopt;
+            result[i] = *number;
+        }
+        return result;
+    };
+    auto position = vector.template operator()<3>("stagePosition");
+    auto rotation = vector.template operator()<4>("stageRotation");
+    const auto* scale_value = d.member(value, "scale", pointer);
+    const auto* zpos_value = d.member(value, "zpos", pointer);
+    const auto* order_value = d.member(value, "painterOrder", pointer);
+    auto scale = scale_value ? scalar(*scale_value, child(pointer, "scale")) : std::nullopt;
+    auto zpos = zpos_value ? scalar(*zpos_value, child(pointer, "zpos")) : std::nullopt;
+    auto order = order_value ? d.integer<std::int32_t>(*order_value, child(pointer, "painterOrder"))
+                             : std::nullopt;
+    if (!position || !rotation || !scale || !zpos || !order)
+        return std::nullopt;
+    return InteractableState::DynamicRoomOccurrence{
+        *room, StageRootDropPlacement{{*owner, *slot},
+                                      {(*position)[0], (*position)[1], (*position)[2]},
+                                      {(*rotation)[0], (*rotation)[1], (*rotation)[2], (*rotation)[3]},
+                                      *scale, *order, *zpos}};
+}
 
 nlohmann::json encode_character_location(const CharacterWorldLocation& location)
 {
@@ -453,9 +575,7 @@ Result<nlohmann::json, Diagnostics> encode_save_state_impl(const CompiledProject
     for (const auto& value : save.interactables) {
         nlohmann::json dynamic_room_occurrence = nullptr;
         if (value.dynamic_room_occurrence)
-            dynamic_room_occurrence = {
-                {"room", value.dynamic_room_occurrence->room.text()},
-                {"placement", value.dynamic_room_occurrence->placement.text()}};
+            dynamic_room_occurrence = encode_dynamic_occurrence(*value.dynamic_room_occurrence);
         interactables.push_back({{"id", value.interactable.text()},
                                  {"location", encode_location(value.location)},
                                  {"enabled", value.enabled},
@@ -898,24 +1018,9 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const nlohmann::json&
             bool dynamic_occurrence_ok = dynamic_occurrence != nullptr;
             if (dynamic_occurrence && !dynamic_occurrence->is_null()) {
                 const auto dynamic_pointer = child(pointer, "dynamicRoomOccurrence");
-                if (!d.object(*dynamic_occurrence, dynamic_pointer, {"placement", "room"})) {
-                    dynamic_occurrence_ok = false;
-                } else {
-                    const auto* room_value = d.member(*dynamic_occurrence, "room", dynamic_pointer);
-                    const auto* placement_value =
-                        d.member(*dynamic_occurrence, "placement", dynamic_pointer);
-                    auto room = room_value
-                                    ? d.id<RoomId>(*room_value, child(dynamic_pointer, "room"))
-                                    : std::nullopt;
-                    auto placement =
-                        placement_value ? d.id<RoomPlacementId>(*placement_value,
-                                                                child(dynamic_pointer, "placement"))
-                                        : std::nullopt;
-                    dynamic_occurrence_ok = room.has_value() && placement.has_value();
-                    if (dynamic_occurrence_ok)
-                        saved_dynamic_occurrence = InteractableState::DynamicRoomOccurrence{
-                            std::move(*room), std::move(*placement)};
-                }
+                saved_dynamic_occurrence =
+                    decode_dynamic_occurrence(d, *dynamic_occurrence, dynamic_pointer);
+                dynamic_occurrence_ok = saved_dynamic_occurrence.has_value();
             }
             return interactable && saved_location && saved_enabled && saved_visible &&
                            saved_quantity && dynamic_occurrence_ok

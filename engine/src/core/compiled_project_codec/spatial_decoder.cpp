@@ -478,6 +478,118 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
     return result;
 }
 
+std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
+                                              const std::string& path);
+
+std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    if (!value.is_object()) {
+        decoder.error(k_code_type, "Expected Drop Surface object.", path);
+        return std::nullopt;
+    }
+    const auto* kind_value = decoder.member(value, "kind", path);
+    if (!kind_value)
+        return std::nullopt;
+    const auto kind = decoder.string(*kind_value, pointer_child(path, "kind"));
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "world-slots") {
+        if (!decoder.object(value, path, {"kind", "slots"}))
+            return std::nullopt;
+        const auto* entries = decoder.member(value, "slots", path);
+        if (!entries)
+            return std::nullopt;
+        auto slots = decoder.array<DropSlot>(
+            *entries, pointer_child(path, "slots"),
+            [&](const Json& entry, const std::string& p) -> std::optional<DropSlot> {
+                if (!decoder.object(entry, p, {"anchor", "radius"}))
+                    return std::nullopt;
+                const auto* address_value = decoder.member(entry, "anchor", p);
+                if (!address_value)
+                    return std::nullopt;
+                auto anchor = stage_address(decoder, *address_value, pointer_child(p, "anchor"));
+                if (!anchor)
+                    return std::nullopt;
+                return DropSlot{std::move(*anchor), number_field(decoder, entry, p, "radius", 0)};
+            });
+        if (!slots)
+            return std::nullopt;
+        return DropSurface{WorldDropSlots{std::move(*slots)}};
+    }
+    const bool canvas = *kind == "canvas-region";
+    if (!canvas && *kind != "world-plane") {
+        decoder.error(k_code_variant, "Unknown Drop Surface kind.", pointer_child(path, "kind"));
+        return std::nullopt;
+    }
+    if (canvas) {
+        if (!decoder.object(value, path, {"kind", "bounds", "polygon", "mask", "depthMask"}))
+            return std::nullopt;
+    } else if (!decoder.object(value, path, {"kind", "bounds", "mask"})) {
+        return std::nullopt;
+    }
+    const auto* bounds = decoder.member(value, "bounds", path);
+    if (!bounds)
+        return std::nullopt;
+    DropRegion region{rectangle(decoder, *bounds, pointer_child(path, "bounds")), {},
+                      reference_field<AssetId>(decoder, value, path, "mask", "asset")};
+    if (const auto* polygon = field(value, "polygon")) {
+        const auto p = pointer_child(path, "polygon");
+        if (!polygon->is_array() || polygon->size() < 3 ||
+            polygon->size() > max_input_region_polygon_vertices) {
+            decoder.error(k_code_type, "Expected 3–128 normalized polygon vertices.", p);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < polygon->size(); ++i) {
+            const auto& point = (*polygon)[i];
+            const auto ip = pointer_index(p, i);
+            if (!point.is_array() || point.size() != 2) {
+                decoder.error(k_code_type, "Expected two UV coordinates.", ip);
+                return std::nullopt;
+            }
+            region.polygon.push_back({number(decoder, point[0], pointer_index(ip, 0)),
+                                      number(decoder, point[1], pointer_index(ip, 1))});
+        }
+    }
+    if (!canvas)
+        return DropSurface{WorldDropPlane{std::move(region)}};
+    std::optional<DropDepthMask> depth;
+    if (const auto* entry = field(value, "depthMask")) {
+        const auto p = pointer_child(path, "depthMask");
+        if (!decoder.object(*entry, p, {"image", "minScale", "maxScale", "painterOrder", "zpos"}))
+            return std::nullopt;
+        auto image = reference_field<AssetId>(decoder, *entry, p, "image", "asset", true);
+        const auto* min_scale = decoder.member(*entry, "minScale", p);
+        const auto* max_scale = decoder.member(*entry, "maxScale", p);
+        if (!image || !min_scale || !max_scale)
+            return std::nullopt;
+        depth = DropDepthMask{*image, number(decoder, *min_scale, pointer_child(p, "minScale")),
+                              number(decoder, *max_scale, pointer_child(p, "maxScale"))};
+        if (const auto* order = field(*entry, "painterOrder")) {
+            const auto op = pointer_child(p, "painterOrder");
+            if (!order->is_array() || order->size() != 2) {
+                decoder.error(k_code_type, "Expected painter order range.", op);
+                return std::nullopt;
+            }
+            const auto low = decoder.integer<std::int32_t>((*order)[0], pointer_index(op, 0));
+            const auto high = decoder.integer<std::int32_t>((*order)[1], pointer_index(op, 1));
+            if (!low || !high)
+                return std::nullopt;
+            depth->painter_order = std::array<std::int32_t, 2>{*low, *high};
+        }
+        if (const auto* zpos = field(*entry, "zpos")) {
+            const auto zp = pointer_child(p, "zpos");
+            if (!zpos->is_array() || zpos->size() != 2) {
+                decoder.error(k_code_type, "Expected zpos range.", zp);
+                return std::nullopt;
+            }
+            depth->zpos = std::array<float, 2>{number(decoder, (*zpos)[0], pointer_index(zp, 0)),
+                                               number(decoder, (*zpos)[1], pointer_index(zp, 1))};
+        }
+    }
+    return DropSurface{CanvasDropRegion{std::move(region), std::move(depth)}};
+}
+
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
@@ -498,6 +610,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "inputRegion",
                          "inputRegions",
                          "layoutSurface",
+                         "dropSurface",
                          "text",
                          "composition",
                          "children",
@@ -768,6 +881,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     LayoutSurface{*layout, *surface, material(decoder, *item, p)});
         }
     }
+    if (const auto* item = field(value, "dropSurface"))
+        if (auto surface = drop_surface(decoder, *item, pointer_child(path, "dropSurface")))
+            result.attachments.emplace_back(std::move(*surface));
     if (const auto* item = field(value, "text")) {
         const auto p = pointer_child(path, "text");
         if (decoder.object(*item, p,
@@ -1369,7 +1485,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                                                      const Json& document)
 {
     if (!field(document, "stages") && !field(document, "compositions") &&
-        !field(document, "roomStageMounts") && !field(document, "motionTracks"))
+        !field(document, "roomStageMounts") && !field(document, "roomDropSurfaces") &&
+        !field(document, "motionTracks"))
         return {};
     auto definitions = std::make_shared<SpatialDefinitions>();
     if (const auto* values = field(document, "stages")) {
@@ -1378,7 +1495,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
                 if (!decoder.object(
                         value, path,
-                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity"}))
+                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity", "cast"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -1398,6 +1515,42 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
                 stage.motion_tracks = motion_tracks(decoder, value, path);
+                if (const auto* entries = field(value, "cast")) {
+                    auto cast = decoder.array<StageCastEntry>(
+                        *entries, pointer_child(path, "cast"),
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<StageCastEntry> {
+                            if (!decoder.object(
+                                    item, p, {"id", "node", "character", "condition", "visible"}))
+                                return std::nullopt;
+                            const auto* id = decoder.member(item, "id", p);
+                            const auto* node = decoder.member(item, "node", p);
+                            auto entry_id =
+                                id ? decoder.id<StageCastEntryId>(*id, pointer_child(p, "id"))
+                                   : std::nullopt;
+                            auto slot = node ? node_path(decoder, *node, pointer_child(p, "node"))
+                                             : std::nullopt;
+                            auto character = reference_field<CharacterId>(
+                                decoder, item, p, "character", "character", true);
+                            bool valid = false;
+                            auto condition = decode_optional_condition(decoder, item, p, valid);
+                            if (!entry_id || !slot || !character || !valid || !condition)
+                                return std::nullopt;
+                            bool visible = true;
+                            if (const auto* v = field(item, "visible")) {
+                                const auto decoded =
+                                    decoder.boolean(*v, pointer_child(p, "visible"));
+                                if (!decoded)
+                                    return std::nullopt;
+                                visible = *decoded;
+                            }
+                            return StageCastEntry{*entry_id, std::move(*slot), *character,
+                                                  std::move(*condition), visible};
+                        });
+                    if (!cast)
+                        return std::nullopt;
+                    stage.cast = std::move(*cast);
+                }
                 if (const auto* continuity = field(value, "continuity")) {
                     const auto decoded = decoder.enumeration<StageContinuity>(
                         *continuity, pointer_child(path, "continuity"),
@@ -1472,8 +1625,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 auto mounts = decoder.array<RoomStageMount>(
                     value, path,
                     [&](const Json& item, const std::string& p) -> std::optional<RoomStageMount> {
-                        if (!decoder.object(item, p,
-                                            {"slotId", "stage", "signalBindings", "camera"}))
+                        if (!decoder.object(
+                                item, p,
+                                {"slotId", "stage", "signalBindings", "camera", "slotClaims"}))
                             return std::nullopt;
                         const auto* slot_value = decoder.member(item, "slotId", p);
                         auto slot = slot_value ? decoder.id<StageMountSlotId>(
@@ -1503,10 +1657,73 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                     return std::nullopt;
                             }
                         }
-                        return RoomStageMount{*slot, *stage, std::move(bindings), camera};
+                        std::vector<RoomStageSlotClaim> claims;
+                        if (const auto* claim_values = field(item, "slotClaims")) {
+                            auto decoded = decoder.array<RoomStageSlotClaim>(
+                                *claim_values, pointer_child(p, "slotClaims"),
+                                [&](const Json& claim,
+                                    const std::string& cp) -> std::optional<RoomStageSlotClaim> {
+                                    if (!decoder.object(claim, cp,
+                                                        {"node", "placementId", "group"}))
+                                        return std::nullopt;
+                                    const auto* node = decoder.member(claim, "node", cp);
+                                    const auto* placement =
+                                        decoder.member(claim, "placementId", cp);
+                                    if (!node || !placement)
+                                        return std::nullopt;
+                                    auto path =
+                                        node_path(decoder, *node, pointer_child(cp, "node"));
+                                    auto id = decoder.id<RoomPlacementId>(
+                                        *placement, pointer_child(cp, "placementId"));
+                                    if (!path || !id)
+                                        return std::nullopt;
+                                    std::optional<std::string> group;
+                                    if (const auto* value = field(claim, "group")) {
+                                        auto parsed = decoder.id<RoomPlacementId>(
+                                            *value, pointer_child(cp, "group"));
+                                        if (!parsed)
+                                            return std::nullopt;
+                                        group = parsed->text();
+                                    }
+                                    return RoomStageSlotClaim{std::move(*path), *id,
+                                                              std::move(group)};
+                                });
+                            if (!decoded)
+                                return std::nullopt;
+                            claims = std::move(*decoded);
+                        }
+                        return RoomStageMount{*slot, *stage, std::move(bindings), camera,
+                                              std::move(claims)};
                     });
                 if (room && mounts)
                     definitions->room_mounts.emplace(*room, std::move(*mounts));
+            }
+    }
+    if (const auto* values = field(document, "roomDropSurfaces")) {
+        if (!values->is_object())
+            decoder.error(k_code_type, "Expected Room Drop Surface mapping.", "/roomDropSurfaces");
+        else
+            for (const auto& [key, value] : values->items()) {
+                const auto path = pointer_child("/roomDropSurfaces", key);
+                const auto room = decoder.id<RoomId>(key, path);
+                auto claims = decoder.array<DropSurfaceClaim>(
+                    value, path,
+                    [&](const Json& item, const std::string& p) -> std::optional<DropSurfaceClaim> {
+                        if (!decoder.object(item, p, {"slotId", "node"}))
+                            return std::nullopt;
+                        const auto* slot_value = decoder.member(item, "slotId", p);
+                        const auto* node_value = decoder.member(item, "node", p);
+                        if (!slot_value || !node_value)
+                            return std::nullopt;
+                        auto slot =
+                            decoder.id<StageMountSlotId>(*slot_value, pointer_child(p, "slotId"));
+                        auto node = stage_address(decoder, *node_value, pointer_child(p, "node"));
+                        if (!slot || !node)
+                            return std::nullopt;
+                        return DropSurfaceClaim{std::move(*slot), std::move(*node)};
+                    });
+                if (room && claims)
+                    definitions->room_drop_surfaces.emplace(*room, std::move(*claims));
             }
     }
     return definitions;
