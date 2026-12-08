@@ -1438,7 +1438,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                                            {"rmlui-decorator", MaterialRole::RmlUiDecorator},
                                            {"rmlui-filter", MaterialRole::RmlUiFilter},
                                            {"postprocess", MaterialRole::Postprocess},
-                                           {"hotspot-overlay", MaterialRole::HotspotOverlay}})
+                                           {"hotspot-overlay", MaterialRole::HotspotOverlay},
+                                           {"transition", MaterialRole::Transition}})
                                     : std::nullopt;
                     auto parameters =
                         parameters_value

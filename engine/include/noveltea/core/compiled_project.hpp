@@ -306,6 +306,7 @@ enum class MaterialRole : std::uint8_t {
     RmlUiFilter,
     Postprocess,
     HotspotOverlay,
+    Transition,
 };
 enum class MaterialParameterType : std::uint8_t {
     Float,

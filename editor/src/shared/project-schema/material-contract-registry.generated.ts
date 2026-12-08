@@ -8,6 +8,7 @@ export const materialContractRoleIds = [
   'rmlui-decorator',
   'postprocess',
   'hotspot-overlay',
+  'transition',
 ] as const;
 
 export const materialContractPresetIds = [
@@ -27,6 +28,10 @@ export const materialContractPresetIds = [
   'postprocess-tint',
   'hotspot-overlay-alpha',
   'hotspot-overlay-custom',
+  'transition-dissolve',
+  'transition-rule-mask',
+  'transition-wipe',
+  'transition-iris',
 ] as const;
 
 export const materialContractFingerprints = {
@@ -48,6 +53,10 @@ export const materialContractFingerprints = {
     'sha256:7379c072c2c57ad0d5f3bab480bf6487600acdc80d0ea9e4a3b29c900d5adc1f',
   'hotspot-overlay-custom':
     'sha256:252bf9943585748a6647bf4243375ac1c922224be11f52dffa2a7d1ed745eb6d',
+  'transition-dissolve': 'sha256:6c82a2140fb59c94873c8cea8cae8eff5456924ab0e115a85c4db0fbea507657',
+  'transition-rule-mask': 'sha256:9f6ccb492b65e20ee1b4c2f6984107dc646a83e2592eec239eea7d4ac8793887',
+  'transition-wipe': 'sha256:28a35dbc894fafd0154d87d3de3de452e873ed0d1b3e0a93ee9dabe824c1ec8b',
+  'transition-iris': 'sha256:6928a859c7238b476279106fcafa8f289ffbb29661da9eabe81a89ea9af370d1',
 } as const;
 
 export const materialContractRegistry = {
@@ -116,6 +125,22 @@ export const materialContractRegistry = {
     {
       ...registry.presets[15],
       contractFingerprint: materialContractFingerprints['hotspot-overlay-custom'],
+    },
+    {
+      ...registry.presets[16],
+      contractFingerprint: materialContractFingerprints['transition-dissolve'],
+    },
+    {
+      ...registry.presets[17],
+      contractFingerprint: materialContractFingerprints['transition-rule-mask'],
+    },
+    {
+      ...registry.presets[18],
+      contractFingerprint: materialContractFingerprints['transition-wipe'],
+    },
+    {
+      ...registry.presets[19],
+      contractFingerprint: materialContractFingerprints['transition-iris'],
     },
   ],
 } as const;

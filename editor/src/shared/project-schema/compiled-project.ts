@@ -79,6 +79,7 @@ const compiledMaterialRoleSchema = z.enum([
   'rmlui-filter',
   'postprocess',
   'hotspot-overlay',
+  'transition',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',

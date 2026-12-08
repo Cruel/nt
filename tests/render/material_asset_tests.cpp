@@ -783,8 +783,20 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 {
     const auto roles = noveltea::material_role_contracts();
     const auto presets = noveltea::material_preset_contracts();
-    REQUIRE(roles.size() == 5);
-    REQUIRE(presets.size() == 16);
+    REQUIRE(roles.size() == 6);
+    REQUIRE(presets.size() == 20);
+
+    const auto* transition_role = noveltea::material_role_contract("transition");
+    REQUIRE(transition_role != nullptr);
+    REQUIRE(transition_role->samplers.size() == 3);
+    CHECK(transition_role->samplers[0].name == "s_source");
+    CHECK(transition_role->samplers[0].stage == 0);
+    CHECK(transition_role->samplers[0].source_ownership == "renderer");
+    CHECK(transition_role->samplers[1].name == "s_target");
+    CHECK(transition_role->samplers[1].stage == 1);
+    CHECK(transition_role->samplers[1].source_ownership == "renderer");
+    CHECK(transition_role->samplers[2].stage == 2);
+    CHECK(transition_role->samplers[2].source_ownership == "author");
 
     const auto* engine_role = noveltea::material_role_contract("engine-2d");
     REQUIRE(engine_role != nullptr);

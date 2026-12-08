@@ -169,6 +169,45 @@ describe('canonical Material shader lowering', () => {
     });
   });
 
+  it('lowers Transition Material inputs and requires an author-owned rule texture', async () => {
+    const project = createAuthoringProject();
+    project.materials.wipe = {
+      id: 'wipe',
+      label: 'Wipe',
+      data: defaultMaterialData('Wipe', 'transition-rule-mask'),
+    };
+    const missing = await buildShaderMaterialProject(project);
+    expect(missing.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: '/materials/wipe/data/textures/s_rule/source' }),
+    ]));
+
+    project.materials.wipe.data.textures = {
+      s_rule: { source: { uri: 'project:/assets/images/noise.png' } },
+    };
+    const built = await buildShaderMaterialProject(project);
+    expect(built.diagnostics).toEqual([]);
+    expect(built.project.shaders['preset-transition-rule-mask']).toMatchObject({
+      roles: ['transition'],
+      uniforms: { u_progress: { type: 'float', binding: 'engine.transition_progress' } },
+      samplers: {
+        s_source: { stage: 0, binding: 'engine.transition_source' },
+        s_target: { stage: 1, binding: 'engine.transition_target' },
+        s_rule: { stage: 2, binding: null },
+      },
+    });
+    expect(built.project.materials.wipe?.textures.s_rule?.source).toBe(
+      'project:/assets/images/noise.png',
+    );
+    project.materials.wipe.data.textures.s_source = {
+      source: { uri: 'project:/assets/images/noise.png' },
+    };
+    expect(validateMaterialData(project, 'wipe', project.materials.wipe)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/materials/wipe/data/textures/s_source/source' }),
+      ]),
+    );
+  });
+
   it('resolves single-parent sparse overrides with provenance and rejects cycles', () => {
     const project = createAuthoringProject();
     project.materials.base = {

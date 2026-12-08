@@ -253,6 +253,104 @@
         "blend": "premultiplied-alpha",
         "outputAlpha": "premultiplied"
       }
+    },
+    {
+      "id": "transition",
+      "reservedInterface": {
+        "attributes": [
+          {
+            "name": "a_position",
+            "physicalType": "vec2",
+            "semantic": "POSITION"
+          },
+          {
+            "name": "a_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          }
+        ],
+        "varyings": [
+          {
+            "name": "v_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          }
+        ],
+        "predefinedUniforms": [
+          {
+            "name": "u_modelViewProj",
+            "physicalType": "mat4",
+            "semantic": "bgfx.model_view_projection"
+          }
+        ],
+        "rendererUniforms": [],
+        "samplers": [
+          {
+            "name": "s_source",
+            "semantic": "engine.transition_source",
+            "physicalType": "texture2d",
+            "stage": 0,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "linear"
+            ],
+            "observation": "premultiplied-rgba"
+          },
+          {
+            "name": "s_target",
+            "semantic": "engine.transition_target",
+            "physicalType": "texture2d",
+            "stage": 1,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "linear"
+            ],
+            "observation": "premultiplied-rgba"
+          },
+          {
+            "name": "s_rule",
+            "semantic": "material.transition_rule",
+            "physicalType": "texture2d",
+            "stage": 2,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "linear"
+            ],
+            "observation": "red-normalized-coverage"
+          }
+        ]
+      },
+      "standardSemanticAvailability": [
+        {
+          "semantic": "engine.transition_progress",
+          "logicalType": "float"
+        },
+        {
+          "semantic": "engine.time",
+          "logicalType": "float"
+        },
+        {
+          "semantic": "engine.paint_dimensions",
+          "logicalType": "vec2"
+        },
+        {
+          "semantic": "engine.viewport_pixel_dimensions",
+          "logicalType": "vec2"
+        }
+      ],
+      "pipelineState": {
+        "blend": "replace",
+        "outputAlpha": "premultiplied"
+      }
     }
   ],
   "presets": [
@@ -661,6 +759,126 @@
       "preview": {
         "fixture": "hotspot-image-mask",
         "geometry": "sprite",
+        "background": "checker"
+      }
+    },
+    {
+      "id": "transition-dissolve",
+      "label": "Transition Dissolve",
+      "role": "transition",
+      "contractIdentity": "noveltea.material-preset:transition-dissolve:1",
+      "shader": {
+        "vertexSource": "engine:/vs_postprocess_tint.sc",
+        "fragmentSource": "engine:/fs_transition_dissolve.sc",
+        "varyingDefinition": "engine:/varying.def.sc",
+        "programName": "transition_dissolve",
+        "standardUniforms": {
+          "u_progress": "engine.transition_progress",
+          "u_time": "engine.time",
+          "u_resolution": "engine.viewport_pixel_dimensions"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_source": "required",
+          "s_target": "required",
+          "s_rule": "disabled"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "transition-dual-scene",
+        "geometry": "quad",
+        "background": "checker"
+      }
+    },
+    {
+      "id": "transition-rule-mask",
+      "label": "Transition Rule Mask",
+      "role": "transition",
+      "contractIdentity": "noveltea.material-preset:transition-rule-mask:1",
+      "shader": {
+        "vertexSource": "engine:/vs_postprocess_tint.sc",
+        "fragmentSource": "engine:/fs_transition_rule_mask.sc",
+        "varyingDefinition": "engine:/varying.def.sc",
+        "programName": "transition_rule_mask",
+        "standardUniforms": {
+          "u_progress": "engine.transition_progress",
+          "u_time": "engine.time",
+          "u_resolution": "engine.viewport_pixel_dimensions"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_source": "required",
+          "s_target": "required",
+          "s_rule": "required"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "transition-dual-scene",
+        "geometry": "quad",
+        "background": "checker"
+      }
+    },
+    {
+      "id": "transition-wipe",
+      "label": "Transition Wipe",
+      "role": "transition",
+      "contractIdentity": "noveltea.material-preset:transition-wipe:1",
+      "shader": {
+        "vertexSource": "engine:/vs_postprocess_tint.sc",
+        "fragmentSource": "engine:/fs_transition_wipe.sc",
+        "varyingDefinition": "engine:/varying.def.sc",
+        "programName": "transition_wipe",
+        "standardUniforms": {
+          "u_progress": "engine.transition_progress",
+          "u_time": "engine.time",
+          "u_resolution": "engine.viewport_pixel_dimensions"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_source": "required",
+          "s_target": "required",
+          "s_rule": "disabled"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "transition-dual-scene",
+        "geometry": "quad",
+        "background": "checker"
+      }
+    },
+    {
+      "id": "transition-iris",
+      "label": "Transition Iris",
+      "role": "transition",
+      "contractIdentity": "noveltea.material-preset:transition-iris:1",
+      "shader": {
+        "vertexSource": "engine:/vs_postprocess_tint.sc",
+        "fragmentSource": "engine:/fs_transition_iris.sc",
+        "varyingDefinition": "engine:/varying.def.sc",
+        "programName": "transition_iris",
+        "standardUniforms": {
+          "u_progress": "engine.transition_progress",
+          "u_time": "engine.time",
+          "u_resolution": "engine.viewport_pixel_dimensions"
+        }
+      },
+      "capabilities": {
+        "samplers": {
+          "s_source": "required",
+          "s_target": "required",
+          "s_rule": "disabled"
+        }
+      },
+      "defaultParameters": {},
+      "preview": {
+        "fixture": "transition-dual-scene",
+        "geometry": "quad",
         "background": "checker"
       }
     }

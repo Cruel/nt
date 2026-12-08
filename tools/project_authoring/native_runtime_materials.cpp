@@ -94,7 +94,8 @@ Json runtime_shader(const Json& effective, const Json& preset, const Json& role,
                 Json binding = nullptr;
                 if (sampler.contains("semantic") && sampler.at("semantic").is_string()) {
                     const auto semantic = sampler.at("semantic").get<std::string>();
-                    if (semantic == "engine.hotspot_image" || semantic == "engine.hotspot_mask")
+                    if (semantic == "engine.hotspot_image" || semantic == "engine.hotspot_mask" ||
+                        semantic == "engine.transition_source" || semantic == "engine.transition_target")
                         binding = semantic;
                 }
                 samplers[name] = {

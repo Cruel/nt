@@ -358,7 +358,9 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
                 renderer_owned = sampler.value("sourceOwnership", "") == "renderer";
                 if (sampler.contains("semantic") && sampler.at("semantic").is_string() &&
                     (sampler.at("semantic") == "engine.hotspot_image" ||
-                     sampler.at("semantic") == "engine.hotspot_mask"))
+                     sampler.at("semantic") == "engine.hotspot_mask" ||
+                     sampler.at("semantic") == "engine.transition_source" ||
+                     sampler.at("semantic") == "engine.transition_target"))
                     binding = sampler.at("semantic");
                 break;
             }

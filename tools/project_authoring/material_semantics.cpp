@@ -233,7 +233,7 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                 if (std::find(filters.array_range().begin(), filters.array_range().end(),
                               Json("inherit")) == filters.array_range().end())
                     value["filter"] = filters.at(0);
-                if (slot.contains("semantic"))
+                if (slot.contains("semantic") && text(&slot, "sourceOwnership") == "renderer")
                     value["binding"] = slot.at("semantic");
                 break;
             }
@@ -387,6 +387,17 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                     add(result, path + "/source/$ref", "material.texture.asset-kind",
                         "Texture Asset is not an image.", "warning");
             }
+        }
+    }
+    if (!custom && text(role, "id") == "transition") {
+        for (const auto& slot : role_samplers.array_range()) {
+            const auto name = text(&slot, "name");
+            if (text(&slot, "sourceOwnership") != "author" ||
+                !capabilities.contains(name) || capabilities.at(name) != "required")
+                continue;
+            if (!textures.contains(name) || !textures.at(name).contains("source"))
+                add(result, base + "/textures/" + escape(name), "material.texture.source-missing",
+                    "Required transition texture has no authored source.");
         }
     }
     for (const auto* field : {"vertexSource", "fragmentSource", "varyingDefinition"}) {
