@@ -560,6 +560,17 @@ marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOut
     return result;
 }
 
+std::optional<core::WorldPrimitive>
+world_attachment_edit_geometry(const core::StageAttachment& attachment)
+{
+    if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+        return region->shape;
+    if (const auto* drop = std::get_if<core::DropSurface>(&attachment))
+        if (const auto* plane = std::get_if<core::WorldDropPlane>(&drop->geometry))
+            return plane->region.bounds;
+    return std::nullopt;
+}
+
 std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStage& stage,
                                                          const core::WorldStageOutputFrame& output,
                                                          Vec2 start, Vec2 end)
@@ -602,24 +613,23 @@ std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStag
             x1 = std::max(x1, x);
             y1 = std::max(y1, y);
         };
-        for (const auto& draw : output.draws) {
-            if (draw.node != node.occurrence)
-                continue;
+        const auto include_geometry = [&](const core::Mat4& world,
+                                          const core::WorldPrimitive& shape) {
             has_bounds = true;
             Vec3 minimum, maximum;
-            if (const auto* rect = std::get_if<Rect>(&draw.shape)) {
+            if (const auto* rect = std::get_if<Rect>(&shape)) {
                 minimum = {rect->x, rect->y, 0};
                 maximum = {rect->x + rect->width, rect->y + rect->height, 0};
             } else {
-                const auto& box = std::get<core::InputBox>(draw.shape);
+                const auto& box = std::get<core::InputBox>(shape);
                 minimum = box.minimum;
                 maximum = box.maximum;
             }
             std::array<ClipPoint, 8> corners;
             for (int i = 0; i < 8; ++i)
                 corners[i] = homogeneous(core::transform_point(
-                    draw.world, {i & 1 ? maximum.x : minimum.x, i & 2 ? maximum.y : minimum.y,
-                                 i & 4 ? maximum.z : minimum.z}));
+                    world, {i & 1 ? maximum.x : minimum.x, i & 2 ? maximum.y : minimum.y,
+                            i & 4 ? maximum.z : minimum.z}));
             // Clip only depth before projecting. Side clipping would lose the
             // projected AABB of a box which completely encloses the viewport.
             for (int i = 0; i < 8; ++i)
@@ -651,11 +661,17 @@ std::vector<core::StageOccurrenceId> marquee_world_nodes(const core::MountedStag
                         include(p);
                     }
                 }
-        }
+        };
+        for (const auto& draw : output.draws)
+            if (draw.node == node.occurrence)
+                include_geometry(draw.world, draw.shape);
+        const auto pose = std::ranges::find(output.evaluated_nodes, node.occurrence,
+                                            &core::EvaluatedStageNode::occurrence);
+        if (pose != output.evaluated_nodes.end())
+            for (const auto& attachment : node.attachments)
+                if (const auto shape = world_attachment_edit_geometry(attachment))
+                    include_geometry(pose->transform.world, *shape);
         if (!has_bounds) {
-            const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& item) {
-                return item.occurrence == node.occurrence;
-            });
             if (pose != output.evaluated_nodes.end()) {
                 const auto p = homogeneous(
                     core::transform_point(pose->transform.world, pose->transform.local.pivot));
@@ -722,6 +738,37 @@ const core::MountedStageNode* pick_viewport_output(const core::StageSnapshot& sn
                     }
                 }
             }
+        if (!hit && ray && output.include_markers) {
+            const auto stage = std::ranges::find_if(
+                snapshot.stages, [&](const auto& item) { return item.key == geometry.stage; });
+            if (stage != snapshot.stages.end())
+                for (const auto& node : stage->nodes) {
+                    if (!core::stage_node_visible(*stage, node))
+                        continue;
+                    const auto pose = std::ranges::find(geometry.evaluated_nodes, node.occurrence,
+                                                        &core::EvaluatedStageNode::occurrence);
+                    if (pose == geometry.evaluated_nodes.end())
+                        continue;
+                    for (const auto& attachment : node.attachments) {
+                        const auto shape = world_attachment_edit_geometry(attachment);
+                        if (!shape)
+                            continue;
+                        std::optional<core::SpatialIntersection> intersection;
+                        if (const auto* rect = std::get_if<Rect>(&*shape))
+                            intersection =
+                                core::intersect_rectangle(*ray, pose->transform.world, *rect);
+                        else {
+                            const auto& box = std::get<core::InputBox>(*shape);
+                            intersection = core::intersect_box(*ray, pose->transform.world,
+                                                               box.minimum, box.maximum);
+                        }
+                        if (intersection && intersection->distance <= nearest) {
+                            nearest = intersection->distance;
+                            hit = node.occurrence;
+                        }
+                    }
+                }
+        }
     } else {
         for (auto draw = output.canvas.sprites.rbegin(); draw != output.canvas.sprites.rend();
              ++draw) {
@@ -1496,8 +1543,8 @@ frame_world_selection(const core::MountedStage& stage, const core::WorldStageOut
             if (draw.node == node.occurrence)
                 append_shape(extent, draw.world, draw.shape);
         for (const auto& attachment : node.attachments)
-            if (const auto* region = std::get_if<core::InputRegion>(&attachment))
-                append_shape(extent, pose->transform.world, region->shape);
+            if (const auto shape = world_attachment_edit_geometry(attachment))
+                append_shape(extent, pose->transform.world, *shape);
         ensure_extent(extent, *pose, 1, false);
         points.insert(points.end(), extent.begin(), extent.end());
     }

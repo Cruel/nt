@@ -43,6 +43,25 @@ unmounting clears that owner's desired state. The V1 save owner identifies the
 Stage, not its Room alias, and requires a canonical slot and valid node address
 on a continuous Stage mounted in the saved active Room.
 
+Internal inline-Stage lowering reserves the synthetic identity
+`room:<roomId>:<inlineId>`. The domain lowering function registers a
+room-local definition and mount slot together, rejecting duplicate identities
+or slots before publication. Its live mount uses the current Room visit as
+owner, not the continuous Stage owner. Focused identity lookup checks the
+owning Room's mount as well as the definition; a qualified identity cannot
+fall back to a standalone Stage. Ordinary record-ID parsing still rejects
+colons. This is an internal foundation for #735, not a second public Room
+source shape; V1 source admission still accepts only standalone Stage
+references.
+
+The standalone Stage editor exposes continuity and reverse Room usage,
+alongside neutral named Input Region and Drop Surface declarations. Room
+target bindings are not authored by these controls. World Input Boxes and
+Drop Planes participate in native viewport authoring selection, framing, and
+node transforms even without a rendered Mesh. Their local geometry remains
+editable independently in the inspector. Authoring helpers are not gameplay
+input targets and do not participate in static PNG rendering.
+
 The desired sparse transform map is distinct from authored definitions, mounted snapshots,
 and evaluated transforms. The Phase 2 domain transform order is authored base, desired
 overrides, Motion Track replace samples, finite-operation samples, Motion Track additive

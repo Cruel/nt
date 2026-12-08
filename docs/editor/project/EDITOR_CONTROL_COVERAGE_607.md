@@ -65,6 +65,13 @@ transaction (S), guarded by the captured origin and mask-source evidence.
 The Stage Visual Focus session and fields tests exercise the projection,
 editing and transaction boundaries.
 
+#734 adds the Stage ownership panel and neutral attachment inspector. Opening a
+referencing Room is local navigation (O). Continuity, Region and Drop Surface
+declarations are Stage-owned semantic edits (S) through the acknowledged
+native command queue. Number and ID entry remains local until blur; discrete
+choices and explicit add/remove actions commit one command. Stage editor
+tests exercise Room navigation and undo of continuity and attachment edits.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.

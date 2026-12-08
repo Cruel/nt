@@ -5,6 +5,10 @@
 
 namespace noveltea::editor_preview {
 
+// Local authoring geometry, independent of gameplay input admission.
+[[nodiscard]] std::optional<core::WorldPrimitive>
+world_attachment_edit_geometry(const core::StageAttachment& attachment);
+
 // Canonical authored YXZ angles for a native quaternion. Rotation gestures
 // compose in node-local space, never decompose a sheared world matrix.
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);

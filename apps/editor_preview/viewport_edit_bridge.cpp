@@ -1048,14 +1048,14 @@ void world_node_helpers(QuadBatch& batch, const core::WorldStageOutputFrame& geo
     // Render authoring geometry independently of gameplay input admission.
     // Non-interactive stacked outputs still show selected Input Regions.
     for (const auto& attachment : node.attachments) {
-        const auto* region = std::get_if<core::InputRegion>(&attachment);
-        if (!region)
+        const auto shape = world_attachment_edit_geometry(attachment);
+        if (!shape)
             continue;
-        if (const auto* rect = std::get_if<Rect>(&region->shape))
+        if (const auto* rect = std::get_if<Rect>(&*shape))
             world_helper_box(batch, geometry, world, {rect->x, rect->y, 0},
                              {rect->x + rect->width, rect->y + rect->height, 0}, color, true);
         else {
-            const auto& box = std::get<core::InputBox>(region->shape);
+            const auto& box = std::get<core::InputBox>(*shape);
             world_helper_box(batch, geometry, world, box.minimum, box.maximum, color, true);
         }
         has_helper = true;

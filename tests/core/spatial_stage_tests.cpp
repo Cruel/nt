@@ -130,6 +130,38 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
 
 } // namespace
 
+TEST_CASE("Inline Stage lowering reserves Room-qualified identities", "[spatial]")
+{
+    auto spatial = definitions();
+    const auto standalone = id<StageId>("canvas");
+    auto source = spatial.stages.find(standalone)->second;
+    source.continuity = StageContinuity::Continuous;
+    const auto slot = id<StageMountSlotId>("canvas");
+    const CurrentRoomPresentationOwner a{RoomVisitInstanceId::from_number(1), id<RoomId>("hall")};
+    const CurrentRoomPresentationOwner b{RoomVisitInstanceId::from_number(2), id<RoomId>("lobby")};
+    const auto first = lower_inline_room_stage(spatial, a, slot, source);
+    const auto second = lower_inline_room_stage(spatial, b, slot, source);
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK(first.value().stage.text() == "room:hall:canvas");
+    CHECK(second.value().stage.text() == "room:lobby:canvas");
+    CHECK(first.value().key == StageMountKey{a, slot});
+    CHECK(second.value().key == StageMountKey{b, slot});
+    const auto* inline_stage = resolve_focused_stage_identity(spatial, "room:hall:canvas");
+    REQUIRE(inline_stage);
+    CHECK(inline_stage->continuity == StageContinuity::RoomLocal);
+    CHECK(inline_stage->nodes.size() == source.nodes.size());
+    CHECK(resolve_focused_stage_identity(spatial, "canvas") ==
+          &spatial.stages.find(standalone)->second);
+    CHECK_FALSE(StageId::create("room:hall:canvas"));
+    CHECK_FALSE(resolve_focused_stage_identity(spatial, "room:hall:canvas:extra"));
+    CHECK_FALSE(resolve_focused_stage_identity(spatial, "room:other:canvas"));
+    CHECK_FALSE(lower_inline_room_stage(spatial, a, slot, source));
+    CHECK(spatial.room_mounts.find(a.room)->second.size() == 1);
+    const CurrentRoomPresentationOwner revisit{RoomVisitInstanceId::from_number(3), a.room};
+    CHECK(normalize_room_stage_mount(spatial, revisit, slot) == StageMountKey{revisit, slot});
+}
+
 TEST_CASE("Mounted Stage identity survives recomposition but never remount", "[spatial]")
 {
     auto source = definitions();

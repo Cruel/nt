@@ -28,6 +28,8 @@ import {
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
+import { StageOwnershipPanel } from './StageOwnershipPanel';
+import { StageAttachmentInspector } from './StageAttachmentInspector';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
@@ -925,6 +927,9 @@ export function StageEditor({
               {error}
             </p>
           )}
+          {!composition && (
+            <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
+          )}
           {selection ? (
             <>
               <div className="mb-2 font-medium">{selection.node.id}</div>
@@ -1006,6 +1011,40 @@ export function StageEditor({
                     {t('hotspots.focus.editRegions')}
                   </button>
                 )}
+              {!composition && !selection.compositionId && project && (
+                <StageAttachmentInspector
+                  key={`attachments:${selection.key}`}
+                  node={selection.node}
+                  nodePath={JSON.parse(selection.key) as string[]}
+                  roots={stage.data.nodes}
+                  space={space}
+                  project={project}
+                  disabled={!edit || selectedKeys.length !== 1}
+                  onChange={(change) => {
+                    const path = JSON.parse(selection.key) as string[];
+                    void commitSpatialNodes(
+                      collection,
+                      stageId,
+                      stage.data.nodes,
+                      (nodes) =>
+                        editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
+                          siblings.map((node) => (node.id === path.at(-1) ? change(node) : node)),
+                        ),
+                      t('stageAttachments.edit'),
+                    )
+                      .then((result) =>
+                        setError(
+                          result.ok
+                            ? null
+                            : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+                        ),
+                      )
+                      .catch((reason: unknown) =>
+                        setError(reason instanceof Error ? reason.message : String(reason)),
+                      );
+                  }}
+                />
+              )}
               {selection.node.text && project && (
                 <StageTextInspector
                   key={selection.key}

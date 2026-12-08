@@ -920,9 +920,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data.dump(), {}, composition, standalone_layout || room);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
+        const auto* focused_stage =
+            !composition && !standalone_layout && !room
+                ? core::resolve_focused_stage_identity(*typed.value().definitions, options.id)
+                : nullptr;
+        if (!composition && !standalone_layout && !room && !focused_stage)
+            throw Failure(4, "Focused Stage identity is not present in the prepared definitions.");
+        const auto focused_stage_id =
+            focused_stage ? std::optional{focused_stage->id} : std::nullopt;
         if (options.camera) {
-            const auto stage_id = checked_id<core::StageId>(options.id);
-            const auto& stage = typed.value().definitions->stages.at(stage_id);
+            const auto& stage = *focused_stage;
             const auto address_path = [](const core::StageNodeAddress& address) {
                 std::string path;
                 const auto append = [&](const core::StageNodePath& segment) {
@@ -1061,7 +1068,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!standalone_layout && !room) {
             const std::array<core::FeatureDependency, 1> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
-                            : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
+                            : core::FeatureDependency{focused_stage_id.value()}};
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));

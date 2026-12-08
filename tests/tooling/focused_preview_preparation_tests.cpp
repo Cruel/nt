@@ -373,6 +373,12 @@ int main(int argc, char** argv)
         require(session != nullptr, error);
         const auto snapshot = session->prepare_focused_working(0, "stage", "layered");
         require(snapshot.accepted, snapshot.error);
+        // V1 does not expose inline Stage source yet. A qualified identity
+        // must never fall back to the standalone Stage of the same local ID.
+        const auto inline_snapshot =
+            session->prepare_focused_working(0, "stage", "room:hall:layered");
+        require(!inline_snapshot.accepted,
+                "Current-format source admitted an unowned inline Stage identity.");
         cli::FocusedStageOptions options{
             .id = "layered", .request_id = "fixture", .width = 640, .height = 480};
         auto result = cli::prepare_focused_stage(snapshot, root, staging, options);
