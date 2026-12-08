@@ -59,6 +59,72 @@ struct Fixture {
 };
 } // namespace
 
+TEST_CASE("Text bounds resize stays in logical pixels on Canvas and World planes",
+          "[viewport-edit][text-preview]")
+{
+    const Rect bounds{-50, -25, 100, 50};
+    const Rect expanded{-50, -25, 150, 75};
+    const Rect viewport{0, 0, 400, 400};
+    for (const auto space : {StageSpace::Canvas2D, StageSpace::World3D}) {
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("text");
+        StageNode camera{.id = id<StageNodeId>("camera")};
+        camera.attachments.emplace_back(
+            Camera{space == StageSpace::Canvas2D ? CameraProjection{Canvas2D{{400, 400}, 1, 1000}}
+                                                 : CameraProjection{Perspective3D{60, .1f, 100}}});
+        StageNode caption{.id = id<StageNodeId>("caption")};
+        caption.transform.position =
+            space == StageSpace::Canvas2D ? Vec3{200, 200, 0} : Vec3{0, 0, -5};
+        caption.attachments.emplace_back(
+            StageText{.content = {InlineText{"Caption"}, TextMarkup::Plain},
+                      .bounds = bounds,
+                      .pixels_per_meter = 100});
+        const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                id<StageMountSlotId>("main")},
+                               stage_id};
+        source.stages.emplace(
+            stage_id,
+            Stage{stage_id, space, {camera, caption}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(source, {mount}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto& node = stage.nodes[1];
+        CHECK_FALSE(node.canvas_bounds);
+        ViewportEditOverlay overlay;
+        std::optional<editor_preview::CanvasOutline> first, second;
+        if (space == StageSpace::Canvas2D) {
+            const auto output =
+                evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {});
+            REQUIRE(output);
+            first = project_canvas_bounds(output.value(), node, bounds);
+            second = project_canvas_bounds(output.value(), node, expanded);
+            REQUIRE(first);
+            REQUIRE(overlay.begin_canvas_resize(stage, output.value(), node.occurrence, (*first)[2],
+                                                BoundsCorner::SouthEast, 1));
+        } else {
+            const auto output =
+                evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
+            REQUIRE(output);
+            first =
+                editor_preview::project_world_text_bounds(output.value(), node.occurrence, bounds);
+            second = editor_preview::project_world_text_bounds(output.value(), node.occurrence,
+                                                               expanded);
+            REQUIRE(first);
+            REQUIRE(overlay.begin_world_text_resize(stage, output.value(), node.occurrence,
+                                                    (*first)[2], BoundsCorner::SouthEast, 1));
+        }
+        REQUIRE(second);
+        REQUIRE(overlay.update((*second)[2], 1));
+        const auto sample = overlay.promote_bounds("text-resize", 1);
+        REQUIRE(sample);
+        CHECK(sample->bounds.x == Approx(expanded.x));
+        CHECK(sample->bounds.y == Approx(expanded.y));
+        CHECK(sample->bounds.width == Approx(expanded.width));
+        CHECK(sample->bounds.height == Approx(expanded.height));
+    }
+}
+
 TEST_CASE("Standalone Composition scope edits only its own authored subtree", "[viewport-edit]")
 {
     SpatialDefinitions source;

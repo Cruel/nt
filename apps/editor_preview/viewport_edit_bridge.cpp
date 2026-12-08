@@ -563,9 +563,9 @@ std::optional<CanvasOutline> room_resize_outline(const core::MountedStage& stage
         return std::nullopt;
     const auto node = std::ranges::find_if(
         stage.nodes, [&](const auto& item) { return item.room_authoring_target == pick.target; });
-    if (node == stage.nodes.end() || !node->canvas_bounds)
+    if (node == stage.nodes.end() || !editable_canvas_bounds(*node))
         return std::nullopt;
-    return project_canvas_bounds(output, *node, *node->canvas_bounds);
+    return project_canvas_bounds(output, *node, *editable_canvas_bounds(*node));
 }
 
 QuadBatch room_geometry_overlay(const RealizedStageFrame& frame)
@@ -1447,12 +1447,13 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
             color = writable || (!output.world && transformable) ? style.editable : style.read_only;
             color.a = is_selected ? 1.f : .45f;
         }
-        if (!output.world && entry.canvas_bounds) {
+        if (const auto authored_bounds = editable_canvas_bounds(entry);
+            !output.world && authored_bounds) {
             const auto bounds =
                 configured_generation
                     ? overlay.displayed_bounds(entry.occurrence, *configured_generation)
-                          .value_or(*entry.canvas_bounds)
-                    : *entry.canvas_bounds;
+                          .value_or(*authored_bounds)
+                    : *authored_bounds;
             if (const auto outline = project_canvas_bounds(output.geometry, entry, bounds)) {
                 if (is_selected || is_hovered)
                     canvas_selection_outline(batch, *outline, color, viewport,
@@ -1496,6 +1497,31 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
             continue;
         if (output.world) {
             const auto& geometry = output.world->geometry;
+            if (is_selected && writable && selected_addresses.size() == 1 &&
+                (selected_operation.tool == EditTool::Move ||
+                 selected_operation.tool == EditTool::Select)) {
+                if (const auto bounds = editable_canvas_bounds(entry)) {
+                    const auto current =
+                        configured_generation
+                            ? overlay.displayed_bounds(entry.occurrence, *configured_generation)
+                                  .value_or(*bounds)
+                            : *bounds;
+                    if (const auto outline =
+                            project_world_text_bounds(geometry, entry.occurrence, current)) {
+                        const auto reference_per_logical =
+                            EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+                        canvas_selection_outline(
+                            batch, *outline, color, viewport,
+                            current_viewport_style(true).selection.outline_width *
+                                reference_per_logical);
+                        for (const auto& handle : canvas_resize_handles(*outline))
+                            handle_square(
+                                batch, handle.point, 7 * reference_per_logical,
+                                hovered_color(color, handle.point, 8 * reference_per_logical),
+                                viewport);
+                    }
+                }
+            }
             if (is_selected)
                 world_node_helpers(batch, geometry, *node, color);
         } else
@@ -2550,6 +2576,18 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
         if (stage == frame->snapshot->stages.end())
             return "default";
         if (output->world) {
+            if (const auto* node = selected_node(*stage);
+                node && selected_addresses.size() == 1 && overlay.writable(*stage, *node) &&
+                (selected_operation.tool == EditTool::Select ||
+                 selected_operation.tool == EditTool::Move)) {
+                if (const auto bounds = editable_canvas_bounds(*node))
+                    if (const auto outline = project_world_text_bounds(
+                            output->world->geometry, node->occurrence,
+                            overlay.displayed_bounds(node->occurrence, view->generation)
+                                .value_or(*bounds)))
+                        if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui))
+                            return hit->cursor;
+            }
             if (const auto hit =
                     world_handle_hit(*stage, *output, *point, frame->ambient_samples.eval)) {
                 gizmo_hover = GizmoHover{stage->key, output->geometry.camera, *hit};
@@ -2583,7 +2621,7 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                  selected_operation.tool == EditTool::Select) &&
                 canvas_resize_basis(output->geometry, *node)) {
                 const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
-                                        .value_or(*node->canvas_bounds);
+                                        .value_or(*editable_canvas_bounds(*node));
                 if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
                     if (const auto hit =
                             hit_canvas_resize(*outline, *point, canvas_resize_pick_radius(ui)))
@@ -2925,6 +2963,26 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             continue;
         }
         auto candidate_operation = operation;
+        if (already_selected && output->world && selected_addresses.size() == 1 &&
+            overlay.writable(*stage, *node) &&
+            (operation.tool == EditTool::Select || operation.tool == EditTool::Move)) {
+            if (const auto bounds = editable_canvas_bounds(*node))
+                if (const auto outline = project_world_text_bounds(
+                        output->world->geometry, node->occurrence,
+                        overlay.displayed_bounds(node->occurrence, view->generation)
+                            .value_or(*bounds))) {
+                    const auto ui =
+                        EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+                    if (const auto hit = hit_canvas_resize(*outline, *point, 8 * ui);
+                        hit && overlay.begin_world_text_resize(*stage, output->world->geometry,
+                                                               node->occurrence, *point,
+                                                               hit->corner, view->generation)) {
+                        preserve_workspace_views(*frame);
+                        generation = view->generation;
+                        return 2;
+                    }
+                }
+        }
         const auto handle =
             already_selected && !output->world ? node_handle(*stage, *output, *node) : std::nullopt;
         const auto world_hit =
@@ -2953,7 +3011,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
             selected_addresses.size() == 1 && candidate_operation.tool == EditTool::Move &&
             !pivot_edit && canvas_resize_basis(output->geometry, *node)) {
             const auto bounds = overlay.displayed_bounds(node->occurrence, view->generation)
-                                    .value_or(*node->canvas_bounds);
+                                    .value_or(*editable_canvas_bounds(*node));
             if (const auto outline = project_canvas_bounds(output->geometry, *node, bounds)) {
                 if (const auto hit =
                         hit_canvas_resize(*outline, *point, canvas_resize_pick_radius(ui));

@@ -39,6 +39,7 @@ struct FocusedStageOptions {
     std::optional<std::uint64_t> editor_sample_time_ms;
     std::optional<FocusedEditorDisplayPreference> editor_display;
     std::optional<std::string> sample_text = std::nullopt;
+    bool text_playback = false;
 };
 
 struct PreparedFocusedStage {

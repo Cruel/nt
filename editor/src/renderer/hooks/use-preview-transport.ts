@@ -544,7 +544,15 @@ export function usePreviewTransport({
         generation: number,
         requestSeq: number,
         sampleTimeMs: number | null,
-      ) => send({ type: 'set-focused-preview-sample-time', generation, requestSeq, sampleTimeMs }),
+        textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay',
+      ) =>
+        send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq,
+          sampleTimeMs,
+          ...(textPlaybackAction ? { textPlaybackAction } : {}),
+        }),
       applyStageTransformDelta: (delta: StageTransformDelta, applySequence: number) =>
         send<AppliedPreviewDocumentResult>(
           { type: 'apply-stage-transform-delta', delta, applySequence },

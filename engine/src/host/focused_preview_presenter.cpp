@@ -2517,6 +2517,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.materials = document.shader_materials;
     state.sample_time_ms = document.sample_time_ms;
     state.static_only = request.static_only;
+    state.world_catalog.text_style_playback = document.text_style_playback;
     if (document.localization)
         state.world_catalog.localization =
             std::make_shared<const core::compiled::Localization>(*document.localization);
@@ -2759,7 +2760,18 @@ bool FocusedPreviewPresenter::set_sample_time(
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;
-    if (!m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms))
+    using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+    if (state.world_catalog.text_style_playback) {
+        if (!request.sample_time_ms ||
+            (request.text_playback_action == Action::Replay && *request.sample_time_ms != 0) ||
+            !m_dependencies.stage.sample_focused_text_playback(
+                *request.sample_time_ms,
+                request.text_playback_action == Action::Sample ||
+                    request.text_playback_action == Action::Replay,
+                request.text_playback_action == Action::Click))
+            return false;
+    } else if (request.text_playback_action != Action::Sample ||
+               !m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms))
         return false;
     state.sample_request_seq = request.request_seq;
     state.sample_time_ms = request.sample_time_ms;
@@ -2880,6 +2892,11 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             if (!decoded)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     std::move(decoded).error());
+            if (decoded.value().text_style_playback &&
+                (!request.text_style_adapter || request.static_only))
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.invalid_text_playback",
+                           "Interactive text playback is restricted to Text Style previews.")});
             if (request.text_style_adapter) {
                 const auto& data = decoded.value();
                 const auto stage_id = core::StageId::create(request.record_id);

@@ -290,6 +290,56 @@ describe('Stage editor viewport command boundary', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(entriesBefore);
   });
 
+  it.each(['canvas-2d', 'world-3d'] as const)(
+    'commits Text attachment bounds in %s, not node bounds',
+    async (space) => {
+      const project = createAuthoringProject();
+      const original = { x: 0, y: 0, width: 100, height: 50 };
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: {
+          kind: 'stage',
+          space,
+          nodes: [
+            {
+              id: 'sprite',
+              text: {
+                content: { markup: 'plain', source: { kind: 'inline', text: 'Caption' } },
+                bounds: original,
+              },
+            },
+          ],
+        },
+      };
+      admitNativeRendererCommandFixture(project);
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      const config = await editConfiguration();
+      const bounds = { x: 0, y: 0, width: 200, height: 75 };
+      act(() => {
+        emit(config, 'text-resize', { phase: 'begin', intentKind: 'bounds', nodePath: ['sprite'] });
+        emit(config, 'text-resize', { phase: 'release', intent: { kind: 'bounds', bounds } });
+      });
+      await act(async () => {
+        await flushSpeculativeGestures();
+      });
+      const node = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+      expect(node().text?.bounds).toEqual(bounds);
+      expect(node().bounds).toBeUndefined();
+      await act(async () => {
+        expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      });
+      expect(node().text?.bounds).toEqual(original);
+      const reveal = screen.getByLabelText('Reveal', { exact: true });
+      fireEvent.change(reveal, { target: { value: '0.5' } });
+      fireEvent.blur(reveal);
+      await waitFor(() => expect(node().text?.reveal).toBe(0.5));
+      expect(node().text?.bounds).toEqual(original);
+    },
+  );
+
   it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'Add track' }));

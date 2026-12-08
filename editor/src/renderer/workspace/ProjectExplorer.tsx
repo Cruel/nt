@@ -60,6 +60,7 @@ import {
   buildDefaultRecordTab,
   buildImageGenerationTab,
   buildLocalizationTab,
+  buildTypographyTab,
   buildProjectChaptersTab,
   buildProjectSettingsTab,
   buildProjectSourceTab,
@@ -810,6 +811,9 @@ function ProjectHeading({ projectName }: { projectName: string }) {
           </MenuItem>
           <MenuItem className="whitespace-nowrap" onClick={() => openTab(buildLocalizationTab())}>
             <Languages /> Localization…
+          </MenuItem>
+          <MenuItem className="whitespace-nowrap" onClick={() => openTab(buildTypographyTab())}>
+            Typography…
           </MenuItem>
           <MenuItem
             className="whitespace-nowrap"

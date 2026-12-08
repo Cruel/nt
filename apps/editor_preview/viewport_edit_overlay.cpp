@@ -465,6 +465,62 @@ std::optional<CanvasOutline> project_canvas_bounds(const core::CanvasStageOutput
     return projected_rectangle(core::multiply(*view, pose->transform.world), bounds);
 }
 
+namespace {
+std::optional<core::Mat4> world_text_basis(const core::WorldStageOutputFrame& output,
+                                           core::StageOccurrenceId occurrence)
+{
+    const auto draw = std::ranges::find_if(output.draws, [&](const auto& item) {
+        return item.node == occurrence && std::holds_alternative<core::StageText>(item.attachment);
+    });
+    if (draw == output.draws.end())
+        return std::nullopt;
+    const auto& text = std::get<core::StageText>(draw->attachment);
+    auto logical_to_world = core::identity_matrix;
+    logical_to_world[0] = static_cast<float>(1 / text.pixels_per_meter);
+    logical_to_world[5] = -logical_to_world[0];
+    return core::multiply(draw->world, logical_to_world);
+}
+
+std::optional<Vec3> world_text_pointer(const core::CameraProjection& projection,
+                                       const core::Mat4& camera_world, Rect viewport,
+                                       const core::Mat4& world_to_local, Vec2 pointer)
+{
+    const auto ray = core::camera_ray(projection, camera_world, viewport, pointer);
+    if (!ray)
+        return std::nullopt;
+    const auto origin = core::transform_point(world_to_local, ray->origin);
+    const auto direction = core::transform_vector(world_to_local, ray->direction);
+    if (std::abs(direction.z) < 1e-6f)
+        return std::nullopt;
+    const auto t = -origin.z / direction.z;
+    if (!std::isfinite(t) || t < ray->minimum_distance || t > ray->maximum_distance)
+        return std::nullopt;
+    const auto local = add(origin, mul(direction, t));
+    return finite(local) ? std::optional{local} : std::nullopt;
+}
+} // namespace
+
+std::optional<CanvasOutline> project_world_text_bounds(const core::WorldStageOutputFrame& output,
+                                                       core::StageOccurrenceId occurrence,
+                                                       Rect bounds)
+{
+    const auto basis = world_text_basis(output, occurrence);
+    if (!basis)
+        return std::nullopt;
+    const std::array<Vec3, 4> corners{{{bounds.x, bounds.y, 0},
+                                       {bounds.x + bounds.width, bounds.y, 0},
+                                       {bounds.x + bounds.width, bounds.y + bounds.height, 0},
+                                       {bounds.x, bounds.y + bounds.height, 0}}};
+    CanvasOutline outline;
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const auto point = project_world_point(output, core::transform_point(*basis, corners[i]));
+        if (!point)
+            return std::nullopt;
+        outline[i] = *point;
+    }
+    return outline;
+}
+
 std::vector<core::StageOccurrenceId>
 marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
                      Vec2 start, Vec2 end)
@@ -1813,10 +1869,11 @@ bool ViewportEditOverlay::begin_canvas_resize(const core::MountedStage& stage,
         return false;
     const auto node = std::ranges::find_if(
         stage.nodes, [&](const auto& item) { return item.occurrence == occurrence; });
-    if (node == stage.nodes.end() || !node->canvas_bounds || !writable(stage, *node))
+    if (node == stage.nodes.end() || !editable_canvas_bounds(*node) || !writable(stage, *node))
         return false;
     const auto inverse = canvas_resize_basis(output, *node);
-    const auto bounds = displayed_bounds(occurrence, generation).value_or(*node->canvas_bounds);
+    const auto bounds =
+        displayed_bounds(occurrence, generation).value_or(*editable_canvas_bounds(*node));
     if (!inverse || !resize_canvas_rect(bounds, corner, {}, normalized))
         return false;
     Vec2 snap_units_per_local{1, 1};
@@ -1850,6 +1907,48 @@ ViewportEditOverlay::bounds_sample(std::uint64_t generation) const
 {
     return m_resize && m_resize->generation == generation ? std::optional{m_resize->sample}
                                                           : std::nullopt;
+}
+
+bool ViewportEditOverlay::begin_world_text_resize(const core::MountedStage& stage,
+                                                  const core::WorldStageOutputFrame& output,
+                                                  core::StageOccurrenceId occurrence, Vec2 pointer,
+                                                  BoundsCorner corner, std::uint64_t generation)
+{
+    if (dragging() || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        !output.viewport.contains(pointer))
+        return false;
+    const auto node =
+        std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+    if (node == stage.nodes.end() || !writable(stage, *node))
+        return false;
+    const auto bounds = editable_canvas_bounds(*node);
+    const auto basis = world_text_basis(output, occurrence);
+    const auto inverse = basis ? core::inverse_affine(*basis) : std::nullopt;
+    if (!bounds || !inverse)
+        return false;
+    const auto local = world_text_pointer(output.projection, output.camera_world, output.viewport,
+                                          *inverse, pointer);
+    if (!local)
+        return false;
+    const auto original = displayed_bounds(occurrence, generation).value_or(*bounds);
+    if (!resize_canvas_rect(original, corner, {}, false))
+        return false;
+    const auto x = core::transform_vector(*basis, {1, 0, 0});
+    const auto y = core::transform_vector(*basis, {0, 1, 0});
+    const Vec2 units{std::sqrt(dot(x, x)), std::sqrt(dot(y, y))};
+    if (!std::isfinite(units.x) || !std::isfinite(units.y) || units.x <= 0 || units.y <= 0)
+        return false;
+    m_resize = Resize{
+        {node->authored, occurrence, original},
+        original,
+        pointer,
+        *inverse,
+        corner,
+        generation,
+        false,
+        units,
+        Resize::WorldProjection{output.projection, output.camera_world, output.viewport, *local}};
+    return true;
 }
 
 std::optional<Rect> ViewportEditOverlay::displayed_bounds(core::StageOccurrenceId occurrence,
@@ -2225,6 +2324,14 @@ bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasM
         auto delta = core::transform_vector(
             m_resize->reference_to_local,
             {pointer.x - m_resize->start.x, pointer.y - m_resize->start.y, 0});
+        if (const auto& world = m_resize->world) {
+            const auto local =
+                world_text_pointer(world->projection, world->camera_world, world->viewport,
+                                   m_resize->reference_to_local, pointer);
+            if (!local)
+                return false;
+            delta = sub(*local, world->start_local);
+        }
         const auto snap = m_snap.value_or(ViewportSnapConfig{false, 8, 15, .1f});
         if (snap.enabled != modifiers.ctrl_or_cmd) {
             const auto snap_axis = [&](float value, float units) {

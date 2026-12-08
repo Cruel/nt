@@ -1721,6 +1721,8 @@ thead, tbody, tfoot {
     function setFocusedPreviewSampleTime(message) {
       if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
           !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
+          (message.textPlaybackAction !== undefined &&
+            (message.sampleTimeMs === null || !['sample', 'advance', 'click', 'replay'].includes(message.textPlaybackAction))) ||
           (message.sampleTimeMs !== null && (!Number.isSafeInteger(message.sampleTimeMs) ||
             message.sampleTimeMs < 0 || message.sampleTimeMs > 86400000)) ||
           !nativeExportAvailable('noveltea_preview_set_focused_sample_time')) {
@@ -1732,6 +1734,7 @@ thead, tbody, tfoot {
         generation: message.generation,
         requestSeq: message.requestSeq,
         sampleTimeMs: message.sampleTimeMs,
+        ...(message.textPlaybackAction === undefined ? {} : { textPlaybackAction: message.textPlaybackAction }),
       });
       if (!Module.ccall('noveltea_preview_set_focused_sample_time', 'number', ['string'], [encoded])) {
         throw new Error('Native focused preview sample was rejected.');

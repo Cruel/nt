@@ -459,6 +459,44 @@ async function main() {
           if (Math.min(bitmap[i], bitmap[i + 1], bitmap[i + 2]) > 180) ++count;
         return count;
       };
+      if (document.data.textStylePlayback) {
+        const commands = [
+          [1000, 'advance'],
+          [1000, 'click'],
+          [1000, 'click'],
+          [1100, 'click'],
+          [1800, 'advance'],
+          [1800, 'click'],
+          [2800, 'advance'],
+        ];
+        for (const [index, [sampleTimeMs, textPlaybackAction]] of commands.entries())
+          await send({
+            type: 'set-focused-preview-sample-time',
+            generation,
+            requestSeq: index + 1,
+            sampleTimeMs,
+            textPlaybackAction,
+          });
+        let previous = null;
+        let stable = 0;
+        let bitmap;
+        for (let attempt = 0; attempt < 120; ++attempt) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const image = await win.webContents.capturePage();
+          assert.deepEqual(image.getSize(), { width: 1280, height: 720 });
+          bitmap = image.toBitmap();
+          stable = previous?.equals(bitmap) ? stable + 1 : 0;
+          previous = bitmap;
+          if (attempt >= 5 && stable >= 3 && whitePixels(bitmap) > 100) break;
+          if (attempt === 119) throw new Error('Typography playback sample was not presented.');
+        }
+        fs.writeFileSync(path.join(fixtureRoot, 'wasm-playback.bgra'), bitmap);
+        console.log(
+          JSON.stringify({ phase: 'typography-playback-wasm', count: whitePixels(bitmap) }),
+        );
+        win.destroy();
+        return;
+      }
       const samples = [];
       for (const [index, time] of [0, 1000, 500, 1000, 500].entries()) {
         await send({

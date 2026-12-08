@@ -335,6 +335,17 @@ data:
           })
         ).status,
       ).toBe('blocked');
+      const paced = await prepare({
+        ...cardRequest,
+        previewInputs: {
+          sampleTimeMs: 0,
+          sampleText: 'First[wait] second[pause 200ms lock][page]Third',
+          playback: true,
+        },
+      });
+      expect(paced.status, JSON.stringify(paced.diagnostics)).toBe('prepared');
+      if (paced.status !== 'prepared') throw new Error('Expected paced Text Style card.');
+      expect(paced.document.data).toMatchObject({ textStylePlayback: true, sampleTimeMs: 0 });
       const compositionRequest = {
         ...stageRequest,
         subject: 'composition',

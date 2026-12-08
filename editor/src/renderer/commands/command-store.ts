@@ -264,7 +264,7 @@ function nativeStructuralOwners(patches: readonly JsonPatchOperation[]): Record<
     } else if (isAuthoringCollectionKey(family) && segments.length >= 2) {
       owner = `${family}/${segments[1]}`;
       relative = segments.length === 2 ? '/' : buildJsonPointer(segments.slice(2));
-    } else if (family === 'editor' || family === 'traits') {
+    } else if (family === 'editor' || family === 'traits' || family === 'typography') {
       owner = family;
       relative = segments.length === 1 ? '/' : buildJsonPointer(segments.slice(1));
     }

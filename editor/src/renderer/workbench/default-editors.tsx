@@ -15,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Tags,
+  Type,
   User,
   Workflow,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { TestSuiteEditor } from '@/editors/tests/TestSuiteEditor';
 import { TraitsEditor } from '@/editors/traits/TraitsEditor';
+import { TypographyEditor } from '@/editors/typography/TypographyEditor';
 import { EnginePreviewEditor } from '@/editors/preview/EnginePreviewEditor';
 import { FullGamePreviewEditor } from '@/editors/preview/FullGamePreviewEditor';
 import { ChaptersEditor } from '@/editors/project/ChaptersEditor';
@@ -264,6 +266,15 @@ export const defaultEditorRegistrations: WorkbenchEditorRegistration[] = [
     label: 'Traits',
     icon: Puzzle,
     component: TraitsEditor,
+  },
+  {
+    type: 'typography',
+    label: 'Typography',
+    icon: Type,
+    component: TypographyEditor,
+    mountPolicy: 'keep-mounted-while-open',
+    previewHostPolicy: 'dedicated-while-open',
+    previewPersistence: 'derived',
   },
   {
     type: 'components',

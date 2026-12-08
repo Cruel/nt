@@ -36,7 +36,11 @@ import { toJsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
 import { PROJECT_SETTINGS_SAVE_UNIT_ID } from '@/project/save-unit-registry';
 import { usePreferencesStore } from '@/stores/preferences-store';
-import { buildComfyUiWorkflowsTab, type WorkbenchEditorProps } from '@/workbench/editor-registry';
+import {
+  buildComfyUiWorkflowsTab,
+  buildTypographyTab,
+  type WorkbenchEditorProps,
+} from '@/workbench/editor-registry';
 import {
   withPendingInputCommit,
   collectPendingInputDiagnostics,
@@ -564,10 +568,6 @@ function parseProjectSettingsEditorTabState(
     scroll: isScrollViewState(payload.scroll) ? payload.scroll : undefined,
     sourceViewStates: parseSourceEditorViewStates(payload.sourceViewStates),
   };
-}
-
-function valueOrNone(value: string | null | undefined) {
-  return value ?? '__built_in__';
 }
 
 function systemLayoutSelectedId(role: SystemLayoutRole, layoutId: string | null | undefined) {
@@ -1426,11 +1426,6 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   const imageAssets = Object.entries(project.assets)
     .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
     .map(([id, asset]) => ({ id, label: asset.label || id }));
-  const fontAssets = Object.keys(project.typography?.fontFamilies ?? {}).map((id) => ({
-    id,
-    label: id,
-  }));
-  const projectFontStack = project.typography?.fallbackFontStack ?? [];
   const entrypointIsRoom = project.entrypoint?.kind === 'room' ? project.entrypoint.id : null;
   const entrypointCollection = project.entrypoint ? (`${project.entrypoint.kind}s` as const) : null;
   const entrypointRecord =
@@ -1469,30 +1464,6 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
   function setSystemLayout(role: SystemLayoutRole, layoutId: string | null) {
     return commandSucceeded(
       runProjectCommand('project.setSystemLayout', { role, layoutId }, `Set ${role} layout`),
-    );
-  }
-
-  function setDefaultFont(assetId: string | null) {
-    return commandSucceeded(
-      runProjectCommand('project.setDefaultFont', { familyId: assetId }, 'Set default Font Family'),
-    );
-  }
-
-  function setProjectFontStack(assetIds: readonly string[]) {
-    return commandSucceeded(
-      runProjectCommand(
-        'project.replaceAtPath',
-        {
-          path: '/typography',
-          value: {
-            fontFamilies: {},
-            styles: {},
-            ...currentProject.typography,
-            fallbackFontStack: assetIds,
-          },
-        },
-        'Set Project font stack',
-      ),
     );
   }
 
@@ -1995,103 +1966,18 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               </div>
               <div className="space-y-1">
-                <Label htmlFor="default-font">Default font</Label>
-                <select
-                  id="default-font"
-                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  aria-invalid={fieldInvalid('/typography/defaultFontFamily')}
-                  data-workbench-anchor={
-                    PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
-                  }
-                  value={valueOrNone(project.typography?.defaultFontFamily)}
-                  onChange={(event) => setDefaultFont(nullableValue(event.currentTarget.value))}
-                >
-                  <option value="__built_in__">Built-in default font</option>
-                  {fontAssets.map((asset) => (
-                    <option key={asset.id} value={asset.id}>
-                      {asset.label} ({asset.id})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1" data-workbench-anchor="projectSettings.field.fontStack">
-                <Label htmlFor="project-font-stack-add">Fallback font stack</Label>
+                <Label>Typography</Label>
                 <p className="text-xs text-muted-foreground">
-                  Used after the selected or default font. Locale-specific stacks may override this
-                  order.
+                  Manage Font Families, Text Styles, and the project fallback stack in Typography.
                 </p>
-                <select
-                  id="project-font-stack-add"
-                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                  value=""
-                  onChange={(event) => {
-                    const assetId = event.currentTarget.value;
-                    if (assetId && !projectFontStack.includes(assetId))
-                      void setProjectFontStack([...projectFontStack, assetId]);
-                    event.currentTarget.value = '';
-                  }}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => navigateToWorkbenchTarget({ tab: buildTypographyTab() })}
                 >
-                  <option value="">Add fallback font…</option>
-                  {fontAssets
-                    .filter((asset) => !projectFontStack.includes(asset.id))
-                    .map((asset) => (
-                      <option key={asset.id} value={asset.id}>
-                        {asset.label} ({asset.id})
-                      </option>
-                    ))}
-                </select>
-                <div className="flex flex-wrap gap-1">
-                  {projectFontStack.map((ref, index) => (
-                    <div
-                      key={ref}
-                      className="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                    >
-                      <span>{ref}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        disabled={index === 0}
-                        onClick={() => {
-                          const ids = [...projectFontStack];
-                          [ids[index - 1], ids[index]] = [ids[index]!, ids[index - 1]!];
-                          void setProjectFontStack(ids);
-                        }}
-                        aria-label={`Move ${ref} earlier`}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        disabled={index === projectFontStack.length - 1}
-                        onClick={() => {
-                          const ids = [...projectFontStack];
-                          [ids[index], ids[index + 1]] = [ids[index + 1]!, ids[index]!];
-                          void setProjectFontStack(ids);
-                        }}
-                        aria-label={`Move ${ref} later`}
-                      >
-                        ↓
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-5 px-1"
-                        onClick={() =>
-                          setProjectFontStack(projectFontStack.filter((entry) => entry !== ref))
-                        }
-                        aria-label={`Remove ${ref} from fallback stack`}
-                      >
-                        ×
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                  Open Typography
+                </Button>
               </div>
               <div className="space-y-1">
                 <Label htmlFor="default-inventory-layout">Default Inventory Layout</Label>

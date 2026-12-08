@@ -69,10 +69,16 @@ core::Result<void, core::Diagnostics> admit_stage_text_resources(Renderer& rende
     // Validation warms atlas pages and retains exact material resources, but
     // does not allocate a second copy of the transient draw geometry.
     for (const auto& [_, text] : frame.texts) {
-        StageTextPaint paint{.layout = text.layout,
-                             .transform = core::identity_matrix,
-                             .material_resources = text.material_resources};
-        if (!renderer.prepare_stage_text_draw(paint, true))
+        const auto admit = [&](const std::shared_ptr<const ActiveTextLayout>& layout) {
+            StageTextPaint paint{.layout = layout,
+                                 .transform = core::identity_matrix,
+                                 .material_resources = text.material_resources};
+            return renderer.prepare_stage_text_draw(paint, true).has_value();
+        };
+        const bool admitted = text.preview_pages
+                                  ? std::ranges::all_of(text.preview_pages->layouts, admit)
+                                  : admit(text.layout);
+        if (!admitted)
             return Result::failure(
                 {{.code = "stage.text_submission_failed",
                   .message = "Stage Text candidate cannot prepare all glyphs and Materials"}});

@@ -534,7 +534,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 "The quick brown fox jumps over the lazy dog.\n0123456789");
             if (sample.size() > core::editor::FocusedEditorDocumentLimits{}.max_string_bytes)
                 throw Failure(4, "Text Style sample exceeds the focused string limit.");
-            const auto parsed = core::parse_rich_text(sample, {.static_text = true});
+            const auto parsed =
+                core::parse_rich_text(sample, {.static_text = !options.text_playback});
             if (!parsed.diagnostics.empty())
                 throw Failure(4, diagnostic_message(parsed.diagnostics));
             const double w = reference.at("width").get<double>();
@@ -805,6 +806,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"localization", std::move(compiled_localization)}};
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
+        if (text_style && interactive && options.text_playback)
+            data["textStylePlayback"] = true;
         if (interactive) {
             // Non-text spatial previews keep their existing compact payload.
             const auto contains_text = [](const auto& self, const Json& value) -> bool {
@@ -1321,6 +1324,11 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
         }
         if (options.subject == "text-style" && inputs.contains("sampleText"))
             options.sample_text = string(inputs, "sampleText");
+        if (options.subject == "text-style" && inputs.contains("playback")) {
+            if (!inputs.at("playback").is_boolean())
+                throw Failure(4, "Invalid focused Text Style playback preference.");
+            options.text_playback = inputs.at("playback").get<bool>();
+        }
         const auto& display = object(preview, "displayPreference");
         const auto mode = string(display, "mode");
         if (mode == "custom") {

@@ -1030,7 +1030,7 @@ describe('ProjectSettingsEditor', () => {
     fireEvent.click(screen.getByText('Built-in title screen'));
     expect(await screen.findByText('Choose Title screen')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Main Layout'));
-    fireEvent.change(screen.getByLabelText('Default font'), { target: { value: 'main-font' } });
+    expect(screen.getByRole('button', { name: 'Open Typography' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Default Inventory Layout'), {
       target: { value: 'main' },
     });
@@ -1059,7 +1059,6 @@ describe('ProjectSettingsEditor', () => {
           },
           app: { icon: { $ref: { collection: 'assets', id: 'logo' } } },
         },
-        typography: { defaultFontFamily: 'main-font' },
       }),
     );
   });

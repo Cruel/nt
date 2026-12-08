@@ -244,8 +244,15 @@ export class StageViewportTransactionQueue {
       !paths.some((path) => JSON.stringify(path) === JSON.stringify(ids)) ||
       (!handle && paths.some((path) => !directNodePath(stage.data.nodes, path))) ||
       (kind === 'bounds' &&
-        (stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) !== 'canvas-2d') ||
-      (kind === 'bounds' && !directNodePath(stage.data.nodes, ids)?.node.bounds)
+        !(() => {
+          const node = directNodePath(stage.data.nodes, ids)?.node;
+          return (
+            node?.text?.bounds ??
+            ((stage.data.kind === 'stage' ? stage.data.space : this.previewSpace) === 'canvas-2d'
+              ? node?.bounds
+              : undefined)
+          );
+        })())
     ) {
       this.resetIdleBaseline();
       return null;
@@ -387,6 +394,7 @@ export class StageViewportTransactionQueue {
               }
               if (
                 bounds &&
+                !target.node.text?.bounds &&
                 ((record.data.kind === 'stage' ? record.data.space : this.previewSpace) !==
                   'canvas-2d' ||
                   !target.node.bounds)
@@ -408,7 +416,9 @@ export class StageViewportTransactionQueue {
                 'data',
                 'nodes',
                 ...target.path,
-                bounds ? 'bounds' : 'transform',
+                ...(bounds && target.node.text
+                  ? ['text', 'bounds']
+                  : [bounds ? 'bounds' : 'transform']),
               ]);
               return {
                 op: hasJsonAtPointer(document, path) ? 'replace' : 'add',

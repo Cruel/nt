@@ -247,6 +247,56 @@ ActiveTextPlaybackState update_active_text_playback(const ActiveTextPlaybackStat
     return next;
 }
 
+void ActiveTextPreviewPlayback::seek(const std::vector<ActiveTextPreviewPage>& pages,
+                                     std::uint64_t time)
+{
+    *this = {};
+    advance(pages, time);
+}
+
+void ActiveTextPreviewPlayback::advance(const std::vector<ActiveTextPreviewPage>& pages,
+                                        std::uint64_t time, bool click)
+{
+    if (pages.empty() || page >= pages.size())
+        return;
+    if (time < time_ms) {
+        seek(pages, time);
+        return;
+    }
+    const auto step = [&](float delta, bool pressed) {
+        const auto& current = pages[page];
+        state = update_active_text_playback(state, {.body_key = std::to_string(page),
+                                                    .glyph_count = current.pacing.rates.size(),
+                                                    .delta_seconds = delta,
+                                                    .awaiting_continue = page + 1 < pages.size(),
+                                                    .page_break = page + 1 < pages.size(),
+                                                    .page_delay_seconds = current.delay_seconds,
+                                                    .pacing = current.pacing,
+                                                    .click = pressed});
+    };
+    float delta = static_cast<float>(time - time_ms) / 1000.0f;
+    time_ms = time;
+    const auto previous_page = page;
+    for (;;) {
+        step(delta, false);
+        if (!state.page_timer_expired || page + 1 >= pages.size())
+            break;
+        delta = std::max(0.0f, state.page_delay_elapsed_seconds - pages[page].delay_seconds);
+        ++page;
+        state = {};
+    }
+    // A timer and click in the same sample must not consume two pages.
+    if (!click || page != previous_page)
+        return;
+    if (state.pacing_complete && state.can_continue && page + 1 < pages.size()) {
+        ++page;
+        state = {};
+        step(0.0f, false);
+    } else {
+        step(0.0f, true);
+    }
+}
+
 ActiveTextPlaybackState skip_active_text_reveal(const ActiveTextPlaybackState& state)
 {
     ActiveTextPlaybackState next = state;

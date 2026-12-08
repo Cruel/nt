@@ -1097,6 +1097,11 @@
         "subtitle": "Open variables editor",
         "title": "Variables"
       },
+      "typography": {
+        "search": ["typography", "fonts", "text styles"],
+        "subtitle": "Open Typography editor",
+        "title": "Typography"
+      },
       "traits": {
         "search": ["traits", "reusable properties", "property contracts"],
         "subtitle": "Open Traits editor",

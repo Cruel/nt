@@ -104,6 +104,11 @@ int main(int argc, char** argv)
             options.locale = snapshot.locale;
             options.shader_variant = argc == 8 ? argv[7] : "essl-300";
             options.context = cli::FocusedPreparationContext::InteractiveEditor;
+            if (options.subject == "text-style") {
+                options.text_playback = true;
+                options.editor_sample_time_ms = 0;
+                options.sample_text = "Alpha[wait]Beta[pause 500ms lock]Gamma[page]Next page";
+            }
             const auto prepared =
                 cli::prepare_focused_stage(snapshot, root, fixture.directory / "private", options);
             std::string diagnostics;
@@ -331,6 +336,35 @@ int main(int argc, char** argv)
             require(typography.at("defaultStyle") == "body" &&
                         typography.at("styles").at("body").at("size") == 28,
                     "Focused preview did not carry the effective working Typography.");
+            const auto settings_scopes = styled_session->resolve_save_units({"project:settings"});
+            require(!settings_scopes.contains("typography"),
+                    "Project Settings Save claimed Typography.");
+            const auto typography_scopes =
+                styled_session->resolve_save_units({"project:typography"});
+            require(typography_scopes.size() == 1 && typography_scopes.contains("typography"),
+                    "Typography did not resolve its own physical Save unit.");
+            const auto saved = styled_session->save_owners(
+                styled_session->working_revision(), {"typography"}, false,
+                authoring::TransactionDecision::KeepComments, typography_scopes);
+            require(saved.accepted && fs::exists(styled_root / "typography.yaml"),
+                    "Native Typography Save failed: " + saved.error);
+            const auto local =
+                styled_session->patch(styled_session->working_revision(),
+                                      {{authoring::RoomPatch::Operation::Replace,
+                                        "/typography/styles/body/letterSpacing", "3"}});
+            require(local.accepted, local.error);
+            std::ofstream(styled_root / "typography.yaml")
+                << "defaultStyle: body\nstyles:\n  body:\n    fontFamily: sys\n"
+                   "    size: 36\n    letterSpacing: 2\n";
+            const auto reconciled = styled_session->reconcile_owner("typography");
+            require(reconciled.accepted, reconciled.error);
+            const auto owner = styled_session->record_snapshot("typography");
+            require(owner && owner->valid && owner->dirty && owner->conflicting_paths.empty(),
+                    "Disjoint external Typography edit did not reconcile.");
+            const auto merged = nlohmann::json::parse(owner->source_json);
+            require(merged.at("styles").at("body").at("size") == 36 &&
+                        merged.at("styles").at("body").at("letterSpacing") == 3,
+                    "Typography reconciliation lost a working or external edit.");
             const auto removed = styled_session->patch(
                 styled_session->working_revision(),
                 {{authoring::RoomPatch::Operation::Remove, "/typography", ""}});

@@ -2672,9 +2672,9 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     const auto document = nlohmann::json::parse(request_text, nullptr, false);
     namespace wire = compiled::wire::detail;
     wire::Decoder decoder("focused-preview-sample-time");
-    if (!decoder.object(
-            document, "/",
-            {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs"}))
+    if (!decoder.object(document, "/",
+                        {"protocol", "protocolVersion", "generation", "requestSeq", "sampleTimeMs",
+                         "textPlaybackAction"}))
         return ResultType::failure(decoder.take_diagnostics());
     if (json_access::member_as<std::string>(document, "protocol") !=
             "noveltea.focused-preview-sample-time" ||
@@ -2695,6 +2695,19 @@ decode_focused_preview_sample_time_request_text(std::string_view request_text,
     const auto* sample = decoder.member(document, "sampleTimeMs", "/");
     if (sample && !sample->is_null())
         request.sample_time_ms = integer("sampleTimeMs", 86'400'000, true);
+    if (const auto* action = json_access::member(document, "textPlaybackAction")) {
+        using Action = FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+        const auto decoded = decoder.enumeration<Action>(*action, "/textPlaybackAction",
+                                                         {{"sample", Action::Sample},
+                                                          {"advance", Action::Advance},
+                                                          {"click", Action::Click},
+                                                          {"replay", Action::Replay}});
+        if (decoded)
+            request.text_playback_action = *decoded;
+        if (!request.sample_time_ms)
+            decoder.error(wire::k_code_number, "Text playback requires an explicit clock sample.",
+                          "/sampleTimeMs");
+    }
     auto diagnostics = decoder.take_diagnostics();
     if (!diagnostics.empty())
         return ResultType::failure(std::move(diagnostics));
@@ -2843,7 +2856,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography"},
+                      "typography", "textStylePlayback"},
                      diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") !=
         (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
@@ -2852,6 +2865,14 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     const EditorRuntimeProtocolLimits nested_limits{.max_document_bytes = limits.max_request_bytes,
                                                     .max_string_bytes = limits.max_string_bytes};
     TypedEditorStagePreviewDocument result;
+    if (const auto* playback = json_access::member(document, "textStylePlayback")) {
+        if (!playback->is_boolean() || room_stack || composition_preview)
+            diagnostics.push_back(error("editor_preview.invalid_text_playback",
+                                        "Invalid focused Text Style playback flag.",
+                                        "/textStylePlayback"));
+        else
+            result.text_style_playback = playback->get<bool>();
+    }
     if (auto environment = preview_authored_environment(document, diagnostics, nested_limits))
         result.environment = std::move(*environment);
     namespace wire = compiled::wire::detail;

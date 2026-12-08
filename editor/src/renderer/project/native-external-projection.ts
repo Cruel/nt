@@ -168,7 +168,7 @@ export function nativeSaveUnitForPath(path: string): string {
   }
   if (segments[1] === 'localization') return 'project:localization';
   if (segments[1] === 'traits') return 'collection:traits';
-  if (segments[1] === 'typography') return 'project:settings';
+  if (segments[1] === 'typography') return 'project:typography';
   if (segments[1] === 'export') return 'project:platform-export-profiles';
   if (segments.length > 2 && segments[1] && segments[2] && isAuthoringCollectionKey(segments[1]))
     return `record:${segments[1]}:${segments[2]}`;

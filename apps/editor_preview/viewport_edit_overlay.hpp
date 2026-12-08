@@ -42,6 +42,9 @@ project_world_segment(const core::WorldStageOutputFrame& output, Vec3 a, Vec3 b,
 [[nodiscard]] std::optional<CanvasOutline>
 project_canvas_bounds(const core::CanvasStageOutputFrame& output,
                       const core::MountedStageNode& node, Rect bounds);
+[[nodiscard]] std::optional<CanvasOutline>
+project_world_text_bounds(const core::WorldStageOutputFrame& output,
+                          core::StageOccurrenceId occurrence, Rect bounds);
 [[nodiscard]] std::vector<core::StageOccurrenceId>
 marquee_canvas_nodes(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
                      Vec2 start, Vec2 end);
@@ -247,6 +250,10 @@ public:
                                            core::StageOccurrenceId occurrence, Vec2 pointer,
                                            BoundsCorner corner, std::uint64_t generation,
                                            bool normalized = false);
+    [[nodiscard]] bool begin_world_text_resize(const core::MountedStage& stage,
+                                               const core::WorldStageOutputFrame& output,
+                                               core::StageOccurrenceId occurrence, Vec2 pointer,
+                                               BoundsCorner corner, std::uint64_t generation);
     [[nodiscard]] bool resizing() const noexcept { return m_resize.has_value(); }
     [[nodiscard]] std::optional<BoundsSample> bounds_sample(std::uint64_t generation) const;
     [[nodiscard]] std::optional<BoundsSample> promote_bounds(std::string id,
@@ -406,6 +413,13 @@ private:
         std::uint64_t generation;
         bool normalized;
         Vec2 snap_units_per_local{1, 1};
+        struct WorldProjection {
+            core::CameraProjection projection;
+            core::Mat4 camera_world;
+            Rect viewport;
+            Vec3 start_local;
+        };
+        std::optional<WorldProjection> world = std::nullopt;
     };
     std::optional<Resize> m_resize;
 };

@@ -57,7 +57,7 @@ async function prepareNativeDocument(
   const { projectSessionId, nativeWorkingRevision, root } = context;
   if (!projectSessionId || nativeWorkingRevision == null)
     throw new Error('Native focused preview requires an acknowledged Project revision.');
-  const { displayPreference, ...previewInputs } = context.inputs as Record<string, unknown>;
+  const { displayPreference, locale, ...previewInputs } = context.inputs as Record<string, unknown>;
   const request = nativeFocusedWorkingRequestSchema.parse({
     subject:
       root.kind === 'stage-preview'
@@ -70,7 +70,10 @@ async function prepareNativeDocument(
               ? 'text-style'
               : 'layout',
     recordId: root.recordId,
-    locale: effectivePreviewLocale(context.project),
+    locale:
+      root.kind === 'text-style-preview' && typeof locale === 'string'
+        ? locale
+        : effectivePreviewLocale(context.project),
     displayPreference,
     previewInputs,
   });

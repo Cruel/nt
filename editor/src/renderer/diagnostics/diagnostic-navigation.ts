@@ -5,6 +5,7 @@ import {
   buildLayoutDetailTabForRecord,
   buildMaterialDetailTabForRecord,
   buildProjectSettingsTab,
+  buildTypographyTab,
   buildInteractableDetailTabForRecord,
   buildInteractionDetailTabForRecord,
   buildRoomDetailTabForRecord,
@@ -206,11 +207,7 @@ export function resolveProjectDiagnosticTarget(
   }
 
   if (collection === 'typography') {
-    if (id === 'defaultFontFamily')
-      return fieldTarget(settingsTab, 'projectSettings.field.defaultFont');
-    if (id === 'fallbackFontStack')
-      return fieldTarget(settingsTab, 'projectSettings.field.fontStack');
-    return target(settingsTab, 'projectSettings.runtime');
+    return target(buildTypographyTab(), 'typography');
   }
   if (collection === 'settings') {
     if (id === 'startup') return target(settingsTab, 'projectSettings.startup');

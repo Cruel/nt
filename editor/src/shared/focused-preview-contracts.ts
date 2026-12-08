@@ -88,6 +88,8 @@ export const compositionPreviewInputsSchema = stagePreviewInputsSchema.extend({
   testInputs: compositionSchemas.values.default({}),
 });
 export const textStylePreviewInputsSchema = stagePreviewInputsSchema.extend({
+  playback: z.boolean().optional(),
+  locale: z.string().max(256).optional(),
   sampleText: z
     .string()
     .max(16 * 1024)

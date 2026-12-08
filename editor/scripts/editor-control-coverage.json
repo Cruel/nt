@@ -37,6 +37,7 @@
     "test-detail": "TestsEditor",
     "test-suite": "TestSuiteEditor",
     "traits": "TraitsEditor",
+    "typography": "TypographyEditor",
     "variables": "VariablesEditor",
     "verb-detail": "VerbEditor"
   },
@@ -136,6 +137,10 @@
     "traits": {
       "disposition": "local modal/Property Manager drafts; explicit Apply",
       "evidence": "src/renderer/test/traits-editor.test.tsx"
+    },
+    "typography": {
+      "disposition": "Typography-owned semantic commands for font families, defaults, ordered stacks, style fields and locale overrides; local ID and numeric/text drafts committed on Add or blur/Enter; sample text, locale, selected style, playhead and click actions are disposable focused preview inputs",
+      "evidence": "src/renderer/test/typography-editor.test.tsx, src/renderer/test/native-focused-preview-preparation.test.ts, tests/native_cli/interactive_stage_text.py"
     },
     "utility": {
       "disposition": "non-content utility inspectors",
@@ -365,9 +370,9 @@
     "project/ProjectSettingsEditor.tsx": {
       "onBlur": 2,
       "onCategoryChange": 1,
-      "onChange": 25,
+      "onChange": 23,
       "onCheckedChange": 4,
-      "onClick": 25,
+      "onClick": 23,
       "onCommit": 8,
       "onKeyDown": 1,
       "onOpenChange": 5,
@@ -492,7 +497,7 @@
       "onClick": 9
     },
     "stages/CompositionContractPanel.tsx": {
-      "onChange": 14,
+      "onChange": 15,
       "onClick": 10,
       "onValue": 6
     },
@@ -532,14 +537,18 @@
       "onValueChange": 2
     },
     "stages/StageEditor.tsx": {
-      "onChange": 4,
+      "onChange": 5,
       "onClick": 11,
-      "onError": 2,
+      "onError": 3,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onSelection": 1,
       "onValue": 1
+    },
+    "stages/StageTextInspector.tsx": {
+      "onBlur": 3,
+      "onChange": 6
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4
@@ -561,6 +570,21 @@
       "onEdit": 1,
       "onMove": 1,
       "onOpenChange": 2
+    },
+    "typography/TypographyEditor.tsx": {
+      "onAdd": 2,
+      "onBlur": 1,
+      "onChange": 32,
+      "onClick": 9,
+      "onError": 1,
+      "onFocusedDocumentApplied": 1,
+      "onFocusedDocumentFailure": 1,
+      "onKeyDown": 1,
+      "onLease": 1
+    },
+    "typography/TypographyPreviewControls.tsx": {
+      "onChange": 2,
+      "onClick": 4
     },
     "utility/ComponentsTabEditor.tsx": {},
     "utility/SettingsTabEditor.tsx": {

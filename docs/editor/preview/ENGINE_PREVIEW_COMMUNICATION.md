@@ -1268,6 +1268,16 @@ returns to the host clock with fresh live epochs. The Stage Editor retains the
 playhead separately from structural preview inputs and re-sends it after a new
 document acknowledgment.
 
+The Typography workspace uses the same generation-fenced resident command for
+interactive Text Style cards. An explicitly admitted `textStylePlayback` card
+prepares all shaped pages and their native pacing plans before publication.
+The optional `textPlaybackAction` is `sample` (seek from the beginning),
+`advance` (advance the resident clock), `click` (deliver one semantic click)
+or `replay` (reset at zero). These actions require an explicit clock sample;
+they never mutate the project. Seeking reconstructs the playback state without
+inventing clicks across hard waits. Authored Stage Text and static CLI cards
+continue to use static markup and their existing reveal semantics.
+
 The shared Stage and Composition Motion Track timeline uses this resident
 transport for its play/pause, looping, zoom and deterministic scrub controls.
 Its selection, range, playhead and drag drafts are transient renderer state;

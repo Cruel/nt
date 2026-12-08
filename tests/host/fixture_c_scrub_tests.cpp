@@ -241,6 +241,87 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
     }
 }
 
+TEST_CASE("Focused Typography playback uses native page and hard-wait state",
+          "[.][typography-preview][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_STAGE_TEXT_FOCUSED");
+    REQUIRE(directory);
+    const std::filesystem::path root(directory);
+    auto decoded = core::editor::decode_focused_editor_document_request_text(
+        load_json(root / "focused-document.json").dump());
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE(request.text_style_adapter);
+    const auto generation = request.apply_sequence;
+    Engine engine;
+    EngineShutdown shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Typography playback",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 0.025, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(EngineTooling::focused_stage_view(engine));
+    const auto text = [&]() -> const PreparedStageText& {
+        const auto view = EngineTooling::focused_stage_view(engine);
+        REQUIRE(view);
+        REQUIRE(view->frame->texts.size() == 1);
+        return view->frame->texts.begin()->second;
+    };
+    REQUIRE(text().preview_pages);
+    CHECK(text().preview_pages->layouts.size() == 2);
+    using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
+    std::uint64_t sequence = 0;
+    const auto sample = [&](std::uint64_t ms, Action action) {
+        REQUIRE(EngineTooling::set_focused_preview_sample_time(
+            engine, {generation, ++sequence, ms, action}));
+        REQUIRE(engine.tick());
+    };
+    sample(1000, Action::Advance);
+    CHECK(text().preview_playback.state.inline_wait);
+    sample(1000, Action::Click);
+    sample(1000, Action::Click);
+    CHECK(text().preview_playback.state.locked);
+    sample(1100, Action::Click);
+    CHECK(text().preview_playback.state.locked);
+    sample(1800, Action::Advance);
+    CHECK(text().preview_playback.state.pacing_complete);
+    sample(1800, Action::Click);
+    CHECK(text().preview_playback.page == 1);
+    sample(2800, Action::Advance);
+    CHECK(text().preview_playback.state.pacing_complete);
+    CHECK(text().layout->visible_text == "Next page");
+    const auto image = capture(engine, 1);
+    if (const auto* parity = std::getenv("NOVELTEA_STAGE_TEXT_PARITY")) {
+        std::ofstream out(parity, std::ios::binary);
+        for (std::uint32_t row = 0; row < image.height; ++row) {
+            const auto source = image.yflip ? image.height - 1 - row : row;
+            out.write(reinterpret_cast<const char*>(image.pixels.data() + source * image.pitch),
+                      image.width * 4);
+        }
+        REQUIRE(out.good());
+    }
+    CHECK_FALSE(EngineTooling::set_focused_preview_sample_time(
+        engine, {generation, sequence, 0, Action::Replay}));
+    sample(0, Action::Replay);
+    CHECK(text().preview_playback.page == 0);
+    CHECK(text().preview_playback.state.reveal_progress == 0.f);
+    sample(2800, Action::Sample);
+    CHECK(text().preview_playback.state.inline_wait);
+}
+
 TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
           "[.][stage-text][gpu]")
 {

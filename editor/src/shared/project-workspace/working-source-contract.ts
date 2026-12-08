@@ -49,7 +49,8 @@ export function isWorkingSourceOwner(sourcePath: string): boolean {
     sourcePath.split('/').some((part) => !part || part === '.' || part === '..')
   )
     return false;
-  if (['project.yaml', 'traits.yaml', 'editor.yaml', 'typography.yaml'].includes(sourcePath)) return true;
+  if (['project.yaml', 'traits.yaml', 'editor.yaml', 'typography.yaml'].includes(sourcePath))
+    return true;
   if (localizationOwners.has(sourcePath)) return true;
   if (/^i18n\/(locales|assets)\/[^/]+\.yaml$/.test(sourcePath)) return true;
   const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(sourcePath);

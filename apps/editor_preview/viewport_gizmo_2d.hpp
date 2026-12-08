@@ -41,6 +41,8 @@ struct CanvasHandle {
                                                           float offset = 18);
 [[nodiscard]] bool hit_canvas_rotation(const CanvasOutline& outline, Vec2 point, float radius = 8,
                                        float offset = 18);
+// Text owns its logical bounds independently of generic node bounds.
+[[nodiscard]] std::optional<Rect> editable_canvas_bounds(const core::MountedStageNode& node);
 [[nodiscard]] std::optional<core::Mat4>
 canvas_resize_basis(const core::CanvasStageOutputFrame& output, const core::MountedStageNode& node);
 

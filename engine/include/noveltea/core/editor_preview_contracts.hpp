@@ -113,6 +113,13 @@ struct FocusedPreviewSampleTimeRequest {
     std::uint64_t generation = 0;
     std::uint64_t request_seq = 0;
     std::optional<std::uint64_t> sample_time_ms;
+    enum class TextPlaybackAction {
+        Sample,
+        Advance,
+        Click,
+        Replay
+    };
+    TextPlaybackAction text_playback_action = TextPlaybackAction::Sample;
 };
 
 struct TypedFocusedRoomPreviewEnvironment {
@@ -568,6 +575,7 @@ struct TypedEditorStagePreviewDocument {
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;
     std::optional<std::uint64_t> sample_time_ms;
+    bool text_style_playback = false;
     // Optional pinned locale and typography projection for Stage Text.
     // Non-text interactive documents may omit both fields.
     std::optional<compiled::Localization> localization;

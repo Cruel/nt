@@ -1,0 +1,118 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { TypographyEditor, eligibleStyleParents } from '@/editors/typography/TypographyEditor';
+import { TypographyPreviewControls } from '@/editors/typography/TypographyPreviewControls';
+import type { PreviewHostLease } from '@/preview/preview-host-pool';
+import { useProjectStore } from '@/project/project-store';
+import { useCommandStore } from '@/commands/command-store';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { buildTypographyTab } from '@/workbench/editor-registry';
+import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
+import {
+  nativeSaveUnitForPath,
+  nativeOwnersForChangedSources,
+} from '@/project/native-external-projection';
+
+vi.mock('@/preview/DerivedPreviewPane', () => ({
+  DerivedPreviewPane: () => <div>Native Typography preview</div>,
+}));
+
+afterEach(() => {
+  cleanup();
+  useProjectStore.getState().clearProject();
+  useCommandStore.getState().resetCommandHistory();
+});
+
+describe('Typography workspace', () => {
+  it('excludes descendants and existing cycles from the extends selector', () => {
+    expect(
+      eligibleStyleParents(
+        {
+          base: {},
+          child: { extends: 'base' },
+          leaf: { extends: 'child' },
+          independent: {},
+          cycleA: { extends: 'cycleB' },
+          cycleB: { extends: 'cycleA' },
+        },
+        'base',
+      ),
+    ).toEqual(['independent']);
+  });
+
+  it('authors, undoes and redoes a Text Style under the Typography save unit', async () => {
+    const project = createAuthoringProject();
+    project.typography = {
+      fontFamilies: {},
+      styles: { body: { size: 24 } },
+      fallbackFontStack: [],
+    };
+    const { patch } = admitNativeRendererCommandFixture(project);
+    render(<TypographyEditor tab={buildTypographyTab()} />);
+    const size = screen.getByLabelText('Size (px)');
+    fireEvent.change(size, { target: { value: '32' } });
+    fireEvent.blur(size);
+    const typography = () => useProjectStore.getState().admittedProject?.typography;
+    await waitFor(() => expect(typography()?.styles.body?.size).toBe(32));
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'project:typography',
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(typography()?.styles.body?.size).toBe(24);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(typography()?.styles.body?.size).toBe(32);
+  });
+
+  it('routes external Typography source changes to the same manual save owner', () => {
+    expect(nativeSaveUnitForPath('/typography/styles/body/size')).toBe('project:typography');
+    expect(nativeOwnersForChangedSources(['typography.yaml'])).toContain('typography');
+  });
+
+  it('creates the optional Typography source and undoes the first style creation', async () => {
+    admitNativeRendererCommandFixture(createAuthoringProject());
+    render(<TypographyEditor tab={buildTypographyTab()} />);
+    fireEvent.change(screen.getByLabelText('New Text Style ID'), { target: { value: 'body' } });
+    const add = screen
+      .getAllByRole('button', { name: 'Add' })
+      .find((button) => !button.hasAttribute('disabled'))!;
+    fireEvent.click(add);
+    await waitFor(() =>
+      expect(useProjectStore.getState().admittedProject?.typography?.styles.body).toEqual({}),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject?.typography).toBeUndefined();
+  });
+
+  it('sends playback controls to the acknowledged generation without editing authoring state', async () => {
+    const sample = vi.fn().mockResolvedValue(undefined);
+    const lease = {
+      send: (command: (controller: unknown) => Promise<unknown>) =>
+        command({ setFocusedPreviewSampleTime: sample }),
+    } as unknown as PreviewHostLease;
+    const error = vi.fn();
+    const { rerender } = render(
+      <TypographyPreviewControls lease={lease} generation={undefined} onError={error} />,
+    );
+    expect(screen.getByRole('button', { name: 'Click / Continue' })).toBeDisabled();
+    rerender(<TypographyPreviewControls lease={lease} generation={7} onError={error} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '250' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Click / Continue' }));
+    expect(sample.mock.calls.slice(-2)).toEqual([
+      [7, expect.any(Number), 250, 'sample'],
+      [7, expect.any(Number), 250, 'click'],
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
+    expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), 0, 'replay']);
+    rerender(<TypographyPreviewControls lease={lease} generation={undefined} onError={error} />);
+    expect(screen.getByRole('button', { name: 'Click / Continue' })).toBeDisabled();
+    expect(error).not.toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/active_text_playback.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/quad_batch.hpp"
@@ -23,6 +24,12 @@ struct PreparedStageText {
     std::vector<assets::AssetLease<assets::FontAsset>> fonts;
     std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
     float effect_padding = 0;
+    struct PreviewPages {
+        std::vector<std::shared_ptr<const ActiveTextLayout>> layouts;
+        std::vector<ActiveTextPreviewPage> pacing;
+    };
+    std::shared_ptr<const PreviewPages> preview_pages;
+    ActiveTextPreviewPlayback preview_playback;
 };
 
 // The GPU alpha page and its CPU hit mask must remain paired for a retained

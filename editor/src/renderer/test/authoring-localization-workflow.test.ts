@@ -153,7 +153,10 @@ describe('localization workflow state', () => {
     const ordered = createAuthoringProject();
     ordered.localization.locales.fr = { supported: false, parentLocale: null, fontStack: null };
     const orderedRoom = defaultRoomData('Foyer');
-    orderedRoom.description = inlineTextContent('[obj=key-a]Use[/obj] [obj=key-b]Use[/obj]', 'active-text');
+    orderedRoom.description = inlineTextContent(
+      '[obj=key-a]Use[/obj] [obj=key-b]Use[/obj]',
+      'active-text',
+    );
     ordered.rooms.foyer = { id: 'foyer', label: 'Foyer', data: orderedRoom };
     const orderedId = structuredMessageForPath(ordered, '/rooms/foyer/data/description')!.id;
     const orderedView = localizationMessageWorkflowView(ordered, orderedId)!;

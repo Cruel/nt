@@ -378,6 +378,7 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
     m_localization = std::move(catalog.localization);
     m_text_materials = std::move(catalog.text_materials);
     m_text_fonts = std::move(catalog.text_fonts);
+    m_text_style_playback = catalog.text_style_playback;
     m_text_locale = m_localization ? m_localization->default_locale : std::string{};
     m_images.clear();
     for (auto& image : catalog.images)
@@ -396,6 +397,7 @@ void AssetWorldPresentationResourceResolver::clear()
     m_localization.reset();
     m_text_materials.reset();
     m_text_fonts.reset();
+    m_text_style_playback = false;
     m_text_locale.clear();
     m_preview_sample_time_ms.reset();
     m_images.clear();
@@ -430,7 +432,7 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
     auto document = core::parse_rich_text(text.content.markup == core::TextMarkup::Plain
                                               ? core::escape_rich_text_literal(value)
                                               : value,
-                                          {.static_text = true});
+                                          {.static_text = !m_text_style_playback});
     if (!document.diagnostics.empty())
         return Result::failure(std::move(document.diagnostics));
     if (m_text_materials) {
@@ -527,35 +529,57 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
         for (auto& run : document.runs)
             remap(run.style.font_alias);
     }
-    auto layout = build_active_text_layout(document, options, m_text_shaper);
-    if (!layout.used_shaped_layout && !document.plain_text.empty())
-        return fail("stage.text_shaping_failed", "Stage Text did not produce a shaped layout");
-    for (const auto& glyph : layout.glyphs)
-        if (!glyph.has_shaped_glyph || !glyph.shaped_glyph.font || glyph.shaped_glyph.glyph_id == 0)
-            return fail("stage.text_glyph_unavailable",
-                        "Stage Text contains an unshaped or missing glyph");
-    // Padding follows the admitted typography rather than the reveal sample or
-    // any custom vertex shader displacement. SDF spread is eight raster pixels;
-    // also allow for the renderer's outline, glow and offset shadow envelope.
-    for (const auto& glyph : layout.glyphs) {
-        const auto& style = glyph.text_style;
-        const auto& shaped = glyph.shaped_glyph;
-        const float logical_per_pixel =
-            shaped.logical_pixel_size / std::max(shaped.raster_pixel_size, 1.0f);
-        const float spread = 8.0f * logical_per_pixel * std::max(1.0f, glyph.scale);
-        const float halo = std::max(std::clamp(style.outline_size, 0.0f, 6.0f),
-                                    std::clamp(style.glow_radius, 0.0f, 6.0f));
-        const float shadow =
-            style.shadow.a > 0.0f
-                ? std::max(std::abs(style.shadow_offset.x), std::abs(style.shadow_offset.y)) +
-                      1.0f + std::clamp(style.shadow_softness, 0.0f, 6.0f)
-                : 0.0f;
-        prepared.effect_padding =
-            std::max(prepared.effect_padding, spread + std::max(halo, shadow));
+    auto preview =
+        m_text_style_playback ? std::make_shared<PreparedStageText::PreviewPages>() : nullptr;
+    const auto page_count = preview ? active_text_page_count(document) : 1u;
+    for (std::size_t page = 0; page < page_count; ++page) {
+        options.page_index = page;
+        auto layout = build_active_text_layout(document, options, m_text_shaper);
+        const auto page_document = active_text_document_page(document, page);
+        if (!layout.used_shaped_layout && !page_document.plain_text.empty())
+            return fail("stage.text_shaping_failed", "Stage Text did not produce a shaped layout");
+        for (const auto& glyph : layout.glyphs)
+            if (!glyph.has_shaped_glyph || !glyph.shaped_glyph.font ||
+                glyph.shaped_glyph.glyph_id == 0)
+                return fail("stage.text_glyph_unavailable",
+                            "Stage Text contains an unshaped or missing glyph");
+        // Padding follows the admitted typography rather than the reveal sample or
+        // any custom vertex shader displacement. SDF spread is eight raster pixels;
+        // also allow for the renderer's outline, glow and offset shadow envelope.
+        for (const auto& glyph : layout.glyphs) {
+            const auto& style = glyph.text_style;
+            const auto& shaped = glyph.shaped_glyph;
+            const float logical_per_pixel =
+                shaped.logical_pixel_size / std::max(shaped.raster_pixel_size, 1.0f);
+            const float spread = 8.0f * logical_per_pixel * std::max(1.0f, glyph.scale);
+            const float halo = std::max(std::clamp(style.outline_size, 0.0f, 6.0f),
+                                        std::clamp(style.glow_radius, 0.0f, 6.0f));
+            const float shadow =
+                style.shadow.a > 0.0f
+                    ? std::max(std::abs(style.shadow_offset.x), std::abs(style.shadow_offset.y)) +
+                          1.0f + std::clamp(style.shadow_softness, 0.0f, 6.0f)
+                    : 0.0f;
+            prepared.effect_padding =
+                std::max(prepared.effect_padding, spread + std::max(halo, shadow));
+        }
+        auto retained = std::make_shared<const ActiveTextLayout>(std::move(layout));
+        if (!prepared.layout)
+            prepared.layout = retained;
+        if (preview) {
+            preview->layouts.push_back(std::move(retained));
+            preview->pacing.push_back(
+                {make_active_text_pacing_plan(page_document),
+                 page_document.page_breaks.empty()
+                     ? 0.0f
+                     : static_cast<float>(page_document.page_breaks.front().delay_ms) / 1000.0f});
+        }
     }
     if (!std::isfinite(prepared.effect_padding))
         return fail("stage.text_bounds_invalid", "Stage Text effect padding is not finite");
-    prepared.layout = std::make_shared<const ActiveTextLayout>(std::move(layout));
+    if (preview) {
+        prepared.preview_pages = std::move(preview);
+        prepared.preview_playback.seek(prepared.preview_pages->pacing, 0);
+    }
     return Result::success(std::move(prepared));
 }
 

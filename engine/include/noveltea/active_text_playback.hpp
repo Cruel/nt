@@ -84,4 +84,21 @@ update_active_text_playback(const ActiveTextPlaybackState& previous,
 
 [[nodiscard]] ActiveTextPlaybackState skip_active_text_reveal(const ActiveTextPlaybackState& state);
 
+// Disposable focused-preview page sequencing. The existing playback evaluator
+// owns all reveal, wait, lock, punctuation and timed-page semantics.
+struct ActiveTextPreviewPage {
+    ActiveTextPacingPlan pacing;
+    float delay_seconds = 0.0f;
+};
+
+struct ActiveTextPreviewPlayback {
+    std::size_t page = 0;
+    std::uint64_t time_ms = 0;
+    ActiveTextPlaybackState state;
+
+    void seek(const std::vector<ActiveTextPreviewPage>& pages, std::uint64_t time);
+    void advance(const std::vector<ActiveTextPreviewPage>& pages, std::uint64_t time,
+                 bool click = false);
+};
+
 } // namespace noveltea

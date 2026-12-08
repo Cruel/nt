@@ -1496,6 +1496,7 @@ export type EditorToPreviewMessage =
       generation: number;
       requestSeq: number;
       sampleTimeMs: number | null;
+      textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
   | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
@@ -3148,6 +3149,10 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       );
     case 'set-focused-preview-sample-time':
       return (
+        (value.textPlaybackAction === undefined ||
+          (value.sampleTimeMs !== null &&
+            typeof value.textPlaybackAction === 'string' &&
+            ['sample', 'advance', 'click', 'replay'].includes(value.textPlaybackAction))) &&
         typeof value.generation === 'number' &&
         Number.isSafeInteger(value.generation) &&
         value.generation > 0 &&

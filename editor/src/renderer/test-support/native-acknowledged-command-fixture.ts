@@ -66,9 +66,9 @@ export function admitNativeRendererCommandFixture(
   useCommandStore.getState().enableNativeCommandMode(revision);
 
   const acknowledgments = (paths: readonly string[]) => {
-    const owners = new Set<string>(['project', 'editor', 'traits']);
+    const owners = new Set<string>(['project', 'editor', 'traits', 'typography']);
     const records: Record<string, { source: JsonValue }> = {};
-    for (const owner of ['editor', 'traits']) {
+    for (const owner of ['editor', 'traits', 'typography']) {
       if (hasJsonAtPointer(document, `/${owner}`))
         records[owner] = { source: getJsonAtPointer(document, `/${owner}`) };
     }
@@ -89,7 +89,7 @@ export function admitNativeRendererCommandFixture(
           ? (nativeLocalizationTarget(path)?.owner ?? 'project')
           : isAuthoringCollectionKey(collection) && segments.length > 1
             ? `${collection}/${segments[1]}`
-            : collection === 'traits' || collection === 'editor'
+            : collection === 'traits' || collection === 'editor' || collection === 'typography'
               ? collection
               : 'project';
       owners.add(owner);
@@ -147,7 +147,7 @@ export function admitNativeRendererCommandFixture(
             ? (nativeLocalizationTarget(path)?.owner ?? 'project')
             : isAuthoringCollectionKey(collection) && segments.length > 1
               ? `${collection}/${segments[1]}`
-              : collection === 'traits' || collection === 'editor'
+              : collection === 'traits' || collection === 'editor' || collection === 'typography'
                 ? collection
                 : 'project';
         }),

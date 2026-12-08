@@ -5,6 +5,39 @@
 
 using namespace noveltea;
 
+TEST_CASE("Focused text playback advances pages using native wait and lock semantics",
+          "[text-preview]")
+{
+    const std::vector<ActiveTextPreviewPage> pages{
+        {make_active_text_pacing_plan(core::parse_rich_text("A[wait]B[pause 500ms lock]C"))},
+        {make_active_text_pacing_plan(core::parse_rich_text("D")), .2f},
+        {make_active_text_pacing_plan(core::parse_rich_text("E"))}};
+    ActiveTextPreviewPlayback preview;
+    preview.seek(pages, 100);
+    CHECK(preview.page == 0);
+    CHECK(preview.state.inline_wait);
+    preview.advance(pages, 100, true);
+    CHECK_FALSE(preview.state.inline_wait);
+    preview.advance(pages, 100, true);
+    CHECK(preview.state.locked);
+    const auto locked_progress = preview.state.reveal_progress;
+    preview.advance(pages, 200, true);
+    CHECK(preview.state.locked);
+    CHECK(preview.state.reveal_progress == locked_progress);
+    preview.advance(pages, 700);
+    CHECK(preview.state.pacing_complete);
+    preview.advance(pages, 700, true);
+    CHECK(preview.page == 1);
+    preview.advance(pages, 950, true);
+    CHECK(preview.page == 2);
+    CHECK(preview.state.reveal_progress < 1.0f);
+    preview.seek(pages, 1000);
+    CHECK(preview.page == 0);
+    CHECK(preview.state.inline_wait);
+    preview.seek(pages, 0);
+    CHECK(preview.state.reveal_progress == 0.0f);
+}
+
 TEST_CASE("ActiveTextPlayback starts empty for empty text")
 {
     const auto state = update_active_text_playback({}, ActiveTextPlaybackInput{});

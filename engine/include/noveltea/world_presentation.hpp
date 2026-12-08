@@ -57,6 +57,7 @@ struct WorldPresentationResourceCatalog {
     std::shared_ptr<const core::compiled::Localization> localization;
     std::shared_ptr<const ShaderMaterialProject> text_materials;
     std::shared_ptr<const FocusedStageTextFonts> text_fonts;
+    bool text_style_playback = false;
 };
 
 class AssetWorldPresentationResourceResolver final : public WorldPresentationResourceResolver {
@@ -109,6 +110,7 @@ private:
     std::shared_ptr<const ShaderMaterialProject> m_text_materials;
     std::shared_ptr<const FocusedStageTextFonts> m_text_fonts;
     std::string m_text_locale;
+    bool m_text_style_playback = false;
 };
 
 struct WorldProjectedRect {

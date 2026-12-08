@@ -21,7 +21,13 @@ import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { SpatialNodeActions } from './SpatialNodeActions';
-import { commitCanvasDrop, commitMountedCompositionInput } from './spatial-record-editing';
+import {
+  commitCanvasDrop,
+  commitMountedCompositionInput,
+  commitSpatialNodes,
+  editSpatialChildren,
+} from './spatial-record-editing';
+import { StageTextInspector } from './StageTextInspector';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import {
@@ -284,6 +290,7 @@ export function StageEditor({
   const boundsReadout = selectedKey
     ? ((activeReadout?.key === selectedKey ? activeReadout.bounds : undefined) ??
       queueRef.current?.boundsReadout(JSON.parse(selectedKey) as string[]) ??
+      selection?.node.text?.bounds ??
       selection?.node.bounds)
     : undefined;
   useEffect(() => {
@@ -958,6 +965,41 @@ export function StageEditor({
                     .join(', ')}
                 </dd>
               </dl>
+              {selection.node.text && project && (
+                <StageTextInspector
+                  key={selection.key}
+                  text={selection.node.text}
+                  project={project}
+                  disabled={!edit || !!selection.compositionId || selectedKeys.length !== 1}
+                  onError={setError}
+                  onChange={(text) => {
+                    if (!stage || selection.compositionId || !edit) return;
+                    const path = JSON.parse(selection.key) as string[];
+                    void commitSpatialNodes(
+                      collection,
+                      stageId,
+                      stage.data.nodes,
+                      (nodes) =>
+                        editSpatialChildren(nodes, path.slice(0, -1), (siblings) =>
+                          siblings.map((node) =>
+                            node.id === path.at(-1) ? { ...node, text } : node,
+                          ),
+                        ),
+                      'Edit Stage Text',
+                    )
+                      .then((result) =>
+                        setError(
+                          result.ok
+                            ? null
+                            : (result.diagnostics[0]?.message ?? 'Text edit rejected.'),
+                        ),
+                      )
+                      .catch((reason: unknown) =>
+                        setError(reason instanceof Error ? reason.message : String(reason)),
+                      );
+                  }}
+                />
+              )}
               {mountedComposition && project && (
                 <div className="mt-4 space-y-3">
                   <h3 className="font-medium">Composition inputs</h3>

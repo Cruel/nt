@@ -161,7 +161,8 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     () =>
       root?.kind === 'layout-preview' ||
       root?.kind === 'stage-preview' ||
-      root?.kind === 'composition-preview'
+      root?.kind === 'composition-preview' ||
+      root?.kind === 'text-style-preview'
         ? { ...(inputs as Record<string, unknown>), displayPreference: previewDisplay }
         : inputs,
     [inputs, previewDisplay, root?.kind],

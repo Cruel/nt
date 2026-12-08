@@ -169,6 +169,15 @@ export class FocusedPreviewFreshnessCoordinator {
       if (!previous || state.graph.projectRevision !== state.projectRevision) return true;
       const changed = nativeGraphChangedSourceOwnerPaths(previous, current);
       if (!changed) return true;
+      if (
+        state.root.kind === 'text-style-preview' &&
+        changed.some((path) =>
+          ['/typography', '/localization', '/assets', '/materials', '/shaders'].some(
+            (prefix) => path === prefix || path.startsWith(prefix + '/'),
+          ),
+        )
+      )
+        return true;
       const owner = focusedPreviewAdapterFor(state.root.kind).owningPath(state.root);
       if (changed.some((path) => path === owner || path.startsWith(`${owner}/`))) return true;
       const facets = ['preview-visual', 'preview-ui', 'resource'] as const;
@@ -192,6 +201,15 @@ export class FocusedPreviewFreshnessCoordinator {
         owner.startsWith(`${path}/`),
     );
     if (direct) return true;
+    if (
+      state.root.kind === 'text-style-preview' &&
+      state.affectedPaths.some((path) =>
+        ['/typography', '/localization', '/assets', '/materials', '/shaders'].some(
+          (prefix) => path === prefix || path.startsWith(prefix + '/'),
+        ),
+      )
+    )
+      return true;
     // These Project-level inputs are part of the admitted Room query state,
     // rather than standalone record resources. Trait defaults and manifest
     // instance overrides can change an explicitly admitted property without
@@ -442,7 +460,8 @@ export class FocusedPreviewFreshnessCoordinator {
         !replay &&
         !this.impacted(state, inputRevision, activeShaderVariant)
       ) {
-        if (isSpatialPreview && this.lastApplied) state.onApplied?.(this.lastApplied.result);
+        if ((isSpatialPreview || state.root.kind === 'text-style-preview') && this.lastApplied)
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -592,7 +611,8 @@ export class FocusedPreviewFreshnessCoordinator {
         replay ||
         this.impacted(state, inputRevision, activeShaderVariant);
       if (!impactedResult) {
-        if (isSpatialPreview && this.lastApplied) state.onApplied?.(this.lastApplied.result);
+        if ((isSpatialPreview || state.root.kind === 'text-style-preview') && this.lastApplied)
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -603,7 +623,8 @@ export class FocusedPreviewFreshnessCoordinator {
         this.lastApplied?.leaseId === state.lease.leaseId &&
         this.lastApplied.revision === document.revision
       ) {
-        if (isSpatialPreview) state.onApplied?.(this.lastApplied.result);
+        if (isSpatialPreview || state.root.kind === 'text-style-preview')
+          state.onApplied?.(this.lastApplied.result);
         reconcileVisibility();
         state.onLoadingChange?.(false);
         return;
@@ -630,6 +651,22 @@ export class FocusedPreviewFreshnessCoordinator {
             sequence: state.projectRevision,
           });
         if (sequence !== this.currentApplySequence) return;
+        if (
+          state.root.kind === 'text-style-preview' &&
+          current() &&
+          (result.disposition === 'superseded' ||
+            result.kind !== document.kind ||
+            result.projectInstanceId !== document.projectInstanceId ||
+            result.recordId !== document.recordId ||
+            result.revision !== document.revision)
+        ) {
+          this.lastApplied = null;
+          state.lease.commitContent(null);
+          state.lease.commitFocusedResult(null);
+          throw new Error(
+            'Text Style preview acknowledgment did not match the dispatched document.',
+          );
+        }
         if (isSpatialPreview) {
           if (!sameStageTarget()) return;
           if (

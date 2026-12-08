@@ -538,7 +538,10 @@ void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
                 auto text = frame.texts.lower_bound({node.occurrence, 0});
                 for (; text != frame.texts.end() && text->first.node == node.occurrence; ++text)
                     if (text->second.layout) {
-                        const auto glyphs = text->second.layout->glyphs.size();
+                        auto glyphs = text->second.layout->glyphs.size();
+                        if (text->second.preview_pages)
+                            for (const auto& page : text->second.preview_pages->layouts)
+                                glyphs = std::max(glyphs, page->glyphs.size());
                         add_text_quads(glyphs > SIZE_MAX / 4 ? SIZE_MAX : 4 * glyphs);
                     }
             }
@@ -985,11 +988,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         // the committed snapshot and its existing fast path.
         auto snapshot = std::make_shared<core::StageSnapshot>(*source.snapshot);
         for (auto& stage : snapshot->stages) {
-            if (stage.space != core::StageSpace::Canvas2D)
-                continue;
             for (auto& node : stage.nodes) {
                 const auto found = bounds.find(node.occurrence);
-                if (found == bounds.end() || !node.canvas_bounds)
+                if (found == bounds.end())
                     continue;
                 const auto& rect = found->second;
                 if (!std::isfinite(rect.x) || !std::isfinite(rect.y) ||
@@ -997,6 +998,23 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                     rect.height <= 0)
                     return failure<RealizedStageFrame>("stage.preview_bounds_invalid",
                                                        "Invalid disposable Canvas bounds");
+                bool text_bounds = false;
+                for (std::size_t i = 0; i < node.attachments.size(); ++i) {
+                    auto* text = std::get_if<core::StageText>(&node.attachments[i]);
+                    if (!text)
+                        continue;
+                    text->bounds = rect;
+                    auto prepared = m_resources.resolve_stage_text(*text, "stage/text");
+                    if (!prepared)
+                        return Result::failure(std::move(prepared).error());
+                    sampled.ambient_samples.eval.text_effect_padding.insert_or_assign(
+                        node.occurrence, prepared.value().effect_padding);
+                    sampled.texts.insert_or_assign(StageSpriteKey{node.occurrence, i},
+                                                   std::move(prepared).value());
+                    text_bounds = true;
+                }
+                if (text_bounds || stage.space != core::StageSpace::Canvas2D || !node.canvas_bounds)
+                    continue;
                 const auto old = *node.canvas_bounds;
                 node.canvas_bounds = rect;
                 for (auto& attachment : node.attachments) {
@@ -1022,7 +1040,7 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         sampled.snapshot = std::move(snapshot);
     }
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
-    auto evaluation = source.ambient_samples.eval;
+    auto evaluation = sampled.ambient_samples.eval;
     evaluation.disposable = transforms;
     for (auto& output : sampled.outputs) {
         const auto& snapshot = *sampled.snapshot;
@@ -1147,6 +1165,11 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
         // The candidate seed already contains the requested media sample.
         // Establish deterministic epochs without seeking to time zero first.
         auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
+        for (auto& [_, text] : frame.texts)
+            if (text.preview_pages) {
+                text.preview_playback.seek(text.preview_pages->pacing, *sample_time_ms);
+                text.layout = text.preview_pages->layouts[text.preview_playback.page];
+            }
         seed_fixed_sprite_epochs(frame.sprites);
         for (auto& [_, motion] : frame.ambient_motions)
             motion.started_at = std::chrono::microseconds{0};
@@ -1214,6 +1237,28 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
         m_clock.reset();
     }
     return true;
+}
+
+bool StagePresentationBackend::sample_focused_text_playback(std::uint64_t time_ms, bool seek,
+                                                            bool click)
+{
+    if (!m_focused_replacement || !m_revision || time_ms > 86'400'000)
+        return false;
+    const auto found = m_frames.find(*m_revision);
+    if (found == m_frames.end())
+        return false;
+    bool sampled = false;
+    for (auto& [_, text] : found->second->texts) {
+        if (!text.preview_pages)
+            continue;
+        if (seek)
+            text.preview_playback.seek(text.preview_pages->pacing, time_ms);
+        else
+            text.preview_playback.advance(text.preview_pages->pacing, time_ms, click);
+        text.layout = text.preview_pages->layouts[text.preview_playback.page];
+        sampled = true;
+    }
+    return sampled && set_focused_preview_sample_time(time_ms);
 }
 
 void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepared)

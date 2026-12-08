@@ -11,6 +11,7 @@ import {
   buildSettingsTab,
   buildTestsEditorTab,
   buildTraitsEditorTab,
+  buildTypographyTab,
   buildVariablesEditorTab,
 } from '@/workbench/editor-registry';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
@@ -68,6 +69,7 @@ function tabForItem(item: CommandPaletteItem): WorkbenchTab | null {
   if (item.action === 'assets') return buildAssetsEditorTab();
   if (item.action === 'variables') return buildVariablesEditorTab();
   if (item.action === 'traits') return buildTraitsEditorTab();
+  if (item.action === 'typography') return buildTypographyTab();
   if (item.action === 'tests') return buildTestsEditorTab();
   return null;
 }

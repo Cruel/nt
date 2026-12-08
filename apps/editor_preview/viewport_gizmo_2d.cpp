@@ -190,12 +190,20 @@ bool hit_canvas_rotation(const CanvasOutline& outline, Vec2 point, float radius,
     return false;
 }
 
+std::optional<Rect> editable_canvas_bounds(const core::MountedStageNode& node)
+{
+    for (const auto& attachment : node.attachments)
+        if (const auto* text = std::get_if<core::StageText>(&attachment))
+            return text->bounds;
+    return node.canvas_bounds;
+}
+
 std::optional<core::Mat4> canvas_resize_basis(const core::CanvasStageOutputFrame& output,
                                               const core::MountedStageNode& node)
 {
     // Ownership is enforced by ViewportEditOverlay; the standalone
     // Composition preview uses an authored Composition occurrence.
-    if (!node.canvas_bounds)
+    if (!editable_canvas_bounds(node))
         return std::nullopt;
     const auto pose = std::ranges::find_if(output.evaluated_nodes, [&](const auto& evaluated) {
         return evaluated.occurrence == node.occurrence;

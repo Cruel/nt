@@ -150,6 +150,40 @@ data:
                            env={**os.environ, "ELECTRON_DISABLE_SECURITY_WARNINGS": "true"})
             compare_native_wasm(sample.read_bytes(), (web_transport / "wasm-500.bgra").read_bytes())
 
+        # Exercise native Text Style playback separately from Stage Text's
+        # static markup and motion-track reveal contract.
+        playback_transport = base / "playback-transport"
+        playback_mount = base / "playback-mount"
+        playback_transport.mkdir()
+        playback_mount.mkdir()
+        subprocess.run([str(preparation), "--emit-interactive-witness", str(root),
+                        "text-style", "caption-style", "en", str(playback_transport), "glsl-330"],
+                       check=True, timeout=120)
+        playback_document = json.loads((playback_transport / "focused-document.json").read_text())
+        assert playback_document["data"]["textStylePlayback"] is True
+        for index, resource in enumerate(playback_document["resources"]):
+            destination = playback_mount / resource["logicalPath"].removeprefix("project:/")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(playback_transport / "__focused-prepared" / ("a" * 32) / str(index), destination)
+        shutil.copy2(playback_transport / "focused-document.json", playback_mount / "focused-document.json")
+        playback_pixels = base / "playback.rgba"
+        subprocess.run([str(harness), "[typography-preview][gpu]", "--reporter", "compact"],
+                       env={**os.environ, "NOVELTEA_STAGE_TEXT_FOCUSED": str(playback_mount),
+                            "NOVELTEA_STAGE_TEXT_PARITY": str(playback_pixels)},
+                       check=True, timeout=120)
+        if len(sys.argv) > 5:
+            web_playback = base / "web-playback"
+            web_playback.mkdir()
+            subprocess.run([str(preparation), "--emit-interactive-witness", str(root),
+                            "text-style", "caption-style", "en", str(web_playback), "essl-300"],
+                           check=True, timeout=120)
+            subprocess.run([str(source / "editor/node_modules/.bin/electron"), "--no-sandbox",
+                            str(source / "editor/scripts/certify-stage-transform-delta.cjs"),
+                            str(web), str(web_playback), "--native-prepared-only",
+                            "--stage-text-parity"], check=True, timeout=120,
+                           env={**os.environ, "ELECTRON_DISABLE_SECURITY_WARNINGS": "true"})
+            compare_native_wasm(playback_pixels.read_bytes(), (web_playback / "wasm-playback.bgra").read_bytes())
+
 
 if __name__ == "__main__":
     main()

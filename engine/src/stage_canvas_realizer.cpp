@@ -200,6 +200,10 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
                 paint.opacity = static_cast<float>(std::get<double>(blended.value()));
         }
     }
+    if (prepared.preview_pages) {
+        paint.reveal = prepared.preview_playback.state.reveal_progress;
+        paint.opacity *= prepared.preview_playback.state.alpha;
+    }
     for (const auto& font : prepared.fonts)
         font.mark_used_on_owner();
     return paint;

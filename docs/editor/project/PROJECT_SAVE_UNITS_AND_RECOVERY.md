@@ -56,6 +56,7 @@ capturing clean owners or unrelated Assets.
 | Collection editor | `collection:<collection>` | The concrete collection root plus `/editor/recordMetadata/<collection>` | `manual-save` |
 | Explorer structural operation | `structure:<collection>` | Canonical command-derived paths for create, rename, duplicate, or delete | `auto-commit` attribution only |
 | Project Settings | `project:settings` | `/project`, `/settings`, `/bootstrapModule`, `/entrypoint`, `/export/assetMemoryPolicies` | `manual-save` |
+| Typography | `project:typography` | `/typography` (physical owner `typography.yaml`) | `manual-save` |
 | Project-scoped editor/tool | Named `project:*` unit | The exact paths listed below | Listed per surface |
 | Source file | `source-file:<project-relative-path>` | The main-owned physical source file; no JSON pointer ownership | `manual-save` |
 | Workflow/panel mutation | Named `workflow:*` unit | Canonical command-derived paths listed below | Listed per surface |
@@ -74,6 +75,10 @@ The Project Settings owned-path set is exactly:
 Neither the empty JSON pointer nor `/` is a Project Settings path. Project Settings writes these
 paths immediately through focused undoable commands; nonrepresentable numeric text is retained as
 field-level pending input in recovery metadata.
+
+Typography owns Font Families, Text Styles, their project defaults and the fallback stack.
+Project Settings links to that workspace rather than duplicating its writers. Its native
+save unit is separate from the Project Settings autosave scope.
 
 ## Unified Project editing API (#602, incremental rollout)
 

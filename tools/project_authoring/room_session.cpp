@@ -5120,9 +5120,6 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                  {"/project", "/settings", "/bootstrapModule", "/entrypoint",
                   "/undefinedInteractionProgram", "/prefetchHints", "/export/assetMemoryPolicies"})
                 add("project", path);
-            if ((records_.contains("typography") && records_.at("typography")->snapshot().dirty) ||
-                deleted_records_.contains("typography"))
-                add("typography", "/");
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the
             // pre-edit membership as well as the current membership.

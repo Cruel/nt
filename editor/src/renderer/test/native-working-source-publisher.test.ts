@@ -184,6 +184,54 @@ describe('native working-source publisher (#625)', () => {
     }
   });
 
+  it('reconciles agent-edited Typography as its own physical YAML owner', async () => {
+    const { root } = await fixture();
+    const publisher = new NativeWorkingSourcePublisher(200, hash, exchange);
+    try {
+      const disk = 'styles:\n  body:\n    size: 24\n';
+      await writeFile(path.join(root, 'typography.yaml'), disk);
+      const diskRevision = hash(Buffer.from(disk));
+      const baseline = { styles: { body: { size: 24 } } };
+      const working = { styles: { body: { size: 32 } } };
+      const checkpoint = emptyCheckpoint();
+      checkpoint.ownerEvidence = { typography: { diskRevision, baseline, working } };
+      const published = {
+        ...snapshot(),
+        recordSnapshots: {
+          typography: {
+            ...state('Working', 'Saved', diskRevision),
+            source: working,
+            baseline,
+            normalized: working,
+            dirtyPatches: [{ operation: 'replace', path: '/styles/body/size', value: 32 }],
+          },
+        },
+      } as unknown as Snapshot;
+      publisher.schedule(root, 'project-1', published, checkpoint);
+      await publisher.flush();
+      const file = workingPath(root, 'files/typography.yaml');
+      await writeFile(file, (await readFile(file, 'utf8')).replace('size: 32', 'size: 40'));
+      const imported = await planOfflineWorkingSourceImport(
+        root,
+        'project-1',
+        published,
+        checkpoint,
+        hash,
+      );
+      expect(imported.obstructed).toBe(false);
+      expect(imported.changes).toMatchObject([
+        {
+          owner: 'typography',
+          patches: [{ op: 'replace', path: '/typography/styles/body/size', value: 40 }],
+          conflicts: [],
+        },
+      ]);
+    } finally {
+      await publisher.cancel();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('preserves damaged, renamed and symlinked agent files instead of importing unknown evidence', async () => {
     const { root, revision } = await fixture();
     try {

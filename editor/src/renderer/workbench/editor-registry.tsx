@@ -15,6 +15,7 @@ import {
   Settings,
   SlidersHorizontal,
   Tags,
+  Type,
   User,
   Workflow,
   Wrench,
@@ -474,6 +475,15 @@ export function buildTraitsEditorTab(): WorkbenchTab {
   };
 }
 
+export function buildTypographyTab(): WorkbenchTab {
+  return {
+    id: 'tab:typography',
+    title: 'Typography',
+    editorType: 'typography',
+    resource: { kind: 'project', stableId: 'project:typography' },
+  };
+}
+
 export function buildDefaultRecordTab(node: AssetNode): WorkbenchTab | null {
   if (node.collection === 'variables') return buildVariablesEditorTab(node.entityId);
   if (node.collection === 'assets' && !node.entityId) return buildAssetsEditorTab();
@@ -688,6 +698,7 @@ export function editorIconForType(editorType: string): ComponentType<{ className
   if (editorType === 'test-detail' || editorType === 'test-suite') return ListChecks;
   if (editorType === 'variables') return SlidersHorizontal;
   if (editorType === 'traits') return Puzzle;
+  if (editorType === 'typography') return Type;
   if (editorType === 'components') return Puzzle;
   if (editorType === 'settings') return Settings;
   if (editorType === 'comfyui-workflows') return Workflow;

@@ -73,6 +73,9 @@ function authoritativeSource(
     if (!target) throw new Error(`Unsupported native localization verification: ${pointer}`);
     owner = target.owner;
     relative = target.relative;
+  } else if (family === 'typography') {
+    owner = family;
+    relative = segments.length === 1 ? '/' : buildJsonPointer(segments.slice(1));
   } else if ((family === 'editor' || family === 'traits') && segments.length > 1) {
     owner = family;
     relative = buildJsonPointer(segments.slice(1));
@@ -102,6 +105,14 @@ export function assertNativeProjection(
     // Verify the resulting entire parent array instead of attempting to read
     // a nonexistent element named "-" after the native transaction.
     const segments = parseJsonPointer(patch.path);
+    if (
+      patch.op === 'remove' &&
+      patch.path === '/typography' &&
+      acknowledged.affectedRecords.includes('typography') &&
+      !affectedSnapshot(acknowledged, 'typography') &&
+      !hasJsonAtPointer(proposal, patch.path)
+    )
+      continue;
     // A native root Remove can cancel an unborn record. No record source
     // remains to inspect; require an explicit affected-owner acknowledgment
     // and verify the projected collection no longer contains the ID.

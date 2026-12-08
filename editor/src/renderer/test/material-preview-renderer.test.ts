@@ -192,7 +192,7 @@ function fakeWebGlContext(
     bindBuffer: vi.fn(),
     bufferData: vi.fn(),
     bufferSubData: vi.fn(),
-    getAttribLocation: vi.fn((_program: object, name: string) =>
+    getAttribLocation: vi.fn((_program: object, name: string): number =>
       name === 'a_position' ? 0 : name === 'a_texcoord0' ? 1 : name === 'a_color0' ? 2 : -1,
     ),
     enableVertexAttribArray: vi.fn(),
