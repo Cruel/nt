@@ -413,6 +413,23 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                          std::get_if<compiled::CustomInteractableHotspots>(&definition->hotspots))
                 for (const auto& hotspot : custom->hotspots)
                     append(hotspot, &hotspot.shape);
+            for (const auto& region : definition->input_regions) {
+                const auto resolved =
+                    std::ranges::find_if(source.publication.hotspots, [&](const auto& candidate) {
+                        const auto* ref =
+                            std::get_if<compiled::InteractableHotspotRef>(&candidate.ref);
+                        return ref && ref->interactable == entry.interactable &&
+                               ref->hotspot_id == region.id &&
+                               candidate.interactable_occurrence == entry.occurrence;
+                    });
+                const bool admits =
+                    exploration && entry.visible && entry.enabled &&
+                    resolved != source.publication.hotspots.end() && resolved->condition_eligible &&
+                    resolved->target_available &&
+                    !std::holds_alternative<compiled::NoHotspotTarget>(region.target);
+                node.attachments.emplace_back(
+                    lower_interactable_input_region(region, bounds, admits));
+            }
         }
         stage.nodes.push_back(std::move(node));
     }

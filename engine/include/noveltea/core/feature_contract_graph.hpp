@@ -7,8 +7,9 @@
 
 namespace noveltea::core {
 
-using FeatureDependency = std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId,
-                                       LayoutId, MotionTrackId, FontFamilyId, TextStyleId>;
+using FeatureDependency =
+    std::variant<StageId, CompositionId, AssetId, AnimationId, MaterialId, LayoutId, MotionTrackId,
+                 FontFamilyId, TextStyleId, InteractableDefinitionId, ArchetypeId>;
 using FeatureResource =
     std::variant<AssetId, AnimationId, MaterialId, LayoutId, FontFamilyId, TextStyleId>;
 using FeatureResources = std::map<FeatureResource, std::vector<FeatureResource>>;
@@ -57,7 +58,9 @@ public:
             std::span<const CompositionOverrideRoot> extra_composition_roots = {},
             const CompositionAssetKinds* assets = nullptr,
             const std::set<FeatureResource>& spatial_3d_resources = {},
-            std::span<const FeatureDependency> extra_resource_roots = {});
+            std::span<const FeatureDependency> extra_resource_roots = {},
+            std::span<const compiled::InteractableDefinition> interactables = {},
+            std::span<const compiled::ArchetypeDefinition> archetypes = {});
 
     [[nodiscard]] const FeatureClosure& validation() const { return m_declared; }
     [[nodiscard]] const FeatureClosure& package_inclusion() const { return m_declared; }

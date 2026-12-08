@@ -1022,6 +1022,12 @@ private:
         const auto* owner = interactable(reference.interactable);
         if (!owner)
             return nullptr;
+        const auto region =
+            std::ranges::find_if(owner->presentation.input_regions, [&](const auto& value) {
+                return value.id == reference.hotspot_id;
+            });
+        if (region != owner->presentation.input_regions.end())
+            return &*region;
         return std::visit(
             [&](const auto& definition) -> const InteractableHotspotBehavior* {
                 using T = std::decay_t<decltype(definition)>;
@@ -3382,7 +3388,8 @@ private:
                         return false;
                 },
                 value.presentation.hotspots);
-            if (requires_visual && !value.presentation.visual)
+            if ((requires_visual || !value.presentation.input_regions.empty()) &&
+                !value.presentation.visual)
                 error("compiled_project.hotspot_source_image_required",
                       "Interactable hotspots require a Visual.", path + "/presentation/visual");
             std::unordered_set<HotspotId> hotspot_ids;
@@ -3431,6 +3438,75 @@ private:
                                                            hotspot_path + "/shape");
                         }
                     }
+                    const auto& regions = value.presentation.input_regions;
+                    if (regions.empty())
+                        return;
+                    if constexpr (!std::is_same_v<T, NoInteractableHotspots>)
+                        error("spatial.conflicting_interactable_regions",
+                              "Input Regions cannot coexist with legacy Interactable Hotspots.",
+                              path + "/presentation/inputRegions");
+                    if (regions.size() > 128)
+                        error("spatial.too_many_input_regions",
+                              "At most 128 Input Regions are supported.",
+                              path + "/presentation/inputRegions");
+                    StageNode node{
+                        .id = StageNodeId::create("interactable-region-validation").value()};
+                    node.attachments.emplace_back(core::Visual{.source = value.presentation.visual,
+                                                               .material = std::nullopt,
+                                                               .color = std::nullopt,
+                                                               .bounds = {0, 0, 1, 1}});
+                    for (std::size_t i = 0; i < regions.size(); ++i) {
+                        const auto& region = regions[i];
+                        const auto p = path + "/presentation/inputRegions/" + std::to_string(i);
+                        validate_hotspot_common(region.condition, region.highlight, p);
+                        validate_target(region, p);
+                        validate_hotspot_motion_tracks(region.shape, value.presentation.visual,
+                                                       p + "/shape");
+                        if (region.alpha_mask && region.sample_visual_alpha)
+                            error("spatial.invalid_input_region",
+                                  "Explicit and visual-alpha masks are exclusive.", p);
+                        if (region.alpha_mask) {
+                            require(m_assets, *region.alpha_mask, "asset", p + "/alphaMask");
+                            const auto* mask = asset(*region.alpha_mask);
+                            if (mask && mask->kind != AssetKind::Image)
+                                error("compiled_project.invalid_asset_kind",
+                                      "Input Region mask requires an Image.", p + "/alphaMask");
+                            if (mask && region.mask_mode == InputMaskMode::Indexed) {
+                                if (mask->sampling != ImageSampling::Nearest)
+                                    error("spatial.indexed_mask_requires_nearest",
+                                          "Indexed Input Region mask requires Nearest sampling.",
+                                          p + "/alphaMask");
+                                for (const auto& localized : mask->localized)
+                                    if (localized.asset)
+                                        if (const auto* variant = asset(*localized.asset);
+                                            variant && variant->sampling != ImageSampling::Nearest)
+                                            error(
+                                                "spatial.indexed_mask_requires_nearest",
+                                                "Localized indexed mask requires Nearest sampling.",
+                                                p + "/alphaMask");
+                            }
+                        }
+                        if (!std::holds_alternative<NoHotspotHighlight>(region.highlight) &&
+                            !region.shape.motion_tracks.empty())
+                            error("spatial.invalid_region_highlight",
+                                  "Explicit-mask highlights require a fixed aligned envelope.",
+                                  p + "/highlight");
+                        if (const auto* highlight =
+                                std::get_if<MaterialHotspotHighlight>(&region.highlight))
+                            for (const auto& parameter : highlight->material_parameters)
+                                if (std::holds_alternative<MaterialApplicationPropertySource>(
+                                        parameter.source))
+                                    error("spatial.unresolved_region_highlight_property",
+                                          "Input Region highlight requires a literal or standard "
+                                          "facet.",
+                                          p + "/highlight");
+                        node.attachments.emplace_back(
+                            lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+                    }
+                    auto checked = validate_stage_node(node, StageSpace::Canvas2D);
+                    if (!checked)
+                        for (const auto& issue : checked.error())
+                            error(issue.code, issue.message, path + "/presentation/inputRegions");
                 },
                 value.presentation.hotspots);
         }

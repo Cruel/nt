@@ -9,6 +9,12 @@ import { defaultMaterialData } from '../../shared/project-schema/authoring-mater
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { validateHotspotAuthoringSemantics } from '../../shared/project-schema/authoring-hotspot-validation';
+import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
+import { interactableRecordSchema } from '../../shared/project-schema/authoring-records';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
 
 function imageAsset(overrides: Partial<{ hasAlpha: boolean; orientation: 1 | 6 }> = {}) {
   return {
@@ -40,6 +46,70 @@ function primaryHotspot(item: ReturnType<typeof defaultInteractableData>) {
 }
 
 describe('hotspot semantic validation', () => {
+  it('round-trips and lowers additive Interactable regions without replacing V1', () => {
+    const project = createAuthoringProject();
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    project.assets.image = {
+      id: 'image',
+      label: 'Image',
+      data: { ...imageAsset(), sampling: 'nearest' },
+    };
+    const item = defaultInteractableData('Item');
+    item.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'image' } },
+    };
+    item.presentation.hotspots = { kind: 'none' };
+    item.features.push({
+      id: 'handle',
+      label: 'Handle',
+      traits: [],
+      localProperties: [],
+      defaultProperties: [],
+      inventories: [],
+    });
+    item.presentation.inputRegions = [
+      {
+        id: 'handle-region',
+        label: 'Handle',
+        condition: { kind: 'always' },
+        inputOrder: 5,
+        target: { kind: 'owner-feature', featureId: 'handle' },
+        highlight: { kind: 'default' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        alphaMask: { $ref: { collection: 'assets', id: 'image' } },
+        maskMode: 'indexed',
+        maskIndex: 2,
+        hitTolerance: 4,
+      },
+    ];
+    const record = interactableRecordSchema.parse({ id: 'item', label: 'Item', data: item });
+    project.interactables.item = record;
+    expect(
+      interactableRecordSchema.parse(
+        decodeSparseRecordYaml('interactables', encodeSparseRecordYaml('interactables', record)),
+      ),
+    ).toEqual(record);
+    expect(
+      validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
+    ).toEqual([]);
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(
+      result.project.definitions.interactables[0]?.presentation.inputRegions?.[0],
+    ).toMatchObject({
+      id: 'handle-region',
+      maskMode: 'indexed',
+      maskIndex: 2,
+      hitTolerance: 4,
+      alphaMask: { kind: 'asset', id: 'image' },
+      target: { kind: 'owner-feature', featureId: 'handle' },
+    });
+    project.assets.image.data = { ...imageAsset(), sampling: 'linear' };
+    expect(codes(project)).toContain('spatial.indexed_mask_requires_nearest');
+  });
   it('validates geometry independently from semantic Feature and Exit targets', () => {
     const project = createAuthoringProject();
     project.assets.image = { id: 'image', label: 'Image', data: imageAsset({ hasAlpha: false }) };

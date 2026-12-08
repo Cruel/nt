@@ -152,6 +152,19 @@ explicit-mask highlight contract requires alignment with a single raster Visual
 or textured Plane; polygon and visual-alpha highlights are not yet admitted by
 this additive contract.
 
+Reusable Interactable definitions can declare `presentation.inputRegions` while
+keeping the legacy `hotspots` variant at `none`. Each region has a stable ID,
+condition, input order, target, cursor, highlight and normalized rectangular
+`shape.bounds` envelope (including existing Animation motion tracks). Optional
+polygon vertices are `{x, y}` coordinates normalized within that envelope.
+The mask and tolerance fields have the same coverage semantics as Stage regions.
+The synthetic Canvas Room Stage lowers each definition region separately for each
+live instance; an owner-relative Feature target resolves to that exact instance
+and Feature ID. A `none` target retains geometry but admits no input. Explicit
+mask highlights currently require a fixed envelope aligned with the full raster.
+This lowering does not introduce a separate 3D Interactable placement model or
+extend the bounded focused Room preview protocol.
+
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
 visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.

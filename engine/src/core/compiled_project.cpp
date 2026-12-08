@@ -609,7 +609,10 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
                 }
             },
             interactable.presentation.hotspots);
-        if (!hotspots_valid) {
+        if (!hotspots_valid ||
+            std::ranges::any_of(interactable.presentation.input_regions, [&](const auto& region) {
+                return !valid_hotspot_cursor(region.cursor);
+            })) {
             diagnostics = invalid_model("Interactable hotspot cursor is invalid");
             return false;
         }
@@ -873,7 +876,18 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     for (const auto& locale : input.localization.locales)
         typography_roots.insert(typography_roots.end(), locale.font_stack.begin(),
                                 locale.font_stack.end());
-    if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty()) {
+    const bool has_interactable_regions =
+        std::ranges::any_of(input.interactables,
+                            [](const auto& definition) {
+                                return !definition.presentation.input_regions.empty();
+                            }) ||
+        std::ranges::any_of(input.archetypes, [](const auto& archetype) {
+            const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration);
+            return definition && !definition->presentation.input_regions.empty();
+        });
+    if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty() ||
+        has_interactable_regions) {
         for (const auto& [room, mounts] : spatial.room_mounts) {
             const auto room_index = rooms_index.find(room);
             if (room_index == rooms_index.end())
@@ -925,7 +939,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces, input.typography),
-            motion_roots, composition_roots.value(), &asset_kinds, {}, typography_roots);
+            motion_roots, composition_roots.value(), &asset_kinds, {}, typography_roots,
+            input.interactables, input.archetypes);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));
         features = std::make_shared<const FeatureContractGraph>(std::move(graph.value()));

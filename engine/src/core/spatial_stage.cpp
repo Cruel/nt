@@ -772,6 +772,34 @@ SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOw
 
 } // namespace
 
+InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
+                                            Rect owner_bounds, bool admits_input)
+{
+    const auto& uv = region.shape.bounds;
+    InputRegion result{
+        .id = InputRegionId::create(region.id.text()).value(),
+        .shape = Rect{static_cast<float>(owner_bounds.x + uv.x * owner_bounds.width),
+                      static_cast<float>(owner_bounds.y + uv.y * owner_bounds.height),
+                      static_cast<float>(uv.width * owner_bounds.width),
+                      static_cast<float>(uv.height * owner_bounds.height)},
+        .alpha_mask = region.alpha_mask,
+        .alpha_threshold = region.alpha_threshold,
+        .sample_visual_alpha = region.sample_visual_alpha,
+        .admits_input = admits_input,
+        .input_order = region.input_order,
+        .source_uv = Rect{static_cast<float>(uv.x), static_cast<float>(uv.y),
+                          static_cast<float>(uv.width), static_cast<float>(uv.height)},
+        .include_max_x = uv.x + uv.width >= 1,
+        .include_max_y = uv.y + uv.height >= 1,
+        .hit_tolerance_px = region.hit_tolerance_px,
+        .mask_mode = region.mask_mode,
+        .mask_index = region.mask_index,
+        .highlight = region.highlight};
+    for (const auto& vertex : region.polygon)
+        result.polygon.push_back({static_cast<float>(vertex.x), static_cast<float>(vertex.y)});
+    return result;
+}
+
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {

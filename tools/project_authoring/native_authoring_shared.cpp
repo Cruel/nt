@@ -876,6 +876,14 @@ Json interactable_data(const Json& project, const NativeMessageProjection& messa
     compiled_presentation["visual"] = visual(optional(presentation, "visual"));
     compiled_presentation["cursor"] = optional(presentation, "cursor");
     compiled_presentation["hotspots"] = interactable_hotspots(presentation.at("hotspots"));
+    if (presentation.contains("inputRegions"))
+        compiled_presentation["inputRegions"] =
+            map_array(presentation.at("inputRegions"), [](const Json& region) {
+                auto result = hotspot(region, false);
+                if (region.contains("alphaMask"))
+                    result["alphaMask"] = reference(region.at("alphaMask"), "asset");
+                return result;
+            });
     return {
         {"displayName",
          label_text(project, messages, data.at("displayName"), path + "/displayName")},

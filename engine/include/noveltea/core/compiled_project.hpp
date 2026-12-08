@@ -29,6 +29,11 @@ struct SpatialDefinitions;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class InputMaskMode : std::uint8_t {
+    Alpha,
+    AlphaOrLuminance,
+    Indexed
+};
 } // namespace noveltea::core
 
 namespace noveltea::core::compiled {
@@ -1052,6 +1057,19 @@ struct InteractableHotspotBehavior {
 struct InteractableCustomHotspot : InteractableHotspotBehavior {
     RectHotspotShape shape;
 };
+// Additive normalized raster regions. The rectangular envelope and its
+// optional motion tracks use the same full-Visual UV convention as V1.
+// Polygon vertices are normalized within that envelope.
+struct InteractableInputRegion : InteractableHotspotBehavior {
+    RectHotspotShape shape;
+    std::vector<Vector2> polygon = {};
+    std::optional<AssetId> alpha_mask = std::nullopt;
+    float alpha_threshold = .5f;
+    bool sample_visual_alpha = false;
+    float hit_tolerance_px = 0;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
+};
 struct NoInteractableHotspots {};
 struct VisualAlphaHotspots {
     InteractableHotspotBehavior hotspot;
@@ -1240,6 +1258,7 @@ struct InteractablePresentation {
     std::optional<Visual> visual;
     InteractableHotspots hotspots;
     std::optional<CursorTarget> cursor;
+    std::vector<InteractableInputRegion> input_regions = {};
 };
 struct InteractableDefinition {
     PropertyBearingDefinition<InteractableDefinitionId> identity;

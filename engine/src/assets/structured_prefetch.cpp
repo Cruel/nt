@@ -552,6 +552,19 @@ struct StructuredAssetDependencyIndex::Impl {
                                       const core::compiled::InteractableDefinition& interactable,
                                       core::Diagnostics& collection_diagnostics) const
     {
+        if (!interactable.presentation.input_regions.empty()) {
+            if (const auto* graph = package->project().feature_contract()) {
+                const std::array<core::FeatureDependency, 1> roots{interactable.identity.id};
+                append_spatial_resources(output, graph->runtime_demand(roots),
+                                         collection_diagnostics);
+            }
+            for (const auto& region : interactable.presentation.input_regions)
+                if (region.alpha_mask && region.mask_mode == core::InputMaskMode::Alpha)
+                    append_asset(output, *region.alpha_mask, core::compiled::AssetKind::Image,
+                                 collection_diagnostics, "Interactable Input Region alpha mask",
+                                 true);
+            return;
+        }
         const auto* custom = std::get_if<core::compiled::CustomInteractableHotspots>(
             &interactable.presentation.hotspots);
         if (!custom || custom->hotspots.empty() || !interactable.presentation.visual)
@@ -920,7 +933,10 @@ struct StructuredAssetDependencyIndex::Impl {
                 if (interactable->presentation.visual) {
                     const bool retain_alpha_coverage =
                         std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                            interactable->presentation.hotspots);
+                            interactable->presentation.hotspots) ||
+                        std::ranges::any_of(
+                            interactable->presentation.input_regions,
+                            [](const auto& region) { return region.sample_visual_alpha; });
                     append_visual(output, *interactable->presentation.visual,
                                   collection_diagnostics, "Room initial interactable",
                                   retain_alpha_coverage);

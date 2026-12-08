@@ -169,6 +169,12 @@ struct InputRegion {
 inline constexpr float max_input_region_hit_tolerance_px = 64;
 inline constexpr std::size_t max_input_region_polygon_vertices = 128;
 
+// Lower a reusable normalized Interactable region into the owning raster's
+// local coordinates. Semantic eligibility is resolved per live Instance.
+[[nodiscard]] InputRegion
+lower_interactable_input_region(const compiled::InteractableInputRegion& region, Rect owner_bounds,
+                                bool admits_input);
+
 struct LayoutSurface {
     LayoutId layout;
     RenderSurfaceId surface;

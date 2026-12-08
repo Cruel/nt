@@ -4,12 +4,6 @@
 
 namespace noveltea::core {
 
-enum class InputMaskMode : std::uint8_t {
-    Alpha,
-    AlphaOrLuminance,
-    Indexed
-};
-
 // Immutable identity of an undilated binary mask derived from an Image Asset.
 // Tolerance and occurrence identity are deliberately absent.
 struct InputRegionMaskSelection {

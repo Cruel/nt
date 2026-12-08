@@ -357,7 +357,9 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     std::span<const MotionTrackId> extra_motion_roots,
     std::span<const CompositionOverrideRoot> extra_composition_roots,
     const CompositionAssetKinds* assets, const std::set<FeatureResource>& spatial_3d_resources,
-    std::span<const FeatureDependency> extra_resource_roots)
+    std::span<const FeatureDependency> extra_resource_roots,
+    std::span<const compiled::InteractableDefinition> interactables,
+    std::span<const compiled::ArchetypeDefinition> archetypes)
 {
     FeatureContractGraph graph;
     if (assets)
@@ -369,6 +371,24 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         for (const auto& edge : edges)
             node.edges.insert(dependency(edge));
     }
+    const auto add_interactable = [&](FeatureDependency key,
+                                      const compiled::InteractableDefinition& definition) {
+        if (definition.presentation.input_regions.empty())
+            return;
+        auto& node = graph.m_nodes[key];
+        StageNode region_node{.id = StageNodeId::create("interactable-regions").value()};
+        for (const auto& region : definition.presentation.input_regions)
+            region_node.attachments.emplace_back(
+                lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+        collect_node(node, region_node, Transform{});
+        declared.push_back(std::move(key));
+    };
+    for (const auto& definition : interactables)
+        add_interactable(definition.identity.id, definition);
+    for (const auto& archetype : archetypes)
+        if (const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+            add_interactable(archetype.id, *definition);
 
     const auto collect = [&](const auto& self, Node& entry, const std::vector<StageNode>& nodes,
                              std::size_t depth) -> bool {
@@ -718,8 +738,20 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
     FeatureClosure identities;
     for (const auto& stage : snapshot.stages) {
         // Legacy Room lowering is not an authored Stage root.
-        if (!m_effective_stages.contains(stage.stage))
+        if (!m_effective_stages.contains(stage.stage)) {
+            // Only the additive region attachments participate in this
+            // graph; do not admit unrelated legacy visual dependencies.
+            for (const auto& node : stage.nodes) {
+                StageNode region_node{
+                    .id = StageNodeId::create("mounted-interactable-regions").value()};
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<InputRegion>(&attachment);
+                        region && !region->legacy_owner_order && region->admits_input)
+                        region_node.attachments.emplace_back(*region);
+                collect_node(effective, region_node, Transform{});
+            }
             continue;
+        }
         identities.reachable.insert(stage.stage);
         effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
         for (const auto& node : stage.nodes) {

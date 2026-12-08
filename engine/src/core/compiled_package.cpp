@@ -149,7 +149,7 @@ void collect_hotspot_material_ids(const CompiledProject& project,
     for (const auto& room : project.rooms())
         for (const auto& hotspot : room.hotspots)
             add(hotspot.highlight);
-    for (const auto& interactable : project.interactables())
+    for (const auto& interactable : project.interactables()) {
         std::visit(
             [&](const auto& definitions) {
                 using T = std::decay_t<decltype(definitions)>;
@@ -160,6 +160,14 @@ void collect_hotspot_material_ids(const CompiledProject& project,
                         add(hotspot.highlight);
             },
             interactable.presentation.hotspots);
+        for (const auto& region : interactable.presentation.input_regions)
+            add(region.highlight);
+    }
+    for (const auto& archetype : project.archetypes())
+        if (const auto* definition =
+                std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+            for (const auto& region : definition->presentation.input_regions)
+                add(region.highlight);
     if (const auto* spatial = project.spatial()) {
         const auto nodes = [&](const auto& self, const std::vector<StageNode>& values) -> void {
             for (const auto& node : values) {
@@ -615,32 +623,44 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
                 continue;
             }
         }
+        const auto validate_region_highlight = [&](const InputRegion& region) {
+            if (!region.highlight_mask())
+                return;
+            const auto* highlight =
+                std::get_if<compiled::MaterialHotspotHighlight>(&region.highlight);
+            if (!highlight)
+                return;
+            const auto* material =
+                find_material(*shader_materials, noveltea::MaterialId(highlight->material.text()));
+            const auto* shader =
+                material ? find_shader(*shader_materials, material->shader) : nullptr;
+            if (!shader || std::ranges::none_of(shader->samplers, [](const auto& sampler) {
+                    return sampler.name == "s_hotspotMask" && sampler.stage == 1 &&
+                           sampler.binding == ShaderSamplerSemantic::EngineHotspotMask;
+                }))
+                add_assembly_error(
+                    diagnostics, "runtime_package.region_highlight_mask_sampler_missing",
+                    "Region highlight Material must declare the stage-1 mask sampler.",
+                    "/materials");
+        };
+        const auto validate_interactable_regions =
+            [&](const compiled::InteractableDefinition& definition) {
+                for (const auto& region : definition.presentation.input_regions)
+                    validate_region_highlight(
+                        lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+            };
+        for (const auto& definition : project.interactables())
+            validate_interactable_regions(definition);
+        for (const auto& archetype : project.archetypes())
+            if (const auto* definition =
+                    std::get_if<compiled::InteractableDefinition>(&archetype.configuration))
+                validate_interactable_regions(*definition);
         if (const auto* spatial = project.spatial()) {
             const auto nodes = [&](const auto& self, const std::vector<StageNode>& values) -> void {
                 for (const auto& node : values) {
-                    for (const auto& attachment : node.attachments) {
-                        const auto* region = std::get_if<InputRegion>(&attachment);
-                        if (!region || !region->highlight_mask())
-                            continue;
-                        const auto* highlight =
-                            std::get_if<compiled::MaterialHotspotHighlight>(&region->highlight);
-                        if (!highlight)
-                            continue;
-                        const auto* material = find_material(
-                            *shader_materials, noveltea::MaterialId(highlight->material.text()));
-                        const auto* shader =
-                            material ? find_shader(*shader_materials, material->shader) : nullptr;
-                        if (!shader ||
-                            std::ranges::none_of(shader->samplers, [](const auto& sampler) {
-                                return sampler.name == "s_hotspotMask" && sampler.stage == 1 &&
-                                       sampler.binding == ShaderSamplerSemantic::EngineHotspotMask;
-                            }))
-                            add_assembly_error(
-                                diagnostics,
-                                "runtime_package.region_highlight_mask_sampler_missing",
-                                "Region highlight Material must declare the stage-1 mask sampler.",
-                                "/materials");
-                    }
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* region = std::get_if<InputRegion>(&attachment))
+                            validate_region_highlight(*region);
                     self(self, node.children);
                 }
             };

@@ -286,6 +286,20 @@ function compileInteractableHotspots(
   };
 }
 
+function compileInteractableInputRegions(
+  regions: NonNullable<InteractableData['presentation']['inputRegions']>,
+) {
+  return regions.map(({ alphaMask, condition, highlight, target, shape, cursor, ...region }) => ({
+    ...region,
+    condition: compileCondition(condition),
+    highlight: compileHighlight(highlight),
+    target: compileInteractableHotspotTarget(target),
+    shape: { ...shape, motionTracks: shape.motionTracks ?? [] },
+    cursor: cursor ?? null,
+    ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+  }));
+}
+
 function materialRef(ref: { $ref: { id: string } } | null | undefined) {
   return ref ? { kind: 'material' as const, id: ref.$ref.id } : null;
 }
@@ -1381,6 +1395,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...compileMaterialApplication(data.presentation.materialApplication),
         cursor: data.presentation.cursor ?? null,
         hotspots: compileInteractableHotspots(data.presentation.hotspots),
+        ...(data.presentation.inputRegions
+          ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
+          : {}),
       },
     });
   }
@@ -1929,6 +1946,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             ...compileMaterialApplication(data.presentation.materialApplication),
             cursor: data.presentation.cursor ?? null,
             hotspots: compileInteractableHotspots(data.presentation.hotspots),
+            ...(data.presentation.inputRegions
+              ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
+              : {}),
           },
         },
       });
