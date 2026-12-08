@@ -52,7 +52,13 @@ owning Room's mount as well as the definition; a qualified identity cannot
 fall back to a standalone Stage. Ordinary record-ID parsing still rejects
 colons. This is an internal foundation for #735, not a second public Room
 source shape; V1 source admission still accepts only standalone Stage
-references.
+references. Private native focused preparation accepts an already-admitted
+normalized inline Stage projection with its Room and local origin. It lowers
+that projection through the same domain function during typed preview
+decoding; the request identity must match the resulting Room-owned mount.
+The origin participates in the source revision. It cannot be synthesized
+from an ordinary standalone Stage source request. The V1 source session
+does not produce this projection; #735 owns that admission change.
 
 The standalone Stage editor exposes continuity and reverse Room usage,
 alongside neutral named Input Region and Drop Surface declarations. Room

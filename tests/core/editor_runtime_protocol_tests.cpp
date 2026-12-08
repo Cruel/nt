@@ -1102,6 +1102,30 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    auto inline_stage = stage_data;
+    inline_stage["mounts"][0]["slotId"] = "fixture-record";
+    inline_stage["inlineStageRoom"] = "hall";
+    const auto inline_result = decode_editor_stage_preview_document_text(inline_stage.dump());
+    REQUIRE(inline_result);
+    REQUIRE(inline_result.value().inline_stage_room);
+    CHECK(inline_result.value().inline_stage_room->text() == "hall");
+    CHECK(inline_result.value().mounts.front().stage.text() == "room:hall:fixture-record");
+    CHECK(resolve_focused_stage_identity(*inline_result.value().definitions,
+                                         "room:hall:fixture-record"));
+    CHECK_FALSE(
+        resolve_focused_stage_identity(*inline_result.value().definitions, "fixture-record"));
+    CHECK_FALSE(resolve_focused_stage_identity(*inline_result.value().definitions,
+                                               "room:lobby:fixture-record"));
+    auto invalid_inline = inline_stage;
+    invalid_inline["stages"][0]["continuity"] = "continuous";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_inline.dump()));
+    invalid_inline = inline_stage;
+    invalid_inline["mounts"][0]["slotId"] = "different";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_inline.dump()));
+    invalid_inline = inline_stage;
+    invalid_inline["inlineStageRoom"] = "hall:other";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(invalid_inline.dump()));
+    CHECK_FALSE(decode_editor_stage_preview_document_text(inline_stage.dump(), {}, false, true));
     auto focus = stage_data;
     focus["stages"][0]["nodes"].push_back(
         {{"id", "visual"},

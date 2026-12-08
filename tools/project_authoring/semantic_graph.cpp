@@ -1381,16 +1381,15 @@ TextGraphContribution project_text_graph(const std::string& path, const SourceAn
             const auto slash = owner.find('/');
             if (slash == std::string::npos || !collection_known(owner.substr(0, slash)))
                 continue;
-            if ((reference.recognized_by == "noveltea.script-module-import" ||
-                 reference.recognized_by == "noveltea.room-hook-module") &&
-                !owner.starts_with("scripts/"))
+            const bool imports = reference.recognized_by == "noveltea.script-module-import" ||
+                                 reference.recognized_by == "noveltea.room-hook-module" ||
+                                 reference.recognized_by == "noveltea.stage-hook-module";
+            if (imports && !owner.starts_with("scripts/"))
                 continue;
             const auto source_key = record_key(owner.substr(0, slash), owner.substr(slash + 1));
             if (!environment.node_keys.contains(source_key.to_string()))
                 continue;
             recognized = true;
-            const bool imports = reference.recognized_by == "noveltea.script-module-import" ||
-                                 reference.recognized_by == "noveltea.room-hook-module";
             result.graph.edge(source_key, target, "/" + owner, target_path,
                               "lua-recognized-reference", "blocked",
                               imports ? "lua-import" : "lua-identity");
@@ -2951,7 +2950,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                              "/settings/ui/systemLayouts/game-hud")) ||
                      (subject == "room" &&
                       (within(member_string(edge, "sourcePath"), "/bootstrapModule") ||
-                       within(member_string(edge, "sourcePath"), "/settings/cursors"))))
+                       within(member_string(edge, "sourcePath"), "/settings/cursors") ||
+                       (!interactive_editor &&
+                        within(member_string(edge, "sourcePath"),
+                               "/settings/presentation/roomNavigationTransition")))))
                 settings_edges.push_back(&edge);
         }
         // Room predicates can observe the initial declared world, including

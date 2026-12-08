@@ -2617,6 +2617,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     std::set<core::AssetId> images;
     std::set<core::AssetId> alpha_images;
     std::set<core::AssetId> region_mask_images;
+    std::set<core::AssetId> nearest_images;
     std::set<std::string> paths;
     for (const auto& resource : request.resources) {
         paths.insert(resource.logical_path);
@@ -2632,6 +2633,8 @@ FocusedPreviewPresenter::prepare_stage_state(
             alpha_images.insert(id.value());
         if (resource.retain_region_mask_coverage)
             region_mask_images.insert(id.value());
+        if (resource.sampling == "nearest")
+            nearest_images.insert(id.value());
         state.world_catalog.images.push_back({id.value(), resource.logical_path,
                                               resource.sampling == "nearest"
                                                   ? MaterialTextureSampler::ClampNearest
@@ -2711,9 +2714,12 @@ FocusedPreviewPresenter::prepare_stage_state(
         }
     };
     const core::PresentationOwner mount_owner =
-        room ? core::PresentationOwner{core::RoomPresentationOwner{*room}}
-             : core::PresentationOwner{
-                   core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}};
+        document.inline_stage_room
+            ? core::PresentationOwner{core::CurrentRoomPresentationOwner{
+                  core::RoomVisitInstanceId::from_number(1), *document.inline_stage_room}}
+        : room ? core::PresentationOwner{core::RoomPresentationOwner{*room}}
+               : core::PresentationOwner{
+                     core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}};
     std::vector<core::StageMount> mounts;
     for (const auto& mount : document.mounts)
         mounts.push_back({{mount_owner, mount.slot}, mount.stage});
@@ -2755,6 +2761,11 @@ FocusedPreviewPresenter::prepare_stage_state(
                             require_image(texture.source);
                     }
                     if (region->alpha_mask) {
+                        if (region->mask_mode == core::InputMaskMode::Indexed &&
+                            !nearest_images.contains(*region->alpha_mask))
+                            diagnostics.push_back(
+                                error("spatial.indexed_mask_requires_nearest",
+                                      "Indexed Input Region mask requires Nearest sampling."));
                         if (!region->uses_explicit_mask_coverage())
                             require_image(*region->alpha_mask, true);
                         else if (!region_mask_images.contains(*region->alpha_mask))
@@ -2763,6 +2774,23 @@ FocusedPreviewPresenter::prepare_stage_state(
                                 "Explicit Input Region mask coverage is outside the manifest: " +
                                     region->alpha_mask->text()));
                     }
+                } else if (const auto* drop = std::get_if<core::DropSurface>(&attachment)) {
+                    const auto require_mask = [&](const core::AssetId& id) {
+                        if (!region_mask_images.contains(id))
+                            diagnostics.push_back(
+                                error("editor_preview.manifest_asset_missing",
+                                      "Drop Surface mask coverage is outside the manifest: " +
+                                          id.text()));
+                    };
+                    if (const auto* canvas = std::get_if<core::CanvasDropRegion>(&drop->geometry)) {
+                        if (canvas->region.mask)
+                            require_mask(*canvas->region.mask);
+                        if (canvas->depth)
+                            require_mask(canvas->depth->image);
+                    } else if (const auto* plane =
+                                   std::get_if<core::WorldDropPlane>(&drop->geometry);
+                               plane && plane->region.mask)
+                        require_mask(*plane->region.mask);
                 } else if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment)) {
                     require_material(panel->material);
                     const auto layout = std::ranges::find(
@@ -2835,11 +2863,13 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         request.resource_stage_generation != m_committed.resource_stage_generation ||
         !m_committed.snapshot)
         return false;
-    auto stage_id = core::StageId::create(delta.record_id);
-    if (!stage_id)
+    const auto& stages = m_committed.occurrences.snapshot().stages;
+    const auto stage = std::ranges::find_if(
+        stages, [&](const auto& mounted) { return mounted.stage.text() == delta.record_id; });
+    if (stage == stages.end())
         return false;
     auto candidate =
-        m_committed.occurrences.prepare_direct_transforms(stage_id.value(), delta.transforms);
+        m_committed.occurrences.prepare_direct_transforms(stage->stage, delta.transforms);
     if (!candidate)
         return false;
     auto snapshot = std::make_shared<const core::StageSnapshot>(candidate.value().snapshot());
@@ -2999,6 +3029,16 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             if (!decoded)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     std::move(decoded).error());
+            if (decoded.value().inline_stage_room || request.record_id.starts_with("room:")) {
+                const auto& data = decoded.value();
+                if (request.composition_adapter || request.text_style_adapter ||
+                    !data.inline_stage_room ||
+                    !core::resolve_focused_stage_identity(*data.definitions, request.record_id) ||
+                    data.mounts.front().stage.text() != request.record_id)
+                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                        {error("editor_preview.inline_stage_origin",
+                               "Focused inline Stage does not match its Room-owned identity.")});
+            }
             if (decoded.value().text_style_playback &&
                 (!request.text_style_adapter || request.static_only))
                 return core::Result<FocusedState, core::Diagnostics>::failure(
