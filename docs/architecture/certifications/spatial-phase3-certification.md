@@ -170,13 +170,46 @@ Agent Kit examples use `--sample`; ADR 0007 and #718 explicitly require paired
   complete cross-platform qualification. The distinct texture override and
   span-color CLI capture gate and physical Stage subpixel witnesses remain #741.
 
+## #741 native witness pass
+
+The first corrected CLI capture run exposed a missing static-preview sampler
+source map and incomplete mandatory Text Style sampler residency. The fix
+populates focused/static texture sources and resolves runtime sampler overrides
+through the same locale-specific physical Asset identity used by residency.
+Fixture D now includes permanent red/green texture-style and portrait variants
+(the portrait reuses Feature Lab's existing `girl_normal.webp` Asset).
+
+Linux Debug player and engine worker were rebuilt after these corrections.
+The native CLI suite passed all 20 captures, including distinct ligature span
+colors, mixed Text Style sampler overrides, and the authored texture Stage.
+The focused Stage and packaged player each produced 689 red and 930 green
+pixels. Backend: OpenGL, llvmpipe software, Mesa 22.3.6. No hardware claim.
+
+The portrait variant saved page 1 at committed reveal 1/3, advanced to 2/3,
+loaded the checkpoint back to page 1 at 1/3, preserved the locked pause, then
+advanced via the timed page and `[nw]` exactly once. History count advanced
+from one to two. Independent runs matched semantic observations and all
+captured framebuffer pixels. The NVL pacing witness also passed again.
+These are actual player rollback and repeat-input witnesses; the generic
+semantic recorder/replay and dedicated preview scrub gates remain separate.
+The focused asset tests passed 32 assertions in two cases, including localized
+sampler identity, and ActiveText UI tests passed 507 assertions in 52 cases.
+
+Raw reports: `build/reports/issue-741-final-cli/report.json` and
+`build/reports/issue-741-fixtures/{d-portrait,d-textures,d-dialogue}/pixel-metrics.json`.
+Exact tested binary SHA-256 values:
+
+- CLI: `1a50cb12197d3e67e33dc62b38e045623da65d424e8843c885ebade1d2afe766`.
+- Engine worker: `d8f6c2a816254fbb4a7d5b9a89fb654052dbf8f1de2d36194a5e60d548d6ae5a`.
+- Player: `e15603067769f702a5813846f76e368f21c5d19f5f3366470e1035e95a4753ae`.
+
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing
 #725 does not waive these requirements or accept ADR 0007.
 
-- Complete dedicated D portrait, page/history, rollback, semantic replay
-  and preview-scrub witnesses and explicit subpixel phase, atlas
+- Complete dedicated history-format filtering, semantic replay and preview-scrub
+  witnesses and explicit physical-target subpixel phase, atlas
   eviction/overflow and zero-neighbor-shadow-bleed assertions where the
   current unit/focused evidence does not cover the fixture requirement.
 - Rebuild current Web player and editor preview, run Web C++ policy and

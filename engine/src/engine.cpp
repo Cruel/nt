@@ -5209,6 +5209,13 @@ bool EngineTooling::configure_static_stage_localization(
     fonts.active_locale = localization.default_locale;
     std::set<std::string> admitted;
     for (const auto& resource : resources) {
+        if (resource.kind == "image" && resource.source_kind == "authoring-asset" &&
+            resource.asset_id)
+            fonts.text_texture_sources.emplace(
+                *resource.asset_id,
+                std::pair{resource.logical_path, resource.sampling == "nearest"
+                                                     ? MaterialTextureSampler::ClampNearest
+                                                     : MaterialTextureSampler::ClampLinear});
         if (resource.kind != "font" || resource.source_kind != "authoring-asset" ||
             !resource.asset_id)
             continue;

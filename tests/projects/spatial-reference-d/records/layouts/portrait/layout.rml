@@ -1,0 +1,16 @@
+<rml>
+<head><title>Portrait dialogue and history</title></head>
+<body>
+  <div data-model="noveltea" data-if="gameplay.mode == 'dialogue'">
+    <div id="history">
+      <div data-for="entry : gameplay.text_log.entries" data-rml="entry.body_rml"></div>
+    </div>
+    <div id="portrait-dialogue">
+      <img id="portrait" src="/assets/images/girl_normal.webp"/>
+      <div id="nameplate">Guide</div>
+      <nt-active-text id="rt_body"></nt-active-text>
+      <button id="advance" data-event-click="ui_continue()">Continue</button>
+    </div>
+  </div>
+</body>
+</rml>

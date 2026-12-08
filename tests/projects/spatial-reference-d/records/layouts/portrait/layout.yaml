@@ -1,0 +1,8 @@
+id: portrait
+label: Portrait dialogue and history
+data:
+  displayName: Portrait dialogue and history
+  lua: {sourceMode: none}
+  rml: {sourceMode: file}
+  rcss: {sourceMode: file}
+  script: {enabled: false}

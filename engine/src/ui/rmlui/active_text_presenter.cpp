@@ -398,13 +398,14 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
             if (!options.named_styles.contains(run.style.style_id))
                 if (const auto* style = config.named_style(run.style.style_id))
                     options.named_styles.emplace(
-                        run.style.style_id, project_span_style(*style, config.text_texture_sources,
-                                                               surface->text_scale_factor));
+                        run.style.style_id,
+                        project_span_style(*style, config.active_text_texture_sources(),
+                                           surface->text_scale_factor));
         }
         if (const auto found = config.locale_styles.find(config.active_locale);
             found != config.locale_styles.end()) {
-            const auto style = project_span_style(found->second, config.text_texture_sources,
-                                                  surface->text_scale_factor);
+            const auto style = project_span_style(
+                found->second, config.active_text_texture_sources(), surface->text_scale_factor);
             options.default_text_size = style.size;
             options.line_spacing = style.line_spacing;
             options.letter_spacing = style.letter_spacing;

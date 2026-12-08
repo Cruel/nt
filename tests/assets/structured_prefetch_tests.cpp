@@ -420,7 +420,8 @@ std::vector<core::RuntimePackageFile> inventory_for(const core::RuntimePackageMa
 }
 
 core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::string source_path,
-                                                  bool include_active_text = false)
+                                                  bool include_active_text = false,
+                                                  bool include_text_sampler = false)
 {
     auto project = core::decode_compiled_project(document, std::move(source_path));
     if (!project) {
@@ -440,12 +441,20 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
         shader["roles"] = nlohmann::json::array({"active-text"});
         shader["samplers"] = {
             {"s_textAtlas", {{"type", "texture2d"}, {"stage", 0u}, {"binding", nullptr}}}};
+        if (include_text_sampler)
+            shader["samplers"]["s_pattern"] = {
+                {"type", "texture2d"}, {"stage", 1u}, {"binding", nullptr}};
         material_manifest["shaders"]["text-shader"] = std::move(shader);
         material_manifest["materials"]["text-material"] = {{"display_name", "Text"},
                                                            {"role", "active-text"},
                                                            {"shader", "text-shader"},
                                                            {"uniforms", nlohmann::json::object()},
                                                            {"textures", nlohmann::json::object()}};
+        if (include_text_sampler)
+            material_manifest["materials"]["text-material"]["textures"]["s_pattern"] = {
+                {"source", "project:/assets/images/main.png"},
+                {"address", "clamp"},
+                {"filter", "linear"}};
     }
     auto shader_materials = core::decode_shader_material_manifest(material_manifest);
     if (!shader_materials) {
@@ -465,7 +474,7 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     return std::move(package).value();
 }
 
-core::LoadedCompiledPackage collector_package()
+core::LoadedCompiledPackage collector_package(bool include_text_style = false)
 {
     auto document = read_comprehensive_project();
     auto french_locale = document["localization"]["locales"].front();
@@ -561,7 +570,23 @@ core::LoadedCompiledPackage collector_package()
           {"bounds", {{"x", 0.25}, {"y", 0.25}, {"width", 0.5}, {"height", 0.5}}}}}};
     document["definitions"]["rooms"][0]["hotspots"] = nlohmann::json::array({hall_hotspot});
 
-    return package_from_document(std::move(document), "structured-prefetch-project.json");
+    if (include_text_style) {
+        document["resources"]["materialInterfaces"].push_back(
+            {{"id", "text-material"},
+             {"role", "active-text"},
+             {"parameters", nlohmann::json::array()}});
+        document["typography"]["styles"]["pattern"] = {
+            {"localeOverrides", nlohmann::json::object()},
+            {"material",
+             {{"material", {{"kind", "material"}, {"id", "text-material"}}},
+              {"parameters", nlohmann::json::array()},
+              {"textures", nlohmann::json::array(
+                               {{{"name", "s_pattern"},
+                                 {"source", {{"kind", "asset"}, {"id", "image-current"}}}}})}}}};
+        document["typography"]["defaultStyle"] = "pattern";
+    }
+    return package_from_document(std::move(document), "structured-prefetch-project.json",
+                                 include_text_style, include_text_style);
 }
 
 core::LoadedCompiledPackage animation_collector_package()
@@ -1896,6 +1921,30 @@ TEST_CASE("mandatory collector resolves localized physical Assets before residen
     const assets::MandatoryAssetDependencyCollector collector(index);
     const auto collected = collector.collect(context);
     REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+        return request.path == "project:/assets/images/current-fr.png";
+    }));
+    CHECK_FALSE(
+        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+            return request.path == "project:/assets/images/current.png";
+        }));
+}
+
+TEST_CASE("Text Style sampler residency and projection resolve the same localized image",
+          "[assets][structured-prefetch][stage-text][localization]")
+{
+    auto package = collector_package(true);
+    auto config = assets::project_font_config(package.project(), "fr");
+    const auto& sources = config.active_text_texture_sources();
+    REQUIRE(sources.contains("image-current"));
+    CHECK(sources.at("image-current").first == "project:/assets/images/current-fr.png");
+    const auto index =
+        assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42}, "fr");
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.text_and_choice.active_text_body = "[style=pattern]Sampler[/style]";
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    CHECK(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
         return request.path == "project:/assets/images/current-fr.png";
     }));
     CHECK_FALSE(

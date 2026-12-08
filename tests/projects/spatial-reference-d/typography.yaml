@@ -31,3 +31,16 @@ styles:
   japanese:
     extends: body
     fontFamily: ipag
+  textured-red:
+    extends: heading
+    material:
+      material: {$ref: {collection: materials, id: texture-style}}
+      parameters: {}
+      textures: {}
+  textured-green:
+    extends: textured-red
+    material:
+      material: {$ref: {collection: materials, id: texture-style}}
+      parameters: {}
+      textures:
+        s_pattern: {source: {$ref: {collection: assets, id: green}}}
