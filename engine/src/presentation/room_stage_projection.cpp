@@ -414,6 +414,9 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
                 for (const auto& hotspot : custom->hotspots)
                     append(hotspot, &hotspot.shape);
             for (const auto& region : definition->input_regions) {
+                if (definition->mesh ||
+                    !std::holds_alternative<compiled::RectHotspotShape>(region.shape))
+                    continue;
                 const auto resolved =
                     std::ranges::find_if(source.publication.hotspots, [&](const auto& candidate) {
                         const auto* ref =

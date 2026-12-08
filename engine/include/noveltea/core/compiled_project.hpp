@@ -11,6 +11,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/text_content.hpp"
 #include "noveltea/core/wait.hpp"
+#include "noveltea/math/geometry.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,15 @@ enum class InputMaskMode : std::uint8_t {
     Alpha,
     AlphaOrLuminance,
     Indexed
+};
+enum class MeshPrimitive {
+    Box,
+    Plane
+};
+struct InputBox {
+    Vec3 minimum;
+    Vec3 maximum;
+    bool operator==(const InputBox&) const = default;
 };
 } // namespace noveltea::core
 
@@ -1057,11 +1067,10 @@ struct InteractableHotspotBehavior {
 struct InteractableCustomHotspot : InteractableHotspotBehavior {
     RectHotspotShape shape;
 };
-// Additive normalized raster regions. The rectangular envelope and its
-// optional motion tracks use the same full-Visual UV convention as V1.
-// Polygon vertices are normalized within that envelope.
+// A normalized raster envelope (Canvas Visual or World Plane) or a
+// World-local InputBox. Polygon vertices are normalized within that envelope.
 struct InteractableInputRegion : InteractableHotspotBehavior {
-    RectHotspotShape shape;
+    std::variant<RectHotspotShape, InputBox> shape;
     std::vector<Vector2> polygon = {};
     std::optional<AssetId> alpha_mask = std::nullopt;
     float alpha_threshold = .5f;
@@ -1251,6 +1260,14 @@ struct RoomDefinition {
 };
 
 using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;
+// Placement and transform belong to the mounted Stage occurrence.
+struct InteractableMesh {
+    MeshPrimitive primitive;
+    Vec3 size{1, 1, 1};
+    std::optional<AssetId> texture = std::nullopt;
+    bool transparent = false;
+    bool operator==(const InteractableMesh&) const = default;
+};
 struct InteractablePresentation {
     std::optional<MaterialId> material;
     std::vector<MaterialApplicationParameterOverride> material_parameters;
@@ -1259,6 +1276,7 @@ struct InteractablePresentation {
     InteractableHotspots hotspots;
     std::optional<CursorTarget> cursor;
     std::vector<InteractableInputRegion> input_regions = {};
+    std::optional<InteractableMesh> mesh = std::nullopt;
 };
 struct InteractableDefinition {
     PropertyBearingDefinition<InteractableDefinitionId> identity;

@@ -1438,10 +1438,8 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     (*room)["hotspots"] = nlohmann::json::array();
 
     bool invalid = false;
-    SECTION("dispatch from two live instances")
-    {
-        CHECK_FALSE(invalid);
-    }
+    bool world_regions = false;
+    SECTION("dispatch from two live instances") { CHECK_FALSE(invalid); }
     SECTION("reject mixed legacy and new contracts")
     {
         presentation["hotspots"] = {{"kind", "visual-alpha"}, {"hotspot", behavior}};
@@ -1464,17 +1462,127 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
         presentation["inputRegions"][1]["target"]["featureId"] = "missing";
         invalid = true;
     }
+    SECTION("World plane reuses normalized UV and owner targets")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "plane"},
+                                {"size", {2, 2, 1}},
+                                {"texture", {{"kind", "asset"}, {"id", "image-main"}}}};
+        world_regions = true;
+    }
+    SECTION("World box reuses local InputBox")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "box"}, {"size", {2, 2, 2}}};
+        auto& region = presentation["inputRegions"][0];
+        region.erase("polygon");
+        region.erase("hitTolerance");
+        region["shape"] = {{"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
+        presentation["inputRegions"] = nlohmann::json::array({region});
+        world_regions = true;
+    }
+    SECTION("reject World box on Canvas")
+    {
+        presentation["inputRegions"][0]["shape"] = {
+            {"kind", "box"}, {"minimum", {-1, -1, -1}}, {"maximum", {1, 1, 1}}};
+        invalid = true;
+    }
+    SECTION("reject planar UV masks on World box")
+    {
+        presentation["visual"] = nullptr;
+        presentation["material"] = nullptr;
+        presentation["mesh"] = {{"primitive", "box"}};
+        invalid = true;
+    }
+    SECTION("reject mixed Canvas and World visuals")
+    {
+        presentation["mesh"] = {{"primitive", "plane"}};
+        invalid = true;
+    }
     auto decoded = decode_compiled_project(document, "interactable-regions.json");
     if (invalid) {
         REQUIRE_FALSE(decoded);
         return;
     }
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(decoded);
     auto project = std::move(decoded).value();
     REQUIRE(project.feature_contract());
     const std::array<FeatureDependency, 1> roots{id<InteractableDefinitionId>("key")};
     const auto closure = project.feature_contract()->runtime_demand(roots);
     REQUIRE(closure);
+    if (world_regions) {
+        const auto* reusable =
+            project.find_interactable_definition(id<InteractableDefinitionId>("key"));
+        REQUIRE(reusable);
+        REQUIRE(reusable->presentation.mesh);
+        const auto& mesh = *reusable->presentation.mesh;
+        const auto region = reusable->presentation.input_regions.front();
+        const noveltea::Rect viewport{0, 0, 100, 100};
+        const CameraProjection projection = Orthographic3D{10, .1f, 20};
+        const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+        REQUIRE(matrices);
+        WorldStageOutputFrame frame{
+            StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                          id<StageMountSlotId>("world")},
+            StageOccurrenceId::from_number(1),
+            viewport,
+            true,
+            projection,
+            identity_matrix,
+            *matrices,
+            {},
+            {}};
+        std::uint64_t ordinal = 2;
+        for (const auto* instance : {"key", "second-key"}) {
+            const auto live = lower_world_interactable_input_region(
+                region, mesh, id<InteractableInstanceId>(instance), true);
+            REQUIRE(live.admits_input);
+            REQUIRE(live.target);
+            auto transform = identity_matrix;
+            transform[12] = ordinal == 2 ? -2.f : 2.f;
+            transform[14] = -6;
+            const auto occurrence = StageOccurrenceId::from_number(ordinal++);
+            frame.regions.push_back({occurrence, live, transform});
+            const auto& subject = std::get<compiled::InteractionSubject>(*live.target);
+            const auto& feature = std::get<compiled::FeatureInteractionSubject>(subject);
+            CHECK(std::get<InteractableFeatureRef>(feature.feature) ==
+                  InteractableFeatureRef{id<InteractableInstanceId>(instance),
+                                         id<FeatureId>("surface")});
+            CHECK_FALSE(lower_world_interactable_input_region(
+                            region, mesh, id<InteractableInstanceId>(instance), false)
+                            .admits_input);
+            if (mesh.primitive == MeshPrimitive::Plane) {
+                CHECK(std::get<noveltea::Rect>(live.shape).y == Catch::Approx(-.2));
+                CHECK(live.source_uv == noveltea::Rect{0, 0, .5f, .6f});
+                CHECK(closure.value().explicit_region_masks.contains(id<AssetId>("image-main")));
+                auto passive = lower_world_interactable_input_region(
+                    reusable->presentation.input_regions.back(), mesh,
+                    id<InteractableInstanceId>(instance), true);
+                CHECK_FALSE(passive.admits_input);
+                CHECK_FALSE(passive.target);
+            } else {
+                CHECK(std::holds_alternative<InputBox>(live.shape));
+            }
+        }
+        for (std::size_t i = 0; i < frame.regions.size(); ++i) {
+            // The normalized triangle covers the top-left of its plane;
+            // the box is centered on the same instance transform.
+            const auto center = i == 0 ? 30.f : 70.f;
+            const auto pointer = mesh.primitive == MeshPrimitive::Plane
+                                     ? noveltea::Vec2{center - 7, 42}
+                                     : noveltea::Vec2{center, 50};
+            const auto hit = pick_world_output(frame, pointer);
+            REQUIRE(hit);
+            CHECK(hit->node == frame.regions[i].node);
+            CHECK(hit->region == frame.regions[i].region.id);
+        }
+        return;
+    }
     CHECK(closure.value().explicit_region_masks.contains(id<AssetId>("image-main")));
     auto created = SessionState::create(project);
     REQUIRE(created);

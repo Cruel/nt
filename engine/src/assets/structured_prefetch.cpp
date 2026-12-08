@@ -561,7 +561,7 @@ struct StructuredAssetDependencyIndex::Impl {
                                       const core::compiled::InteractableDefinition& interactable,
                                       core::Diagnostics& collection_diagnostics) const
     {
-        if (!interactable.presentation.input_regions.empty()) {
+        if (!interactable.presentation.input_regions.empty() || interactable.presentation.mesh) {
             if (const auto* graph = package->project().feature_contract()) {
                 const std::array<core::FeatureDependency, 1> roots{interactable.identity.id};
                 append_spatial_resources(output, graph->runtime_demand(roots),
@@ -572,6 +572,12 @@ struct StructuredAssetDependencyIndex::Impl {
                     append_asset(output, *region.alpha_mask, core::compiled::AssetKind::Image,
                                  collection_diagnostics, "Interactable Input Region alpha mask",
                                  true);
+            if (interactable.presentation.mesh && interactable.presentation.mesh->texture &&
+                std::ranges::any_of(interactable.presentation.input_regions,
+                                    &core::compiled::InteractableInputRegion::sample_visual_alpha))
+                append_asset(output, *interactable.presentation.mesh->texture,
+                             core::compiled::AssetKind::Image, collection_diagnostics,
+                             "Interactable World visual-alpha texture", true);
             return;
         }
         const auto* custom = std::get_if<core::compiled::CustomInteractableHotspots>(

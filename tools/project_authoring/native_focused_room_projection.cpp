@@ -443,7 +443,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
         world["interactables"].push_back(std::move(item));
         const auto& hotspots = presentation.at("hotspots");
         const auto regions = presentation.value("inputRegions", Json::array());
-        if (hotspots.at("kind") == "none" && regions.empty())
+        if (presentation.contains("mesh") || (hotspots.at("kind") == "none" && regions.empty()))
             continue;
         const auto& authored_visual = presentation.at("visual");
         Json source = nullptr, extent;

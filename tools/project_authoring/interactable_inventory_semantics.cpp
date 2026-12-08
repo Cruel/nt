@@ -122,6 +122,13 @@ ValidationResult validate_interactable_definition_local(std::string_view record_
         }
         const auto* regions = member(presentation, "inputRegions");
         const auto region_count = regions && regions->is_array() ? regions->size() : 0;
+        const auto* mesh = member(presentation, "mesh");
+        if (mesh && ((member(presentation, "visual") && !presentation->at("visual").is_null()) ||
+                     (member(presentation, "materialApplication") &&
+                      !presentation->at("materialApplication").is_null()) ||
+                     kind != "none"))
+            error(result, "/data/presentation/mesh", "spatial.cross_space_interactable",
+                  "World3D mesh cannot coexist with a Canvas Visual, Material or legacy Hotspots.");
         if (region_count && kind != "none")
             error(result, "/data/presentation/inputRegions",
                   "spatial.conflicting_interactable_regions",
@@ -140,7 +147,7 @@ ValidationResult validate_interactable_definition_local(std::string_view record_
                       "hotspot.authoring.target.feature-missing",
                       "Input Region target Feature does not belong to this Definition.");
         }
-        if ((count > 0 || region_count > 0) &&
+        if ((count > 0 || (region_count > 0 && !mesh)) &&
             (!member(presentation, "visual") || presentation->at("visual").is_null()))
             error(result, "/data/presentation/visual", "hotspot.authoring.visual-missing",
                   "Interactable Hotspots require an image or Animation Visual.");

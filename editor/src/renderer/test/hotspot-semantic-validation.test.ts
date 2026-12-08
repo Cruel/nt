@@ -110,6 +110,46 @@ describe('hotspot semantic validation', () => {
     project.assets.image.data = { ...imageAsset(), sampling: 'linear' };
     expect(codes(project)).toContain('spatial.indexed_mask_requires_nearest');
   });
+  it('round-trips additive World3D primitive meshes and local InputBoxes', () => {
+    const project = createAuthoringProject();
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    const item = defaultInteractableData('Item');
+    item.presentation.visual = null;
+    item.presentation.hotspots = { kind: 'none' };
+    item.presentation.mesh = { primitive: 'box', size: [2, 3, 4] };
+    item.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('Item'),
+        id: 'volume',
+        highlight: { kind: 'none' },
+        target: { kind: 'owner' },
+        shape: { kind: 'box', minimum: [-1, -1.5, -2], maximum: [1, 1.5, 2] },
+      },
+    ];
+    const record = interactableRecordSchema.parse({ id: 'item', label: 'Item', data: item });
+    project.interactables.item = record;
+    expect(
+      interactableRecordSchema.parse(
+        decodeSparseRecordYaml('interactables', encodeSparseRecordYaml('interactables', record)),
+      ),
+    ).toEqual(record);
+    expect(
+      validateHotspotAuthoringSemantics(project).filter((issue) => issue.severity === 'error'),
+    ).toEqual([]);
+    const result = compileAuthoringProjectValue(project);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.definitions.interactables[0]?.presentation).toMatchObject({
+      mesh: { primitive: 'box', size: [2, 3, 4] },
+      inputRegions: [{ shape: { kind: 'box', minimum: [-1, -1.5, -2], maximum: [1, 1.5, 2] } }],
+    });
+    const region = record.data.presentation.inputRegions![0]!;
+    region.hitTolerance = 1;
+    expect(codes(project)).toContain('spatial.cross_space_interactable');
+    region.hitTolerance = 0;
+    delete record.data.presentation.mesh;
+    expect(codes(project)).toContain('spatial.cross_space_interactable');
+  });
   it('validates geometry independently from semantic Feature and Exit targets', () => {
     const project = createAuthoringProject();
     project.assets.image = { id: 'image', label: 'Image', data: imageAsset({ hasAlpha: false }) };

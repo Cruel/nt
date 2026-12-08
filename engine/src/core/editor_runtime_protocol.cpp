@@ -5055,10 +5055,11 @@ decode_editor_room_preview_document_text(std::string_view data_text,
                             if (region.alpha_mask && region.sample_visual_alpha)
                                 decoder.error(wire::k_code_variant,
                                               "Conflicting Input Region masks.", p);
-                            if (typed.bounds && region.shape.bounds !=
-                                                    compiled::NormalizedRect{
-                                                        typed.bounds->x, typed.bounds->y,
-                                                        typed.bounds->width, typed.bounds->height})
+                            if (typed.bounds &&
+                                std::get<compiled::RectHotspotShape>(region.shape).bounds !=
+                                    compiled::NormalizedRect{typed.bounds->x, typed.bounds->y,
+                                                             typed.bounds->width,
+                                                             typed.bounds->height})
                                 decoder.error(
                                     wire::k_code_variant,
                                     "Input Region envelope does not match projected bounds.", p);

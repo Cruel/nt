@@ -294,10 +294,15 @@ function compileInteractableInputRegions(
     condition: compileCondition(condition),
     highlight: compileHighlight(highlight),
     target: compileInteractableHotspotTarget(target),
-    shape: { ...shape, motionTracks: shape.motionTracks ?? [] },
+    shape: shape.kind === 'rect' ? { ...shape, motionTracks: shape.motionTracks ?? [] } : shape,
     cursor: cursor ?? null,
     ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
   }));
+}
+
+function compileInteractableMesh(mesh: NonNullable<InteractableData['presentation']['mesh']>) {
+  const { texture, ...fields } = mesh;
+  return { ...fields, ...(texture ? { texture: assetRef(texture)! } : {}) };
 }
 
 function materialRef(ref: { $ref: { id: string } } | null | undefined) {
@@ -1395,6 +1400,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...compileMaterialApplication(data.presentation.materialApplication),
         cursor: data.presentation.cursor ?? null,
         hotspots: compileInteractableHotspots(data.presentation.hotspots),
+        ...(data.presentation.mesh
+          ? { mesh: compileInteractableMesh(data.presentation.mesh) }
+          : {}),
         ...(data.presentation.inputRegions
           ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
           : {}),
@@ -1946,6 +1954,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             ...compileMaterialApplication(data.presentation.materialApplication),
             cursor: data.presentation.cursor ?? null,
             hotspots: compileInteractableHotspots(data.presentation.hotspots),
+            ...(data.presentation.mesh
+              ? { mesh: compileInteractableMesh(data.presentation.mesh) }
+              : {}),
             ...(data.presentation.inputRegions
               ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
               : {}),

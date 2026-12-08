@@ -94,10 +94,6 @@ struct CanvasRasterFit {
 resolve_canvas_camera_view(const compiled::WorldPresentationSpace& space,
                            compiled::CameraView view) noexcept;
 
-enum class MeshPrimitive {
-    Box,
-    Plane
-};
 struct Mesh {
     MeshPrimitive primitive;
     std::optional<AssetId> texture = std::nullopt;
@@ -115,11 +111,6 @@ struct Camera {
     bool operator==(const Camera&) const = default;
 };
 
-struct InputBox {
-    Vec3 minimum;
-    Vec3 maximum;
-    bool operator==(const InputBox&) const = default;
-};
 struct InputRegion {
     InputRegionId id;
     std::variant<Rect, InputBox> shape;
@@ -185,7 +176,7 @@ input_region_highlight_triangles(const InputRegion& region);
 // local coordinates. Semantic eligibility is resolved per live Instance.
 [[nodiscard]] InputRegion
 lower_interactable_input_region(const compiled::InteractableInputRegion& region, Rect owner_bounds,
-                                bool admits_input);
+                                bool admits_input, StageSpace space = StageSpace::Canvas2D);
 
 struct LayoutSurface {
     LayoutId layout;
@@ -218,6 +209,13 @@ struct StageText {
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText>;
+
+// The caller resolving the live instance's condition and target availability
+// may admit input. Validation and dependency traversal use inert regions.
+[[nodiscard]] Mesh lower_interactable_mesh(const compiled::InteractableMesh& mesh);
+[[nodiscard]] InputRegion lower_world_interactable_input_region(
+    const compiled::InteractableInputRegion& region, const compiled::InteractableMesh& mesh,
+    const std::optional<InteractableInstanceId>& instance = std::nullopt, bool eligible = false);
 
 // A highlight must have exactly one aligned raster owner. Share this lookup
 // between validation, dependency traversal and realization.

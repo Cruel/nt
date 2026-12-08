@@ -2899,7 +2899,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
     if (presentation_value &&
         decoder.object(*presentation_value, pointer_child(pointer, "presentation"),
                        {"cursor", "hotspots", "material", "materialParameters", "materialTextures",
-                        "visual", "inputRegions"})) {
+                        "visual", "inputRegions", "mesh"})) {
         const auto presentation_pointer = pointer_child(pointer, "presentation");
         const auto* material_value =
             decoder.member(*presentation_value, "material", presentation_pointer);
@@ -3049,6 +3049,53 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                 }
             }
         }
+        const auto decode_vec3 = [&](const nlohmann::json& raw,
+                                     const std::string& path) -> std::optional<Vec3> {
+            if (!raw.is_array() || raw.size() != 3) {
+                decoder.error(k_code_type, "Expected three finite coordinates.", path);
+                return std::nullopt;
+            }
+            const auto x = decoder.finite_number(raw[0], pointer_index(path, 0));
+            const auto y = decoder.finite_number(raw[1], pointer_index(path, 1));
+            const auto z = decoder.finite_number(raw[2], pointer_index(path, 2));
+            if (!x || !y || !z)
+                return std::nullopt;
+            const Vec3 result{static_cast<float>(*x), static_cast<float>(*y),
+                              static_cast<float>(*z)};
+            if (!std::isfinite(result.x) || !std::isfinite(result.y) || !std::isfinite(result.z)) {
+                decoder.error(k_code_variant, "Spatial coordinates exceed finite float range.",
+                              path);
+                return std::nullopt;
+            }
+            return result;
+        };
+        std::optional<InteractableMesh> mesh;
+        if (const auto value = presentation_value->find("mesh");
+            value != presentation_value->end()) {
+            const auto p = pointer_child(presentation_pointer, "mesh");
+            if (decoder.object(*value, p, {"primitive", "size", "texture", "transparent"})) {
+                const auto* primitive = decoder.member(*value, "primitive", p);
+                const auto kind =
+                    primitive ? decoder.enumeration<MeshPrimitive>(
+                                    *primitive, pointer_child(p, "primitive"),
+                                    {{"box", MeshPrimitive::Box}, {"plane", MeshPrimitive::Plane}})
+                              : std::nullopt;
+                if (kind) {
+                    mesh = InteractableMesh{*kind};
+                    if (const auto size = value->find("size"); size != value->end())
+                        if (const auto decoded = decode_vec3(*size, pointer_child(p, "size")))
+                            mesh->size = *decoded;
+                    if (const auto texture = value->find("texture"); texture != value->end())
+                        mesh->texture = decode_reference<AssetId>(
+                            decoder, *texture, pointer_child(p, "texture"), "asset");
+                    if (const auto transparent = value->find("transparent");
+                        transparent != value->end())
+                        mesh->transparent =
+                            decoder.boolean(*transparent, pointer_child(p, "transparent"))
+                                .value_or(false);
+                }
+            }
+        }
         std::vector<InteractableInputRegion> input_regions;
         if (const auto regions = presentation_value->find("inputRegions");
             regions != presentation_value->end()) {
@@ -3070,10 +3117,28 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                                       ? decode_interactable_hotspot_target(
                                             decoder, *target_value, pointer_child(p, "target"))
                                       : std::nullopt;
-                    auto shape = shape_value
-                                     ? decode_rect_hotspot_shape(decoder, *shape_value,
-                                                                 pointer_child(p, "shape"), true)
-                                     : std::nullopt;
+                    std::optional<std::variant<RectHotspotShape, InputBox>> shape;
+                    if (shape_value) {
+                        const auto path = pointer_child(p, "shape");
+                        if (shape_value->is_object() && shape_value->contains("kind") &&
+                            shape_value->at("kind") == "box") {
+                            if (decoder.object(*shape_value, path,
+                                               {"kind", "minimum", "maximum"})) {
+                                const auto* minimum = decoder.member(*shape_value, "minimum", path);
+                                const auto* maximum = decoder.member(*shape_value, "maximum", path);
+                                const auto lo =
+                                    minimum ? decode_vec3(*minimum, pointer_child(path, "minimum"))
+                                            : std::nullopt;
+                                const auto hi =
+                                    maximum ? decode_vec3(*maximum, pointer_child(path, "maximum"))
+                                            : std::nullopt;
+                                if (lo && hi)
+                                    shape = InputBox{*lo, *hi};
+                            }
+                        } else if (auto rect =
+                                       decode_rect_hotspot_shape(decoder, *shape_value, path, true))
+                            shape = std::move(*rect);
+                    }
                     if (!common || !target || !shape)
                         return std::nullopt;
                     InteractableInputRegion region{{std::move(common->id), std::move(common->label),
@@ -3141,7 +3206,7 @@ decode_interactable(Decoder& decoder, const nlohmann::json& value, std::string_v
                 std::move(material),          std::move(material_parameters),
                 std::move(material_textures), std::move(visual),
                 std::move(*hotspots),         std::move(cursor),
-                std::move(input_regions)};
+                std::move(input_regions),     std::move(mesh)};
     }
     if (features)
         decoder.duplicate_ids(*features, pointer_child(pointer, "features"),

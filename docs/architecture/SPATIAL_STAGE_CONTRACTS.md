@@ -184,7 +184,16 @@ The bounded focused Room document carries the same region envelope, motion
 tracks, polygon and mask/tolerance fields as passive editor geometry, including
 regions with no target. This does not enable gameplay dispatch or hover-mask
 realization in focused Room preview. The lowering does not introduce a
-separate 3D Interactable placement model.
+separate 3D Interactable placement model. The additive reusable
+`presentation.mesh` form uses existing World3D Box/Plane primitives rather
+than a Canvas Visual (the legacy Visual field is null and legacy Hotspots are
+`none`). Regions use normalized rect/polygon envelopes on planes or local
+`shape: {kind: box, minimum, maximum}` volumes in World3D units. The World
+lowering converts top-left authored UVs to the plane's local XY coordinates
+and resolves owner-local Feature targets against the exact supplied Instance;
+it does not admit input without the caller's resolved eligibility. Placement
+on mounted Stages is supplied by the subsequent #730/#731 projection work,
+not by a second legacy Room placement schema.
 
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting

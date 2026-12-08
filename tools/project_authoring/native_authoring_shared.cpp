@@ -301,7 +301,7 @@ Json hotspot(const Json& source, bool room)
     result["target"] = hotspot_target(source.at("target"));
     if (room)
         result["shape"] = {{"kind", "rect"}, {"bounds", source.at("shape").at("bounds")}};
-    else if (result.contains("shape"))
+    else if (result.contains("shape") && string(result.at("shape"), "kind") == "rect")
         result["shape"]["motionTracks"] = array(source.at("shape"), "motionTracks");
     if (!result.contains("cursor"))
         result["cursor"] = nullptr;
@@ -876,6 +876,12 @@ Json interactable_data(const Json& project, const NativeMessageProjection& messa
     compiled_presentation["visual"] = visual(optional(presentation, "visual"));
     compiled_presentation["cursor"] = optional(presentation, "cursor");
     compiled_presentation["hotspots"] = interactable_hotspots(presentation.at("hotspots"));
+    if (presentation.contains("mesh")) {
+        compiled_presentation["mesh"] = presentation.at("mesh");
+        if (presentation.at("mesh").contains("texture"))
+            compiled_presentation["mesh"]["texture"] =
+                reference(presentation.at("mesh").at("texture"), "asset");
+    }
     if (presentation.contains("inputRegions"))
         compiled_presentation["inputRegions"] =
             map_array(presentation.at("inputRegions"), [](const Json& region) {

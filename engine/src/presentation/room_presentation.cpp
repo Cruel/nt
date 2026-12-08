@@ -472,7 +472,10 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             // cursor and capture identity), but let the Stage own its mask.
             auto behavior = static_cast<const compiled::InteractableHotspotBehavior&>(region);
             behavior.highlight = compiled::NoHotspotHighlight{};
-            auto added = append(behavior, region.shape);
+            const auto* shape = std::get_if<compiled::RectHotspotShape>(&region.shape);
+            if (!shape)
+                continue;
+            auto added = append(behavior, *shape);
             if (!added)
                 return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
         }

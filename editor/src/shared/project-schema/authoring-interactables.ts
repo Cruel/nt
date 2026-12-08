@@ -151,6 +151,18 @@ export const interactableDataSchema = strict({
   ),
   presentation: strict({
     visual: visualSchema.nullable(),
+    mesh: strict({
+      primitive: z.enum(['box', 'plane']),
+      size: z
+        .tuple([
+          z.number().finite().positive(),
+          z.number().finite().positive(),
+          z.number().finite().positive(),
+        ])
+        .optional(),
+      texture: assetRefSchema.optional(),
+      transparent: z.boolean().optional(),
+    }).optional(),
     materialApplication: materialApplicationSchema.nullable(),
     cursor: cursorTargetSchema.nullable().optional(),
     hotspots: interactableHotspotsSchema,
@@ -160,7 +172,14 @@ export const interactableDataSchema = strict({
           ...hotspotCommonShape,
           cursor: cursorTargetSchema.nullable().optional(),
           target: interactableHotspotTargetSchema,
-          shape: motionTrackedRectHotspotShapeSchema,
+          shape: z.union([
+            motionTrackedRectHotspotShapeSchema,
+            strict({
+              kind: z.literal('box'),
+              minimum: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+              maximum: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+            }),
+          ]),
           polygon: z
             .array(
               strict({
@@ -332,6 +351,7 @@ export function validateInteractableData(
   ];
   motionHotspots.forEach(({ hotspot, path }) => {
     validateCursor(hotspot.cursor, `${path}/cursor`);
+    if (hotspot.shape.kind !== 'rect') return;
     const tracks = hotspot.shape.motionTracks ?? [];
     if (tracks.length === 0) return;
     const visual = data.presentation.visual;

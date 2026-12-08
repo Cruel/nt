@@ -1320,7 +1320,7 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                 {}};
         }
         if (hotspot.input_region)
-            shape = hotspot.input_region->shape;
+            shape = std::get<core::compiled::RectHotspotShape>(hotspot.input_region->shape);
         resolved.value_if()->presentation.hotspots.push_back(
             {.ref = hotspot.owner_kind == "room"
                         ? core::compiled::HotspotRef{core::compiled::RoomHotspotRef{

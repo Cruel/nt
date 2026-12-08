@@ -405,17 +405,22 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     }
     const auto add_interactable = [&](FeatureDependency key,
                                       const compiled::InteractableDefinition& definition) {
-        if (definition.presentation.input_regions.empty())
+        if (definition.presentation.input_regions.empty() && !definition.presentation.mesh)
             return;
         auto& node = graph.m_nodes[key];
         StageNode region_node{.id = StageNodeId::create("interactable-regions").value()};
-        if (definition.presentation.visual)
+        if (definition.presentation.mesh)
+            region_node.attachments.emplace_back(
+                lower_interactable_mesh(*definition.presentation.mesh));
+        else if (definition.presentation.visual)
             region_node.attachments.emplace_back(Visual{.source = definition.presentation.visual,
                                                         .material = std::nullopt,
                                                         .color = std::nullopt});
         for (const auto& region : definition.presentation.input_regions)
             region_node.attachments.emplace_back(
-                lower_interactable_input_region(region, {0, 0, 1, 1}, false));
+                definition.presentation.mesh
+                    ? lower_world_interactable_input_region(region, *definition.presentation.mesh)
+                    : lower_interactable_input_region(region, {0, 0, 1, 1}, false));
         collect_node(node, region_node, Transform{}, graph.m_animation_mask_images);
         declared.push_back(std::move(key));
     };

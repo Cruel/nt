@@ -879,12 +879,14 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     const bool has_interactable_regions =
         std::ranges::any_of(input.interactables,
                             [](const auto& definition) {
-                                return !definition.presentation.input_regions.empty();
+                                return definition.presentation.mesh ||
+                                       !definition.presentation.input_regions.empty();
                             }) ||
         std::ranges::any_of(input.archetypes, [](const auto& archetype) {
             const auto* definition =
                 std::get_if<compiled::InteractableDefinition>(&archetype.configuration);
-            return definition && !definition->presentation.input_regions.empty();
+            return definition && (definition->presentation.mesh ||
+                                  !definition->presentation.input_regions.empty());
         });
     if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty() ||
         has_interactable_regions) {

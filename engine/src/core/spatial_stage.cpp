@@ -869,30 +869,70 @@ input_region_highlight_triangles(const InputRegion& region)
 }
 
 InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
-                                            Rect owner_bounds, bool admits_input)
+                                            Rect owner_bounds, bool admits_input, StageSpace space)
 {
-    const auto& uv = region.shape.bounds;
-    InputRegion result{
-        .id = InputRegionId::create(region.id.text()).value(),
-        .shape = Rect{static_cast<float>(owner_bounds.x + uv.x * owner_bounds.width),
-                      static_cast<float>(owner_bounds.y + uv.y * owner_bounds.height),
-                      static_cast<float>(uv.width * owner_bounds.width),
-                      static_cast<float>(uv.height * owner_bounds.height)},
-        .alpha_mask = region.alpha_mask,
-        .alpha_threshold = region.alpha_threshold,
-        .sample_visual_alpha = region.sample_visual_alpha,
-        .admits_input = admits_input,
-        .input_order = region.input_order,
-        .source_uv = Rect{static_cast<float>(uv.x), static_cast<float>(uv.y),
-                          static_cast<float>(uv.width), static_cast<float>(uv.height)},
-        .include_max_x = uv.x + uv.width >= 1,
-        .include_max_y = uv.y + uv.height >= 1,
-        .hit_tolerance_px = region.hit_tolerance_px,
-        .mask_mode = region.mask_mode,
-        .mask_index = region.mask_index,
-        .highlight = region.highlight};
+    const auto* envelope = std::get_if<compiled::RectHotspotShape>(&region.shape);
+    const auto uv = envelope ? envelope->bounds : compiled::NormalizedRect{0, 0, 1, 1};
+    const auto y = space == StageSpace::World3D ? 1 - uv.y - uv.height : uv.y;
+    InputRegion result{.id = InputRegionId::create(region.id.text()).value(),
+                       .shape = Rect{static_cast<float>(owner_bounds.x + uv.x * owner_bounds.width),
+                                     static_cast<float>(owner_bounds.y + y * owner_bounds.height),
+                                     static_cast<float>(uv.width * owner_bounds.width),
+                                     static_cast<float>(uv.height * owner_bounds.height)},
+                       .alpha_mask = region.alpha_mask,
+                       .alpha_threshold = region.alpha_threshold,
+                       .sample_visual_alpha = region.sample_visual_alpha,
+                       .admits_input = admits_input,
+                       .input_order = region.input_order,
+                       .source_uv =
+                           Rect{static_cast<float>(uv.x), static_cast<float>(uv.y),
+                                static_cast<float>(uv.width), static_cast<float>(uv.height)},
+                       .include_max_x = uv.x + uv.width >= 1,
+                       .include_max_y = uv.y + uv.height >= 1,
+                       .hit_tolerance_px = region.hit_tolerance_px,
+                       .mask_mode = region.mask_mode,
+                       .mask_index = region.mask_index,
+                       .highlight = region.highlight};
+    if (const auto* box = std::get_if<InputBox>(&region.shape))
+        result.shape = *box;
     for (const auto& vertex : region.polygon)
         result.polygon.push_back({static_cast<float>(vertex.x), static_cast<float>(vertex.y)});
+    return result;
+}
+
+Mesh lower_interactable_mesh(const compiled::InteractableMesh& mesh)
+{
+    return Mesh{.primitive = mesh.primitive,
+                .texture = mesh.texture,
+                .transparent = mesh.transparent,
+                .size = mesh.size};
+}
+
+InputRegion lower_world_interactable_input_region(
+    const compiled::InteractableInputRegion& region, const compiled::InteractableMesh& mesh,
+    const std::optional<InteractableInstanceId>& instance, bool eligible)
+{
+    auto result = lower_interactable_input_region(
+        region, {-mesh.size.x / 2, -mesh.size.y / 2, mesh.size.x, mesh.size.y}, false,
+        StageSpace::World3D);
+    if (instance) {
+        result.target = std::visit(
+            [&](const auto& target) -> std::optional<compiled::ResolvedHotspotTarget> {
+                using T = std::decay_t<decltype(target)>;
+                if constexpr (std::is_same_v<T, compiled::NoHotspotTarget>)
+                    return std::nullopt;
+                else if constexpr (std::is_same_v<T, compiled::HotspotOwnerTarget>)
+                    return compiled::InteractionSubject{
+                        compiled::InteractableInteractionSubject{*instance}};
+                else if constexpr (std::is_same_v<T, compiled::HotspotOwnerFeatureTarget>)
+                    return compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+                        InteractableFeatureRef{*instance, target.feature_id}}};
+                else
+                    return target.subject;
+            },
+            region.target);
+        result.admits_input = eligible && result.target.has_value();
+    }
     return result;
 }
 

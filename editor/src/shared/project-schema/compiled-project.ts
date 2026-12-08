@@ -1470,16 +1470,29 @@ const interactableDefinitionSchema = strict({
     materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
     visual: compiledVisualSchema.nullable(),
     cursor: cursorTargetSchema.nullable().default(null),
+    mesh: strict({
+      primitive: z.enum(['box', 'plane']),
+      size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
+      texture: assetReferenceSchema.optional(),
+      transparent: z.boolean().optional(),
+    }).optional(),
     inputRegions: z
       .array(
         strict({
           ...hotspotCommonShape,
           target: interactableHotspotTargetSchema,
-          shape: strict({
-            kind: z.literal('rect'),
-            bounds: normalizedRectSchema,
-            motionTracks: z.array(compiledHotspotMotionTrackSchema),
-          }),
+          shape: z.discriminatedUnion('kind', [
+            strict({
+              kind: z.literal('rect'),
+              bounds: normalizedRectSchema,
+              motionTracks: z.array(compiledHotspotMotionTrackSchema),
+            }),
+            strict({
+              kind: z.literal('box'),
+              minimum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+              maximum: z.tuple([finiteNumber, finiteNumber, finiteNumber]),
+            }),
+          ]),
           polygon: z
             .array(
               strict({
