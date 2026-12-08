@@ -57,6 +57,14 @@ pivot-edit tests cover the atomic command and wire boundaries.
 orientation and axis controls disabled for multi-node selection. These alter
 only the lease-scoped editor view or native gesture policy, not Project data.
 
+#733 adds the Edit Regions button for an eligible standalone Stage Visual.
+Opening Hotspot Focus is a local navigation action (O): it captures the selected
+Visual and its canonical Input Regions into a tab-owned draft without changing
+the Project. Draft edits are local (F); Apply is a Stage-owned semantic
+transaction (S), guarded by the captured origin and mask-source evidence.
+The Stage Visual Focus session and fields tests exercise the projection,
+editing and transaction boundaries.
+
 Phase 1 spatial authoring completion adds local Stage/Composition new-node
 drafts and selection (O), with explicit root/child creation and removal (S)
 committing only the owning record's tree through the native command queue.
