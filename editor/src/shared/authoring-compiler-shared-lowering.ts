@@ -456,12 +456,13 @@ export function lowerSpatialAuthoringProject(
     };
   };
   const lowerRegion = <T extends NonNullable<StageNodeData['inputRegion']>>(region: T) => {
-    const { alphaMask, target, signal, ...geometry } = region;
+    const { alphaMask, target, signal, highlight, ...geometry } = region;
     return {
       ...geometry,
       ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
       ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
       ...(signal ? { signal: lowerSignal(signal) } : {}),
+      ...(highlight ? { highlight: compileHighlight(highlight) } : {}),
     };
   };
   const lowerNode = (node: StageNodeData): StageNodeWire => {

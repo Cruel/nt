@@ -51,3 +51,28 @@ TEST_CASE("Indexed masks preserve discrete keys and transparent background", "[r
     CHECK_FALSE(decode_region_mask_coverage(rgba, 2, 1));
     CHECK_FALSE(decode_region_mask_coverage(rgba, 0, 1));
 }
+
+TEST_CASE("R8 highlight upload uses exact CPU coverage, not tolerance", "[region-mask]")
+{
+    const std::array<std::uint8_t, 16> rgba{2, 2, 2, 255, 3, 3, 3, 128, 2, 2, 2, 0, 0, 0, 0, 255};
+    const auto mask = decode_region_mask_coverage(rgba, 4, 1);
+    REQUIRE(mask);
+    for (const auto selection :
+         {noveltea::core::InputRegionMaskSelection{noveltea::core::InputMaskMode::Indexed, .5f, 2},
+          noveltea::core::InputRegionMaskSelection{noveltea::core::InputMaskMode::Indexed, .5f, 3},
+          noveltea::core::InputRegionMaskSelection{noveltea::core::InputMaskMode::AlphaOrLuminance,
+                                                   .75f, std::nullopt}}) {
+        const auto bytes = decode_region_highlight_bytes(rgba, 4, 1, selection);
+        REQUIRE(bytes.size() == 4);
+        for (std::size_t i = 0; i < bytes.size(); ++i)
+            CHECK((bytes[i] == 255) == sample_region_mask_coverage(*mask, (i + .5f) / 4, .5f,
+                                                                   selection.threshold,
+                                                                   selection.index));
+    }
+    CHECK(decode_region_highlight_bytes(rgba, 4, 1,
+                                        {noveltea::core::InputMaskMode::Alpha, 0, std::nullopt}) ==
+          std::vector<std::uint8_t>{255, 255, 255, 255});
+    CHECK(
+        decode_region_highlight_bytes(rgba, 4, 1, {noveltea::core::InputMaskMode::Indexed, .5f, 4})
+            .empty());
+}

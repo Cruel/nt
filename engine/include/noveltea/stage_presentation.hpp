@@ -195,6 +195,15 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> unscaled_start;
     };
     std::map<StageHotspotSelection, HotspotHighlight> highlights;
+    struct RegionHighlight {
+        core::InputRegionMaskDependency dependency;
+        core::compiled::HotspotHighlight definition;
+        std::size_t owner_attachment;
+        PreparedRegionHighlight resources;
+        std::optional<std::chrono::microseconds> gameplay_start;
+        std::optional<std::chrono::microseconds> unscaled_start;
+    };
+    std::map<StageHotspotSelection, RegionHighlight> region_highlights;
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;
     // Renderer-owned, immutable CPU sample; installed only by successful
     // admission or complete frame preparation. Never stores transient slices.

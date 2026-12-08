@@ -670,6 +670,69 @@ AssetWorldPresentationResourceResolver::resolve_region_mask(const core::AssetId&
     return Result::success(std::move(result));
 }
 
+core::Result<PreparedRegionHighlight, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_region_highlight(
+    const core::InputRegionMaskDependency& mask, const core::compiled::HotspotHighlight& highlight,
+    std::string_view context)
+{
+    using Result = core::Result<PreparedRegionHighlight, core::Diagnostics>;
+    const auto found = m_images.find(mask.asset.text());
+    if (found == m_images.end())
+        return Result::failure(
+            {diagnostic("stage.region_highlight_missing",
+                        "Unknown Input Region mask: " + mask.asset.text(), context)});
+    const assets::TextureAssetRequest request{.path = found->second.logical_path,
+                                              .sampler = MaterialTextureSampler::ClampNearest,
+                                              .region_highlight = mask.selection};
+    const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+    if (!lease || lease->asset().region_highlight != mask.selection ||
+        lease->asset().handle == assets::invalid_typed_asset_handle || !lease->asset().width ||
+        !lease->asset().height)
+        return Result::failure(
+            {diagnostic("stage.region_highlight_missing",
+                        "Exact highlight mask is not resident: " + mask.asset.text(), context)});
+    lease->mark_used_on_owner();
+    MaterialId material{std::string(builtin_hotspot_custom_material_id)};
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
+        const auto* resolved = m_assets.leased_material_on_owner(
+            assets::MaterialAssetRequest{.id = authored->material.text()}, m_lookup_scope);
+        if (!resolved || !resolved->asset().definition ||
+            resolved->asset().definition->role != ShaderRole::HotspotOverlay)
+            return Result::failure({diagnostic(
+                "stage.region_highlight_material_missing",
+                "HotspotOverlay Material is not resident: " + authored->material.text(), context)});
+        const auto* shader =
+            m_text_materials ? find_shader(*m_text_materials, resolved->asset().definition->shader)
+                             : nullptr;
+        if (!shader || std::ranges::none_of(shader->samplers, [](const auto& sampler) {
+                return sampler.name == "s_hotspotMask" && sampler.stage == 1 &&
+                       sampler.binding == ShaderSamplerSemantic::EngineHotspotMask;
+            }))
+            return Result::failure(
+                {diagnostic("stage.region_highlight_mask_sampler_missing",
+                            "Overlay shader must declare the stage-1 mask sampler", context)});
+        resolved->mark_used_on_owner();
+        material = MaterialId(authored->material.text());
+        material_lease = *resolved;
+    }
+    PreparedRegionHighlight result{std::move(material), std::move(material_lease), *lease, {}, {}};
+    if (const auto* authored = std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
+        for (const auto& texture : authored->material_textures) {
+            auto resolved = resolve(texture.source, std::nullopt, context);
+            if (!resolved)
+                return Result::failure(std::move(resolved).error());
+            if (!resolved.value().texture || !resolved.value().texture_lease)
+                return Result::failure(
+                    {diagnostic("stage.region_highlight_texture_missing",
+                                "Overlay Material texture is not resident", context)});
+            result.texture_bindings.push_back({texture.name, resolved.value().texture->path});
+            result.texture_leases.push_back(*resolved.value().texture_lease);
+        }
+    }
+    return Result::success(std::move(result));
+}
+
 core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Visual& visual,
                                                        std::optional<core::MaterialId> material,

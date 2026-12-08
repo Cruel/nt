@@ -826,6 +826,12 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 !indexed_regions.emplace(*region->alpha_mask, *region->mask_index).second)
                 return fail<void>("spatial.duplicate_mask_index",
                                   "Indexed Input Regions on one node must have distinct keys");
+            if (!std::holds_alternative<compiled::NoHotspotHighlight>(region->highlight) &&
+                (!region->highlight_mask() || !std::holds_alternative<Rect>(region->shape) ||
+                 !region->polygon.empty()))
+                return fail<void>(
+                    "spatial.invalid_region_highlight",
+                    "Region highlights currently require a rectangular explicit mask");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
@@ -866,6 +872,27 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         return fail<void>("spatial.invalid_layout_panel",
                           "LayoutSurface requires one plane Mesh and at most one rectangular "
                           "Input Region on the same World Stage Node");
+    for (const auto& attachment : node.attachments) {
+        const auto* region = std::get_if<InputRegion>(&attachment);
+        if (!region || !region->highlight_mask())
+            continue;
+        const auto& bounds = std::get<Rect>(region->shape);
+        const auto count = std::ranges::count_if(node.attachments, [&](const auto& item) {
+            if (const auto* visual = std::get_if<Visual>(&item))
+                return visual->source.has_value() && visual->bounds == bounds &&
+                       visual->source_uv == region->source_uv;
+            if (const auto* mesh = std::get_if<Mesh>(&item))
+                return mesh->primitive == MeshPrimitive::Plane && mesh->texture &&
+                       bounds ==
+                           Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y} &&
+                       region->source_uv == Rect{0, 0, 1, 1};
+            return false;
+        });
+        if (layout_count || count != 1)
+            return fail<void>(
+                "spatial.invalid_region_highlight_owner",
+                "A highlighted mask must align with one raster Visual or textured Plane");
+    }
     if (space == StageSpace::World3D && node.flatten)
         return fail<void>("spatial.cross_space_flatten", "Group flatten requires a Canvas Stage");
     return Result<void, Diagnostics>::success();

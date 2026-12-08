@@ -2,6 +2,7 @@
 
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/composition_contract.hpp"
+#include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -119,12 +120,6 @@ struct InputBox {
     Vec3 maximum;
     bool operator==(const InputBox&) const = default;
 };
-enum class InputMaskMode : std::uint8_t {
-    Alpha,
-    AlphaOrLuminance,
-    Indexed
-};
-
 struct InputRegion {
     InputRegionId id;
     std::variant<Rect, InputBox> shape;
@@ -154,6 +149,16 @@ struct InputRegion {
     bool legacy_owner_order = false;
     InputMaskMode mask_mode = InputMaskMode::Alpha;
     std::optional<std::uint8_t> mask_index = std::nullopt;
+    compiled::HotspotHighlight highlight = compiled::NoHotspotHighlight{};
+    [[nodiscard]] std::optional<InputRegionMaskDependency> highlight_mask() const
+    {
+        if (!alpha_mask || sample_visual_alpha ||
+            std::holds_alternative<compiled::NoHotspotHighlight>(highlight))
+            return std::nullopt;
+        return InputRegionMaskDependency{
+            *alpha_mask,
+            {mask_mode, mask_mode == InputMaskMode::Indexed ? .5f : alpha_threshold, mask_index}};
+    }
     [[nodiscard]] bool uses_explicit_mask_coverage() const noexcept
     {
         return mask_mode != InputMaskMode::Alpha;

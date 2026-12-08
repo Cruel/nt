@@ -104,6 +104,14 @@ struct PreparedHotspotResources {
     std::optional<assets::AssetLease<assets::HotspotMaskAsset>> mask_lease;
 };
 
+struct PreparedRegionHighlight {
+    MaterialId material;
+    std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
+    assets::AssetLease<assets::TextureAsset> mask;
+    std::vector<MaterialTextureOverride> texture_bindings;
+    std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+};
+
 class SpriteResourceResolver {
 public:
     virtual ~SpriteResourceResolver() = default;
@@ -123,6 +131,15 @@ public:
     resolve_region_mask(const core::AssetId& asset, std::string_view context)
     {
         return resolve(asset, std::nullopt, context);
+    }
+    [[nodiscard]] virtual core::Result<PreparedRegionHighlight, core::Diagnostics>
+    resolve_region_highlight(const core::InputRegionMaskDependency&,
+                             const core::compiled::HotspotHighlight&, std::string_view context)
+    {
+        return core::Result<PreparedRegionHighlight, core::Diagnostics>::failure(
+            {{.code = "stage.region_highlight_unavailable",
+              .message = "Input Region highlight resolver unavailable",
+              .source_path = std::string(context)}});
     }
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
     resolve_visual(const core::compiled::Visual& visual, std::optional<core::MaterialId> material,

@@ -296,6 +296,55 @@ TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest asset
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("Explicit Input Region highlight masks have tolerance-independent graph identity",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    auto image = fixture("resources")["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"},"hitTolerance":4},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"},
+            "highlight":{"kind":"default"}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& graph = *project.value().feature_contract();
+    const auto& masks = graph.package_inclusion().region_highlight_masks;
+    REQUIRE(masks.size() == 2);
+    const auto asset = AssetId::create("image-main").value();
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+    CHECK(masks.contains({asset, {InputMaskMode::Indexed, .5f, 3}}));
+    const std::array predicted{StageId::create("canvas").value()};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().region_highlight_masks == masks);
+    auto& node = document["stages"][0]["nodes"][1];
+    node["inputRegions"][0]["hitTolerance"] = 64;
+    auto changed = decode_compiled_project(document);
+    REQUIRE(changed);
+    CHECK(changed.value().feature_contract()->package_inclusion().region_highlight_masks == masks);
+    SECTION("misaligned owner") { node.erase("visual"); }
+    SECTION("unsupported geometry")
+    {
+        node["inputRegions"][0]["shape"] = "polygon";
+        node["inputRegions"][0]["polygon"] = {{0, 0}, {1, 0}, {0, 1}};
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
 {
     auto document = fixture("minimal");

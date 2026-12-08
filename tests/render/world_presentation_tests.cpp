@@ -131,6 +131,29 @@ public:
             std::make_shared<const assets::RegionMaskCoverage>(std::move(coverage));
     }
 
+    Result<PreparedRegionHighlight, Diagnostics>
+    resolve_region_highlight(const InputRegionMaskDependency& mask,
+                             const compiled::HotspotHighlight& highlight,
+                             std::string_view context) override
+    {
+        if (fail_hotspot_resources)
+            return Result<PreparedRegionHighlight, Diagnostics>::failure(
+                {{.code = "test.region_highlight_failure", .message = std::string(context)}});
+        auto texture = m_textures.at(mask.asset.text());
+        texture.handle = static_cast<std::uint16_t>(90 + mask.selection.index.value_or(0));
+        texture.region_highlight = mask.selection;
+        auto control = std::make_shared<TextureLeaseControl>(texture);
+        control->retain_pin_on_owner();
+        const auto* custom = std::get_if<compiled::MaterialHotspotHighlight>(&highlight);
+        return Result<PreparedRegionHighlight, Diagnostics>::success(
+            {noveltea::MaterialId(custom ? custom->material.text()
+                                         : std::string(builtin_hotspot_custom_material_id)),
+             std::nullopt,
+             assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control),
+             {},
+             {}});
+    }
+
     void fail_asset(const char* asset) { m_failed_asset = asset; }
     void replace_texture_handle(const char* asset, std::uint16_t handle)
     {
@@ -1102,6 +1125,7 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
 {
     FakeWorldResources resources;
     resources.add_texture("mask", 1, 4, 1, MaterialTextureSampler::ClampNearest);
+    resources.add_texture("owner", 2, 4, 1);
     const std::array<std::uint8_t, 16> pixels{2, 2, 2, 255, 3, 3, 3, 255, 2, 2, 2, 0, 0, 0, 0, 255};
     auto decoded = assets::decode_region_mask_coverage(pixels, 4, 1);
     REQUIRE(decoded);
@@ -1118,12 +1142,15 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
                             .input_order = 10,
                             .hit_tolerance_px = 4,
                             .mask_mode = InputMaskMode::Indexed,
-                            .mask_index = 2};
+                            .mask_index = 2,
+                            .highlight = compiled::DefaultHotspotHighlight{}};
     auto second = first;
     second.id = id<InputRegionId>("second");
     second.mask_index = 3;
     second.input_order = 1;
-    sprite.attachments = {first, second};
+    sprite.attachments = {core::Visual{.source = compiled::ImageVisual{id<AssetId>("owner")},
+                                       .bounds = {0, 0, 100, 100}},
+                          first, second};
     definitions.stages.emplace(stage_id, Stage{stage_id,
                                                StageSpace::Canvas2D,
                                                {camera, sprite},
@@ -1148,8 +1175,25 @@ TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key ato
     CHECK_FALSE(backend.pick({60, 50}));
     CHECK_FALSE(backend.pick({90, 50}));
     CHECK(backend.frame()->explicit_region_masks.size() == 1);
+    REQUIRE(backend.frame()->region_highlights.size() == 2);
+    const auto selected = backend.pick({52, 50});
+    REQUIRE(selected);
+    auto highlight = backend.highlight(backend.revision().value(), backend.frame()->outputs.front(),
+                                       {selected->node, selected->region}, false);
+    REQUIRE(highlight);
+    CHECK(highlight->command.texture.handle == 2);
+    REQUIRE(highlight->command.hotspot_mask);
+    CHECK(highlight->command.hotspot_mask->handle == 93);
+    CHECK(highlight->command.hotspot_bounds == Rect{0, 0, 1, 1});
     const auto generation = backend.generation();
-    auto& region = std::get<InputRegion>(definitions.stages.at(stage_id).nodes[1].attachments[1]);
+    auto& region = std::get<InputRegion>(definitions.stages.at(stage_id).nodes[1].attachments[2]);
+    SECTION("late highlight failure")
+    {
+        region.highlight =
+            compiled::MaterialHotspotHighlight{id<core::MaterialId>("new-highlight"), {}, {}};
+        resources.fail_hotspot_resources = true;
+    }
+    SECTION("missing key")
     region.mask_index = 4;
     REQUIRE(occurrences.recompose(definitions, {mount}));
     CHECK_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),

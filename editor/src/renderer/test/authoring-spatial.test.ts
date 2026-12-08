@@ -7,6 +7,7 @@ import {
   materialRecordSchema,
 } from '../../shared/project-schema/authoring-records';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { compileAuthoringProjectValue } from '../../shared/authoring-compiler-lowering';
 import {
@@ -71,6 +72,73 @@ data:
     expect(result.project.stages?.[0]?.nodes[1]?.inputRegions).toEqual(
       stage.data.nodes[1]?.inputRegions,
     );
+  });
+  it('lowers a named indexed mask and its custom HotspotOverlay Material', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    project.assets.mask = {
+      id: 'mask',
+      label: 'Mask',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/mask.png' },
+        aliases: [],
+        extension: '.png',
+        sampling: 'nearest',
+        imageMetadata: { width: 4, height: 1, hasAlpha: true, orientation: 1 },
+      },
+    };
+    project.materials.overlay = {
+      id: 'overlay',
+      label: 'Overlay',
+      data: defaultMaterialData('Overlay', 'hotspot-overlay-custom'),
+    };
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: regions
+label: Regions
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: visual
+      visual: {kind: image, image: mask}
+      bounds: {x: 0, "y": 0, width: 100, height: 100}
+      inputRegions:
+        - id: masked
+          shape: bounds
+          alphaMask: mask
+          maskMode: indexed
+          maskIndex: 2
+          hitTolerance: 4
+          highlight: {kind: material, materialApplication: {material: overlay}}
+`,
+      ),
+    );
+    project.stages.regions = stage;
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', stage)),
+      ),
+    ).toEqual(stage);
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions?.[0]).toMatchObject({
+      id: 'masked',
+      maskMode: 'indexed',
+      maskIndex: 2,
+      hitTolerance: 4,
+      alphaMask: { kind: 'asset', id: 'mask' },
+      highlight: { kind: 'material', material: { kind: 'material', id: 'overlay' } },
+    });
   });
   it('lowers a driven custom float Material default without changing unrelated interfaces', () => {
     const project = createAuthoringProject();

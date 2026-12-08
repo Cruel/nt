@@ -2776,6 +2776,7 @@ const spatialInputRegionSchema = strict({
   alphaThreshold: finiteNumber.min(0).max(1).optional(),
   maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
   maskIndex: z.number().int().min(1).max(255).optional(),
+  highlight: hotspotHighlightSchema.optional(),
   sampleVisualAlpha: z.boolean().optional(),
   signal: compiledCompositionSchemas.emission.optional(),
   target: z

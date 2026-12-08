@@ -85,8 +85,9 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
         write_face({{{a.x, a.y, b.z}, {b.x, a.y, b.z}, {b.x, a.y, a.z}, {a.x, a.y, a.z}}});
     }
     bgfx::setTransform(command.world.data());
-    bgfx::setTexture(0, bgfx::UniformHandle{sampler}, texture,
-                     bgfx_sampler_flags(command.texture_sampler));
+    if (!command.hotspot_overlay)
+        bgfx::setTexture(0, bgfx::UniformHandle{sampler}, texture,
+                         bgfx_sampler_flags(command.texture_sampler));
     auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
     if (command.transparent)
         state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);

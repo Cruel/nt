@@ -138,6 +138,20 @@ Explicit coverage is retained as a separately keyed immutable asset realization;
 the Feature Contract includes it in package closure, prediction and mounted
 residency. Ordinary visual textures do not acquire the extra CPU channels.
 
+For aligned, rectangular explicit-mask regions, the optional `highlight` accepts
+the existing `none`, `default`, and `material` HotspotOverlay forms (default
+`none`). The highlight is independently keyed by Image Asset, mask mode,
+threshold or index, and asset source generation; tolerance and occurrence are
+not part of that identity. The binary Nearest R8 upload uses the same undilated
+coverage predicate as picking. Candidate preparation retains the mask and
+Material leases before publication. The owner texture remains sampler stage 0,
+and the mask is bound at stage 1. On a World plane, the overlay is a blended,
+depth-tested draw immediately following the owning geometry, without depth writes.
+Custom overlay shaders must declare the mask sampler at stage 1. The current
+explicit-mask highlight contract requires alignment with a single raster Visual
+or textured Plane; polygon and visual-alpha highlights are not yet admitted by
+this additive contract.
+
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
 visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.

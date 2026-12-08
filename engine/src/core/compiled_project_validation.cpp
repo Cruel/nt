@@ -1155,6 +1155,17 @@ private:
                             image(*mesh->texture, location + "/mesh/texture");
                         material(mesh->material, location + "/mesh/materialApplication");
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
+                        validate_hotspot_common(Condition{}, region->highlight,
+                                                location + "/inputRegion");
+                        if (const auto* highlight =
+                                std::get_if<MaterialHotspotHighlight>(&region->highlight))
+                            for (const auto& parameter : highlight->material_parameters)
+                                if (std::holds_alternative<MaterialApplicationPropertySource>(
+                                        parameter.source))
+                                    error("spatial.unresolved_region_highlight_property",
+                                          "Stage Input Region highlight requires a literal or "
+                                          "standard facet.",
+                                          location + "/inputRegion/highlight");
                         if (region->alpha_mask)
                             image(*region->alpha_mask, location + "/inputRegion/alphaMask");
                         if (region->mask_mode == InputMaskMode::Indexed && region->alpha_mask) {

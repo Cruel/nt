@@ -1811,6 +1811,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
                 region["target"]["room"] = reference(region.at("target").at("room"), "room");
             if (region.contains("signal"))
                 lower_signal(region["signal"]);
+            if (region.contains("highlight"))
+                region["highlight"] = highlight(region.at("highlight"));
         };
         if (node.contains("inputRegion"))
             lower_region(node["inputRegion"]);

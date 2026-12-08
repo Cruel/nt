@@ -535,7 +535,10 @@ void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
     for (const auto& output : frame.outputs)
         if (direct_canvas_output(output))
             add_output(frame, output,
-                       !frame.highlights.empty() && output.geometry.admits_input ? 1 : 0);
+                       (!frame.highlights.empty() || !frame.region_highlights.empty()) &&
+                               output.geometry.admits_input
+                           ? 1
+                           : 0);
 }
 
 void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
@@ -785,7 +788,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         for (const auto& node : stage->nodes)
             for (const auto& attachment : node.attachments)
                 if (const auto* region = std::get_if<core::InputRegion>(&attachment);
-                    region && region->admits_input && region->uses_explicit_mask_coverage())
+                    region && region->admits_input &&
+                    (region->uses_explicit_mask_coverage() || region->highlight_mask()))
                     regions.push_back(region);
         for (const auto* input : regions) {
             const auto& region = *input;
@@ -841,6 +845,58 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 return failure<std::shared_ptr<RealizedStageFrame>>(
                     "stage.alpha_mask_missing", "Input Region alpha mask has no resident coverage");
             candidate->alpha_masks.emplace(*region.alpha_mask, std::move(resolved).value());
+        }
+        // Prepare every highlighted occurrence, including nodes an ambient
+        // track can reveal later. Candidate leases are never acquired on hover.
+        for (const auto& node : stage->nodes) {
+            for (const auto& attachment : node.attachments) {
+                const auto* region = std::get_if<core::InputRegion>(&attachment);
+                if (!region || !region->admits_input)
+                    continue;
+                const auto mask = region->highlight_mask();
+                if (!mask)
+                    continue;
+                const StageHotspotSelection selection{node.occurrence, region->id};
+                if (candidate->region_highlights.contains(selection))
+                    continue;
+                const auto owner = std::ranges::find_if(node.attachments, [&](const auto& item) {
+                    if (const auto* visual = std::get_if<core::Visual>(&item))
+                        return visual->source && visual->bounds == std::get<Rect>(region->shape) &&
+                               visual->source_uv == region->source_uv;
+                    if (const auto* mesh = std::get_if<core::Mesh>(&item))
+                        return mesh->primitive == core::MeshPrimitive::Plane && mesh->texture &&
+                               std::get<Rect>(region->shape) == Rect{-mesh->size.x / 2,
+                                                                     -mesh->size.y / 2,
+                                                                     mesh->size.x, mesh->size.y};
+                    return false;
+                });
+                if (owner == node.attachments.end())
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.region_highlight_owner_missing",
+                        "Input Region has no aligned Visual");
+                const auto owner_index = static_cast<std::size_t>(owner - node.attachments.begin());
+                if (previous && !refresh_resources) {
+                    const auto old = previous->region_highlights.find(selection);
+                    if (old != previous->region_highlights.end() &&
+                        old->second.dependency == *mask &&
+                        old->second.definition == region->highlight &&
+                        old->second.owner_attachment == owner_index) {
+                        candidate->region_highlights.emplace(selection, old->second);
+                        continue;
+                    }
+                }
+                auto prepared = m_resources.resolve_region_highlight(*mask, region->highlight,
+                                                                     region->id.text());
+                if (!prepared)
+                    return Result::failure(std::move(prepared).error());
+                candidate->region_highlights.emplace(
+                    selection,
+                    RealizedStageFrame::RegionHighlight{
+                        *mask, region->highlight, owner_index, std::move(prepared).value(),
+                        m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt,
+                        m_clock ? std::optional{m_clock->unscaled_presentation_time}
+                                : std::nullopt});
+            }
         }
         RealizedStageOutput realized{std::move(geometry), {}};
         if (world) {
@@ -1232,6 +1288,8 @@ StagePresentationBackend::prepare_replacement(SpriteResourceResolver& resources,
                 group.started_at = std::chrono::microseconds{0};
         for (auto& [_, highlight] : frame.highlights)
             highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
+        for (auto& [_, highlight] : frame.region_highlights)
+            highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(*sample_time_ms);
@@ -1279,6 +1337,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(std::optional<std
         for (auto& group : output.groups)
             group.started_at = epoch;
     for (auto& [_, highlight] : frame.highlights)
+        highlight.gameplay_start = highlight.unscaled_start = epoch;
+    for (auto& [_, highlight] : frame.region_highlights)
         highlight.gameplay_start = highlight.unscaled_start = epoch;
     if (time_ms) {
         core::RuntimeClockUpdate clock;
@@ -1493,6 +1553,12 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             if (!epoch.started_at)
                 epoch.started_at = clock_time(clock, epoch.clock);
         for (auto& [key, highlight] : frame->highlights) {
+            if (!highlight.gameplay_start)
+                highlight.gameplay_start = clock.gameplay_time;
+            if (!highlight.unscaled_start)
+                highlight.unscaled_start = clock.unscaled_presentation_time;
+        }
+        for (auto& [_, highlight] : frame->region_highlights) {
             if (!highlight.gameplay_start)
                 highlight.gameplay_start = clock.gameplay_time;
             if (!highlight.unscaled_start)
@@ -1884,6 +1950,119 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
     const auto* source = &source_frame;
     if (!output.geometry.admits_input)
         return std::nullopt;
+    if (const auto found = source->region_highlights.find(selection);
+        found != source->region_highlights.end()) {
+        const auto& highlight = found->second;
+        const auto matches = [&](const auto& draw) {
+            return draw.node == selection.node &&
+                   draw.attachment_index == highlight.owner_attachment;
+        };
+        const auto region_matches = [&](const auto& target) {
+            return target.node == selection.node && target.region.id == selection.region &&
+                   target.region.admits_input;
+        };
+        QuadCommand command;
+        std::size_t index = 0;
+        if (output.world) {
+            const auto& world = *output.world;
+            if (std::ranges::none_of(world.geometry.regions, region_matches))
+                return std::nullopt;
+            const auto draw = std::ranges::find_if(world.geometry.draws, matches);
+            if (draw == world.geometry.draws.end())
+                return std::nullopt;
+            index = static_cast<std::size_t>(draw - world.geometry.draws.begin());
+            const auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
+            if (index >= commands.size())
+                return std::nullopt;
+            const auto& mesh = commands[index];
+            const auto* rect = std::get_if<Rect>(&mesh.shape);
+            if (!rect || mesh.surface_source || mesh.text)
+                return std::nullopt;
+            command.rect = *rect;
+            command.uv = mesh.uv;
+            command.color = mesh.color;
+            command.texture = mesh.texture;
+            command.texture_sampler = mesh.texture_sampler;
+        } else {
+            if (std::ranges::none_of(output.geometry.regions, region_matches))
+                return std::nullopt;
+            const auto draw = std::ranges::find_if(output.geometry.sprites, matches);
+            if (draw == output.geometry.sprites.end())
+                return std::nullopt;
+            index = static_cast<std::size_t>(draw - output.geometry.sprites.begin());
+            if (index >= output.batch.commands().size())
+                return std::nullopt;
+            command = output.batch.commands()[index];
+        }
+        if (!command.texture.valid())
+            return std::nullopt;
+        const StageSpriteKey key{selection.node, highlight.owner_attachment};
+        const auto sprite = source->sprites.find(key);
+        if (sprite == source->sprites.end())
+            return std::nullopt;
+        const auto* texture = displayed_texture(sprite->second);
+        if (const auto motion = output.motion_samples.find(key);
+            motion != output.motion_samples.end() && motion->second.texture)
+            texture = &motion->second.texture->asset();
+        if (!texture || !texture->width || !texture->height)
+            return std::nullopt;
+        command.material = highlight.resources.material;
+        command.material_texture_overrides = highlight.resources.texture_bindings;
+        command.material_uniform_overrides.clear();
+        if (const auto* authored =
+                std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight.definition)) {
+            for (const auto& parameter : authored->material_parameters) {
+                std::optional<ShaderUniformValue> value;
+                if (const auto* literal =
+                        std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                            &parameter.source))
+                    value = render_material_parameter_value(literal->value);
+                else if (const auto* standard =
+                             std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                                 &parameter.source)) {
+                    float scalar = 0;
+                    using Facet = core::compiled::MaterialApplicationStandardFacet;
+                    switch (standard->facet) {
+                    case Facet::OccurrenceTime:
+                        if (m_clock)
+                            scalar =
+                                std::chrono::duration<float>(
+                                    elapsed_since(m_clock->gameplay_time, highlight.gameplay_start))
+                                    .count();
+                        break;
+                    case Facet::PaintWidth:
+                        scalar = command.rect.width;
+                        break;
+                    case Facet::PaintHeight:
+                        scalar = command.rect.height;
+                        break;
+                    case Facet::ViewportWidth:
+                        scalar = output.geometry.viewport.width;
+                        break;
+                    case Facet::ViewportHeight:
+                        scalar = output.geometry.viewport.height;
+                        break;
+                    case Facet::CameraZoom:
+                        scalar = output.geometry.camera_zoom;
+                        break;
+                    }
+                    value = ShaderUniformValue{scalar};
+                }
+                if (value)
+                    command.material_uniform_overrides.push_back({parameter.name, *value});
+            }
+        }
+        command.hotspot_bounds = command.uv;
+        command.hotspot_image_dimensions = {static_cast<float>(texture->width),
+                                            static_cast<float>(texture->height)};
+        const auto& mask = highlight.resources.mask.asset();
+        command.hotspot_mask = Texture{mask.handle};
+        command.hotspot_mask_dimensions = {static_cast<float>(mask.width),
+                                           static_cast<float>(mask.height)};
+        command.hotspot_hovered = !pressed;
+        command.hotspot_pressed = pressed;
+        return CanvasHighlight{index, std::move(command)};
+    }
     const auto highlight = source->highlights.find(selection);
     if (highlight == source->highlights.end())
         return std::nullopt;
@@ -1990,6 +2169,9 @@ StagePresentationBackend::direct_canvas_binding_samples(const DirectCanvasDemand
                 return Result::failure(std::move(sampled).error());
         }
         for (const auto& [selection, _] : frame->highlights)
+            if (auto selected = highlight(*frame, *output, selection, false))
+                samples.draw(std::move(selected->command));
+        for (const auto& [selection, _] : frame->region_highlights)
             if (auto selected = highlight(*frame, *output, selection, false))
                 samples.draw(std::move(selected->command));
     }

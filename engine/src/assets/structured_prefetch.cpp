@@ -293,7 +293,8 @@ struct StructuredAssetDependencyIndex::Impl {
                         asset->second->height) {
                         const auto pixels =
                             saturating_multiply(*asset->second->width, *asset->second->height);
-                        estimate.cost.gpu_bytes = saturating_multiply(pixels, 4);
+                        estimate.cost.gpu_bytes =
+                            request.region_highlight ? pixels : saturating_multiply(pixels, 4);
                         if (request.retain_alpha_coverage)
                             estimate.cost.prepared_cpu_bytes = pixels;
                         if (request.retain_region_mask_coverage)
@@ -304,7 +305,8 @@ struct StructuredAssetDependencyIndex::Impl {
                     } else {
                         // Unknown image dimensions must not force decode merely to price
                         // speculation. A 2048x2048 RGBA surface is deliberately conservative.
-                        estimate.cost.gpu_bytes = 16u * 1024u * 1024u;
+                        estimate.cost.gpu_bytes =
+                            (request.region_highlight ? 4u : 16u) * 1024u * 1024u;
                         if (request.retain_alpha_coverage)
                             estimate.cost.prepared_cpu_bytes = 4u * 1024u * 1024u;
                         if (request.retain_region_mask_coverage)
@@ -767,6 +769,23 @@ struct StructuredAssetDependencyIndex::Impl {
         for (const auto& id : closure.value_if()->explicit_region_masks)
             append_asset(output, id, core::compiled::AssetKind::Image, diagnostics,
                          "Stage explicit region mask", false, true);
+        for (const auto& mask : closure.value_if()->region_highlight_masks) {
+            const auto* asset = find_asset(mask.asset);
+            if (!asset || asset->kind != core::compiled::AssetKind::Image) {
+                add_diagnostic(diagnostics, "assets.region_highlight_asset_missing",
+                               "Region highlight requires an Image Asset: " + mask.asset.text());
+                continue;
+            }
+            if (mask.selection.mode == core::InputMaskMode::Alpha)
+                append_asset(output, mask.asset, core::compiled::AssetKind::Image, diagnostics,
+                             "Stage alpha region mask", true);
+            auto descriptor = texture_descriptor(*asset, source_generation, false);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.sampler = MaterialTextureSampler::ClampNearest;
+            request.region_highlight = mask.selection;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(std::move(descriptor));
+        }
     }
 
     // The mounted graph carries typed Stage Text Style roots, but an inline

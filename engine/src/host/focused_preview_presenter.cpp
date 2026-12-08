@@ -1599,6 +1599,32 @@ FocusedPreviewPresenter::build_asset_requests(
                 {.request = typed, .cache_key = assets::make_font_cache_key(typed, generation)});
         }
     }
+    if (room && room->snapshot && room->snapshot->stages) {
+        std::set<core::InputRegionMaskDependency> masks;
+        for (const auto& stage : room->snapshot->stages->stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                        if (const auto mask = region->highlight_mask())
+                            masks.insert(*mask);
+        for (const auto& mask : masks) {
+            const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                return entry.source_kind == "authoring-asset" && entry.kind == "image" &&
+                       entry.asset_id == mask.asset.text();
+            });
+            if (image == request.resources.end())
+                return core::Result<std::vector<assets::StructuredAssetRequestDescriptor>,
+                                    core::Diagnostics>::
+                    failure({error("editor_preview.manifest_asset_missing",
+                                   "Region highlight mask is outside the candidate manifest: " +
+                                       mask.asset.text())});
+            const assets::TextureAssetRequest typed{.path = image->logical_path,
+                                                    .sampler = MaterialTextureSampler::ClampNearest,
+                                                    .region_highlight = mask.selection};
+            result.push_back(
+                {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
+        }
+    }
     // Stage Text resolves family aliases (including their configured faces),
     // rather than the individual font asset IDs in the resource manifest.
     if (request.static_only && room && room->snapshot && room->snapshot->stages) {
@@ -2664,6 +2690,18 @@ FocusedPreviewPresenter::prepare_stage_state(
                         require_image(*mesh->texture, visual_alpha);
                     require_material(mesh->material);
                 } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                    if (const auto* highlight =
+                            std::get_if<core::compiled::MaterialHotspotHighlight>(
+                                &region->highlight)) {
+                        const auto* material = find_material(
+                            document.shader_materials, MaterialId(highlight->material.text()));
+                        if (!material || material->role != ShaderRole::HotspotOverlay)
+                            diagnostics.push_back(
+                                error("editor_preview.material_missing",
+                                      "Input Region requires a HotspotOverlay Material"));
+                        for (const auto& texture : highlight->material_textures)
+                            require_image(texture.source);
+                    }
                     if (region->alpha_mask) {
                         if (!region->uses_explicit_mask_coverage())
                             require_image(*region->alpha_mask, true);

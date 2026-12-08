@@ -1,5 +1,7 @@
 #pragma once
 
+#include "noveltea/core/input_region_mask.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -110,6 +112,33 @@ region_mask_highlight_bytes(const RegionMaskCoverage& mask, float threshold,
     for (std::size_t i = 0; i < result.size(); ++i)
         result[i] = region_mask_texel_covered(mask, i, threshold, key) ? 255 : 0;
     return result;
+}
+
+// Decode exactly the same threshold/key predicate used by CPU picking.
+// Alpha-only mode preserves the original V1 alpha threshold semantics.
+[[nodiscard]] inline std::vector<std::uint8_t>
+decode_region_highlight_bytes(std::span<const std::uint8_t> rgba8, std::uint16_t width,
+                              std::uint16_t height, const core::InputRegionMaskSelection& selection)
+{
+    const auto pixels = static_cast<std::size_t>(width) * height;
+    if (!pixels || pixels > std::numeric_limits<std::size_t>::max() / 4 ||
+        rgba8.size() != pixels * 4 || !(selection.threshold >= 0 && selection.threshold <= 1) ||
+        (selection.mode == core::InputMaskMode::Indexed
+             ? (!selection.index || *selection.index == 0)
+             : selection.index.has_value()))
+        return {};
+    if (selection.mode == core::InputMaskMode::Alpha) {
+        std::vector<std::uint8_t> result(pixels);
+        for (std::size_t i = 0; i < pixels; ++i)
+            result[i] = rgba8[i * 4 + 3] / 255.f >= selection.threshold ? 255 : 0;
+        return result;
+    }
+    if (selection.mode != core::InputMaskMode::AlphaOrLuminance &&
+        selection.mode != core::InputMaskMode::Indexed)
+        return {};
+    const auto coverage = decode_region_mask_coverage(rgba8, width, height);
+    return coverage ? region_mask_highlight_bytes(*coverage, selection.threshold, selection.index)
+                    : std::vector<std::uint8_t>{};
 }
 
 } // namespace noveltea::assets

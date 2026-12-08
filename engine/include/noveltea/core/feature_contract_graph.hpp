@@ -35,6 +35,7 @@ struct FeatureClosure {
     std::set<FeatureResource> resources;
     std::set<std::string> required_features;
     std::set<AssetId> explicit_region_masks;
+    std::set<InputRegionMaskDependency> region_highlight_masks;
 };
 
 struct CompositionOverrideRoot {
@@ -93,6 +94,7 @@ private:
         std::size_t direct_nodes = 0;
         std::map<CompositionId, std::size_t> composition_counts;
         std::set<AssetId> explicit_region_masks;
+        std::set<InputRegionMaskDependency> region_highlight_masks;
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;

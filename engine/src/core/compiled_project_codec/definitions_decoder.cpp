@@ -476,6 +476,12 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
 }
 } // namespace
 
+std::optional<HotspotHighlight>
+decode_region_highlight(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
+{
+    return decode_hotspot_highlight(decoder, value, pointer);
+}
+
 std::optional<CharacterDefinition> decode_character(Decoder& decoder, const nlohmann::json& value,
                                                     std::string_view pointer)
 {

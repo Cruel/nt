@@ -52,6 +52,8 @@ void merge_closure(FeatureClosure& into, const FeatureClosure& from)
     into.required_features.insert(from.required_features.begin(), from.required_features.end());
     into.explicit_region_masks.insert(from.explicit_region_masks.begin(),
                                       from.explicit_region_masks.end());
+    into.region_highlight_masks.insert(from.region_highlight_masks.begin(),
+                                       from.region_highlight_masks.end());
 }
 
 void append_composition_value(std::set<FeatureDependency>& edges, const CompositionValue& value)
@@ -124,6 +126,14 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                         entry.edges.insert(*feature.alpha_mask);
                         if (feature.uses_explicit_mask_coverage())
                             entry.explicit_region_masks.insert(*feature.alpha_mask);
+                    }
+                    if (const auto mask = feature.highlight_mask())
+                        entry.region_highlight_masks.insert(*mask);
+                    if (const auto* highlight =
+                            std::get_if<compiled::MaterialHotspotHighlight>(&feature.highlight)) {
+                        entry.edges.insert(highlight->material);
+                        for (const auto& texture : highlight->material_textures)
+                            entry.edges.insert(texture.source);
                     }
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
@@ -598,6 +608,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         merge_closure(candidate.value(), identities);
         candidate.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
                                                        effective.explicit_region_masks.end());
+        candidate.value().region_highlight_masks.insert(effective.region_highlight_masks.begin(),
+                                                        effective.region_highlight_masks.end());
         if (effective.requires_spatial_3d)
             candidate.value().required_features.emplace(spatial_3d_feature);
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
@@ -626,6 +638,8 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
             result.required_features.emplace(spatial_3d_feature);
         result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
                                             found->second.explicit_region_masks.end());
+        result.region_highlight_masks.insert(found->second.region_highlight_masks.begin(),
+                                             found->second.region_highlight_masks.end());
         pending.insert(pending.end(), found->second.edges.begin(), found->second.edges.end());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
@@ -764,6 +778,8 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
     merge_closure(result.value(), identities);
     result.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
                                                 effective.explicit_region_masks.end());
+    result.value().region_highlight_masks.insert(effective.region_highlight_masks.begin(),
+                                                 effective.region_highlight_masks.end());
     if (effective.requires_spatial_3d)
         result.value().required_features.emplace(spatial_3d_feature);
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))

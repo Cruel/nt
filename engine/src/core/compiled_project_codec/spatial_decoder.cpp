@@ -619,7 +619,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
                             "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
-                            "inputOrder", "id", "maskMode", "maskIndex"})) {
+                            "inputOrder", "id", "maskMode", "maskIndex", "highlight"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
@@ -713,6 +713,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             if (const auto* key = field(*item, "maskIndex"))
                 region.mask_index = decoder.unsigned_integer<std::uint8_t>(
                     *key, pointer_child(p, "maskIndex"), true);
+            if (const auto* entry = field(*item, "highlight"))
+                if (auto decoded =
+                        decode_region_highlight(decoder, *entry, pointer_child(p, "highlight")))
+                    region.highlight = std::move(*decoded);
             region.sample_visual_alpha =
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
             region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);

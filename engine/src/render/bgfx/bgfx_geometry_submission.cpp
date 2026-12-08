@@ -345,6 +345,13 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
 {
+    if (command.hotspot_overlay) {
+        std::uint16_t program = UINT16_MAX;
+        if (!bind_material_quad(*command.hotspot_overlay, view, program, nullptr))
+            return false;
+        return submit_indexed_world_mesh(*m_render_host, view, command, program,
+                                         m_world_surface_program, m_white_texture, m_sampler);
+    }
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= command.color.a;

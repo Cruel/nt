@@ -9,6 +9,7 @@ import {
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
+import { hotspotHighlightSchema } from './authoring-hotspots';
 import { motionTrackSchema } from './authoring-motion-tracks';
 import { namedMessageKeySchema } from './authoring-localization';
 import { withSchemaDocumentation } from './schema-documentation';
@@ -158,6 +159,7 @@ const inputRegion = z
     alphaThreshold: finite.min(0).max(1).optional(),
     maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
     maskIndex: z.number().int().min(1).max(255).optional(),
+    highlight: hotspotHighlightSchema.optional(),
     sampleVisualAlpha: z.boolean().optional(),
     target: inputTarget.optional(),
     signal: compositionSchemas.emission.optional(),

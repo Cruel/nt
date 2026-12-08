@@ -1645,6 +1645,13 @@ core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>
 AssetManager::request_texture(const TextureAssetRequest& request, AssetRequestReason reason,
                               AssetRequestUrgency urgency) const noexcept
 {
+    if (request.region_highlight &&
+        (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
+         request.video_sample || request.video_session || request.retain_alpha_coverage ||
+         request.retain_region_mask_coverage))
+        return core::Result<AssetRequestHandle<TextureAsset>, core::Diagnostic>::failure(
+            {.code = "assets.region_highlight.invalid_request",
+             .message = "region highlight requires a standalone Nearest image realization"});
     const auto key = make_texture_cache_key(request, m_source_generation);
     return dispatch_typed_request<TextureAsset>(
         m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key, reason,
@@ -1727,6 +1734,13 @@ core::Result<PrefetchTicket, core::Diagnostic>
 AssetManager::prefetch_texture(const TextureAssetRequest& request,
                                PrefetchGenerationId generation) const noexcept
 {
+    if (request.region_highlight &&
+        (request.path.empty() || request.sampler != MaterialTextureSampler::ClampNearest ||
+         request.video_sample || request.video_session || request.retain_alpha_coverage ||
+         request.retain_region_mask_coverage))
+        return core::Result<PrefetchTicket, core::Diagnostic>::failure(
+            {.code = "assets.region_highlight.invalid_request",
+             .message = "region highlight requires a standalone Nearest image realization"});
     const auto key = make_texture_cache_key(request, m_source_generation);
     return dispatch_typed_prefetch(
         m_async != nullptr, m_texture_loader, m_async ? &m_async->textures : nullptr, key,
