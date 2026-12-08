@@ -2265,9 +2265,20 @@ void visit_region_edges(const InputRegion& region,
                     children[count++] = *child;
         // Visit the nearest conservative projected bounds first. A later
         // block can only be pruned when its lower bound exceeds a real hit.
-        std::sort(children.begin(), children.begin() + count, [](const Block& a, const Block& b) {
-            return std::tie(a.distance, a.y, a.x) < std::tie(b.distance, b.y, b.x);
-        });
+        // At most four children: a bounded insertion sort avoids libstdc++'s
+        // generic 16-element insertion-sort threshold and its GCC 12/13
+        // optimized array-bounds diagnostic on this fixed-size array.
+        for (std::size_t i = 1; i < count; ++i) {
+            const auto child = children[i];
+            auto j = i;
+            while (j > 0 &&
+                   std::tie(child.distance, child.y, child.x) <
+                       std::tie(children[j - 1].distance, children[j - 1].y, children[j - 1].x)) {
+                children[j] = children[j - 1];
+                --j;
+            }
+            children[j] = child;
+        }
         for (std::size_t i = 0; i < count; ++i)
             self(self, children[i], classification == true);
     };

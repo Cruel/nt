@@ -861,21 +861,23 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 continue;
             if (region.uses_explicit_mask_coverage()) {
                 auto& masks = candidate->explicit_region_masks;
-                if (!masks.contains(*region.alpha_mask)) {
+                auto found = masks.find(*region.alpha_mask);
+                if (found == masks.end()) {
                     if (previous && !refresh_resources) {
                         const auto old = previous->explicit_region_masks.find(*region.alpha_mask);
                         if (old != previous->explicit_region_masks.end())
-                            masks.emplace(old->first, old->second);
+                            found = masks.emplace(old->first, old->second).first;
                     }
-                    if (!masks.contains(*region.alpha_mask)) {
+                    if (found == masks.end()) {
                         auto resolved =
                             m_resources.resolve_region_mask(*region.alpha_mask, "stage/input-mask");
                         if (!resolved)
                             return Result::failure(std::move(resolved).error());
-                        masks.emplace(*region.alpha_mask, std::move(resolved).value());
+                        found =
+                            masks.emplace(*region.alpha_mask, std::move(resolved).value()).first;
                     }
                 }
-                const auto& resource = masks.at(*region.alpha_mask);
+                const auto& resource = found->second;
                 if (!resource.texture_lease || !resource.texture ||
                     !resource.texture->region_mask_coverage ||
                     !resource.texture->region_mask_coverage->valid())

@@ -28,6 +28,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/flow.hpp
     engine/include/noveltea/core/gameplay_pause.hpp
     engine/include/noveltea/core/gameplay_references.hpp
+    engine/include/noveltea/core/input_region_mask.hpp
     engine/include/noveltea/core/layout_contracts.hpp
     engine/include/noveltea/core/layout_policies.hpp
     engine/include/noveltea/core/layout_scale_policy.hpp
@@ -53,6 +54,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/session_operation_id.hpp
     engine/include/noveltea/core/session_state.hpp
     engine/include/noveltea/core/spatial_math.hpp
+    engine/include/noveltea/core/spatial_region_coverage.hpp
     engine/include/noveltea/core/spatial_stage.hpp
     engine/include/noveltea/core/stage_motion.hpp
     engine/include/noveltea/core/stage_node_key.hpp
@@ -241,6 +243,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/assets/asset_residency.hpp
     engine/include/noveltea/assets/asset_source.hpp
     engine/include/noveltea/assets/assets.hpp
+    engine/include/noveltea/assets/raster_coverage_index.hpp
+    engine/include/noveltea/assets/region_mask_coverage.hpp
     engine/include/noveltea/assets/resource_aliases.hpp
     engine/include/noveltea/assets/structured_prefetch.hpp
     engine/include/noveltea/assets/typed_assets.hpp

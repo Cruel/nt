@@ -317,6 +317,11 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
                     return {{"kind", "session"},
                             {"id", nullptr},
                             {"instance", std::to_string(value.session.number())}};
+                else if constexpr (std::is_same_v<T,
+                                                  noveltea::core::ContinuousStagePresentationOwner>)
+                    return {{"kind", "continuous-stage"},
+                            {"id", value.stage.text()},
+                            {"instance", nullptr}};
                 else
                     return {{"kind", "shell"},
                             {"id", nullptr},

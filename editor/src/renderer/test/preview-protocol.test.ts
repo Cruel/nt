@@ -1768,6 +1768,34 @@ describe('preview protocol validation', () => {
       hit: spatialHit,
     };
     expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage })).toBe(true);
+    const continuousText = {
+      ...panelNode,
+      key: {
+        ...panelNode.key,
+        owner: { kind: 'continuous-stage', id: 'foyer-stage', instance: null },
+      },
+      attachments: ['text'],
+    };
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...stage, nodes: [cameraNode, continuousText] },
+      }),
+    ).toBe(true);
+    for (const owner of [
+      { kind: 'continuous-stage', id: null, instance: null },
+      { kind: 'continuous-stage', id: 'foyer-stage', instance: '1' },
+    ]) {
+      expect(
+        isDevtoolsSnapshot({
+          ...devtoolsSnapshot,
+          stage: {
+            ...stage,
+            nodes: [cameraNode, { ...continuousText, key: { ...continuousText.key, owner } }],
+          },
+        }),
+      ).toBe(false);
+    }
     expect(
       isDevtoolsSnapshot({
         ...devtoolsSnapshot,

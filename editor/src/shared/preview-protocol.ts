@@ -1106,7 +1106,14 @@ export interface DevtoolsWorldHotspotSnapshot {
 export interface DevtoolsStageNodeSnapshot {
   key: {
     owner: {
-      kind: 'scene' | 'dialogue' | 'current-room' | 'room' | 'session' | 'shell';
+      kind:
+        | 'scene'
+        | 'dialogue'
+        | 'current-room'
+        | 'room'
+        | 'session'
+        | 'shell'
+        | 'continuous-stage';
       id: string | null;
       instance: string | null;
     };
@@ -1118,7 +1125,7 @@ export interface DevtoolsStageNodeSnapshot {
   occurrence: string;
   parent: string | null;
   visible: boolean;
-  attachments: ('visual' | 'mesh' | 'camera' | 'input-region' | 'layout-surface')[];
+  attachments: ('visual' | 'mesh' | 'camera' | 'input-region' | 'layout-surface' | 'text')[];
 }
 
 export interface DevtoolsStageOutputSnapshot {
@@ -2468,7 +2475,7 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       typeof node.visible !== 'boolean' ||
       !Array.isArray(node.attachments) ||
       !node.attachments.every((attachment) =>
-        ['visual', 'mesh', 'camera', 'input-region', 'layout-surface'].includes(attachment),
+        ['visual', 'mesh', 'camera', 'input-region', 'layout-surface', 'text'].includes(attachment),
       ) ||
       !isRecord(node.key) ||
       !exact(node.key, ['owner', 'slot', 'compositionInstances', 'terminal']) ||
@@ -2478,13 +2485,19 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       !path(node.key.terminal) ||
       !isRecord(node.key.owner) ||
       !exact(node.key.owner, ['kind', 'id', 'instance']) ||
-      !['scene', 'dialogue', 'current-room', 'room', 'session', 'shell'].includes(
-        node.key.owner.kind as string,
-      ) ||
+      ![
+        'scene',
+        'dialogue',
+        'current-room',
+        'room',
+        'session',
+        'shell',
+        'continuous-stage',
+      ].includes(node.key.owner.kind as string) ||
       !(['session', 'shell'].includes(node.key.owner.kind as string)
         ? node.key.owner.id === null
         : nonempty(node.key.owner.id)) ||
-      !(node.key.owner.kind === 'room'
+      !(['room', 'continuous-stage'].includes(node.key.owner.kind as string)
         ? node.key.owner.instance === null
         : sequence(node.key.owner.instance)) ||
       !isRecord(node.authored) ||
