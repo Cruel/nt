@@ -1473,7 +1473,14 @@ std::optional<GlyphBitmap> TextEngine::rasterize_glyph(FontHandle handle, uint32
     }
     if (sdf) {
         const FT_UInt spread = kSdfSpread;
-        if (FT_Property_Set(m_impl->library.get(), "sdf", "spread", &spread) != 0)
+        // Synthetic emboldening can introduce self-intersecting contours.
+        // Compute their distance field from the filled bitmap instead of
+        // the outline, which can otherwise carve holes into solid strokes.
+        const bool bitmap_sdf = (request.synthetic_style & TextFontBold) != 0;
+        if (FT_Property_Set(m_impl->library.get(), bitmap_sdf ? "bsdf" : "sdf", "spread",
+                            &spread) != 0)
+            return fallback();
+        if (bitmap_sdf && FT_Render_Glyph(font->ft_face->glyph, FT_RENDER_MODE_NORMAL) != 0)
             return fallback();
     }
     if (FT_Render_Glyph(font->ft_face->glyph, sdf ? FT_RENDER_MODE_SDF : FT_RENDER_MODE_NORMAL) !=

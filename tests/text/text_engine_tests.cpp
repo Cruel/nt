@@ -1072,6 +1072,60 @@ TEST_CASE("SDF glyphs have canonical dimensions, signed coverage and a zero guar
     CHECK(fallback->coverage == grayscale->coverage);
 }
 
+TEST_CASE("Synthetic bold SDF preserves the filled glyph silhouette")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    TextEngine engine(assets);
+    const auto font =
+        engine.load_font(FontDesc{std::string(kSystemFontAsset), 0, HintingMode::None});
+    REQUIRE(font);
+    const auto coverage_at = [](const GlyphBitmap& bitmap, int x, int y) {
+        const auto column = x - bitmap.bearing_x;
+        const auto row = bitmap.bearing_y - y;
+        if (column < 0 || row < 0 || column >= static_cast<int>(bitmap.width) ||
+            row >= static_cast<int>(bitmap.height))
+            return uint8_t{0};
+        return bitmap.coverage[static_cast<size_t>(row) * bitmap.width + column];
+    };
+    for (const auto style : {uint32_t{TextFontBold}, uint32_t{TextFontBold | TextFontItalic}}) {
+        for (const char letter : std::string_view{"boldABeg"}) {
+            CAPTURE(letter, style);
+            const auto id = engine.glyph_index(font, letter);
+            REQUIRE(id);
+            const auto grayscale = engine.rasterize_glyph(
+                font, id, GlyphRasterRequest{static_cast<float>(kSdfPixelSize), style});
+            const auto sdf = engine.rasterize_glyph(
+                font, id, GlyphRasterRequest{96.0f, style, GlyphRasterMode::Sdf});
+            REQUIRE(grayscale);
+            REQUIRE(sdf);
+            REQUIRE(sdf->sdf_px_range == kSdfSpread);
+            REQUIRE(sdf->raster_pixel_size == kSdfPixelSize);
+            size_t solid = 0, holes = 0, false_fill = 0;
+            for (uint32_t row = 0; row < sdf->height; ++row) {
+                for (uint32_t column = 0; column < sdf->width; ++column) {
+                    const int x = sdf->bearing_x + static_cast<int>(column);
+                    const int y = sdf->bearing_y - static_cast<int>(row);
+                    const auto gray = coverage_at(*grayscale, x, y);
+                    const auto distance = coverage_at(*sdf, x, y);
+                    solid += gray >= 245;
+                    holes += gray >= 245 && distance < 128;
+                    false_fill += gray == 0 && distance >= 128;
+                }
+            }
+            CHECK(solid > 0);
+            CHECK(holes == 0);
+            CHECK(false_fill == 0);
+            const auto repeated = engine.rasterize_glyph(
+                font, id, GlyphRasterRequest{20.0f, style, GlyphRasterMode::Sdf, 3});
+            REQUIRE(repeated);
+            CHECK(repeated->coverage == sdf->coverage);
+            CHECK(repeated->bearing_x == sdf->bearing_x);
+            CHECK(repeated->bearing_y == sdf->bearing_y);
+        }
+    }
+}
+
 TEST_CASE("OpenType feature tags reach both plain and styled shaping")
 {
     using namespace noveltea::text;
