@@ -12,6 +12,20 @@ preview/export readiness and again during compiled package load. Invalid inline 
 Lua source prevents publication/session construction and reports structured diagnostics without
 executing the script.
 
+## Canonical visibility and off-screen relocation
+
+`noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and
+`revision`, or `nil, error`. Visibility means intersection with the committed logical Camera
+frustum at the project's reference resolution, not visibility through occluders or the current
+window's aspect ratio. Disposable motion and Reactive Driver samples do not affect this query.
+
+`noveltea.interactables.move_offscreen(id, roomId, mountSlotId, nodePath, revision)` returns
+`true, nil` on success or `false, error`. The destination must be a claimed Stage Node path in
+the destination Room. The source entity must be outside the canonical view at the exact
+observation revision; pending mutations, stale observations, and unsettled transitions reject
+the move. Room Location and placement are committed together. The API does not require the
+destination to be off-screen. Use a fresh observation after any authoritative change.
+
 ## Developer Console API
 
 Every Lua VM installs a small `Debug` facade with `Debug.info(...)`, `Debug.warn(...)`, and

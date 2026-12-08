@@ -1,21 +1,27 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
+#include "spatial_region_coverage_internal.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <cmath>
 #include <iterator>
-#include <limits>
 #include <numeric>
-#include <tuple>
 #include <type_traits>
 
 namespace noveltea::core {
 namespace {
+
+using region_coverage_detail::aligned_region_bounds;
+using region_coverage_detail::valid_rectangle;
+using region_coverage_detail::valid_polygon;
+using region_coverage_detail::polygon_contains;
+using region_coverage_detail::invertible_canvas_projection;
+using region_coverage_detail::valid_region;
+using region_coverage_detail::valid_source_uv;
 
 std::atomic<std::uint64_t> g_next_stage_occurrence{1};
 
@@ -51,12 +57,6 @@ bool valid_output(const ViewportOutput& output)
            b.y + b.height <= 1;
 }
 
-bool valid_rectangle(Rect rect)
-{
-    return std::isfinite(rect.x) && std::isfinite(rect.y) && std::isfinite(rect.width) &&
-           std::isfinite(rect.height) && rect.width > 0 && rect.height > 0;
-}
-
 Rect padded_text_bounds(const StageText& text, StageOccurrenceId node,
                         const StageEvaluationSamples& samples)
 {
@@ -80,109 +80,31 @@ bool outside_canvas(const std::array<Vec2, 4>& corners, Rect viewport)
            all([&](Vec2 p) { return p.y > viewport.y + viewport.height; });
 }
 
-bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
+bool outside_world_box(InputBox shape, const Mat4& world, const CameraMatrices& camera)
 {
     const auto clip = multiply(camera.projection, multiply(camera.view, world));
-    // Test all four corners against each canonical homogeneous clip plane.
-    // Do not divide by W: a quad crossing the near plane must remain visible.
+    // Test the bounds' corners against each canonical homogeneous clip plane.
+    // Do not divide by W: bounds crossing the near plane must remain visible.
     std::array<bool, 6> outside{true, true, true, true, true, true};
-    for (float x : {shape.x, shape.x + shape.width})
-        for (float y : {shape.y, shape.y + shape.height}) {
-            const float w = clip[3] * x + clip[7] * y + clip[15];
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                const float p = clip[axis] * x + clip[axis + 4] * y + clip[axis + 12];
-                outside[2 * axis] &= p < -w;
-                outside[2 * axis + 1] &= p > w;
+    for (float x : {shape.minimum.x, shape.maximum.x})
+        for (float y : {shape.minimum.y, shape.maximum.y})
+            for (float z : {shape.minimum.z, shape.maximum.z}) {
+                const float w = clip[3] * x + clip[7] * y + clip[11] * z + clip[15];
+                for (std::size_t axis = 0; axis < 3; ++axis) {
+                    const float p =
+                        clip[axis] * x + clip[axis + 4] * y + clip[axis + 8] * z + clip[axis + 12];
+                    outside[2 * axis] &= p < -w;
+                    outside[2 * axis + 1] &= p > w;
+                }
             }
-        }
     return std::ranges::any_of(outside, [](bool value) { return value; });
 }
 
-bool valid_source_uv(Rect uv)
+bool outside_world(Rect shape, const Mat4& world, const CameraMatrices& camera)
 {
-    return valid_rectangle(uv) && uv.x >= 0 && uv.y >= 0 && uv.x + uv.width <= 1.000001f &&
-           uv.y + uv.height <= 1.000001f;
+    return outside_world_box(
+        {{shape.x, shape.y, 0}, {shape.x + shape.width, shape.y + shape.height, 0}}, world, camera);
 }
-
-Vec2 remap_uv(Rect uv, Vec2 point)
-{
-    return {uv.x + uv.width * point.x, uv.y + uv.height * point.y};
-}
-
-double orientation(Vec2 a, Vec2 b, Vec2 p)
-{
-    return (static_cast<double>(b.x) - a.x) * (static_cast<double>(p.y) - a.y) -
-           (static_cast<double>(b.y) - a.y) * (static_cast<double>(p.x) - a.x);
-}
-
-bool on_segment(Vec2 a, Vec2 b, Vec2 p)
-{
-    return orientation(a, b, p) == 0 && p.x >= std::min(a.x, b.x) && p.x <= std::max(a.x, b.x) &&
-           p.y >= std::min(a.y, b.y) && p.y <= std::max(a.y, b.y);
-}
-
-bool segments_intersect(Vec2 a, Vec2 b, Vec2 c, Vec2 d)
-{
-    const auto ab_c = orientation(a, b, c), ab_d = orientation(a, b, d);
-    const auto cd_a = orientation(c, d, a), cd_b = orientation(c, d, b);
-    return (((ab_c < 0 && ab_d > 0) || (ab_c > 0 && ab_d < 0)) &&
-            ((cd_a < 0 && cd_b > 0) || (cd_a > 0 && cd_b < 0))) ||
-           on_segment(a, b, c) || on_segment(a, b, d) || on_segment(c, d, a) || on_segment(c, d, b);
-}
-
-bool valid_polygon(std::span<const Vec2> vertices)
-{
-    if (vertices.empty())
-        return true;
-    if (vertices.size() < 3 || vertices.size() > max_input_region_polygon_vertices)
-        return false;
-    double area = 0;
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        const auto a = vertices[i], b = vertices[(i + 1) % vertices.size()];
-        const auto c = vertices[(i + 2) % vertices.size()];
-        if (!(a.x >= 0 && a.x <= 1 && a.y >= 0 && a.y <= 1) || a == b || on_segment(a, b, c) ||
-            on_segment(b, c, a))
-            return false;
-        area += orientation({}, a, b);
-        for (std::size_t j = i + 2; j < vertices.size(); ++j) {
-            if (i == 0 && j == vertices.size() - 1)
-                continue;
-            if (segments_intersect(a, b, vertices[j], vertices[(j + 1) % vertices.size()]))
-                return false;
-        }
-    }
-    return area != 0;
-}
-
-bool polygon_contains(std::span<const Vec2> vertices, Vec2 uv)
-{
-    if (vertices.empty())
-        return true;
-    bool inside = false;
-    for (std::size_t i = 0, j = vertices.size() - 1; i < vertices.size(); j = i++) {
-        const auto a = vertices[j], b = vertices[i];
-        if (on_segment(a, b, uv))
-            return true;
-        if ((a.y > uv.y) != (b.y > uv.y) &&
-            uv.x < a.x + (static_cast<double>(b.x) - a.x) * (uv.y - a.y) / (b.y - a.y))
-            inside = !inside;
-    }
-    return inside;
-}
-
-bool invertible_canvas_projection(const Mat4& world)
-{
-    const float determinant = world[0] * world[5] - world[1] * world[4];
-    const float scale = std::hypot(world[0], world[1]) * std::hypot(world[4], world[5]);
-    return std::isfinite(determinant) && std::isfinite(scale) && scale > 0 &&
-           std::abs(determinant) > 1e-6f * scale;
-}
-
-std::int32_t cross_owner_priority(const InputRegion& region)
-{
-    return region.legacy_owner_order ? 0 : region.input_order;
-}
-
 bool region_order(const InputRegion& a, const InputRegion& b)
 {
     if (a.input_order != b.input_order)
@@ -190,43 +112,6 @@ bool region_order(const InputRegion& a, const InputRegion& b)
     if (a.legacy_owner_order != b.legacy_owner_order)
         return a.legacy_owner_order;
     return a.legacy_owner_order && a.id < b.id;
-}
-
-bool valid_region(const InputRegion& region)
-{
-    const auto finite = [](Vec3 v) {
-        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-    };
-    if ((region.mask_mode != InputMaskMode::Alpha &&
-         region.mask_mode != InputMaskMode::AlphaOrLuminance &&
-         region.mask_mode != InputMaskMode::Indexed) ||
-        // V1 visual-alpha lowering also retains its source Image reference.
-        // The additive highlighted contract must identify only one mask.
-        (region.has_highlight() && region.alpha_mask && region.sample_visual_alpha) ||
-        (region.uses_explicit_mask_coverage() &&
-         (!region.alpha_mask || region.sample_visual_alpha)) ||
-        (region.mask_mode == InputMaskMode::Indexed
-             ? (!region.mask_index || *region.mask_index == 0)
-             : region.mask_index.has_value()) ||
-        !(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
-        !valid_source_uv(region.source_uv) || !valid_source_uv(region.polygon_uv) ||
-        !(region.hit_tolerance_px >= 0 &&
-          region.hit_tolerance_px <= max_input_region_hit_tolerance_px))
-        return false;
-    if (const auto* rect = std::get_if<Rect>(&region.shape))
-        return valid_rectangle(*rect) && valid_polygon(region.polygon);
-    const auto& box = std::get<InputBox>(region.shape);
-    return region.polygon.empty() && region.hit_tolerance_px == 0 && !region.alpha_mask &&
-           !region.sample_visual_alpha && finite(box.minimum) && finite(box.maximum) &&
-           box.minimum.x < box.maximum.x && box.minimum.y < box.maximum.y &&
-           box.minimum.z < box.maximum.z;
-}
-
-bool alpha_admits(const InputRegion& region, std::optional<float> alpha)
-{
-    return region.admits_input &&
-           ((!region.alpha_mask && !region.sample_visual_alpha) ||
-            (alpha && std::isfinite(*alpha) && *alpha >= region.alpha_threshold && *alpha <= 1));
 }
 
 struct ExpandedNode {
@@ -778,97 +663,6 @@ SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOw
 
 } // namespace
 
-std::optional<std::vector<std::array<Vec2, 3>>>
-input_region_highlight_triangles(const InputRegion& region)
-{
-    if (!std::holds_alternative<Rect>(region.shape) || !valid_polygon(region.polygon) ||
-        !valid_source_uv(region.polygon_uv))
-        return std::nullopt;
-    std::vector<Vec2> vertices = region.polygon;
-    if (vertices.empty())
-        vertices = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-    double area = 0;
-    for (std::size_t i = 0; i < vertices.size(); ++i)
-        area += orientation({}, vertices[i], vertices[(i + 1) % vertices.size()]);
-    const double winding = area > 0 ? 1 : -1;
-    const auto crop = region.polygon_uv;
-    std::vector<std::array<Vec2, 3>> result;
-    const auto append = [&](Vec2 a, Vec2 b, Vec2 c) {
-        // Clip each convex triangle independently; disconnected intersections
-        // of a concave authored polygon cannot introduce a bridging edge.
-        std::vector<Vec2> clipped{a, b, c};
-        for (int edge = 0; edge < 4 && !clipped.empty(); ++edge) {
-            const auto distance = [&](Vec2 p) -> double {
-                switch (edge) {
-                case 0:
-                    return double{p.x} - crop.x;
-                case 1:
-                    return double{crop.x} + crop.width - p.x;
-                case 2:
-                    return double{p.y} - crop.y;
-                default:
-                    return double{crop.y} + crop.height - p.y;
-                }
-            };
-            std::vector<Vec2> next;
-            for (std::size_t i = 0; i < clipped.size(); ++i) {
-                const auto from = clipped[i], to = clipped[(i + 1) % clipped.size()];
-                const auto d0 = distance(from), d1 = distance(to);
-                if (d0 >= 0)
-                    next.push_back(from);
-                if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
-                    const auto t = d0 / (d0 - d1);
-                    next.push_back(
-                        {static_cast<float>(std::lerp(double{from.x}, double{to.x}, t)),
-                         static_cast<float>(std::lerp(double{from.y}, double{to.y}, t))});
-                }
-            }
-            clipped = std::move(next);
-        }
-        for (auto& point : clipped)
-            point = {std::clamp((point.x - crop.x) / crop.width, 0.f, 1.f),
-                     std::clamp((point.y - crop.y) / crop.height, 0.f, 1.f)};
-        for (std::size_t i = 2; i < clipped.size(); ++i)
-            if (orientation(clipped[0], clipped[i - 1], clipped[i]) != 0)
-                result.push_back({clipped[0], clipped[i - 1], clipped[i]});
-    };
-    while (vertices.size() > 3) {
-        bool removed = false;
-        for (std::size_t i = 0; i < vertices.size(); ++i) {
-            const auto before = (i + vertices.size() - 1) % vertices.size();
-            const auto after = (i + 1) % vertices.size();
-            const auto a = vertices[before], b = vertices[i], c = vertices[after];
-            const auto turn = orientation(a, b, c) * winding;
-            if (turn < 0)
-                continue;
-            if (turn > 0) {
-                bool occupied = false;
-                for (std::size_t j = 0; j < vertices.size(); ++j) {
-                    if (j == before || j == i || j == after)
-                        continue;
-                    const auto p = vertices[j];
-                    if (orientation(a, b, p) * winding >= 0 &&
-                        orientation(b, c, p) * winding >= 0 &&
-                        orientation(c, a, p) * winding >= 0) {
-                        occupied = true;
-                        break;
-                    }
-                }
-                if (occupied)
-                    continue;
-                append(a, b, c);
-            }
-            vertices.erase(vertices.begin() + i);
-            removed = true;
-            break;
-        }
-        if (!removed)
-            return std::nullopt;
-    }
-    append(vertices[0], vertices[1], vertices[2]);
-    return result;
-}
-
 InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
                                             Rect owner_bounds, bool admits_input, StageSpace space)
 {
@@ -935,78 +729,6 @@ InputRegion lower_world_interactable_input_region(
         result.admits_input = eligible && result.target.has_value();
     }
     return result;
-}
-
-std::optional<compiled::Visual> input_region_highlight_source(const StageAttachment& attachment)
-{
-    if (const auto* visual = std::get_if<Visual>(&attachment))
-        return visual->source;
-    if (const auto* mesh = std::get_if<Mesh>(&attachment);
-        mesh && mesh->primitive == MeshPrimitive::Plane && mesh->texture)
-        return compiled::ImageVisual{*mesh->texture};
-    return std::nullopt;
-}
-
-namespace {
-bool aligned_region_bounds(const InputRegion& region, Rect owner, Rect uv, bool world_plane)
-{
-    const auto* bounds = std::get_if<Rect>(&region.shape);
-    if (!bounds)
-        return false;
-    // A sub-envelope may occupy any portion of the owner raster, provided
-    // its local geometry and source UVs describe the same texels.
-    const auto& source = region.source_uv;
-    const auto near = [](float a, float b) {
-        return std::abs(a - b) <= 8 * std::numeric_limits<float>::epsilon() *
-                                      std::max({1.f, std::abs(a), std::abs(b)});
-    };
-    if (!valid_source_uv(uv) || !valid_source_uv(source) || source.x < uv.x || source.y < uv.y ||
-        (!near(source.x + source.width, uv.x + uv.width) &&
-         source.x + source.width > uv.x + uv.width) ||
-        (!near(source.y + source.height, uv.y + uv.height) &&
-         source.y + source.height > uv.y + uv.height))
-        return false;
-    const float x = (source.x - uv.x) / uv.width;
-    const float y = (source.y - uv.y) / uv.height;
-    const float width = source.width / uv.width;
-    const float height = source.height / uv.height;
-    return near(bounds->x, owner.x + x * owner.width) &&
-           near(bounds->y, owner.y + (world_plane ? 1 - y - height : y) * owner.height) &&
-           near(bounds->width, width * owner.width) && near(bounds->height, height * owner.height);
-}
-} // namespace
-
-std::optional<std::size_t>
-input_region_highlight_owner(const InputRegion& region,
-                             std::span<const StageAttachment> attachments)
-{
-    std::optional<std::size_t> result;
-    std::size_t raster_owners = 0;
-    for (std::size_t i = 0; i < attachments.size(); ++i) {
-        if (input_region_highlight_source(attachments[i]) ||
-            (std::holds_alternative<Mesh>(attachments[i]) &&
-             std::get<Mesh>(attachments[i]).primitive == MeshPrimitive::Box &&
-             std::get<Mesh>(attachments[i]).texture))
-            ++raster_owners;
-        bool aligned = false;
-        if (const auto* visual = std::get_if<Visual>(&attachments[i]))
-            aligned = visual->source &&
-                      (aligned_region_bounds(region, visual->bounds, visual->source_uv, false) ||
-                       aligned_region_bounds(region, visual->bounds, visual->source_uv, true)) &&
-                      visual->tracks.empty() && visual->scroll_per_second == Vec2{};
-        else if (const auto* mesh = std::get_if<Mesh>(&attachments[i]))
-            aligned =
-                mesh->primitive == MeshPrimitive::Plane && mesh->texture &&
-                aligned_region_bounds(
-                    region, Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y},
-                    {0, 0, 1, 1}, true);
-        if (!aligned)
-            continue;
-        if (result)
-            return std::nullopt;
-        result = i;
-    }
-    return region.sample_visual_alpha && raster_owners != 1 ? std::nullopt : result;
 }
 
 bool valid_drop_surface(const DropSurface& surface, std::optional<StageSpace> space)
@@ -1226,6 +948,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
     for (const auto& attachment : node.attachments) {
         if (const auto* camera = std::get_if<Camera>(&attachment)) {
+            if (node.id.text() == "inherit")
+                return fail<void>("spatial.reserved_camera_id",
+                                  "Camera node ID 'inherit' is reserved for Room mount policy");
             if (camera_seen || !valid_projection(camera->projection) ||
                 node.transform.billboard != Billboard::None ||
                 (space && canvas != std::holds_alternative<Canvas2D>(camera->projection)))
@@ -1440,88 +1165,6 @@ std::optional<std::size_t> pick_stage_output(const StageSnapshot& snapshot, Vec2
     return std::nullopt;
 }
 
-std::optional<SpatialHitResult> pick_input_region(StageOccurrenceId node, const InputRegion& region,
-                                                  const SpatialRay& ray, const Mat4& world,
-                                                  std::optional<float> sampled_alpha)
-{
-    if (!valid_region(region) || !alpha_admits(region, sampled_alpha))
-        return std::nullopt;
-    const auto hit = std::visit(
-        [&](const auto& shape) {
-            using T = std::decay_t<decltype(shape)>;
-            if constexpr (std::is_same_v<T, Rect>)
-                return intersect_rectangle(ray, world, shape);
-            else
-                return intersect_box(ray, world, shape.minimum, shape.maximum);
-        },
-        region.shape);
-    if (!hit)
-        return std::nullopt;
-    if (hit->uv &&
-        ((!region.include_max_x && hit->uv->x >= 1) || (!region.include_max_y && hit->uv->y >= 1) ||
-         !polygon_contains(region.polygon, remap_uv(region.polygon_uv, *hit->uv))))
-        return std::nullopt;
-    return SpatialHitResult{node,
-                            region.id,
-                            hit->local_position,
-                            hit->world_position,
-                            hit->distance,
-                            hit->uv ? std::optional{remap_uv(region.source_uv, *hit->uv)}
-                                    : std::nullopt,
-                            hit->normal};
-}
-
-std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
-                                                   const InputRegion& region, Vec2 stage_point,
-                                                   const Mat4& world,
-                                                   std::optional<float> sampled_alpha)
-{
-    const auto* rect = std::get_if<Rect>(&region.shape);
-    const auto inverse = inverse_affine(world);
-    if (!rect || !inverse || !valid_region(region) || !alpha_admits(region, sampled_alpha))
-        return std::nullopt;
-    // Solve the orthographic XY projection of the local rectangle, not a fictitious 3D distance.
-    const float determinant = world[0] * world[5] - world[1] * world[4];
-    if (!invertible_canvas_projection(world))
-        return std::nullopt;
-    const float x = stage_point.x - world[12], y = stage_point.y - world[13];
-    const Vec3 local{(x * world[5] - y * world[4]) / determinant,
-                     (world[0] * y - world[1] * x) / determinant, 0};
-    if (!rect->contains({local.x, local.y}) ||
-        (!region.include_max_x && local.x >= rect->x + rect->width) ||
-        (!region.include_max_y && local.y >= rect->y + rect->height))
-        return std::nullopt;
-    const Vec2 uv{(local.x - rect->x) / rect->width, (local.y - rect->y) / rect->height};
-    if (!polygon_contains(region.polygon, remap_uv(region.polygon_uv, uv)))
-        return std::nullopt;
-    return SpatialHitResult{node,         region.id,
-                            local,        transform_point(world, local),
-                            std::nullopt, remap_uv(region.source_uv, uv),
-                            std::nullopt};
-}
-
-std::optional<SpatialHitResult> pick_world_hit(const std::vector<SpatialPickCandidate>& candidates)
-{
-    float occlusion = std::numeric_limits<float>::infinity();
-    for (const auto& candidate : candidates) {
-        if (!std::isfinite(candidate.distance) || candidate.distance < 0)
-            continue;
-        if (candidate.opaque_occluder)
-            occlusion = std::min(occlusion, candidate.distance);
-    }
-    const SpatialPickCandidate* nearest = nullptr;
-    for (const auto& candidate : candidates) {
-        if (!candidate.hit || !std::isfinite(candidate.distance) || candidate.distance < 0 ||
-            candidate.distance > occlusion)
-            continue;
-        if (!nearest || candidate.input_order > nearest->input_order ||
-            (candidate.input_order == nearest->input_order &&
-             candidate.distance < nearest->distance))
-            nearest = &candidate;
-    }
-    return nearest ? nearest->hit : std::nullopt;
-}
-
 Result<void, Diagnostics>
 StageOccurrences::recompose(const SpatialDefinitions& definitions,
                             const std::vector<StageMount>& mounts,
@@ -1532,6 +1175,20 @@ StageOccurrences::recompose(const SpatialDefinitions& definitions,
         return Result<void, Diagnostics>::failure(std::move(candidate.error()));
     *this = std::move(candidate).value();
     return Result<void, Diagnostics>::success();
+}
+
+const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path)
+{
+    const auto* nodes = &stage.nodes;
+    const StageNode* result = nullptr;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+        if (found == nodes->end() || found->composition)
+            return nullptr;
+        result = &*found;
+        nodes = &result->children;
+    }
+    return result;
 }
 
 const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
@@ -2250,417 +1907,6 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 }
 
-namespace {
-
-Vec2 lerp_uv(Vec2 a, Vec2 b, double t)
-{
-    return {static_cast<float>(std::lerp(double{a.x}, double{b.x}, t)),
-            static_cast<float>(std::lerp(double{a.y}, double{b.y}, t))};
-}
-
-// Clip the boundary of a potentially concave polygon to a covered raster run.
-// Do not use a single clipped polygon: a concave intersection can be disconnected.
-template<class Emit>
-void visit_clipped_region_edges(std::span<const Vec2> polygon, Rect cell, const Emit& emit)
-{
-    const auto right = cell.x + cell.width, bottom = cell.y + cell.height;
-    const std::array<Vec2, 4> corners{
-        {{cell.x, cell.y}, {right, cell.y}, {right, bottom}, {cell.x, bottom}}};
-    if (polygon.empty()) {
-        for (std::size_t i = 0; i < corners.size(); ++i)
-            emit(corners[i], corners[(i + 1) % corners.size()]);
-        return;
-    }
-    // Polygon edges clipped against the cell's four half-planes.
-    for (std::size_t i = 0; i < polygon.size(); ++i) {
-        const auto a = polygon[i], b = polygon[(i + 1) % polygon.size()];
-        double lo = 0, hi = 1;
-        const auto clip = [&](double x, double y) {
-            if (x < 0 && y < 0)
-                return false;
-            if (x < 0)
-                lo = std::max(lo, x / (x - y));
-            else if (y < 0)
-                hi = std::min(hi, x / (x - y));
-            return lo <= hi;
-        };
-        if (clip(a.x - cell.x, b.x - cell.x) && clip(right - a.x, right - b.x) &&
-            clip(a.y - cell.y, b.y - cell.y) && clip(bottom - a.y, bottom - b.y))
-            emit(lerp_uv(a, b, lo), lerp_uv(a, b, hi));
-    }
-    // Cell edges split at polygon intersections; keep only interior intervals.
-    for (std::size_t i = 0; i < corners.size(); ++i) {
-        const auto a = corners[i], b = corners[(i + 1) % corners.size()];
-        std::array<double, max_input_region_polygon_vertices + 2> splits{};
-        std::size_t count = 2;
-        splits[1] = 1;
-        for (std::size_t j = 0; j < polygon.size(); ++j) {
-            const auto c = polygon[j], d = polygon[(j + 1) % polygon.size()];
-            const auto c_side = orientation(a, b, c), d_side = orientation(a, b, d);
-            if ((c_side < 0 && d_side < 0) || (c_side > 0 && d_side > 0) || c_side == d_side)
-                continue;
-            const auto p = lerp_uv(c, d, c_side / (c_side - d_side));
-            const auto t = a.x != b.x ? (double{p.x} - a.x) / (double{b.x} - a.x)
-                                      : (double{p.y} - a.y) / (double{b.y} - a.y);
-            if (t > 0 && t < 1)
-                splits[count++] = t;
-        }
-        std::sort(splits.begin(), splits.begin() + count);
-        for (std::size_t j = 1; j < count; ++j)
-            if (splits[j] > splits[j - 1] &&
-                polygon_contains(polygon, lerp_uv(a, b, (splits[j] + splits[j - 1]) / 2)))
-                emit(lerp_uv(a, b, splits[j - 1]), lerp_uv(a, b, splits[j]));
-    }
-}
-
-template<class Emit, class LowerBound>
-void visit_region_edges(const InputRegion& region,
-                        const std::optional<InputRegionRasterCoverage>& raster, Rect window,
-                        const Emit& emit, const LowerBound& lower_bound, const double& best,
-                        bool merge_full)
-{
-    const auto visit_cell = [&](Rect cell) {
-        const auto& crop = region.polygon_uv;
-        if (region.polygon.empty() || crop == Rect{0, 0, 1, 1}) {
-            visit_clipped_region_edges(region.polygon, cell, emit);
-            return;
-        }
-        const auto start = remap_uv(crop, {cell.x, cell.y});
-        visit_clipped_region_edges(
-            region.polygon, {start.x, start.y, cell.width * crop.width, cell.height * crop.height},
-            [&](Vec2 a, Vec2 b) {
-                const auto inverse = [&](Vec2 p) {
-                    return Vec2{(p.x - crop.x) / crop.width, (p.y - crop.y) / crop.height};
-                };
-                emit(inverse(a), inverse(b));
-            });
-    };
-    if (!region.alpha_mask && !region.sample_visual_alpha) {
-        if (!region.polygon.empty() && region.polygon_uv == Rect{0, 0, 1, 1}) {
-            for (std::size_t i = 0; i < region.polygon.size(); ++i)
-                emit(region.polygon[i], region.polygon[(i + 1) % region.polygon.size()]);
-            return;
-        }
-        visit_cell({0, 0, 1, 1});
-        return;
-    }
-    if (!raster || !raster->sample || !raster->width || !raster->height ||
-        raster->width > UINT16_MAX || raster->height > UINT16_MAX || !std::isfinite(window.x) ||
-        !std::isfinite(window.y) || !std::isfinite(window.width) || !std::isfinite(window.height))
-        return;
-    const auto left = std::max(0.f, window.x), top = std::max(0.f, window.y);
-    const auto right = std::min(1.f, window.x + window.width);
-    const auto bottom = std::min(1.f, window.y + window.height);
-    if (left > right || top > bottom)
-        return;
-    const auto& uv = region.source_uv;
-    const auto start = remap_uv(uv, {left, top}), end = remap_uv(uv, {right, bottom});
-    // Include cells touching the search window at a shared edge.
-    const auto first = [](float value, std::uint32_t size) {
-        return static_cast<std::uint32_t>(
-            std::clamp(std::floor(double{value} * size) - 1, 0.0, static_cast<double>(size - 1)));
-    };
-    const auto last = [](float value, std::uint32_t size) {
-        return static_cast<std::uint32_t>(
-            std::clamp(std::floor(double{value} * size), 0.0, static_cast<double>(size - 1)));
-    };
-    const auto x0 = first(start.x, raster->width), x1 = last(end.x, raster->width);
-    const auto y0 = first(start.y, raster->height), y1 = last(end.y, raster->height);
-    const auto cell_rect = [&](std::uint32_t x, std::uint32_t y, std::uint32_t right,
-                               std::uint32_t bottom) -> std::optional<Rect> {
-        const auto u0 = std::max(0.0, (static_cast<double>(x) / raster->width - uv.x) / uv.width);
-        const auto u1 =
-            std::min(1.0, (static_cast<double>(right) / raster->width - uv.x) / uv.width);
-        const auto v0 = std::max(0.0, (static_cast<double>(y) / raster->height - uv.y) / uv.height);
-        const auto v1 =
-            std::min(1.0, (static_cast<double>(bottom) / raster->height - uv.y) / uv.height);
-        if (u0 >= u1 || v0 >= v1)
-            return std::nullopt;
-        return Rect{static_cast<float>(u0), static_cast<float>(v0), static_cast<float>(u1 - u0),
-                    static_cast<float>(v1 - v0)};
-    };
-    // Leaf row runs retain the original exact sampling predicate.
-    const auto scan = [&](std::uint32_t left, std::uint32_t top, std::uint32_t right,
-                          std::uint32_t bottom, bool full) {
-        for (std::uint32_t y = top; y < bottom; ++y) {
-            const auto covered = [&](std::uint32_t x) {
-                return full ||
-                       alpha_admits(
-                           region, raster->sample({static_cast<float>((x + .5) / raster->width),
-                                                   static_cast<float>((y + .5) / raster->height)}));
-            };
-            for (std::uint32_t x = left; x < right;) {
-                if (!covered(x)) {
-                    ++x;
-                    continue;
-                }
-                const auto run = x++;
-                while (x < right && covered(x))
-                    ++x;
-                if (const auto cell = cell_rect(run, y, x, y + 1))
-                    visit_cell(*cell);
-            }
-        }
-    };
-    constexpr std::uint32_t leaf_side = 16;
-    if (std::uint64_t{x1 - x0 + 1} * (y1 - y0 + 1) <= leaf_side * leaf_side) {
-        scan(x0, y0, x1 + 1, y1 + 1, false);
-        return;
-    }
-    struct Block {
-        std::uint32_t x, y, side;
-        double distance;
-    };
-    const auto bounds = [&](std::uint32_t x, std::uint32_t y, std::uint32_t side) {
-        return cell_rect(std::max(x, x0), std::max(y, y0), std::min(x + side, x1 + 1),
-                         std::min(y + side, y1 + 1));
-    };
-    const auto block = [&](std::uint32_t x, std::uint32_t y,
-                           std::uint32_t side) -> std::optional<Block> {
-        if (x > x1 || y > y1 || x + side <= x0 || y + side <= y0)
-            return std::nullopt;
-        const auto cell = bounds(x, y, side);
-        if (!cell)
-            return std::nullopt;
-        return Block{x, y, side, lower_bound(*cell)};
-    };
-    const auto visit = [&](const auto& self, Block current, bool known_full) -> void {
-        if (current.distance > best)
-            return;
-        const auto [x, y, side, _] = current;
-        const auto classification = known_full         ? std::optional{true}
-                                    : raster->classify ? raster->classify(x, y, side)
-                                                       : std::nullopt;
-        if (classification == false)
-            return;
-        // Canvas exact admission has already failed, so the closest point
-        // in a solid covered block is on its boundary (or polygon clip).
-        // World keeps row edges for visibility tests against opaque geometry.
-        if (merge_full && classification == true) {
-            if (const auto cell = bounds(x, y, side))
-                visit_cell(*cell);
-            return;
-        }
-        if (side <= leaf_side) {
-            scan(std::max(x, x0), std::max(y, y0), std::min(x + side, x1 + 1),
-                 std::min(y + side, y1 + 1), classification == true);
-            return;
-        }
-        std::array<Block, 4> children{};
-        std::size_t count = 0;
-        const auto half = side / 2;
-        for (const auto dy : {0u, half})
-            for (const auto dx : {0u, half})
-                if (const auto child = block(x + dx, y + dy, half))
-                    children[count++] = *child;
-        // Visit the nearest conservative projected bounds first. A later
-        // block can only be pruned when its lower bound exceeds a real hit.
-        // At most four children: a bounded insertion sort avoids libstdc++'s
-        // generic 16-element insertion-sort threshold and its GCC 12/13
-        // optimized array-bounds diagnostic on this fixed-size array.
-        for (std::size_t i = 1; i < count; ++i) {
-            const auto child = children[i];
-            auto j = i;
-            while (j > 0 &&
-                   std::tie(child.distance, child.y, child.x) <
-                       std::tie(children[j - 1].distance, children[j - 1].y, children[j - 1].x)) {
-                children[j] = children[j - 1];
-                --j;
-            }
-            children[j] = child;
-        }
-        for (std::size_t i = 0; i < count; ++i)
-            self(self, children[i], classification == true);
-    };
-    if (const auto root = block(0, 0, std::bit_ceil(std::max(raster->width, raster->height))))
-        visit(visit, *root, false);
-}
-
-// Distance to an expanded screen-space AABB is a conservative lower bound on
-// distance to every projected point in the block. Include float-rounding slack
-// so an exact tolerance-boundary hit is never rejected by the acceleration.
-double projected_bounds_distance(Vec2 pointer, std::span<const Vec2> points)
-{
-    double min_x = points.front().x, max_x = min_x;
-    double min_y = points.front().y, max_y = min_y;
-    for (const auto point : points) {
-        if (!std::isfinite(point.x) || !std::isfinite(point.y))
-            return 0;
-        min_x = std::min(min_x, double{point.x});
-        max_x = std::max(max_x, double{point.x});
-        min_y = std::min(min_y, double{point.y});
-        max_y = std::max(max_y, double{point.y});
-    }
-    const auto slack =
-        16 * std::numeric_limits<float>::epsilon() *
-        std::max({1., std::abs(min_x), std::abs(max_x), std::abs(min_y), std::abs(max_y)});
-    const auto dx = std::max({0., min_x - pointer.x - slack, pointer.x - max_x - slack});
-    const auto dy = std::max({0., min_y - pointer.y - slack, pointer.y - max_y - slack});
-    return dx * dx + dy * dy;
-}
-
-std::array<Vec2, 4> block_corners(Rect cell)
-{
-    return {{{cell.x, cell.y},
-             {cell.x + cell.width, cell.y},
-             {cell.x + cell.width, cell.y + cell.height},
-             {cell.x, cell.y + cell.height}}};
-}
-
-Rect bounds_of_uvs(std::span<const Vec2> points)
-{
-    auto min_x = points.front().x, max_x = min_x;
-    auto min_y = points.front().y, max_y = min_y;
-    for (const auto p : points) {
-        min_x = std::min(min_x, p.x);
-        min_y = std::min(min_y, p.y);
-        max_x = std::max(max_x, p.x);
-        max_y = std::max(max_y, p.y);
-    }
-    return {min_x, min_y, max_x - min_x, max_y - min_y};
-}
-
-std::array<Vec2, 4> tolerance_corners(Vec2 point, float tolerance)
-{
-    return {{{point.x - tolerance, point.y - tolerance},
-             {point.x + tolerance, point.y - tolerance},
-             {point.x + tolerance, point.y + tolerance},
-             {point.x - tolerance, point.y + tolerance}}};
-}
-
-std::optional<InputRegionRasterCoverage> region_raster(const InputRegionRasterSampler& sampler,
-                                                       StageOccurrenceId node,
-                                                       const InputRegion& region)
-{
-    return sampler && (region.alpha_mask || region.sample_visual_alpha) ? sampler(node, region)
-                                                                        : std::nullopt;
-}
-
-InputRegionRasterSampler exact_raster_adapter(const CanvasAlphaSampler& alpha)
-{
-    if (!alpha)
-        return {};
-    return [&alpha](StageOccurrenceId node,
-                    const InputRegion& region) -> std::optional<InputRegionRasterCoverage> {
-        return InputRegionRasterCoverage{
-            0, 0, [&alpha, node, &region](Vec2 uv) { return alpha(node, region, uv); }};
-    };
-}
-
-} // namespace
-
-std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame& output,
-                                                   Vec2 pointer, const CanvasAlphaSampler& alpha)
-{
-    return pick_canvas_output(output, pointer, exact_raster_adapter(alpha));
-}
-
-std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame& output,
-                                                   Vec2 pointer,
-                                                   const InputRegionRasterSampler& raster)
-{
-    if (!output.admits_input || !output.viewport.contains(pointer))
-        return std::nullopt;
-    const CanvasInputTarget* exact_target = nullptr;
-    std::optional<SpatialHitResult> exact;
-    for (const auto& target : output.regions) {
-        if (exact_target &&
-            cross_owner_priority(target.region) <= cross_owner_priority(exact_target->region))
-            continue;
-        const auto inverse = inverse_affine(target.view);
-        if (!inverse)
-            continue;
-        const auto p = transform_point(*inverse, {pointer.x, pointer.y, 0});
-        // Geometry supplies the exact source UV before consulting the owning
-        // sprite's current alpha sample. Missing samples never admit input.
-        auto hit = pick_canvas_region(target.node, target.region, {p.x, p.y}, target.world, 1.0f);
-        if (!hit)
-            continue;
-        if (target.region.alpha_mask || target.region.sample_visual_alpha) {
-            const auto coverage = region_raster(raster, target.node, target.region);
-            if (!coverage || !coverage->sample || !hit->uv ||
-                !alpha_admits(target.region, coverage->sample(*hit->uv)))
-                continue;
-        }
-        exact_target = &target;
-        exact = std::move(hit);
-    }
-    if (exact)
-        return exact;
-
-    // Output coordinates are already project reference pixels. Projecting the edge
-    // accounts for rotation, shear, nonuniform scale, camera zoom and sub-viewports.
-    const CanvasInputTarget* tolerant_target = nullptr;
-    std::optional<SpatialHitResult> tolerant;
-    for (const auto& target : output.regions) {
-        const auto& region = target.region;
-        const auto* rect = std::get_if<Rect>(&region.shape);
-        if (!rect || !region.admits_input || !valid_region(region) ||
-            region.hit_tolerance_px == 0 ||
-            (tolerant_target &&
-             cross_owner_priority(region) <= cross_owner_priority(tolerant_target->region)))
-            continue;
-        const auto projected = multiply(target.view, target.world);
-        if (!inverse_affine(projected) || !invertible_canvas_projection(projected))
-            continue;
-        const auto local = [&](Vec2 uv) {
-            return Vec3{rect->x + rect->width * uv.x, rect->y + rect->height * uv.y, 0};
-        };
-        const auto coverage = region_raster(raster, target.node, region);
-        auto window = tolerance_corners(pointer, region.hit_tolerance_px);
-        const auto det = projected[0] * projected[5] - projected[1] * projected[4];
-        for (auto& p : window) {
-            const auto x = p.x - projected[12], y = p.y - projected[13];
-            p = {((x * projected[5] - y * projected[4]) / det - rect->x) / rect->width,
-                 ((projected[0] * y - projected[1] * x) / det - rect->y) / rect->height};
-        }
-        double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
-        std::optional<Vec2> nearest;
-        visit_region_edges(
-            region, coverage, bounds_of_uvs(window),
-            [&](Vec2 u, Vec2 v) {
-                const auto a = transform_point(projected, local(u));
-                const auto b = transform_point(projected, local(v));
-                const double ax = static_cast<double>(a.x) - pointer.x;
-                const double ay = static_cast<double>(a.y) - pointer.y;
-                const double dx = static_cast<double>(b.x) - a.x;
-                const double dy = static_cast<double>(b.y) - a.y;
-                const double length_squared = dx * dx + dy * dy;
-                if (!(length_squared > 0 && std::isfinite(length_squared)))
-                    return;
-                const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
-                const auto x = ax + t * dx, y = ay + t * dy;
-                const auto distance = x * x + y * y;
-                if (distance <= best) {
-                    best = distance;
-                    nearest = Vec2{static_cast<float>(u.x + t * (v.x - u.x)),
-                                   static_cast<float>(u.y + t * (v.y - u.y))};
-                }
-            },
-            [&](Rect cell) {
-                auto points = block_corners(cell);
-                for (auto& point : points) {
-                    const auto projected_point = transform_point(projected, local(point));
-                    point = {projected_point.x, projected_point.y};
-                }
-                return projected_bounds_distance(pointer, points);
-            },
-            best, true);
-        if (!nearest)
-            continue;
-        const auto p = local(*nearest);
-        tolerant_target = &target;
-        tolerant = SpatialHitResult{target.node,
-                                    region.id,
-                                    p,
-                                    transform_point(target.world, p),
-                                    std::nullopt,
-                                    remap_uv(region.source_uv, *nearest),
-                                    std::nullopt};
-    }
-    return tolerant;
-}
-
 Result<WorldStageOutputFrame, Diagnostics>
 evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& output,
                       Rect target_viewport, const StageDesiredState& desired,
@@ -2816,252 +2062,6 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
     return Result::success(std::move(frame));
 }
 
-namespace {
-
-std::optional<float> plane_distance(const SpatialRay& ray, const Mat4& inverse)
-{
-    const auto origin = transform_point(inverse, ray.origin);
-    const auto direction = transform_vector(inverse, ray.direction);
-    const auto length = std::hypot(direction.x, direction.y, direction.z);
-    if (!std::isfinite(length) || std::abs(direction.z) <= 1e-6f * length)
-        return std::nullopt;
-    const auto distance = -origin.z / direction.z;
-    if (!std::isfinite(distance) || distance < ray.minimum_distance ||
-        distance > ray.maximum_distance)
-        return std::nullopt;
-    return distance;
-}
-
-float opaque_depth(const WorldStageOutputFrame& output, const SpatialRay& ray)
-{
-    float depth = std::numeric_limits<float>::infinity();
-    for (const auto& draw : output.draws) {
-        if (draw.transparent)
-            continue;
-        const auto hit = std::visit(
-            [&](const auto& shape) {
-                if constexpr (std::is_same_v<std::decay_t<decltype(shape)>, Rect>)
-                    return intersect_rectangle(ray, draw.world, shape);
-                else
-                    return intersect_box(ray, draw.world, shape.minimum, shape.maximum);
-            },
-            draw.shape);
-        if (hit)
-            depth = std::min(depth, hit->distance);
-    }
-    return depth;
-}
-
-// Clip before dividing by W, including the viewport and near/far planes.
-std::optional<std::array<Vec2, 2>> project_region_edge(const Mat4& matrix, Rect viewport, Vec3 a,
-                                                       Vec3 b)
-{
-    const auto clip = [&](Vec3 p) {
-        const auto xyz = transform_point(matrix, p);
-        return std::array<double, 4>{
-            xyz.x, xyz.y, xyz.z, matrix[3] * p.x + matrix[7] * p.y + matrix[11] * p.z + matrix[15]};
-    };
-    const auto start = clip(a), end = clip(b);
-    if (!std::ranges::all_of(start, [](double v) { return std::isfinite(v); }) ||
-        !std::ranges::all_of(end, [](double v) { return std::isfinite(v); }))
-        return std::nullopt;
-    double lo = 0, hi = 1;
-    const auto plane = [&](double x, double y) {
-        if (x < 0 && y < 0)
-            return false;
-        if (x < 0)
-            lo = std::max(lo, x / (x - y));
-        else if (y < 0)
-            hi = std::min(hi, x / (x - y));
-        return lo <= hi;
-    };
-    if (!plane(start[3] - 1e-6, end[3] - 1e-6))
-        return std::nullopt;
-    for (std::size_t i = 0; i < 3; ++i)
-        if (!plane(start[3] + start[i], end[3] + end[i]) ||
-            !plane(start[3] - start[i], end[3] - end[i]))
-            return std::nullopt;
-    const auto screen = [&](double t) {
-        const auto x = std::lerp(start[0], end[0], t);
-        const auto y = std::lerp(start[1], end[1], t);
-        const auto w = std::lerp(start[3], end[3], t);
-        return Vec2{static_cast<float>(viewport.x + (x / w + 1) * viewport.width / 2),
-                    static_cast<float>(viewport.y + (1 - y / w) * viewport.height / 2)};
-    };
-    return std::array{screen(lo), screen(hi)};
-}
-
-std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFrame& output,
-                                                      const WorldInputTarget& target, Vec2 pointer,
-                                                      const SpatialRay& pointer_ray,
-                                                      float occlusion,
-                                                      const InputRegionRasterSampler& raster)
-{
-    const auto& region = target.region;
-    const auto* rect = std::get_if<Rect>(&region.shape);
-    const auto inverse = inverse_affine(target.world);
-    if (!rect || !inverse || !region.admits_input || !valid_region(region) ||
-        region.hit_tolerance_px <= 0 || target.panel_bounds)
-        return std::nullopt;
-    // Do not reach around a foreground opaque object using click forgiveness.
-    const auto pointer_distance = plane_distance(pointer_ray, *inverse);
-    if (std::isfinite(occlusion) &&
-        (!pointer_distance || *pointer_distance > occlusion + 1e-5f * std::max(1.f, occlusion)))
-        return std::nullopt;
-    const auto matrix =
-        multiply(multiply(output.matrices.projection, output.matrices.view), target.world);
-    const auto local = [&](Vec2 uv) {
-        return Vec3{rect->x + uv.x * rect->width, rect->y + (1 - uv.y) * rect->height, 0};
-    };
-    const auto coverage = region_raster(raster, target.node, region);
-    Rect search{0, 0, 1, 1};
-    if (coverage) {
-        auto window = tolerance_corners(pointer, region.hit_tolerance_px);
-        bool bounded = true;
-        for (auto& p : window) {
-            p.x = std::clamp(p.x, output.viewport.x, output.viewport.x + output.viewport.width);
-            p.y = std::clamp(p.y, output.viewport.y, output.viewport.y + output.viewport.height);
-            const auto ray = camera_ray(output.projection, output.camera_world, output.viewport, p);
-            const auto depth = ray ? plane_distance(*ray, *inverse) : std::nullopt;
-            if (!ray || !depth) {
-                // A frustum/plane crossing can make the projected window unbounded.
-                // Use the full mask rather than underestimating its visible coverage.
-                bounded = false;
-                break;
-            }
-            const Vec3 world{ray->origin.x + *depth * ray->direction.x,
-                             ray->origin.y + *depth * ray->direction.y,
-                             ray->origin.z + *depth * ray->direction.z};
-            const auto position = transform_point(*inverse, world);
-            p = {(position.x - rect->x) / rect->width, 1 - (position.y - rect->y) / rect->height};
-        }
-        if (bounded)
-            search = bounds_of_uvs(window);
-    }
-    double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
-    std::optional<SpatialHitResult> result;
-    visit_region_edges(
-        region, coverage, search,
-        [&](Vec2 u, Vec2 v) {
-            const auto segment = project_region_edge(matrix, output.viewport, local(u), local(v));
-            if (!segment)
-                return;
-            const auto a = (*segment)[0], b = (*segment)[1];
-            const double dx = static_cast<double>(b.x) - a.x, dy = static_cast<double>(b.y) - a.y;
-            const double ax = static_cast<double>(a.x) - pointer.x;
-            const double ay = static_cast<double>(a.y) - pointer.y;
-            const double length_squared = dx * dx + dy * dy;
-            if (!(length_squared > 0 && std::isfinite(length_squared)))
-                return;
-            const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
-            const auto x = ax + t * dx, y = ay + t * dy;
-            const auto distance_squared = x * x + y * y;
-            if (distance_squared > best)
-                return;
-            const Vec2 nearest{std::clamp(static_cast<float>(pointer.x + x), output.viewport.x,
-                                          output.viewport.x + output.viewport.width),
-                               std::clamp(static_cast<float>(pointer.y + y), output.viewport.y,
-                                          output.viewport.y + output.viewport.height)};
-            const auto sample =
-                camera_ray(output.projection, output.camera_world, output.viewport, nearest);
-            if (!sample)
-                return;
-            const auto depth = plane_distance(*sample, *inverse);
-            if (!depth)
-                return;
-            const auto blocker = opaque_depth(output, *sample);
-            if (*depth > blocker + 1e-5f * std::max(1.f, blocker))
-                return;
-            const Vec3 world{sample->origin.x + *depth * sample->direction.x,
-                             sample->origin.y + *depth * sample->direction.y,
-                             sample->origin.z + *depth * sample->direction.z};
-            auto point = transform_point(*inverse, world);
-            point.z = 0;
-            const Vec2 uv{std::clamp((point.x - rect->x) / rect->width, 0.f, 1.f),
-                          std::clamp(1 - (point.y - rect->y) / rect->height, 0.f, 1.f)};
-            const auto length = std::hypot((*inverse)[2], (*inverse)[6], (*inverse)[10]);
-            if (!(length > 0 && std::isfinite(length)))
-                return;
-            best = distance_squared;
-            result = SpatialHitResult{
-                target.node,
-                region.id,
-                point,
-                world,
-                *depth,
-                remap_uv(region.source_uv, uv),
-                Vec3{(*inverse)[2] / length, (*inverse)[6] / length, (*inverse)[10] / length}};
-        },
-        [&](Rect cell) {
-            auto points = block_corners(cell);
-            for (auto& point : points) {
-                const auto position = local(point);
-                const auto xyz = transform_point(matrix, position);
-                const auto w = matrix[3] * position.x + matrix[7] * position.y +
-                               matrix[11] * position.z + matrix[15];
-                // A rectangle crossing the perspective singularity is not
-                // bounded by its projected corners. Keep the exact fallback.
-                if (!(w > 1e-6f && std::isfinite(w)))
-                    return 0.;
-                point = {static_cast<float>(output.viewport.x +
-                                            (double{xyz.x} / w + 1) * output.viewport.width / 2),
-                         static_cast<float>(output.viewport.y +
-                                            (1 - double{xyz.y} / w) * output.viewport.height / 2)};
-            }
-            return projected_bounds_distance(pointer, points);
-        },
-        best, false);
-    return result;
-}
-
-} // namespace
-
-std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
-                                                  const CanvasAlphaSampler& alpha)
-{
-    return pick_world_output(output, pointer, exact_raster_adapter(alpha));
-}
-
-std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
-                                                  const InputRegionRasterSampler& raster)
-{
-    if (!output.admits_input || !output.viewport.contains(pointer))
-        return std::nullopt;
-    const auto ray = camera_ray(output.projection, output.camera_world, output.viewport, pointer);
-    if (!ray)
-        return std::nullopt;
-    std::vector<SpatialPickCandidate> candidates;
-    for (const auto& target : output.regions) {
-        auto hit = pick_input_region(target.node, target.region, *ray, target.world, 1.0f);
-        if (!hit)
-            continue;
-        if (target.region.alpha_mask || target.region.sample_visual_alpha) {
-            const auto coverage = region_raster(raster, target.node, target.region);
-            if (!coverage || !coverage->sample || !hit->uv ||
-                !alpha_admits(target.region, coverage->sample(*hit->uv)))
-                continue;
-        }
-        if (target.panel_bounds) {
-            const auto panel = intersect_rectangle(*ray, target.world, *target.panel_bounds);
-            if (!panel)
-                continue;
-            hit->uv = panel->uv;
-        }
-        candidates.push_back({hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
-    }
-    const auto occlusion = opaque_depth(output, *ray);
-    if (std::isfinite(occlusion))
-        candidates.push_back({std::nullopt, occlusion, true});
-    if (const auto exact = pick_world_hit(candidates))
-        return exact;
-    candidates.clear();
-    for (const auto& target : output.regions)
-        if (auto hit = tolerant_world_region(output, target, pointer, *ray, occlusion, raster))
-            candidates.push_back(
-                {hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
-    return pick_world_hit(candidates);
-}
-
 StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
 {
     return std::visit(
@@ -3142,6 +2142,67 @@ bool stage_has_visible_viewport(const MountedStage& stage)
         const auto* viewport = std::get_if<ViewportOutput>(&output.target);
         return viewport && viewport->visible;
     });
+}
+
+Result<bool, Diagnostics> canonical_interactable_visible(const StageSnapshot& snapshot,
+                                                         const InteractableInstanceId& instance,
+                                                         Size reference)
+{
+    if (!std::isfinite(reference.width) || !std::isfinite(reference.height) ||
+        reference.width <= 0 || reference.height <= 0)
+        return fail<bool>("spatial.invalid_reference", "Invalid canonical reference resolution");
+    const Rect viewport{0, 0, reference.width, reference.height};
+    for (const auto& stage : snapshot.stages) {
+        std::set<StageOccurrenceId> nodes;
+        for (const auto& node : stage.nodes) {
+            const auto binding = snapshot.semantic_bindings.find(node.key);
+            if (binding != snapshot.semantic_bindings.end())
+                if (const auto* interactable =
+                        std::get_if<StageInteractableBinding>(&binding->second);
+                    interactable && interactable->interactable == instance)
+                    nodes.insert(node.occurrence);
+            if (node.parent && nodes.contains(*node.parent))
+                nodes.insert(node.occurrence);
+        }
+        if (nodes.empty())
+            continue;
+        for (const auto& output : snapshot.outputs) {
+            const auto* target = std::get_if<ViewportOutput>(&output.target);
+            if (output.stage != stage.key || !target || !target->visible)
+                continue;
+            if (stage.space == StageSpace::Canvas2D) {
+                auto frame = evaluate_canvas_output(stage, output, viewport, snapshot.desired);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->sprites)
+                    if (nodes.contains(draw.node) && draw.visual.base_visible &&
+                        !outside_canvas(draw.corners, frame.value_if()->viewport))
+                        return Result<bool, Diagnostics>::success(true);
+            } else {
+                auto frame = evaluate_world_output(stage, output, viewport, snapshot.desired);
+                if (!frame)
+                    return Result<bool, Diagnostics>::failure(std::move(frame.error()));
+                for (const auto& draw : frame.value_if()->draws) {
+                    if (!nodes.contains(draw.node))
+                        continue;
+                    const bool outside = std::visit(
+                        [&](const auto& bounds) {
+                            using T = std::decay_t<decltype(bounds)>;
+                            if constexpr (std::is_same_v<T, Rect>)
+                                return outside_world(bounds, draw.world,
+                                                     frame.value_if()->matrices);
+                            else
+                                return outside_world_box(bounds, draw.world,
+                                                         frame.value_if()->matrices);
+                        },
+                        draw.shape);
+                    if (!outside)
+                        return Result<bool, Diagnostics>::success(true);
+                }
+            }
+        }
+    }
+    return Result<bool, Diagnostics>::success(false);
 }
 
 bool stage_node_visible(const MountedStage& stage, const MountedStageNode& node)

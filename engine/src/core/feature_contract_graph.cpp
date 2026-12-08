@@ -418,10 +418,14 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         for (const auto& edge : edges) {
             node.edges.insert(dependency(edge));
             if (const auto* animation = std::get_if<AnimationId>(&key))
-                if (const auto* asset = std::get_if<AssetId>(&edge);
-                    asset && (!assets || (assets->contains(*asset) &&
-                                          assets->at(*asset) == compiled::AssetKind::Image)))
+                if (const auto* asset = std::get_if<AssetId>(&edge)) {
+                    if (assets) {
+                        const auto kind = assets->find(*asset);
+                        if (kind == assets->end() || kind->second != compiled::AssetKind::Image)
+                            continue;
+                    }
                     graph.m_animation_mask_images[*animation].insert(*asset);
+                }
         }
     }
     const auto add_interactable = [&](FeatureDependency key,

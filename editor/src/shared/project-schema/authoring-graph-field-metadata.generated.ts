@@ -6285,6 +6285,24 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/props/*/order',
   '/rooms/*/data/props/*/placementId',
   '/rooms/*/data/props/*/visible',
+  '/rooms/*/data/reachability/*/approachExit',
+  '/rooms/*/data/reachability/*/match/room/$ref/collection',
+  '/rooms/*/data/reachability/*/match/room/$ref/id',
+  '/rooms/*/data/reachability/*/match/slotGroup',
+  '/rooms/*/data/reachability/*/match/subject/character/$ref/collection',
+  '/rooms/*/data/reachability/*/match/subject/character/$ref/id',
+  '/rooms/*/data/reachability/*/match/subject/feature/featureId',
+  '/rooms/*/data/reachability/*/match/subject/feature/interactable/$ref/id',
+  '/rooms/*/data/reachability/*/match/subject/feature/interactable/$ref/registry',
+  '/rooms/*/data/reachability/*/match/subject/feature/ownerKind',
+  '/rooms/*/data/reachability/*/match/subject/feature/room/$ref/collection',
+  '/rooms/*/data/reachability/*/match/subject/feature/room/$ref/id',
+  '/rooms/*/data/reachability/*/match/subject/interactable/$ref/id',
+  '/rooms/*/data/reachability/*/match/subject/interactable/$ref/registry',
+  '/rooms/*/data/reachability/*/match/subject/kind',
+  '/rooms/*/data/reachability/*/mode',
+  '/rooms/*/data/reachability/*/verbs/*/$ref/collection',
+  '/rooms/*/data/reachability/*/verbs/*/$ref/id',
   '/rooms/*/data/scriptHooks/*/handler/export',
   '/rooms/*/data/scriptHooks/*/handler/module/$ref/collection',
   '/rooms/*/data/scriptHooks/*/handler/module/$ref/id',
@@ -6295,6 +6313,9 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/signalBindings/*/signalId',
   '/rooms/*/data/stages/*/signalBindings/*/target/id',
   '/rooms/*/data/stages/*/signalBindings/*/target/kind',
+  '/rooms/*/data/stages/*/slotClaims/*/group',
+  '/rooms/*/data/stages/*/slotClaims/*/node/*',
+  '/rooms/*/data/stages/*/slotClaims/*/placementId',
   '/rooms/*/data/stages/*/slotId',
   '/rooms/*/data/stages/*/stage/$ref/collection',
   '/rooms/*/data/stages/*/stage/$ref/id',
@@ -7682,6 +7703,110 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/settings/ui/systemLayouts/text-log/$ref/id',
   '/settings/ui/systemLayouts/title/$ref/collection',
   '/settings/ui/systemLayouts/title/$ref/id',
+  '/stages/*/data/cast/*/character/$ref/collection',
+  '/stages/*/data/cast/*/character/$ref/id',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/collection',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/exitId',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/id',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/kind',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/owner/id',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/owner/kind',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/placementId',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/propertyId',
+  '/stages/*/data/cast/*/condition/additionalDependencies/targets/*/roomId',
+  '/stages/*/data/cast/*/condition/condition',
+  '/stages/*/data/cast/*/condition/conditions/*',
+  '/stages/*/data/cast/*/condition/inventory/bindingId',
+  '/stages/*/data/cast/*/condition/inventory/inventory/inventoryId',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/character/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/featureId',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/kind',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/inventory/inventory/owner/room/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/inventoryId',
+  '/stages/*/data/cast/*/condition/inventory/kind',
+  '/stages/*/data/cast/*/condition/inventory/owner/bindingId',
+  '/stages/*/data/cast/*/condition/inventory/owner/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/inventory/owner/character/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/owner/featureId',
+  '/stages/*/data/cast/*/condition/inventory/owner/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/owner/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/inventory/owner/kind',
+  '/stages/*/data/cast/*/condition/inventory/owner/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/inventory/owner/room/$ref/id',
+  '/stages/*/data/cast/*/condition/inventory/owner/slotId',
+  '/stages/*/data/cast/*/condition/kind',
+  '/stages/*/data/cast/*/condition/location/inventory/bindingId',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/inventoryId',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/character/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/featureId',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/kind',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/location/inventory/inventory/owner/room/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/inventoryId',
+  '/stages/*/data/cast/*/condition/location/inventory/kind',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/bindingId',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/character/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/featureId',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/kind',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/room/$ref/id',
+  '/stages/*/data/cast/*/condition/location/inventory/owner/slotId',
+  '/stages/*/data/cast/*/condition/location/kind',
+  '/stages/*/data/cast/*/condition/location/room/bindingId',
+  '/stages/*/data/cast/*/condition/location/room/kind',
+  '/stages/*/data/cast/*/condition/location/room/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/location/room/room/$ref/id',
+  '/stages/*/data/cast/*/condition/matcher/definition/$ref/collection',
+  '/stages/*/data/cast/*/condition/matcher/definition/$ref/id',
+  '/stages/*/data/cast/*/condition/matcher/exact/bindingId',
+  '/stages/*/data/cast/*/condition/matcher/exact/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/matcher/exact/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/matcher/exact/kind',
+  '/stages/*/data/cast/*/condition/matcher/exact/slotId',
+  '/stages/*/data/cast/*/condition/matcher/properties/*/propertyId',
+  '/stages/*/data/cast/*/condition/matcher/properties/*/value',
+  '/stages/*/data/cast/*/condition/matcher/traits/*/$ref/collection',
+  '/stages/*/data/cast/*/condition/matcher/traits/*/$ref/id',
+  '/stages/*/data/cast/*/condition/operator',
+  '/stages/*/data/cast/*/condition/owner/bindingId',
+  '/stages/*/data/cast/*/condition/owner/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/owner/character/$ref/id',
+  '/stages/*/data/cast/*/condition/owner/featureId',
+  '/stages/*/data/cast/*/condition/owner/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/owner/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/owner/kind',
+  '/stages/*/data/cast/*/condition/owner/room/$ref/collection',
+  '/stages/*/data/cast/*/condition/owner/room/$ref/id',
+  '/stages/*/data/cast/*/condition/owner/slotId',
+  '/stages/*/data/cast/*/condition/present',
+  '/stages/*/data/cast/*/condition/propertyId',
+  '/stages/*/data/cast/*/condition/quantity',
+  '/stages/*/data/cast/*/condition/source',
+  '/stages/*/data/cast/*/condition/subject/bindingId',
+  '/stages/*/data/cast/*/condition/subject/character/$ref/collection',
+  '/stages/*/data/cast/*/condition/subject/character/$ref/id',
+  '/stages/*/data/cast/*/condition/subject/interactable/$ref/id',
+  '/stages/*/data/cast/*/condition/subject/interactable/$ref/registry',
+  '/stages/*/data/cast/*/condition/subject/kind',
+  '/stages/*/data/cast/*/condition/subject/slotId',
+  '/stages/*/data/cast/*/condition/trait/$ref/collection',
+  '/stages/*/data/cast/*/condition/trait/$ref/id',
+  '/stages/*/data/cast/*/condition/value',
+  '/stages/*/data/cast/*/condition/variable/$ref/collection',
+  '/stages/*/data/cast/*/condition/variable/$ref/id',
+  '/stages/*/data/cast/*/id',
+  '/stages/*/data/cast/*/node/*',
+  '/stages/*/data/cast/*/visible',
   '/stages/*/data/continuity',
   '/stages/*/data/kind',
   '/stages/*/data/motionTracks/*/blend',
@@ -9137,30 +9262,31 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooono' +
   'oooonnnnnnonnsssssssssovsnooooooooooooooooooooosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooon' +
-  'ooooooooooooosooooooooonooooooooooooooooononooooooooooooonyooooooooonoooonssooooooooooooosssssssvnoooooooooooooooooooooo' +
-  'oosoooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooonoonooooonnnooooooooooooooooooonnnnonnnnnnoonossssss' +
-  'sssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooonoooononoonnonnoooonoonooooooo' +
-  'ooooooooononnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooo' +
+  'ooooooooooooosooooooooonooooooooooooooooononoooooooooooooooooooooooooooooooooonyooooooooonoooonssooooooooooooosssssssvno' +
+  'ooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooonoonooooonnnooooooooooooooooooo' +
+  'nnnnonnnnnnoonosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooonoooonono' +
+  'onnonnoooonoonoooooooooooooooononnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssooooooooooooooooooo' +
+  'ooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'onsssssssssovnnnoooooooooooonooonnnnnoyopnnnooooooovsooooooooooonyonnnnoooooooooonnnnnnnnnnnnnnnooooooonnnnooooonnoonooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooonnooooonoooonnnooooooooo' +
+  'ooooooooooooooooonnnnnnnsnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooooooooonnnnnnoooonnnonnnnnnnoooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssoooooooooooooooooooooooovooooooooooooooo' +
-  'ooooooooooooooooooooooonooooooooooooosooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooonsssssssssovnnnooooo' +
-  'ooooooonooonnnnnoyopnnnooooooovsooooooooooonyonnnnoooooooooonnnnnnnnnnnnnnnooooooonnnnooooonnoonoooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooonnooooonoooonnnoooooooooooooooooooooooooonnnn' +
-  'nnnsnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooooooooonnnnnnoooonnnonnnnnnnooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnyonnoooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'ononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnyonnooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooso' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooo' +
-  'oooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonoooooooooooonooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooonnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnooooo' +
+  'ooooooooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonoooooooooooonoooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonoooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooonnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -9182,12 +9308,12 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   'motion-tracks': '92a7e956',
   prefetchHints: 'b985056c',
   project: 'da3be83d',
-  rooms: 'e90eef23',
+  rooms: 'f23d61e0',
   scenes: 'dab1c2d4',
   schema: '63fb9bb9',
   scripts: 'c85b2d0d',
   settings: '1828fb9a',
-  stages: '5218c012',
+  stages: '54085ae0',
   tests: '2e161d16',
   traits: '371bbceb',
   typography: '7fd73b83',
@@ -9216,12 +9342,12 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   'motion-tracks': '92a7e956',
   prefetchHints: 'b985056c',
   project: 'da3be83d',
-  rooms: 'e90eef23',
+  rooms: 'f23d61e0',
   scenes: 'dab1c2d4',
   schema: '63fb9bb9',
   scripts: 'c85b2d0d',
   settings: '1828fb9a',
-  stages: '5218c012',
+  stages: '54085ae0',
   tests: '2e161d16',
   traits: '371bbceb',
   typography: '7fd73b83',

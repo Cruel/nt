@@ -327,6 +327,51 @@ TEST_CASE("World output evaluates camera, billboards, draw order and occluded ra
         pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("Canonical Interactable visibility includes all committed logical Cameras",
+          "[spatial][reachability]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto alternate = node("alternate");
+    alternate.transform.position = {100, 0, 0};
+    alternate.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    auto target = node("target");
+    target.transform.position = {100, 0, -6};
+    target.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Box, .size = {2, 2, 2}});
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::World3D,
+                                {camera, alternate, target},
+                                {{address({"camera"}), ViewportOutput{{0, 0, .5f, 1}}},
+                                 {address({"alternate"}), ViewportOutput{{.5f, 0, .5f, 1}}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto instance = id<InteractableInstanceId>("target");
+    const StageNodeKey target_key{mounted.key, address({"target"})};
+    const StageNodeKey alternate_key{mounted.key, address({"alternate"})};
+    occurrences.bind_semantic_bindings(
+        {{target_key, StageInteractableBinding{instance,
+                                               compiled::RoomPlacementRef{
+                                                   id<RoomId>("room"), id<RoomPlacementId>("slot")},
+                                               std::nullopt}}});
+    const auto visible = [&] {
+        const auto result =
+            canonical_interactable_visible(occurrences.snapshot(), instance, {1920, 1080});
+        REQUIRE(result);
+        return result.value();
+    };
+    CHECK(visible());
+    REQUIRE(occurrences.bind_desired({{alternate_key, {.position = Vec3{0, 0, 0}}}}));
+    CHECK_FALSE(visible());
+    REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -6}}}}));
+    CHECK(visible());
+    REQUIRE(occurrences.bind_desired({{target_key, {.position = Vec3{0, 0, -100}}}}));
+    CHECK_FALSE(visible());
+}
+
 TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
           "[spatial][stage-text]")
 {

@@ -1,6 +1,7 @@
 #include "noveltea/runtime/runtime_world.hpp"
 
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -2782,6 +2783,35 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
     found->location = std::move(location);
     found->dynamic_room_occurrence = std::move(dynamic_occurrence);
     return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics> RuntimeWorld::move_interactable_to_slot(
+    const core::InteractableInstanceId& id, const core::RoomId& room,
+    const core::StageMountSlotId& mount, const core::StageNodePath& node)
+{
+    const auto* spatial = m_project.spatial();
+    const auto found =
+        std::ranges::find(m_state.m_interactables, id, &core::InteractableState::interactable);
+    if (!spatial || found == m_state.m_interactables.end() || !resolved_configuration(room))
+        return core::Result<void, core::Diagnostics>::failure(world_error(
+            "runtime.invalid_slot_move", "Slot relocation requires a live Interactable and Room"));
+    const auto mounts = spatial->room_mounts.find(room);
+    if (mounts != spatial->room_mounts.end()) {
+        const auto selected = std::ranges::find(mounts->second, mount, &core::RoomStageMount::slot);
+        if (selected != mounts->second.end()) {
+            const auto claim =
+                std::ranges::find(selected->slot_claims, node, &core::RoomStageSlotClaim::node);
+            if (claim != selected->slot_claims.end() &&
+                has_room_placement({room, claim->placement})) {
+                found->location = core::compiled::RoomLocation{room};
+                found->dynamic_room_occurrence =
+                    core::InteractableState::DynamicRoomOccurrence{room, claim->placement};
+                return core::Result<void, core::Diagnostics>::success();
+            }
+        }
+    }
+    return core::Result<void, core::Diagnostics>::failure(world_error(
+        "runtime.invalid_slot_move", "Target slot must be claimed by the destination Room"));
 }
 
 core::Result<void, core::Diagnostics>

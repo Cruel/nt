@@ -25,10 +25,16 @@ int main(int argc, char** argv)
         const auto invalid_stage = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"bad","mesh":{"primitive":"sphere"}}]}})");
-        if (!stage.accepted || !composition.accepted || invalid_stage.accepted) {
+        const auto reserved_camera = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"world-3d","nodes":[{"id":"inherit","camera":{"projection":"perspective-3d","fovDeg":50}}]}})");
+        if (!stage.accepted || !composition.accepted || invalid_stage.accepted ||
+            reserved_camera.accepted || reserved_camera.diagnostics.empty() ||
+            reserved_camera.diagnostics[0].path != "/data/nodes/0/id") {
             std::cerr << noveltea::authoring::validation_result_json(stage) << '\n'
                       << noveltea::authoring::validation_result_json(composition) << '\n'
-                      << noveltea::authoring::validation_result_json(invalid_stage) << '\n';
+                      << noveltea::authoring::validation_result_json(invalid_stage) << '\n'
+                      << noveltea::authoring::validation_result_json(reserved_camera) << '\n';
             return 1;
         }
         if (!valid.accepted || invalid.accepted || malformed.accepted || unsupported.accepted ||

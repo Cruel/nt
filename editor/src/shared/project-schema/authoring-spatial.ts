@@ -1,7 +1,10 @@
 import { z } from 'zod';
+import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
+  characterRefSchema,
+  conditionSchema,
   compositionRefSchema,
   layoutRefSchema,
   roomRefSchema,
@@ -289,7 +292,17 @@ const nodeFields = z
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
 export const stageNodeSchema: z.ZodType<StageNodeData> = z
-  .lazy(() => nodeFields.extend({ children: z.array(stageNodeSchema).optional() }))
+  .lazy(() =>
+    nativeOperation(
+      'spatial.camera-id',
+      nodeFields
+        .extend({ children: z.array(stageNodeSchema).optional() })
+        .refine((node) => node.camera === undefined || node.id !== 'inherit', {
+          path: ['id'],
+          message: "Camera node ID 'inherit' is reserved for Room mount policy",
+        }),
+    ),
+  )
   .meta({ title: 'StageNode' });
 
 const cameraAddress = z
@@ -320,6 +333,19 @@ export const stageDataSchema = z
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
     continuity: z.enum(['room-local', 'continuous']).optional(),
+    cast: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            node: z.array(entityIdSchema).min(1).max(128),
+            character: characterRefSchema,
+            condition: conditionSchema,
+            visible: z.boolean().optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     nodes: z.array(stageNodeSchema),
     outputs: z.array(spatialOutputSchema).optional(),
     motionTracks: z.array(motionTrackSchema).optional(),
@@ -341,6 +367,17 @@ export const roomStageMountSchema = z
     slotId: entityIdSchema,
     stage: stageRefSchema,
     camera: entityIdSchema.optional(),
+    slotClaims: z
+      .array(
+        z
+          .object({
+            node: z.array(entityIdSchema).min(1).max(128),
+            placementId: entityIdSchema,
+            group: entityIdSchema.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
     signalBindings: z
       .array(
         z

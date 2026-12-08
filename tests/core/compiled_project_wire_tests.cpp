@@ -413,6 +413,17 @@ TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "
         REQUIRE(project);
         CHECK_FALSE(project.value().spatial()->room_mounts.at(room_id).front().camera);
     }
+    SECTION("Camera node ID cannot shadow inherit policy")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "inherit";
+        document["stages"][0]["nodes"][0]["id"] = "inherit";
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.reserved_camera_id"));
+        document["stages"][0]["nodes"][0]["id"] = "cam";
+        document["stages"][0]["nodes"][1]["id"] = "inherit";
+        CHECK(decode_compiled_project(document));
+    }
     SECTION("a distinct alias cannot duplicate a continuous Stage")
     {
         auto mount = document["roomStageMounts"]["start"][0];

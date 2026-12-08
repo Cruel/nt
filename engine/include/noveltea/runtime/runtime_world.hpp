@@ -223,6 +223,9 @@ public:
                       const core::compiled::RoomLocation& location,
                       const DropMoveRequest& drop);
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    move_interactable_to_slot(const core::InteractableInstanceId& id, const core::RoomId& room,
+                              const core::StageMountSlotId& mount, const core::StageNodePath& node);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     set_interactable_enabled(const core::InteractableInstanceId& id, bool enabled);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_interactable_visible(const core::InteractableInstanceId& id, bool visible);

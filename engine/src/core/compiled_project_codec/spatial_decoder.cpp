@@ -725,9 +725,16 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             }
         }
     }
-    if (const auto* item = field(value, "camera"))
+    if (const auto* item = field(value, "camera")) {
+        if (id->text() == "inherit") {
+            decoder.error("spatial.reserved_camera_id",
+                          "Camera node ID 'inherit' is reserved for Room mount policy",
+                          pointer_child(path, "id"));
+            return std::nullopt;
+        }
         if (auto decoded = camera(decoder, *item, pointer_child(path, "camera")))
             result.attachments.emplace_back(*decoded);
+    }
     const auto decode_region = [&](const Json* item, const std::string& p, bool named) {
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
@@ -1488,7 +1495,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
                 if (!decoder.object(
                         value, path,
-                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity"}))
+                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity", "cast"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -1508,6 +1515,42 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
                 stage.motion_tracks = motion_tracks(decoder, value, path);
+                if (const auto* entries = field(value, "cast")) {
+                    auto cast = decoder.array<StageCastEntry>(
+                        *entries, pointer_child(path, "cast"),
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<StageCastEntry> {
+                            if (!decoder.object(
+                                    item, p, {"id", "node", "character", "condition", "visible"}))
+                                return std::nullopt;
+                            const auto* id = decoder.member(item, "id", p);
+                            const auto* node = decoder.member(item, "node", p);
+                            auto entry_id =
+                                id ? decoder.id<StageCastEntryId>(*id, pointer_child(p, "id"))
+                                   : std::nullopt;
+                            auto slot = node ? node_path(decoder, *node, pointer_child(p, "node"))
+                                             : std::nullopt;
+                            auto character = reference_field<CharacterId>(
+                                decoder, item, p, "character", "character", true);
+                            bool valid = false;
+                            auto condition = decode_optional_condition(decoder, item, p, valid);
+                            if (!entry_id || !slot || !character || !valid || !condition)
+                                return std::nullopt;
+                            bool visible = true;
+                            if (const auto* v = field(item, "visible")) {
+                                const auto decoded =
+                                    decoder.boolean(*v, pointer_child(p, "visible"));
+                                if (!decoded)
+                                    return std::nullopt;
+                                visible = *decoded;
+                            }
+                            return StageCastEntry{*entry_id, std::move(*slot), *character,
+                                                  std::move(*condition), visible};
+                        });
+                    if (!cast)
+                        return std::nullopt;
+                    stage.cast = std::move(*cast);
+                }
                 if (const auto* continuity = field(value, "continuity")) {
                     const auto decoded = decoder.enumeration<StageContinuity>(
                         *continuity, pointer_child(path, "continuity"),
@@ -1582,8 +1625,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 auto mounts = decoder.array<RoomStageMount>(
                     value, path,
                     [&](const Json& item, const std::string& p) -> std::optional<RoomStageMount> {
-                        if (!decoder.object(item, p,
-                                            {"slotId", "stage", "signalBindings", "camera"}))
+                        if (!decoder.object(
+                                item, p,
+                                {"slotId", "stage", "signalBindings", "camera", "slotClaims"}))
                             return std::nullopt;
                         const auto* slot_value = decoder.member(item, "slotId", p);
                         auto slot = slot_value ? decoder.id<StageMountSlotId>(
@@ -1613,7 +1657,43 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                     return std::nullopt;
                             }
                         }
-                        return RoomStageMount{*slot, *stage, std::move(bindings), camera};
+                        std::vector<RoomStageSlotClaim> claims;
+                        if (const auto* claim_values = field(item, "slotClaims")) {
+                            auto decoded = decoder.array<RoomStageSlotClaim>(
+                                *claim_values, pointer_child(p, "slotClaims"),
+                                [&](const Json& claim,
+                                    const std::string& cp) -> std::optional<RoomStageSlotClaim> {
+                                    if (!decoder.object(claim, cp,
+                                                        {"node", "placementId", "group"}))
+                                        return std::nullopt;
+                                    const auto* node = decoder.member(claim, "node", cp);
+                                    const auto* placement =
+                                        decoder.member(claim, "placementId", cp);
+                                    if (!node || !placement)
+                                        return std::nullopt;
+                                    auto path =
+                                        node_path(decoder, *node, pointer_child(cp, "node"));
+                                    auto id = decoder.id<RoomPlacementId>(
+                                        *placement, pointer_child(cp, "placementId"));
+                                    if (!path || !id)
+                                        return std::nullopt;
+                                    std::optional<std::string> group;
+                                    if (const auto* value = field(claim, "group")) {
+                                        auto parsed = decoder.id<RoomPlacementId>(
+                                            *value, pointer_child(cp, "group"));
+                                        if (!parsed)
+                                            return std::nullopt;
+                                        group = parsed->text();
+                                    }
+                                    return RoomStageSlotClaim{std::move(*path), *id,
+                                                              std::move(group)};
+                                });
+                            if (!decoded)
+                                return std::nullopt;
+                            claims = std::move(*decoded);
+                        }
+                        return RoomStageMount{*slot, *stage, std::move(bindings), camera,
+                                              std::move(claims)};
                     });
                 if (room && mounts)
                     definitions->room_mounts.emplace(*room, std::move(*mounts));

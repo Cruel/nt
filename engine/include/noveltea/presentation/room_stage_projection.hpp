@@ -38,6 +38,17 @@ struct RoomStageCatalog {
         interactable_presentation;
 };
 
+struct SharedStageRoomVisuals {
+    RoomId room;
+    PresentationLoweringDraft presentation;
+};
+
+struct StageCastVisual {
+    StageMountSlotId mount;
+    StageNodePath node;
+    PresentationActor actor;
+};
+
 // Borrowed, already-resolved Room presentation. Explicit mounts replace the legacy Canvas.
 struct RoomStageSource {
     PresentationOwner owner;
@@ -53,6 +64,10 @@ struct RoomStageSource {
     std::span<const RoomStageResolveDraft> stage_drafts = {};
     const StageDesiredState* desired_transforms = nullptr;
     std::span<const ScenePresentationOwner> inherited_overlays = {};
+    std::span<const SharedStageRoomVisuals> shared_rooms = {};
+    std::span<const ResolvedSubjectReachability> reachability = {};
+    std::span<const ResolvedStageRegionTarget> region_targets = {};
+    std::span<const StageCastVisual> stage_cast = {};
 };
 
 // The caller owns the occurrence lifetime. Failed resolution leaves the old stack intact.

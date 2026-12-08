@@ -577,6 +577,31 @@ void RuntimeSession::queue_input(core::RuntimeInputMessage input)
     m_script_inputs.push_back(std::move(input));
 }
 
+core::Result<InteractableVisibilityObservation, core::Diagnostics>
+RuntimeSession::interactable_visibility(const core::InteractableInstanceId& interactable) const
+{
+    assert_owner_thread();
+    if (!m_current_publication || !m_current_publication->stages || m_force_publication ||
+        !m_script_inputs.empty() || m_pending_operation_publication ||
+        m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
+        m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
+        m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
+        m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
+        m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated))
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            {diagnostic("runtime.stale_visibility_revision",
+                        "No settled authoritative camera revision")});
+    const auto& reference = m_project.settings().display.reference_resolution;
+    auto visible = core::canonical_interactable_visible(
+        *m_current_publication->stages, interactable,
+        {static_cast<float>(reference.width), static_cast<float>(reference.height)});
+    if (!visible)
+        return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
+            std::move(visible.error()));
+    return core::Result<InteractableVisibilityObservation, core::Diagnostics>::success(
+        {m_current_publication->revision, *visible.value_if()});
+}
+
 core::Diagnostic RuntimeSession::diagnostic(std::string code, std::string message) const
 {
     return core::Diagnostic{.code = std::move(code), .message = std::move(message)};
@@ -723,7 +748,7 @@ void RuntimeSession::drain_script_inputs(std::vector<runtime::RuntimeEvent>& eve
                 break;
             }
             ++processed;
-            auto applied = apply_input(pending[index]);
+            auto applied = apply_input(pending[index], true);
             events.insert(events.end(), std::make_move_iterator(applied.events.begin()),
                           std::make_move_iterator(applied.events.end()));
             observations.insert(observations.end(),
@@ -2065,6 +2090,11 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     if (has_blocking_diagnostic(result.diagnostics)) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         m_session_replacement_request.reset();
+        if (m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
+            m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
+            m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
+            m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated))
+            m_force_publication = true;
     } else {
         result.session_replacement_request = std::move(m_session_replacement_request);
     }
@@ -2115,7 +2145,8 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
     return result;
 }
 
-RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputMessage& input)
+RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputMessage& input,
+                                                       bool scripted)
 {
     WorkResult result;
     const bool externally_paused =
@@ -2385,6 +2416,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!offers) {
                             result.diagnostics = as_diagnostics(std::move(offers).error());
                         } else {
+                            const auto policy = m_kernel->exploration_reachability(value.subject);
+                            if (!policy ||
+                                std::holds_alternative<core::compiled::VisualOnlyReachability>(
+                                    *policy) ||
+                                std::holds_alternative<core::compiled::ApproachExitReachability>(
+                                    *policy)) {
+                                result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+                                return;
+                            }
                             auto presented =
                                 m_kernel->present_verb_menu(value.subject, value.trigger_context);
                             if (!presented) {
@@ -2407,6 +2447,24 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!offers) {
                             result.diagnostics = as_diagnostics(std::move(offers).error());
                         } else {
+                            const auto policy = m_kernel->exploration_reachability(value.subject);
+                            if (!policy ||
+                                std::holds_alternative<core::compiled::VisualOnlyReachability>(
+                                    *policy)) {
+                                result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+                                return;
+                            }
+                            if (const auto* approach =
+                                    std::get_if<core::compiled::ApproachExitReachability>(
+                                        &*policy)) {
+                                auto changed = m_kernel->navigate(approach->exit);
+                                if (!changed)
+                                    result.diagnostics = std::move(changed).error();
+                                else
+                                    result.diagnostics =
+                                        run_kernel(result.events, result.observations);
+                                return;
+                            }
                             m_selection = {value.subject};
                             const auto& values = *offers.value_if();
                             std::vector<const core::VerbOfferView*> primary;
@@ -2467,7 +2525,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     }
                     m_kernel->set_trigger_context(m_interaction_trigger_context);
                     m_kernel->set_trigger_presentation_parent(m_interaction_presentation_parent);
-                    auto invoked = m_kernel->interact(value.verb, std::move(bindings));
+                    auto invoked =
+                        scripted ? m_kernel->interact_scripted(value.verb, std::move(bindings))
+                                 : m_kernel->interact(value.verb, std::move(bindings));
                     if (!invoked)
                         result.diagnostics = as_diagnostics(std::move(invoked).error());
                     else {

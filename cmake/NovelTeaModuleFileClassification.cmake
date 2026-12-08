@@ -85,6 +85,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/save_state.cpp
     engine/src/core/session_state.cpp
     engine/src/core/spatial_math.cpp
+    engine/src/core/spatial_region_coverage.cpp
+    engine/src/core/spatial_region_coverage_internal.hpp
     engine/src/core/spatial_stage.cpp
     engine/src/core/typography.cpp
     engine/src/render/material.cpp

@@ -100,6 +100,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.parameter-override",
                                                    "material.texture-override",
                                                    "scene.material-value",
+                                                   "spatial.camera-id",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
                                                    "property.default-unique",
@@ -665,6 +666,11 @@ class Validator {
                     issue(errors, path + "/keyframes/" + std::to_string(i) + "/timeMs",
                           "semantic." + id,
                           "Hotspot motion keyframe times must be strictly increasing.");
+        } else if (id == "spatial.camera-id") {
+            if (value && value->is_object() && value->contains("camera") && value->contains("id") &&
+                value->at("id") == "inherit")
+                issue(errors, path + "/id", "semantic." + id,
+                      "Camera node ID 'inherit' is reserved for Room mount policy");
         } else if (id == "material.application-parameter") {
             if (!value || !value->is_object())
                 return;

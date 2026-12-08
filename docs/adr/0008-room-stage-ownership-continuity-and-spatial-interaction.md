@@ -56,6 +56,8 @@ single-current-version schema policy (`SCHEMA_VERSION_POLICY.md`):
      or `inherit` (preserving live camera pose across transitions for continuous 3D navigation;
      on first entry without a retained prior pose or on save restore without a saved desired
      camera pose, `inherit` falls back deterministically to the Stage's primary authored Camera).
+     The literal `inherit` is reserved and cannot be used as a Camera node ID; non-Camera
+     nodes may still use it.
 
 3. **Room-agnostic Stages, Stage-wide visual presence, three-state `Reachability`, and decoupled Character presence:**
    - Stages never store `RoomId`s; they expose named Cameras, Anchors/Slots, `Drop Surface`s, and
