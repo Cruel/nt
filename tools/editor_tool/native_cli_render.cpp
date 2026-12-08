@@ -307,7 +307,8 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
     } else {
         auto snapshot = session->prepare_focused_working(
             session->working_revision(), options.stage.subject, options.stage.id,
-            options.stage.locale, options.input_owners);
+            options.stage.locale, options.input_owners, false,
+            options.stage.sample_text.value_or(""));
         if (!snapshot.accepted) {
             result["diagnostics"].push_back(diagnostic("render.admission", snapshot.error));
             for (const auto& item : snapshot.diagnostics)
@@ -355,9 +356,9 @@ int reprove_body(const Options& options, const fs::path& root, const fs::path& s
     auto session = authoring::ProjectSession::open_editor(root, error);
     if (!session)
         return 1;
-    auto snapshot = session->prepare_focused_working(session->working_revision(),
-                                                     options.stage.subject, options.stage.id,
-                                                     options.stage.locale, options.input_owners);
+    auto snapshot = session->prepare_focused_working(
+        session->working_revision(), options.stage.subject, options.stage.id, options.stage.locale,
+        options.input_owners, false, options.stage.sample_text.value_or(""));
     if (!snapshot.accepted || source_proof(snapshot) != proof ||
         !verify_focused_source_revisions(snapshot, root))
         return 1;

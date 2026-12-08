@@ -1214,6 +1214,58 @@ TEST_CASE("ActiveText mandatory admission rejects unknown or wrong-role inline r
                    "assets.active_text_font_unknown"));
 }
 
+TEST_CASE("mandatory Stage Text retains span Materials in candidate and predecessor",
+          "[assets][structured-prefetch][mandatory-assets][stage-text]")
+{
+    auto package =
+        package_from_document(read_comprehensive_project(), "stage-text-admission.json", true);
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::SpatialDefinitions definitions;
+    const auto stage_id = id<core::StageId>("stage");
+    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+    core::StageNode label{.id = id<core::StageNodeId>("label")};
+    label.attachments.emplace_back(
+        core::StageText{.content = {core::InlineText{"[fx=text-material]Hidden[/fx]"},
+                                    core::TextMarkup::ActiveText},
+                        .reveal = 0.0});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id,
+                                           core::StageSpace::Canvas2D,
+                                           {camera, label},
+                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("stage")},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto predecessor = occurrences.snapshot();
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(predecessor);
+    const auto collected = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(collected.diagnostics.empty());
+    const auto has_material = [](const auto& closure) {
+        return find_request<assets::MaterialAssetRequest>(
+            closure.requests, [](const auto& request) { return request.id == "text-material"; });
+    };
+    REQUIRE(has_material(collected));
+    REQUIRE(find_request<assets::ShaderProgramAssetRequest>(
+        collected.requests,
+        [](const auto& request) { return request.resolution.key.material_id == "text-material"; }));
+    auto plain = predecessor;
+    for (auto& stage : plain.stages)
+        for (auto& node : stage.nodes)
+            for (auto& attachment : node.attachments)
+                if (auto* text = std::get_if<core::StageText>(&attachment))
+                    text->content.markup = core::TextMarkup::Plain;
+    CHECK_FALSE(has_material(collector.collect_spatial_residency(&plain, nullptr)));
+    const auto residency = collector.collect_spatial_residency(&plain, &predecessor);
+    REQUIRE(residency.diagnostics.empty());
+    CHECK(has_material(residency));
+}
+
 TEST_CASE("mandatory Stage Sprite tracks prepare Animation overrides before activation",
           "[assets][structured-prefetch][animation]")
 {

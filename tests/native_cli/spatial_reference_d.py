@@ -104,6 +104,10 @@ def main():
         require(count(literal, (0, 0, 1280, 720), white) > 100, "Plain string input interpreted as markup")
         style = render("style", "text-style", "effects", extra=("--sample-text", "Outline Shadow Glow"))
         require(count(style, (0, 0, 1280, 720), white) > 100, "Text Style sample missing")
+        sample = render("style-material", "text-style", "heading",
+                        extra=("--sample-text", "[fx=lab-text u_amount=1]Sample[/fx]"))
+        require(count(sample, (0, 0, 1280, 720), red) > 100,
+                "Text Style sample omitted its explicit Material")
         render("layout", "layout", "nvl")
         # Regression: escapes and plain Stage Text must not introduce false Material edges.
         stage = root / "records/stages/gallery.yaml"
@@ -113,6 +117,31 @@ def main():
         stage.write_text(before.replace('markup: active-text, source: {kind: inline, text: "Typography / office é Å"}',
                                         'markup: plain, source: {kind: inline, text: "[fx=missing]Literal[/fx]"}'))
         render("plain", "stage", "gallery")
+        # Use a Material not present in the World Stage or its default Style.
+        # The source graph must follow the named Message, not retain every
+        # Material in the project to make focused rendering succeed.
+        messages = root / "i18n/messages.yaml"
+        messages.write_text('''messages:
+  25700000-0000-4000-8000-000000000001:
+    kind: named
+    key: fixture.world
+    source: "[fx=lab-text u_amount=1]Localized[/fx]"
+structuredMessageIds: {}
+''')
+        world_stage = root / "records/stages/world.yaml"
+        world_stage.write_text(world_stage.read_text().replace(
+            'markup: plain, source: {kind: inline, text: "Planar"}',
+            'markup: active-text, source: {kind: localized, key: fixture.world}'))
+        localized = render("localized-world", "stage", "world")
+        require(localized != world, "Named Message did not affect Stage Text pixels")
+        # A still-referenced but schema-invalid definition must not crash the
+        # native Project validator while collecting instance diagnostics.
+        notice = root / "records/interactables/notice.yaml"
+        notice.write_text("id: notice\nlabel: Notice\ndata:\n  displayName: Notice\n")
+        invalid = subprocess.run([str(cli), "--no-daemon", "--json", "--project", str(root),
+                                  "validate"], capture_output=True, text=True, timeout=90)
+        require(invalid.returncode == 4, f"Malformed Interactable: {invalid.returncode} {invalid.stderr}")
+        require(bool(json.loads(invalid.stdout).get("diagnostics")), "Missing validation diagnostics")
         report["passed"] = True
     finally:
         (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

@@ -655,6 +655,11 @@ def verify_fixture_c_replay(directory):
 def verify(output, variant):
     directory = output / variant
     if variant in D_VARIANTS:
+        log = (directory / "player-stderr.log").read_text()
+        if any(error in log for error in ("ERROR: [runtime:update-presentation]",
+                                          "mandatory material lease is not resident",
+                                          "Stage Text candidate cannot prepare")):
+            raise RuntimeError(f"{variant}: runtime presentation failed; see player-stderr.log")
         width, pixels = read_ppm(directory / "frame.ppm")
         def count(box, predicate):
             x0, y0, x1, y1 = box

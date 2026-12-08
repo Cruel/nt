@@ -1060,8 +1060,14 @@ napi_value call(napi_env env, napi_callback_info info)
                                         ref.at("id").as<std::string>());
                 }
             }
+            const auto& preview_inputs = request.at("previewInputs");
+            const auto sample_text =
+                subject == "text-style" && preview_inputs.contains("sampleText")
+                    ? preview_inputs.at("sampleText").as<std::string>()
+                    : std::string{};
             const auto prepared = session.project->prepare_focused_working(
-                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners, true);
+                static_cast<std::uint64_t>(revision), subject, id, locale, input_owners, true,
+                sample_text);
             Json result = Json::object();
             result["accepted"] = prepared.accepted;
             result["error"] = prepared.error;

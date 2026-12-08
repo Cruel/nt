@@ -5,6 +5,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
@@ -753,6 +754,75 @@ struct StructuredAssetDependencyIndex::Impl {
         }
     }
 
+    // The mounted graph carries typed Stage Text Style roots, but an inline
+    // or localized message may also select per-span Materials. Resolve the
+    // actual occurrence before publication, including hidden/reveal-zero
+    // nodes (the renderer admits their complete glyph layout).
+    void append_stage_text_materials(DescriptorAccumulator& output,
+                                     const core::StageSnapshot& snapshot,
+                                     core::Diagnostics& diagnostics) const
+    {
+        const auto& project = package->project();
+        const auto locale =
+            active_locale.empty() ? project.localization().default_locale : active_locale;
+        std::optional<decltype(project_font_config(project, locale))> config;
+        std::set<core::MaterialId> ids;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments) {
+                    const auto* text = std::get_if<core::StageText>(&attachment);
+                    if (!text || text->content.markup == core::TextMarkup::Plain)
+                        continue;
+                    std::string value;
+                    if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
+                        value = literal->value;
+                    else if (const auto* message =
+                                 std::get_if<core::MessageRef>(&text->content.source)) {
+                        const auto realized =
+                            core::MessageRealizer(project.localization())
+                                .realize({message->id, locale, {}, text->content.markup});
+                        if (!realized) {
+                            add_diagnostic(diagnostics, "assets.stage_text_message_unavailable",
+                                           "Cannot realize mounted Stage Text Message");
+                            continue;
+                        }
+                        value = realized->text;
+                    } else {
+                        add_diagnostic(diagnostics, "assets.stage_text_source_invalid",
+                                       "Stage Text cannot execute Lua");
+                        continue;
+                    }
+                    auto document = core::parse_rich_text(value, {.static_text = true});
+                    if (!document.diagnostics.empty()) {
+                        diagnostics.insert(diagnostics.end(), document.diagnostics.begin(),
+                                           document.diagnostics.end());
+                        continue;
+                    }
+                    if (const auto& materials = package->shader_materials()) {
+                        for (const auto& diagnostic :
+                             resolve_active_text_material_occurrences(*materials, document))
+                            if (diagnostic.severity == MaterialDiagnosticSeverity::Error)
+                                add_diagnostic(diagnostics, "assets.stage_text_material_invalid",
+                                               diagnostic.message);
+                    }
+                    for (const auto& run : document.runs) {
+                        if (!run.style.material_id.empty()) {
+                            const auto id = core::MaterialId::create(run.style.material_id);
+                            if (id)
+                                ids.insert(*id.value_if());
+                        } else if (!run.style.style_id.empty()) {
+                            if (!config)
+                                config.emplace(project_font_config(project, locale));
+                            if (const auto* style = config->named_style(run.style.style_id);
+                                style && style->material)
+                                ids.insert(style->material->material);
+                        }
+                    }
+                }
+        for (const auto& id : ids)
+            append_material(output, id, diagnostics, "mounted Stage Text span");
+    }
+
     void append_room(DescriptorAccumulator& output, const core::RoomId& id,
                      core::Diagnostics& collection_diagnostics) const
     {
@@ -1026,13 +1096,15 @@ MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spati
 {
     MandatoryAssetDependencyClosure result;
     const auto& impl = *m_index.m_impl;
-    if (const auto* graph = impl.package->project().feature_contract()) {
-        std::map<CacheIdentity, SeenDescriptorState> seen;
-        DescriptorAccumulator output(&seen);
+    std::map<CacheIdentity, SeenDescriptorState> seen;
+    DescriptorAccumulator output(&seen);
+    if (const auto* graph = impl.package->project().feature_contract())
         impl.append_spatial_resources(output, graph->mounted_residency(candidate, predecessor),
                                       result.diagnostics);
-        result.requests = output.take();
-    }
+    for (const auto* snapshot : {candidate, predecessor})
+        if (snapshot)
+            impl.append_stage_text_materials(output, *snapshot, result.diagnostics);
+    result.requests = output.take();
     return result;
 }
 
@@ -1143,6 +1215,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             if (graph)
                 m_index.m_impl->append_spatial_resources(
                     current, graph->mounted_readiness(*snapshot->stages), current_diagnostics);
+            m_index.m_impl->append_stage_text_materials(current, *snapshot->stages,
+                                                        current_diagnostics);
             std::set<core::FeatureDependency> demand;
             // The graph supplies resource closure. Occurrence attachments supply
             // realization details such as alpha coverage and owner visibility.

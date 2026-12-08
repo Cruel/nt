@@ -48,11 +48,25 @@ these are not final clean-revision results.
   Flattened effect fill/outline/shadow counts: 3082/5328/2058.
   World bright/red pixels: 6464/47300.
 - The inline Stage/Composition BBCode graph now retains explicitly referenced
-  Materials. Named/localized Message references and arbitrary Text Style
-  sample markup still need dedicated closure review and witnesses.
-- A malformed intermediate Interactable definition triggered a native
-  validation segfault; the valid authored definition does not. This failure
-  path needs investigation, independently of the positive fixture result.
+  Materials. Focused preparation also follows localized Message occurrences
+  and Text Style samples; the custom Material renders through both paths.
+- The first real-player D and D-perf runs rejected Stage Text because per-span
+  Materials were not resident. Mandatory acquisition now covers the candidate
+  and predecessor; the targeted asset test passed all 18 assertions. D and
+  D-perf recaptures passed with no terminal-operation or missing-lease errors.
+- Real-player pixel smoke counts: D (3021/5059/8254), D-world (7541 white,
+  47300 red), D-dialogue (3937), D-perf (4819/2393). The NVL layout explicitly
+  supplies a font for its history; no missing-font warning remained in its
+  recapture. These counts are preliminary, not repeated-capture determinism.
+- The malformed Interactable that previously crashed validation now produces
+  structured diagnostics and exit code 4.
+- Migrated Feature Lab: 43/43 authored tests passed on the rebuilt local CLI
+  against a fresh project copy.
+- A 30-frame, single-trial dense-text preflight completed on Linux X11/Xvfb,
+  OpenGL 4.3 software rendering, Debug GNU 12.2.0: p50 21.19 ms, p95 27.06 ms.
+  This is above the 16.67 ms budget. The benchmark reported a dirty source
+  build at base revision `9ffd6fb8a`; it is not final qualification or a
+  hardware GPU result. The performance gate remains open.
 
 Raw preflight reports are under local `build/reports/issue-725-*`; they are
 not tracked certification artifacts.

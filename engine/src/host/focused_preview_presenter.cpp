@@ -2909,7 +2909,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
                     return core::Result<FocusedState, core::Diagnostics>::failure({error(
                         "editor_preview.text_style_invalid", "Invalid focused Text Style card")});
-                const auto& stage = data.definitions->stages.at(stage_id.value());
+                // The admission checks above established one matching Stage.
+                const auto& stage = data.definitions->stages.begin()->second;
                 if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2 ||
                     stage.nodes[0].attachments.size() != 1 ||
                     !std::holds_alternative<core::Camera>(stage.nodes[0].attachments.front()) ||

@@ -2757,9 +2757,11 @@ ProjectSession::GraphProof ProjectSession::semantic_graph_proof(std::uint64_t ex
     }
 }
 
-ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_working(
-    std::uint64_t expected_revision, std::string_view subject, std::string_view id,
-    std::string_view locale, const std::set<std::string>& input_owners, bool interactive_editor)
+ProjectSession::FocusedWorkingPreparation
+ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,
+                                        std::string_view id, std::string_view locale,
+                                        const std::set<std::string>& input_owners,
+                                        bool interactive_editor, std::string_view sample_text)
 {
     FocusedWorkingPreparation result;
     result.working_revision = working_revision_;
@@ -3210,6 +3212,90 @@ ProjectSession::FocusedWorkingPreparation ProjectSession::prepare_focused_workin
                                          : result.locale;
         if (!locales.contains(physical_locale))
             return reject("Unknown focused locale: " + result.locale);
+        // The normalized localization catalog is admitted separately from
+        // record contributions. Inline text may acquire translated markup,
+        // and named Messages may have no literal markup in the Stage record.
+        // Admit only the Materials of the selected text occurrences and walk
+        // their ordinary graph edges before resolving localized Assets.
+        const auto add_text_materials = [&](std::string_view text) {
+            visit_rich_text_references(text, [&](std::string_view tag, std::string_view id) {
+                if (tag != "fx")
+                    return;
+                const auto owner = "materials/" + std::string(id);
+                if (!graph.nodes.contains(record_key("materials", id).to_string())) {
+                    admission_error = "Missing focused text Material: " + std::string(id);
+                    return;
+                }
+                if (result.owners.insert(owner).second)
+                    pending.push_back(owner);
+            });
+        };
+        const auto add_message_materials = [&](const std::string& message_id) {
+            const auto& messages = model.at("messages");
+            if (messages.contains(message_id))
+                add_text_materials(member_string(messages.at(message_id), "source"));
+            // The detached document carries the full locale catalog. Keep
+            // all translations of this occurrence, not unrelated Messages.
+            for (const auto& translation : model.at("translations").object_range())
+                if (translation.value().contains(message_id))
+                    add_text_materials(member_string(translation.value().at(message_id), "text"));
+        };
+        const auto scan = [&](const auto& self, const Json& value,
+                              const std::string& path) -> void {
+            if (value.is_object()) {
+                if (path.ends_with("/text/content") &&
+                    member_string(value, "markup") == "active-text" && value.contains("source")) {
+                    const auto& source = value.at("source");
+                    const auto kind = member_string(source, "kind");
+                    if (kind == "inline") {
+                        const auto& tracked = model.at("structuredMessageIds");
+                        add_message_materials(
+                            tracked.contains(path)
+                                ? tracked.at(path).as<std::string>()
+                                : native_localization_structured_message_id(path));
+                    } else if (kind == "localized") {
+                        const auto key = member_string(source, "key");
+                        for (const auto& message : model.at("messages").object_range())
+                            if (member_string(message.value(), "kind") == "named" &&
+                                member_string(message.value(), "key") == key)
+                                add_message_materials(std::string(message.key()));
+                    }
+                    return;
+                }
+                for (const auto& field : value.object_range())
+                    self(self, field.value(), path + "/" + escape_pointer(field.key()));
+            } else if (value.is_array()) {
+                std::size_t index = 0;
+                for (const auto& child : value.array_range()) {
+                    const auto child_id = member_string(child, "id");
+                    self(self, child,
+                         path + "/" +
+                             (child_id.empty() ? std::to_string(index)
+                                               : "@" + escape_pointer(child_id)));
+                    ++index;
+                }
+            }
+        };
+        const auto text_owners = result.owners;
+        const auto first_new_owner = pending.size();
+        admission_error.clear();
+        for (const auto& owner : text_owners) {
+            if (!owner.starts_with("stages/") && !owner.starts_with("compositions/"))
+                continue;
+            const auto record = normalized_record(owner, admission_error);
+            if (!record)
+                return reject(admission_error);
+            scan(scan, *record, record_pointer(owner));
+        }
+        if (text_style)
+            add_text_materials(sample_text);
+        if (!admission_error.empty())
+            return reject(admission_error);
+        for (auto i = first_new_owner; i < pending.size(); ++i)
+            if (const auto found = outgoing.find(pending[i]); found != outgoing.end())
+                for (const auto* edge : found->second)
+                    if (!admit_edge(*edge))
+                        return reject(admission_error);
         // Localization mappings are Project fields, not edges outgoing from
         // a base Asset record. Select the realization along the declared
         // parent chain, stopping on an explicit useSource, exactly as the

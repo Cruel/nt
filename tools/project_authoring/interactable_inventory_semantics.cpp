@@ -219,10 +219,13 @@ ValidationResult validate_interactable_inventory_project(
                 error(result, base + "/id", "authoring.interactable.instance-id-mismatch",
                       "Instance ID must match its registry key.");
             const auto* definition = definition_for(instance);
-            if (!definition && !exists("interactables", ref(member(&instance, "definition")))) {
-                error(result, base + "/definition/$ref",
-                      "authoring.interactable.definition-missing",
-                      "Referenced Interactable Definition is missing or invalid.");
+            if (!definition) {
+                // A present but invalid record already has its own schema
+                // diagnostics. Never dereference a failed resolver result.
+                if (!exists("interactables", ref(member(&instance, "definition"))))
+                    error(result, base + "/definition/$ref",
+                          "authoring.interactable.definition-missing",
+                          "Referenced Interactable Definition is missing or invalid.");
             } else {
                 const auto* data = member(definition, "data");
                 const bool stackable = member(data, "stackable") && data->at("stackable") == true;
