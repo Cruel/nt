@@ -1162,11 +1162,12 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
     if (m_smoke_capture_dialogue_advance && m_runtime_publication) {
         const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&input);
         const auto& before = m_runtime_publication->gameplay_ui.dialogue;
-        if (advance && advance->page && before && before->line && before->frame == advance->frame &&
+        const auto& execution = m_runtime_publication->active_dialogue;
+        if (advance && advance->page && before && before->line && execution &&
+            execution->dialogue == advance->dialogue && before->frame == advance->frame &&
             before->dialogue == advance->dialogue && before->segment == advance->segment &&
             *advance->page > before->reveal_page) {
-            captured.emplace(SmokeDialogueAdvance{*advance, before->reveal_progress,
-                                                  before->reveal_page, before->line->text,
+            captured.emplace(SmokeDialogueAdvance{*advance, execution->position, before->line->text,
                                                   m_session_generation});
         }
     }
@@ -1215,14 +1216,18 @@ bool GameHost::replay_smoke_dialogue_advance()
         return false;
     const auto& recorded = *m_smoke_dialogue_advance;
     const auto& before = m_runtime_publication->gameplay_ui.dialogue;
-    if (recorded.generation == m_session_generation || !before || !before->line ||
-        before->frame != recorded.input.frame || before->dialogue != recorded.input.dialogue ||
+    const auto& execution = m_runtime_publication->active_dialogue;
+    if (recorded.generation.next() != m_session_generation || !before || !before->line ||
+        !execution || before->frame == recorded.input.frame ||
+        before->dialogue != recorded.input.dialogue ||
+        execution->dialogue != recorded.input.dialogue ||
         before->segment != recorded.input.segment || before->line->text != recorded.realized_text ||
-        before->reveal_progress != recorded.prior_progress ||
-        before->reveal_page != recorded.prior_page)
+        execution->position != recorded.predecessor)
         return false;
-    // Checkpoint replacement changes the host generation but preserves the
-    // saved FlowFrame identity. Match that invocation and predecessor cursor.
+    // Checkpoint restore assigns fresh FlowFrame IDs. The witness observes a
+    // successful load separately; match the complete semantic predecessor
+    // (block, segment, effect/cue indices and page/reveal cursor) before
+    // rebinding to the reconstructed invocation.
     auto advance = recorded.input;
     advance.frame = before->frame;
     const auto result = submit_runtime_input(advance);

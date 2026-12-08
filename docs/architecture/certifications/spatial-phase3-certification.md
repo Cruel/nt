@@ -267,8 +267,10 @@ The Debug-only `d-portrait-replay` player witness saves at the page-0 side of
 the boundary, captures the actual accepted page-1 semantic advance produced
 by one ordinary click, restores the checkpoint, and replays that input after
 moving the pointer elsewhere. The capture is admitted only after the
-RuntimeSession publishes its exact cursor, and replay requires the restored
-FlowFrame, Dialogue, segment, realized line and predecessor cursor. The
+RuntimeSession publishes its exact cursor, and replay requires one host
+generation replacement, a fresh FlowFrame ID, the same Dialogue, realized
+line and complete semantic predecessor (block, segment, effect/cue indices
+and page/reveal cursor). The
 schedule checks reconstructed lock timing, timed page progression,
 exactly-once history and repeated final framebuffer equality. It does not
 serialize pacing timers or introduce a general recorder or Rollback UI.

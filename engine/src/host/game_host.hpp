@@ -365,8 +365,7 @@ private:
 #if !defined(NDEBUG)
     struct SmokeDialogueAdvance {
         core::AdvanceDialogueRevealInput input;
-        double prior_progress;
-        std::size_t prior_page;
+        core::DialogueFramePosition predecessor;
         std::string realized_text;
         GameSessionGeneration generation;
     };
