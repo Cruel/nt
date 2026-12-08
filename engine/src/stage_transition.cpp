@@ -665,6 +665,45 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_candidate(
     return realize_with_admission(delivery, &target, &snapshot, admit);
 }
 
+std::optional<StageTransitionBackend::Effect> StageTransitionBackend::prepare_material_blend(
+    const RealizedStageFrame& source, const RealizedStageFrame& target,
+    const core::MaterialParameterFiniteEffect& value) const
+{
+    const auto from = render_material_parameter_value(value.source_value);
+    const auto to = render_material_parameter_value(value.target_value);
+    if (!from || !to || from->index() != to->index())
+        return std::nullopt;
+    MaterialBlend blend{{}, value.target.parameter, *from, *to};
+    const auto keys = core::stage_material_operation_nodes(*target.snapshot, value.target);
+    for (const auto& key : keys) {
+        const auto* stage = mounted(target, key.mount);
+        if (!stage)
+            continue;
+        const auto selected =
+            std::ranges::find_if(stage->nodes, [&](const auto& node) { return node.key == key; });
+        if (selected == stage->nodes.end())
+            continue;
+        const auto matches_material = [&](const StageSpriteResource& sprite) {
+            return sprite.visual.material &&
+                   sprite.visual.material->material == value.target.material;
+        };
+        for (const auto& [sprite_key, sprite] : target.sprites) {
+            if (sprite_key.node != selected->occurrence || !matches_material(sprite) ||
+                literal_parameter(sprite, value.target.parameter) !=
+                    std::optional<core::compiled::MaterialParameterValue>{value.target_value})
+                continue;
+            const auto before = source.sprites.find(sprite_key);
+            // A more specific override can suppress an inherited
+            // material-wide/definition update. Do not tween it.
+            if (before != source.sprites.end() && matches_material(before->second) &&
+                literal_parameter(before->second, value.target.parameter) ==
+                    std::optional<core::compiled::MaterialParameterValue>{value.source_value})
+                blend.sprites.push_back(sprite_key);
+        }
+    }
+    return blend;
+}
+
 core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admission(
     const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame* candidate,
     const core::RuntimePresentationSnapshot* snapshot, const PublicationAdmission& admit)
@@ -779,40 +818,6 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             return std::nullopt;
         } else if constexpr (std::is_same_v<T, core::LayoutFiniteEffect>) {
             return value.target;
-        } else if constexpr (std::is_same_v<T, core::MaterialParameterFiniteEffect>) {
-            const auto from = render_material_parameter_value(value.source_value);
-            const auto to = render_material_parameter_value(value.target_value);
-            if (!from || !to || from->index() != to->index())
-                return std::nullopt;
-            MaterialBlend blend{{}, value.target.parameter, *from, *to};
-            const auto keys = core::stage_material_operation_nodes(*target->snapshot, value.target);
-            for (const auto& key : keys) {
-                const auto* stage = mounted(*target, key.mount);
-                if (!stage)
-                    continue;
-                const auto selected = std::ranges::find_if(
-                    stage->nodes, [&](const auto& node) { return node.key == key; });
-                if (selected == stage->nodes.end())
-                    continue;
-                const auto matches_material = [&](const StageSpriteResource& sprite) {
-                    return sprite.visual.material &&
-                           sprite.visual.material->material == value.target.material;
-                };
-                for (const auto& [sprite_key, sprite] : target->sprites) {
-                    if (sprite_key.node != selected->occurrence || !matches_material(sprite) ||
-                        literal_parameter(sprite, value.target.parameter) !=
-                            std::optional{value.target_value})
-                        continue;
-                    const auto before = source->sprites.find(sprite_key);
-                    // A more specific override can suppress an inherited
-                    // material-wide/definition update. Do not tween it.
-                    if (before != source->sprites.end() && matches_material(before->second) &&
-                        literal_parameter(before->second, value.target.parameter) ==
-                            std::optional{value.source_value})
-                        blend.sprites.push_back(sprite_key);
-                }
-            }
-            return blend;
         } else if constexpr (std::is_same_v<T, core::SpriteTrackPlayback>) {
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
             if (!selected)
@@ -968,16 +973,23 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             return std::nullopt;
         }
     };
-    auto effect = std::visit(
-        [&](const auto& value) -> std::optional<Effect> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::StageNodeFiniteEffect> ||
-                          std::is_same_v<T, core::CameraFiniteEffect>)
-                return std::visit(prepare_effect, value.effect);
-            else
-                return prepare_effect(value);
-        },
-        request->effect);
+    // Keep the five operation domains explicit. In particular, MSVC 14.52
+    // crashes instantiating Material preparation through the nested generic
+    // visitors in optimized DevTools builds. Only the two subdomains need
+    // variant visitation; Material preparation is an ordinary typed call.
+    auto effect = [&]() -> std::optional<Effect> {
+        if (const auto* value = std::get_if<core::WholeStageFiniteEffect>(&request->effect))
+            return prepare_effect(*value);
+        if (const auto* value = std::get_if<core::StageNodeFiniteEffect>(&request->effect))
+            return std::visit(prepare_effect, value->effect);
+        if (const auto* value = std::get_if<core::CameraFiniteEffect>(&request->effect))
+            return std::visit(prepare_effect, value->effect);
+        if (const auto* value = std::get_if<core::LayoutFiniteEffect>(&request->effect))
+            return prepare_effect(*value);
+        if (const auto* value = std::get_if<core::MaterialParameterFiniteEffect>(&request->effect))
+            return prepare_material_blend(*source, *target, *value);
+        return std::nullopt;
+    }();
     if (preparation_failure && !preparation_failure->empty())
         return Result::failure(std::move(*preparation_failure));
     if (!effect)

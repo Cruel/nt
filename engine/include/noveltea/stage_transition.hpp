@@ -149,6 +149,9 @@ private:
     [[nodiscard]] const animation::TweenService&
     clock(core::LayoutClockDomain domain) const noexcept;
     [[nodiscard]] float progress(const Active& active) const noexcept;
+    [[nodiscard]] std::optional<Effect>
+    prepare_material_blend(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                           const core::MaterialParameterFiniteEffect& value) const;
     [[nodiscard]] core::Result<RoomCameraEffect, core::Diagnostics>
     prepare_room_camera(const RealizedStageFrame& source, const RealizedStageFrame& target,
                         const core::WholeStageFiniteEffect& effect) const;
