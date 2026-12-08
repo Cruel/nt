@@ -2130,8 +2130,35 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
             CHECK(delta->z == Approx(expected.z).margin(.0001f));
         }
     }
-    // Under perspective, every handle uses the same pivot-depth projection
-    // as picking. Vary field of view, pivot position/depth and local axes.
+    // Under perspective, handles, picking and translation use the same
+    // scene projection. Vary field of view, pivot position/depth and local axes.
+    {
+        // A world Z axis parallel to the camera's optical axis is still
+        // visibly projected when its pivot is off-center.
+        const Vec3 pivot{7, 3, 12};
+        const auto handles = world_gizmo(frame, pivot, identity_matrix, {}, {EditTool::Move});
+        const auto z = handle_at(handles, EditTool::Move, EditAxis::Z);
+        REQUIRE(z != handles.end());
+        CHECK(z->enabled);
+        const auto* cone = std::get_if<GizmoHandle::Cone>(&z->hit_shapes.front());
+        REQUIRE(cone);
+        const auto gizmo = world_gizmo_projection(frame, pivot);
+        REQUIRE(gizmo);
+        const auto center = project_world_point(frame, pivot);
+        const auto tip = project_world_point(*gizmo, cone->tip);
+        REQUIRE(center);
+        REQUIRE(tip);
+        CHECK(tip->x > center->x);
+        CHECK(tip->y < center->y);
+        const auto constraint = world_gesture_frame(identity_matrix, {}, z->operation);
+        REQUIRE(constraint);
+        const auto delta = world_translation_delta(frame, pivot, *constraint,
+                                                   {tip->x - center->x, tip->y - center->y});
+        REQUIRE(delta);
+        CHECK(delta->x == Approx(0));
+        CHECK(delta->y == Approx(0));
+        CHECK(pivot.z + delta->z == Approx(cone->tip.z).margin(.002f));
+    }
     for (const float fov : {35.f, 60.f, 100.f}) {
         auto perspective = frame;
         perspective.projection = Perspective3D{fov, .1f, 100};
@@ -2145,7 +2172,7 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
             REQUIRE(center);
             const auto gizmo = world_gizmo_projection(perspective, pivot);
             REQUIRE(gizmo);
-            REQUIRE(std::holds_alternative<Orthographic3D>(gizmo->projection));
+            REQUIRE(std::holds_alternative<Perspective3D>(gizmo->projection));
             CHECK(gizmo->draws.empty());
             CHECK(gizmo->evaluated_nodes.empty());
             const auto projected_center = project_world_point(*gizmo, pivot);
@@ -2157,6 +2184,31 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
                 world_gizmo(perspective, pivot, identity_matrix, local,
                             {EditTool::Select, EditAxis::Free, EditOrientation::Local},
                             {.radius = 120, .thickness = 2.5f});
+            for (const auto axis : {EditAxis::X, EditAxis::Y, EditAxis::Z}) {
+                const auto arrow = handle_at(handles, EditTool::Move, axis);
+                REQUIRE(arrow != handles.end());
+                const auto* cone = std::get_if<GizmoHandle::Cone>(&arrow->hit_shapes.front());
+                REQUIRE(cone);
+                const auto visible_tip = project_world_point(*gizmo, cone->tip);
+                const auto scene_tip = project_world_point(perspective, cone->tip);
+                REQUIRE(visible_tip);
+                REQUIRE(scene_tip);
+                const Vec2 shown{visible_tip->x - center->x, visible_tip->y - center->y};
+                const Vec2 actual{scene_tip->x - center->x, scene_tip->y - center->y};
+                CHECK(shown.x == Approx(actual.x).margin(.002f));
+                CHECK(shown.y == Approx(actual.y).margin(.002f));
+                if (arrow->enabled) {
+                    const auto constraint =
+                        world_gesture_frame(identity_matrix, local, arrow->operation);
+                    REQUIRE(constraint);
+                    const auto delta =
+                        world_translation_delta(perspective, pivot, *constraint, shown);
+                    REQUIRE(delta);
+                    CHECK(pivot.x + delta->x == Approx(cone->tip.x).margin(.002f));
+                    CHECK(pivot.y + delta->y == Approx(cone->tip.y).margin(.002f));
+                    CHECK(pivot.z + delta->z == Approx(cone->tip.z).margin(.002f));
+                }
+            }
             const auto roll = handle_at(handles, EditTool::Rotate, EditAxis::View);
             REQUIRE(roll != handles.end());
             const auto* band = std::get_if<GizmoHandle::RingBand>(&roll->hit_shapes.front());
@@ -2181,11 +2233,11 @@ TEST_CASE("World gizmo geometry and picking share camera depth and screen size",
                             CHECK(reach <
                                   102.f); // All colored ring geometry is inside the roll ring.
                         if (handle.operation.tool == EditTool::Move)
-                            CHECK(reach <= 134.f); // No perspective-magnified arrows.
+                            CHECK(reach <= 132.01f); // No oversized perspective arrows.
                     }
                 }
             }
-            // Picking and diagnostic edges must agree with the new frame.
+            // Picking and diagnostic edges must agree with the scene frame.
             const auto x = handle_at(handles, EditTool::Move, EditAxis::X);
             REQUIRE(x != handles.end());
             REQUIRE(x->enabled);

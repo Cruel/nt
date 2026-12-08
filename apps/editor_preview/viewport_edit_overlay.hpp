@@ -25,8 +25,8 @@ struct WorldGroupTransformBasis {
 world_group_transform(const core::Mat4& parent, const core::Transform& local, Vec3 centroid,
                       const WorldGroupTransformBasis& basis, float delta);
 // Invert the actual scene projection on the admitted translation subspace.
-// The displacement is relative to the mouse-down point, retaining the
-// constant screen-space offset of the weak-perspective gizmo handle.
+// The displacement is relative to the mouse-down point, not an absolute
+// cursor position, so an off-center grab does not jump the pivot.
 [[nodiscard]] std::optional<Vec3> world_translation_delta(const core::WorldStageOutputFrame& scene,
                                                           Vec3 pivot,
                                                           const WorldGestureFrame& constraint,

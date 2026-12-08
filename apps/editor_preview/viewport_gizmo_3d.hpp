@@ -62,8 +62,8 @@ world_gesture_frame(const core::Mat4& parent, const core::Transform& local, Edit
 authored_parent_world(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
                       const core::MountedStageNode& node);
 
-// Camera-only frame with the scene's projected pivot and depth scale, but
-// parallel rays. No authored draws or input regions are copied.
+// Camera-only frame using the actual scene projection. No authored draws
+// or input regions are copied.
 [[nodiscard]] std::optional<core::WorldStageOutputFrame>
 world_gizmo_projection(const core::WorldStageOutputFrame& output, Vec3 pivot);
 

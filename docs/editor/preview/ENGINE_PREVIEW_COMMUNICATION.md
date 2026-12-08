@@ -858,13 +858,15 @@ squares span 16–29% of each axis, with unchanged independent pick padding.
 Plane selectors use the flat color of the perpendicular axis. The unlit,
 subdued camera-parallel roll ring has a fixed screen-space radius, independent
 of camera angle or pivot position. Its nominal radius also drives picking
-and the rotation sweep. World gizmos use a pivot-depth orthographic
-projection: the scene camera supplies orientation and world units per pixel
-at the pivot, so all vertices share the same scale. The pivot projects to
-its original scene position, while arrows naturally foreshorten and colored
-arcs fit inside the roll ring. Drawing, picking, hit diagnostics and
-rotation/scale drag admission use that projection. Constrained Move
-gestures instead invert the original scene projection on the frozen
+and the rotation sweep. World gizmos use the original scene projection
+for drawing, picking, hit diagnostics and drag admission. The scene camera
+supplies world units per pixel at the pivot. Under perspective, individual
+handles are uniformly reduced about the pivot when their projected extent
+would exceed the nominal arrow length or the inside of the roll ring,
+preserving their actual projected axis direction. Grazing-angle admission
+uses the eye-to-pivot direction in perspective and the camera direction
+in orthographic projection. Constrained Move and Pivot
+gestures invert the scene projection on the frozen
 world/local axis or plane, preserving the grab offset from the projected
 pivot. Axis drags follow the nearest point on the projected constraint
 line; plane drags follow the pointer in both dimensions. Singular or

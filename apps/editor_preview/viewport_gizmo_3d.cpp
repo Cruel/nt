@@ -512,34 +512,89 @@ float world_gizmo_reference_radius(Rect viewport, float reference_per_logical,
 std::optional<core::WorldStageOutputFrame>
 world_gizmo_projection(const core::WorldStageOutputFrame& output, Vec3 pivot)
 {
-    core::WorldStageOutputFrame frame{output.stage,
-                                      output.camera,
-                                      output.viewport,
-                                      output.admits_input,
-                                      output.projection,
-                                      output.camera_world,
-                                      output.matrices,
-                                      {},
-                                      {},
-                                      {}};
-    if (const auto* perspective = std::get_if<core::Perspective3D>(&output.projection)) {
-        const auto camera_point = core::transform_point(output.matrices.view, pivot);
-        const float depth = -camera_point.z;
-        if (!std::isfinite(depth) || depth < perspective->near_clip ||
-            depth > perspective->far_clip || output.matrices.projection[5] <= tolerance)
-            return std::nullopt;
-        // At the pivot depth, symmetric perspective and orthographic cameras
-        // have identical projected coordinates and world units per pixel.
-        frame.projection = core::Orthographic3D{2 * depth / output.matrices.projection[5],
-                                                perspective->near_clip, perspective->far_clip};
-        const auto matrices =
-            core::camera_matrices(frame.projection, frame.camera_world, frame.viewport);
-        if (!matrices)
-            return std::nullopt;
-        frame.matrices = *matrices;
-    }
-    return frame;
+    if (!project_world_point(output, pivot))
+        return std::nullopt;
+    return core::WorldStageOutputFrame{output.stage,
+                                       output.camera,
+                                       output.viewport,
+                                       output.admits_input,
+                                       output.projection,
+                                       output.camera_world,
+                                       output.matrices,
+                                       {},
+                                       {},
+                                       {}};
 }
+
+namespace {
+// A perspective handle may grow toward the eye. Uniformly reduce its world
+// size about the pivot when necessary, without changing its projected axis.
+void fit_perspective_handle(GizmoHandle& handle, const core::WorldStageOutputFrame& output,
+                            Vec3 pivot, float limit)
+{
+    const auto* perspective = std::get_if<core::Perspective3D>(&output.projection);
+    if (!perspective)
+        return;
+    const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
+    const auto homogeneous = [&](Vec3 p, int row, bool point) {
+        return static_cast<double>(clip[row]) * p.x + static_cast<double>(clip[row + 4]) * p.y +
+               static_cast<double>(clip[row + 8]) * p.z + (point ? clip[row + 12] : 0.);
+    };
+    const double w = homogeneous(pivot, 3, true);
+    const double x = homogeneous(pivot, 0, true) / w;
+    const double y = homogeneous(pivot, 1, true) / w;
+    double scale = 1;
+    for (const auto& vertex : handle.mesh.vertices) {
+        const auto d = sub(vertex.position, pivot);
+        const double dw = homogeneous(d, 3, false);
+        const double dx = (homogeneous(d, 0, false) - x * dw) * output.viewport.width / (2 * w);
+        const double dy = (homogeneous(d, 1, false) - y * dw) * output.viewport.height / (2 * w);
+        // Projected reach at scale s is s * hypot(dx, dy) / (1 + s * dw/w).
+        const double denominator = std::hypot(dx, dy) - limit * dw / w;
+        if (denominator > limit)
+            scale = std::min(scale, limit / denominator);
+        // Even a perfectly camera-aligned axis must not cross the eye.
+        if (dw < 0)
+            scale = std::min(scale, (w - .5 * perspective->near_clip) / -dw);
+    }
+    if (scale >= 1)
+        return;
+    const float factor = static_cast<float>(scale);
+    const auto point = [&](Vec3 p) { return add(pivot, scaled(sub(p, pivot), factor)); };
+    for (auto& vertex : handle.mesh.vertices)
+        vertex.position = point(vertex.position);
+    const auto capsule = [&](GizmoHandle::Capsule& shape) {
+        shape.a = point(shape.a);
+        shape.b = point(shape.b);
+        shape.radius *= factor;
+    };
+    for (auto& shape : handle.grazing_capsules)
+        capsule(shape);
+    for (auto& shape : handle.hit_shapes)
+        std::visit(
+            [&](auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, GizmoHandle::Capsule>)
+                    capsule(value);
+                else if constexpr (std::is_same_v<T, GizmoHandle::Cone>) {
+                    value.base = point(value.base);
+                    value.tip = point(value.tip);
+                    value.radius *= factor;
+                } else if constexpr (std::is_same_v<T, GizmoHandle::Quad>) {
+                    for (auto& corner : value.corners)
+                        corner = point(corner);
+                } else {
+                    value.center = point(value.center);
+                    value.radius *= factor;
+                    if constexpr (std::is_same_v<T, GizmoHandle::RingBand>)
+                        value.thickness *= factor;
+                }
+            },
+            shape);
+    if (handle.operation.tool == EditTool::Rotate)
+        handle.operation.reference_radius *= factor;
+}
+} // namespace
 
 std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, Vec3 pivot,
                                      const core::Mat4& parent, const core::Transform& local,
@@ -552,9 +607,8 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
         return {};
     const auto clip = core::multiply(output.matrices.projection, output.matrices.view);
     const float w = clip[3] * pivot.x + clip[7] * pivot.y + clip[11] * pivot.z + clip[15];
-    const auto projected = core::transform_point(clip, pivot);
-    if (!std::isfinite(w) || w <= 0 || projected.z < -w || projected.z > w ||
-        output.viewport.height <= 0 || std::abs(output.matrices.projection[5]) < tolerance)
+    if (!project_world_point(output, pivot) || output.viewport.height <= 0 ||
+        std::abs(output.matrices.projection[5]) < tolerance)
         return {};
     // The admitted reference radius is frozen in the operation for rotation math.
     const float size = 2 * operation.reference_radius * w /
@@ -564,7 +618,11 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
     const auto normal = unit(core::transform_vector(output.camera_world, {0, 0, 1}));
     if (!normal)
         return {};
-    const auto view = *normal;
+    const auto view = std::holds_alternative<core::Perspective3D>(output.projection)
+                          ? unit(sub(core::transform_point(output.camera_world, {}), pivot))
+                          : normal;
+    if (!view)
+        return {};
     std::vector<GizmoHandle> result;
     const std::array<Color, 3> colors{{{1, .25f, .25f, 1}, {.25f, 1, .35f, 1}, {.3f, .55f, 1, 1}}};
     const auto add_handle = [&](EditTool tool, EditAxis axis, int priority,
@@ -593,7 +651,7 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 continue;
             // Draw the positive axis at every angle. Only picking is gated
             // when its projection is too short for a reliable gesture.
-            const bool enabled = 1 - std::abs(dot(direction, view)) > .00973193f;
+            const bool enabled = 1 - std::abs(dot(direction, *view)) > .00973193f;
             auto color = colors[i];
             auto& handle = add_handle(tool, axes[i], 4 + static_cast<int>(i), enabled);
             const auto at = [&](float t) { return add(pivot, scaled(direction, t * size)); };
@@ -623,7 +681,7 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                     const auto n = unit(cross(directions[a], directions[b]));
                     if (!n)
                         continue;
-                    const bool enabled = std::abs(dot(*n, view)) > .15f;
+                    const bool enabled = std::abs(dot(*n, *view)) > .15f;
                     const auto axis = plane_axis(a, b);
                     // The plane is perpendicular to the omitted axis.
                     // Use that axis's hue, not a blend of the other two.
@@ -677,11 +735,11 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
             if (!frame)
                 continue;
             auto& handle = add_handle(EditTool::Rotate, axes[i], 4 + static_cast<int>(i));
-            const float facing = std::abs(dot(frame->world_axis, view));
+            const float facing = std::abs(dot(frame->world_axis, *view));
             const float thickness = size * axis_ring_thickness * style.thickness;
             // Every axis ring is a single camera-facing semicircle, even
             // at face-on alignment. Only the view-axis roll ring is full.
-            ring(handle.mesh, pivot, frame->world_axis, *normal, size * axis_ring_radius, thickness,
+            ring(handle.mesh, pivot, frame->world_axis, *view, size * axis_ring_radius, thickness,
                  false, colors[i], facing < .05f ? &handle.grazing_capsules : nullptr);
             handle.hit_shapes.emplace_back(GizmoHandle::RingBand{
                 pivot, frame->world_axis, size * axis_ring_radius, thickness});
@@ -701,9 +759,16 @@ std::vector<GizmoHandle> world_gizmo(const core::WorldStageOutputFrame& output, 
                 GizmoHandle::RingBand{pivot, *normal, radius, thickness});
         }
     }
-    for (auto& handle : result)
+    for (auto& handle : result) {
+        if (handle.operation.axis != EditAxis::View) {
+            const float limit = handle.operation.tool == EditTool::Rotate
+                                    ? view_ring_radius - view_ring_thickness * style.thickness
+                                    : arrow_tip;
+            fit_perspective_handle(handle, output, pivot, limit * operation.reference_radius);
+        }
         for (auto& vertex : handle.mesh.vertices)
             vertex.color.a *= style.opacity;
+    }
     return result;
 }
 

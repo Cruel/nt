@@ -1937,14 +1937,21 @@ ViewportEditOverlay::make_world_drag(Move move, const core::Transform& local,
         return std::nullopt;
     const auto view_normal =
         Vec3{output.matrices.view[2], output.matrices.view[6], output.matrices.view[10]};
+    const auto pivot_view =
+        std::holds_alternative<core::Perspective3D>(output.projection)
+            ? normalized(sub(core::transform_point(output.camera_world, {}), anchor))
+            : normalized(view_normal);
+    if (!pivot_view)
+        return std::nullopt;
     const auto gesture_frame = world_gesture_frame(parent, local, operation, view_normal);
     if (!gesture_frame)
         return std::nullopt;
-    // Rotation/scale retain the admitted gizmo's pivot-depth projection.
-    // Translation instead tracks the projected pivot in the real scene:
-    // the weak-perspective gizmo's screen offset remains constant as it moves.
+    // Constrained translation inverts the scene projection at the pivot;
+    // all other geometric gestures use rays from that same scene camera.
     const bool screen_translation =
-        operation.geometric && operation.tool == EditTool::Move && operation.axis != EditAxis::Free;
+        operation.geometric &&
+        (operation.tool == EditTool::Move || operation.tool == EditTool::Pivot) &&
+        operation.axis != EditAxis::Free;
     if (screen_translation && !world_translation_delta(output, anchor, *gesture_frame, {}))
         return std::nullopt;
     auto gizmo_frame = operation.geometric && !screen_translation
@@ -1961,11 +1968,11 @@ ViewportEditOverlay::make_world_drag(Move move, const core::Transform& local,
         if (!n)
             return std::nullopt;
         normal = *n;
-    } else if (operation.geometric && operation.tool == EditTool::Move &&
+    } else if (operation.geometric && (screen_translation || operation.tool == EditTool::Scale) &&
                operation.axis != EditAxis::Free) {
         const auto n =
-            normalized(sub(view_normal, mul(gesture_frame->world_axis,
-                                            dot(view_normal, gesture_frame->world_axis))));
+            normalized(sub(*pivot_view, mul(gesture_frame->world_axis,
+                                            dot(*pivot_view, gesture_frame->world_axis))));
         if (!n)
             return std::nullopt;
         normal = *n;
@@ -1977,7 +1984,7 @@ ViewportEditOverlay::make_world_drag(Move move, const core::Transform& local,
             return std::nullopt;
         grazing_rotation = std::abs(dot(ray->direction, normal)) < .05f;
         if (grazing_rotation)
-            normal = view_normal;
+            normal = *pivot_view;
     }
     const auto hit = screen_translation ? std::optional{anchor}
                                         : plane_hit(input_frame, pointer, anchor, normal);
@@ -2472,7 +2479,8 @@ bool ViewportEditOverlay::update_drag(Drag& d, Vec2 pointer, CanvasModifiers mod
         return true;
     }
     Vec3 delta;
-    if (d.world && d.world_frame && d.operation.geometric && d.operation.tool == EditTool::Move &&
+    if (d.world && d.world_frame && d.operation.geometric &&
+        (d.operation.tool == EditTool::Move || d.operation.tool == EditTool::Pivot) &&
         d.operation.axis != EditAxis::Free) {
         const auto world_delta =
             world_translation_delta(*d.world, d.world_anchor, *d.world_frame, {dx, dy});
