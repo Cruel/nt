@@ -8,6 +8,7 @@
 #include <SDL3/SDL_iostream.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <array>
@@ -1289,6 +1290,49 @@ AssetManager::prefetch_planning_residency_on_owner() const noexcept
         return {};
     return {.warm = m_async->residency->warm_cost_on_owner(),
             .policy = m_async->residency->policy_on_owner()};
+}
+
+std::shared_ptr<const void>
+AssetManager::retain_video_alpha_highlight_residency_on_owner(std::uint64_t gpu_bytes) const
+{
+    if (!m_async || !gpu_bytes)
+        return {};
+    struct AccountingControl final : ResidentAssetControl {
+        void assert_owner_thread() const noexcept override {}
+        void destroy_on_owner(ResidencyEvictionReason) noexcept override {}
+    };
+    struct Lifetime {
+        std::shared_ptr<AssetResidencyManager> residency;
+        AssetCacheKey key;
+        ReservationPin pin;
+        ~Lifetime()
+        {
+            pin.reset();
+            (void)residency->evict_on_owner(key, ResidencyEvictionReason::ExplicitRelease);
+        }
+    };
+    static std::atomic<std::uint64_t> sequence{0};
+    const AssetCacheKey key{"video-alpha-highlight:" + std::to_string(++sequence),
+                            source_generation_on_owner()};
+    const auto& residency = m_async->residency;
+    const auto admitted =
+        residency->admit_on_owner({.cache_key = key,
+                                   .reason = AssetRequestReason::Demand,
+                                   .estimated_cost = {.gpu_bytes = gpu_bytes},
+                                   .resident_control = std::make_shared<AccountingControl>()});
+    if (admitted.admission != ResidencyAdmission::Admitted &&
+        admitted.admission != ResidencyAdmission::AdmittedOverBudget)
+        return {};
+    auto pin = residency->pin_resident_on_owner(key);
+    if (!pin) {
+        (void)residency->evict_on_owner(key, ResidencyEvictionReason::ExplicitRelease);
+        return {};
+    }
+    auto lifetime = std::make_shared<Lifetime>();
+    lifetime->residency = residency;
+    lifetime->key = key;
+    lifetime->pin = std::move(pin).value();
+    return lifetime;
 }
 
 std::optional<ResidencyClass>

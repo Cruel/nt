@@ -18,7 +18,7 @@
 namespace noveltea::core {
 class EditorAssetProfilerService;
 class CompiledProject;
-}
+} // namespace noveltea::core
 
 namespace noveltea::assets {
 
@@ -110,6 +110,11 @@ public:
     create_prefetch_generation_on_owner() const noexcept;
     [[nodiscard]] PrefetchPlanningResidencySnapshot
     prefetch_planning_residency_on_owner() const noexcept;
+    // Occurrence-owned GPU video alpha pages are not reusable texture cache
+    // entries. Charge them to the same residency budget and release their
+    // accounting when the final render-sample owner retires.
+    [[nodiscard]] std::shared_ptr<const void>
+    retain_video_alpha_highlight_residency_on_owner(std::uint64_t gpu_bytes) const;
     [[nodiscard]] std::optional<ResidencyClass>
     prefetch_residency_class_on_owner(const AssetCacheKey& cache_key) const noexcept;
     [[nodiscard]] core::Result<AssetRequestHandle<FontAsset>, core::Diagnostic>

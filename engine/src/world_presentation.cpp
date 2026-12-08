@@ -246,6 +246,19 @@ public:
     {
         return m_alpha ? m_alpha->retain_sample() : nullptr;
     }
+    std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float threshold, std::string& error) override
+    {
+        if (!has_alpha_mask()) {
+            error = "Video motion has no prepared alpha coverage.";
+            return {};
+        }
+        if (!m_alpha && !prepare_alpha(m_frame_offsets[m_current_index])) {
+            error = m_alpha_error;
+            return {};
+        }
+        return m_alpha->prepare_highlight(threshold, m_assets, error);
+    }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
         return m_alpha ? m_alpha->alpha_at(u, v) : std::nullopt;

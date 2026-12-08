@@ -974,16 +974,15 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     // already have their sprite resources prepared above.
                     if (sprite == candidate->sprites.end())
                         continue;
-                    const auto& resource = sprite->second.resource;
+                    auto& resource = sprite->second.resource;
                     const auto source =
                         core::input_region_highlight_source(node.attachments[owner_index]);
                     const core::InputRegionMaskSelection alpha{
                         core::InputMaskMode::Alpha, region->alpha_threshold, std::nullopt};
-                    if (!source || resource.video_stream)
+                    if (!source)
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.region_visual_alpha_highlight_unavailable",
-                            "Visual-alpha highlights require resident Image or sprite-sequence "
-                            "frames");
+                            "Visual-alpha highlights require a raster owner");
                     if (const auto* image = std::get_if<core::compiled::ImageVisual>(&*source)) {
                         if (!resource.texture || !resource.texture->alpha_coverage)
                             return failure<std::shared_ptr<RealizedStageFrame>>(
@@ -995,17 +994,34 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         if (!prepared)
                             return Result::failure(std::move(prepared).error());
                     } else {
-                        for (const auto& frame : resource.animation_frames) {
-                            if (!frame.image_id || !frame.texture.alpha_coverage)
+                        // Preflight the overlay Material independently of the
+                        // occurrence-owned mask, also for finite video switches.
+                        auto video_material = add_mask("", std::nullopt);
+                        if (!video_material)
+                            return Result::failure(std::move(video_material).error());
+                        if (resource.video_stream) {
+                            std::string error;
+                            auto pages = resource.video_stream->prepare_alpha_highlight(
+                                region->alpha_threshold, error);
+                            if (!pages)
                                 return failure<std::shared_ptr<RealizedStageFrame>>(
-                                    "stage.region_visual_alpha_highlight_unavailable",
-                                    "Visual-alpha highlight frame has no resident image coverage");
-                            auto prepared =
-                                add_mask(frame.texture.path,
-                                         core::InputRegionMaskDependency{*frame.image_id, alpha});
-                            if (!prepared)
-                                return Result::failure(std::move(prepared).error());
+                                    "stage.region_visual_alpha_highlight_unavailable", error);
+                            resource.video_highlights.insert_or_assign(region->alpha_threshold,
+                                                                       std::move(pages));
                         }
+                        if (!resource.video_stream)
+                            for (const auto& frame : resource.animation_frames) {
+                                if (!frame.image_id || !frame.texture.alpha_coverage)
+                                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                                        "stage.region_visual_alpha_highlight_unavailable",
+                                        "Visual-alpha highlight frame has no resident image "
+                                        "coverage");
+                                auto prepared = add_mask(
+                                    frame.texture.path,
+                                    core::InputRegionMaskDependency{*frame.image_id, alpha});
+                                if (!prepared)
+                                    return Result::failure(std::move(prepared).error());
+                            }
                         for (const auto& image : resource.animation_images) {
                             auto visual =
                                 m_resources.resolve(image, std::nullopt, region->id.text());
@@ -1022,7 +1038,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                 return Result::failure(std::move(prepared).error());
                         }
                     }
-                    if (prepared_masks.empty())
+                    if (prepared_masks.empty() ||
+                        (!resource.video_stream && prepared_masks.size() == 1 &&
+                         prepared_masks.contains("")))
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.region_visual_alpha_highlight_unavailable",
                             "Visual-alpha highlight has no realized frames");
@@ -1033,7 +1051,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         mask, region->highlight, owner_index, std::move(prepared_masks),
                         m_clock ? std::optional{m_clock->gameplay_time} : std::nullopt,
                         m_clock ? std::optional{m_clock->unscaled_presentation_time} : std::nullopt,
-                        std::move(triangles)});
+                        std::move(triangles),
+                        region->sample_visual_alpha ? std::optional{region->alpha_threshold}
+                                                    : std::nullopt});
             }
         }
         RealizedStageOutput realized{std::move(geometry), {}};
@@ -2157,13 +2177,14 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         if (sprite == source->sprites.end())
             return std::nullopt;
         const auto* texture = displayed_texture(sprite->second);
-        if (const auto motion = output.motion_samples.find(key);
-            motion != output.motion_samples.end() && motion->second.texture)
+        const auto motion = output.motion_samples.find(key);
+        if (motion != output.motion_samples.end() && motion->second.texture)
             texture = &motion->second.texture->asset();
         if (!texture || !texture->width || !texture->height)
             return std::nullopt;
-        const auto bindings =
-            highlight.resources.find(highlight.resources.contains("") ? "" : texture->path);
+        const bool video_alpha = highlight.visual_alpha_threshold && command.video_alpha_required;
+        const auto bindings = highlight.resources.find(
+            highlight.visual_alpha_threshold && !video_alpha ? texture->path : "");
         if (bindings == highlight.resources.end())
             return std::nullopt;
         command.material = bindings->second.material;
@@ -2215,7 +2236,21 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         command.hotspot_bounds = region_uv;
         command.hotspot_image_dimensions = {static_cast<float>(texture->width),
                                             static_cast<float>(texture->height)};
-        if (bindings->second.mask) {
+        if (video_alpha) {
+            if (!command.video_alpha_mask)
+                return std::nullopt;
+            const auto& masks = motion != output.motion_samples.end()
+                                    ? motion->second.video_highlights
+                                    : sprite->second.resource.video_highlights;
+            const auto mask = masks.find(*highlight.visual_alpha_threshold);
+            if (mask == masks.end())
+                return std::nullopt;
+            command.hotspot_mask = mask->second->mask(*command.video_alpha_mask);
+            if (!command.hotspot_mask)
+                return std::nullopt;
+            command.hotspot_unit_coverage = false;
+            command.hotspot_mask_dimensions = command.hotspot_image_dimensions;
+        } else if (bindings->second.mask) {
             const auto& mask = bindings->second.mask->asset();
             command.hotspot_mask = Texture{mask.handle};
             command.hotspot_mask_dimensions = {static_cast<float>(mask.width),

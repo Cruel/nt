@@ -523,22 +523,6 @@ private:
             visual);
     }
 
-    void validate_visual_alpha_highlight(const std::optional<Visual>& visual,
-                                         const std::string& path)
-    {
-        const auto* selected = visual ? std::get_if<AnimationVisual>(&*visual) : nullptr;
-        const auto* resource = selected ? animation(selected->animation) : nullptr;
-        // A finite motion switch may select another motion from the same
-        // Animation. Until video pages have an exact threshold-mask lease,
-        // fail closed rather than display a mismatched filtered silhouette.
-        if (resource && std::ranges::any_of(resource->motions, [](const auto& motion) {
-                return motion.kind == AnimationMotionKind::Video;
-            }))
-            error("spatial.video_alpha_highlight_unavailable",
-                  "Visual-alpha highlights currently require Image or sprite-sequence motions.",
-                  path);
-    }
-
     void validate_hotspot_motion_tracks(const RectHotspotShape& shape,
                                         const std::optional<Visual>& visual,
                                         const std::string& path)
@@ -1179,14 +1163,6 @@ private:
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
                         validate_hotspot_common(Condition{}, region->highlight,
                                                 location + "/inputRegion");
-                        if (region->has_highlight() && region->sample_visual_alpha) {
-                            const auto owner =
-                                input_region_highlight_owner(*region, node.attachments);
-                            if (owner)
-                                validate_visual_alpha_highlight(
-                                    input_region_highlight_source(node.attachments[*owner]),
-                                    location + "/inputRegion/highlight");
-                        }
                         if (const auto* highlight =
                                 std::get_if<MaterialHotspotHighlight>(&region->highlight))
                             for (const auto& parameter : highlight->material_parameters)
@@ -3518,10 +3494,6 @@ private:
                     const auto& region = regions[i];
                     const auto p = path + "/presentation/inputRegions/" + std::to_string(i);
                     validate_hotspot_common(region.condition, region.highlight, p);
-                    if (region.sample_visual_alpha &&
-                        !std::holds_alternative<NoHotspotHighlight>(region.highlight))
-                        validate_visual_alpha_highlight(value.presentation.visual,
-                                                        p + "/highlight");
                     validate_target(region, p);
                     const auto* rect = std::get_if<RectHotspotShape>(&region.shape);
                     if (rect) {

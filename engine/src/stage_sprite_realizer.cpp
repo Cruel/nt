@@ -274,6 +274,9 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         old->visual.tracks == visual.tracks && old->visual.clock == visual.clock &&
         !refresh_resources) {
         auto reused = *old;
+        // Re-admit only the thresholds actually used by the new candidate.
+        // The old snapshot retains its own page realizations until retirement.
+        reused.resource.video_highlights.clear();
         if (reused.visual.automatic_track != visual.automatic_track)
             reused.automatic_started_at.reset();
         reused.visual = visual;
@@ -916,6 +919,21 @@ StagePresentationBackend::prepare_motion(const RealizedStageFrame& current, Stag
     if (!resolved)
         return Result::failure(std::move(resolved).error());
     sprite.resource = std::move(resolved).value();
+    if (sprite.resource.video_stream)
+        for (const auto& [selection, highlight] : current.region_highlights) {
+            if (selection.node != key.node || highlight.owner_attachment != key.attachment ||
+                !highlight.visual_alpha_threshold)
+                continue;
+            const auto threshold = *highlight.visual_alpha_threshold;
+            if (sprite.resource.video_highlights.contains(threshold))
+                continue;
+            std::string error;
+            auto masks = sprite.resource.video_stream->prepare_alpha_highlight(threshold, error);
+            if (!masks)
+                return failure<PreparedStageMotion>(
+                    "stage.region_visual_alpha_highlight_unavailable", error);
+            sprite.resource.video_highlights.emplace(threshold, std::move(masks));
+        }
     const auto total = motion_duration(sprite.resource);
     const auto initial = sprite.resource.motion_initial_ms;
     if (total <= initial || !std::isfinite(policy.rate) || policy.rate <= 0)

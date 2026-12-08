@@ -7,6 +7,7 @@
 #include "noveltea/render/quad_batch.hpp"
 
 #include <memory>
+#include <map>
 #include <array>
 #include <optional>
 #include <span>
@@ -43,6 +44,14 @@ public:
     [[nodiscard]] virtual std::array<std::uint32_t, 2> alpha_extent() const noexcept { return {}; }
 };
 
+// A threshold realization shares the decoded alpha page's lifetime. The
+// raw page handle selects the corresponding undilated binary GPU mask.
+class SpriteVideoAlphaHighlight {
+public:
+    virtual ~SpriteVideoAlphaHighlight() = default;
+    [[nodiscard]] virtual std::optional<Texture> mask(Texture alpha_page) const noexcept = 0;
+};
+
 class SpriteVideoStream {
 public:
     virtual ~SpriteVideoStream() = default;
@@ -63,6 +72,12 @@ public:
     }
     [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaSample> retain_alpha_sample() const
     {
+        return {};
+    }
+    [[nodiscard]] virtual std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float, std::string& error)
+    {
+        error = "Video stream does not support exact alpha highlights.";
         return {};
     }
     [[nodiscard]] bool alpha_hit(float u, float v) const noexcept
@@ -99,6 +114,7 @@ struct PreparedSpriteVisual {
     // All sprite images selectable by finite motion operations on this
     // Animation. Highlight masks can be admitted before any such operation.
     std::vector<core::AssetId> animation_images = {};
+    std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
 };
 
 struct PreparedHotspotResources {

@@ -101,6 +101,7 @@ struct RealizedStageOutput {
         long double phase_ms;
         std::optional<assets::AssetLease<assets::TextureAsset>> texture;
         std::shared_ptr<SpriteVideoStream> stream;
+        std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
     };
     std::map<StageSpriteKey, MotionSample> motion_samples = {};
     struct World {
@@ -206,6 +207,7 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> gameplay_start;
         std::optional<std::chrono::microseconds> unscaled_start;
         std::optional<std::vector<std::array<Vec2, 3>>> triangles = std::nullopt;
+        std::optional<float> visual_alpha_threshold = std::nullopt;
     };
     std::map<StageHotspotSelection, RegionHighlight> region_highlights;
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;

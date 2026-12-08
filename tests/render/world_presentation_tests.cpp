@@ -86,7 +86,25 @@ public:
     bool has_alpha_mask() const noexcept override { return true; }
     std::optional<Texture> alpha_mask() const noexcept override
     {
-        return presented ? std::optional<Texture>{{91}} : std::nullopt;
+        return presented ? std::optional<Texture>{{static_cast<std::uint16_t>(91 + page)}}
+                         : std::nullopt;
+    }
+    std::shared_ptr<const SpriteVideoAlphaHighlight>
+    prepare_alpha_highlight(float threshold, std::string& error) override
+    {
+        if (fail_highlight || threshold != .75f) {
+            error = "test threshold allocation failure";
+            return {};
+        }
+        struct Masks final : SpriteVideoAlphaHighlight {
+            std::optional<Texture> mask(Texture page) const noexcept override
+            {
+                return page.handle == 91 || page.handle == 92
+                           ? std::optional{Texture{static_cast<std::uint16_t>(page.handle + 10)}}
+                           : std::nullopt;
+            }
+        };
+        return std::make_shared<Masks>();
     }
     std::optional<float> alpha_at(float u, float v) const noexcept override
     {
@@ -95,11 +113,13 @@ public:
         const bool opaque = page == 0 ? (u >= 0.25f && u < 0.5f) : (u >= 0.5f && u < 0.75f);
         return opaque ? 1.0f : 0.0f;
     }
+    std::array<std::uint32_t, 2> alpha_extent() const noexcept override { return {4, 1}; }
     bool sample_ready(std::uint64_t ms) const noexcept override
     {
         return presented && page == (ms < 50 ? 0u : 1u);
     }
     bool delayed = false;
+    bool fail_highlight = false;
     bool presented = false;
     unsigned page = 0;
 };
@@ -3178,7 +3198,8 @@ TEST_CASE("animated visual-alpha follows the realized frame without a new snapsh
     CHECK(second_release.trigger_context->source_bounds->width == Catch::Approx(0.2));
 }
 
-TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder delay and padding")
+TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder delay and padding",
+          "[input-region][video][alpha]")
 {
     FakeWorldResources resources;
     resources.add_texture("rain-a", 21, 4, 1);
@@ -3201,7 +3222,29 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
         snapshot.interactables.front().occurrence;
     snapshot.publication.hotspots.front().interactable_placement =
         snapshot.interactables.front().placement;
-    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
+    bool additive = false;
+    SECTION("V1 coverage") {}
+    SECTION("Additive exact video threshold highlight") { additive = true; }
+    auto publication = lower_room_test(resources, occurrences, snapshot, {100, 100});
+    if (additive) {
+        auto stages = std::make_shared<StageSnapshot>(*publication.stages);
+        for (auto& stage : stages->stages)
+            for (auto& node : stage.nodes)
+                for (auto& attachment : node.attachments)
+                    if (auto* region = std::get_if<InputRegion>(&attachment)) {
+                        region->legacy_owner_order = false;
+                        region->alpha_mask.reset();
+                        region->alpha_threshold = .75f;
+                        region->hit_tolerance_px = 4;
+                        region->highlight = compiled::DefaultHotspotHighlight{};
+                    }
+        publication.stages = std::move(stages);
+        resources.alpha_video->fail_highlight = true;
+        CHECK_FALSE(backend.reconcile(publication, {100, 100}));
+        CHECK_FALSE(backend.frame());
+        resources.alpha_video->fail_highlight = false;
+    }
+    REQUIRE(backend.reconcile(publication, {100, 100}));
     auto hit = [&](float x) {
         return controller
             .handle({WorldPointerEventKind::MouseMove, {x, 50}, {x, 50}, 0, false, true})
@@ -3215,6 +3258,20 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK(hit(37));       // opaque alpha texel on the displayed page
     CHECK_FALSE(hit(62));
     CHECK_FALSE(hit(90)); // transparent right-side padding
+    const auto check_highlight = [&](float x, std::uint16_t expected) {
+        if (!additive)
+            return;
+        auto picked = backend.pick({x, 50});
+        REQUIRE(picked);
+        const auto overlay =
+            backend.highlight(*backend.revision(), backend.frame()->outputs.front(),
+                              {picked->node, picked->region}, false);
+        REQUIRE(overlay);
+        REQUIRE(overlay->command.hotspot_mask);
+        CHECK(overlay->command.hotspot_mask->handle == expected);
+        CHECK_FALSE(overlay->command.hotspot_unit_coverage);
+    };
+    check_highlight(51, 101); // tolerance-only hit outside exact mask
 
     // A decoder behind the presentation clock must not advance hit coverage
     // past the last color/alpha pair actually published to rendering.
@@ -3225,6 +3282,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK(hit(37));
     CHECK_FALSE(hit(62));
     CHECK(resources.alpha_video->page == 0u);
+    check_highlight(51, 101);
 
     resources.alpha_video->delayed = false;
     backend.realize(clock);
@@ -3232,6 +3290,7 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK_FALSE(hit(37));
     CHECK(hit(62));
     CHECK(resources.alpha_video->page == 1u);
+    check_highlight(49, 102);
     CHECK(backend.revision().value() == snapshot.publication.revision);
 }
 

@@ -1502,7 +1502,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                             motion->key,
                             RealizedStageOutput::MotionSample{
                                 sprite.resource.animation_motion, sprite.motion_phase_ms,
-                                sprite.displayed_lease, sprite.resource.video_stream});
+                                sprite.displayed_lease, sprite.resource.video_stream,
+                                sprite.resource.video_highlights});
                         const auto sample = clock(active.common.clock).sample(active.tween);
                         if (sample && sample->completed && active.motion_sample_ready)
                             active.endpoint_submitted = true;

@@ -169,9 +169,13 @@ Visual-alpha highlights on Images and sprite-sequence Animations use binary
 alpha-threshold masks derived from each source frame, including frames
 selectable by finite motion operations. Candidate leases keep the masks
 available; the displayed image path selects the exact corresponding mask.
-Video-backed visual-alpha highlights require a future exact threshold-page
-realization; unsupported video highlight combinations fail closed. Highlights
-require an envelope aligned with the raster owner. Animation-keyed envelopes
+Canvas video-backed visual-alpha highlights use occurrence-owned binary R8
+threshold pages paired with the decoded WebP alpha ring. Equal byte cutoffs
+share the same realization. Stage and finite-motion samples retain those pages
+and their GPU residency charge; a retained alpha sample prevents overwriting
+its matching threshold page. Video motions without prepared alpha coverage
+fail closed. Highlights require an envelope aligned with the raster owner.
+Animation-keyed envelopes
 use the same active/inactive motion sample and UV crop as picking. The direct
 Canvas reservation covers the maximum clipped triangle count for any sample.
 
