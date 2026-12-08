@@ -34,6 +34,7 @@ struct FeatureClosure {
     std::set<FeatureDependency> reachable;
     std::set<FeatureResource> resources;
     std::set<std::string> required_features;
+    std::set<AssetId> explicit_region_masks;
 };
 
 struct CompositionOverrideRoot {
@@ -91,6 +92,7 @@ private:
         bool requires_spatial_3d = false;
         std::size_t direct_nodes = 0;
         std::map<CompositionId, std::size_t> composition_counts;
+        std::set<AssetId> explicit_region_masks;
     };
     std::map<FeatureDependency, Node> m_nodes;
     FeatureClosure m_declared;

@@ -243,6 +243,59 @@ TEST_CASE("Named planar Input Regions decode normalized geometry without replaci
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest assets",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    const auto resources = fixture("resources");
+    auto image = resources["resources"]["assets"][4];
+    REQUIRE(image["kind"] == "image");
+    image["sampling"] = "nearest";
+    document["resources"]["assets"].push_back(image);
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "inputRegions":[
+           {"id":"first","shape":"bounds","maskMode":"indexed","maskIndex":2,
+            "alphaMask":{"kind":"asset","id":"image-main"}},
+           {"id":"second","shape":"bounds","maskMode":"indexed","maskIndex":3,
+            "alphaMask":{"kind":"asset","id":"image-main"}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& region = std::get<InputRegion>(
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments[0]);
+    CHECK(region.mask_mode == InputMaskMode::Indexed);
+    CHECK(region.mask_index == 2);
+    REQUIRE(project.value().feature_contract());
+    const auto mask = AssetId::create("image-main").value();
+    const auto stage = StageId::create("canvas").value();
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().explicit_region_masks.contains(mask));
+    const std::array<StageId, 1> predicted{stage};
+    const auto closure = graph.speculative_prefetch(predicted);
+    REQUIRE(closure);
+    CHECK(closure.value().explicit_region_masks.contains(mask));
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("linear sampling")
+    {
+        document["resources"]["assets"][0]["sampling"] = "linear";
+        const auto result = decode_compiled_project(document);
+        REQUIRE_FALSE(result);
+        CHECK(has_code(result.error(), "spatial.indexed_mask_requires_nearest"));
+    }
+    SECTION("duplicate key") { regions[1]["maskIndex"] = 2; }
+    SECTION("missing key") { regions[1].erase("maskIndex"); }
+    SECTION("background key") { regions[1]["maskIndex"] = 0; }
+    SECTION("key outside byte range") { regions[1]["maskIndex"] = 256; }
+    SECTION("missing mask") { regions[1].erase("alphaMask"); }
+    SECTION("mixed visual and explicit coverage") { regions[1]["sampleVisualAlpha"] = true; }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
 {
     auto document = fixture("minimal");

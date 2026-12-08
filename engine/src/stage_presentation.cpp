@@ -764,12 +764,50 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     return Result::failure(std::move(alpha).error());
             }
         }
+        // A hidden node can become visible through an ambient track without a
+        // presentation rebuild. Pin and validate its explicit masks now.
+        for (const auto& node : stage->nodes)
+            for (const auto& attachment : node.attachments)
+                if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                    region && region->admits_input && region->uses_explicit_mask_coverage())
+                    regions.push_back(region);
         for (const auto* input : regions) {
             const auto& region = *input;
             // When a region follows a visual's alpha, its current animation/video
             // sample is authoritative even if lowering also named a source image.
-            if (!region.alpha_mask || region.sample_visual_alpha ||
-                candidate->alpha_masks.contains(*region.alpha_mask))
+            if (!region.alpha_mask || region.sample_visual_alpha)
+                continue;
+            if (region.uses_explicit_mask_coverage()) {
+                auto& masks = candidate->explicit_region_masks;
+                if (!masks.contains(*region.alpha_mask)) {
+                    if (previous && !refresh_resources) {
+                        const auto old = previous->explicit_region_masks.find(*region.alpha_mask);
+                        if (old != previous->explicit_region_masks.end())
+                            masks.emplace(old->first, old->second);
+                    }
+                    if (!masks.contains(*region.alpha_mask)) {
+                        auto resolved =
+                            m_resources.resolve_region_mask(*region.alpha_mask, "stage/input-mask");
+                        if (!resolved)
+                            return Result::failure(std::move(resolved).error());
+                        masks.emplace(*region.alpha_mask, std::move(resolved).value());
+                    }
+                }
+                const auto& resource = masks.at(*region.alpha_mask);
+                if (!resource.texture_lease || !resource.texture ||
+                    !resource.texture->region_mask_coverage ||
+                    !resource.texture->region_mask_coverage->valid())
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.region_mask_missing", "Explicit Input Region mask has no coverage");
+                if (region.mask_index &&
+                    (resource.texture->sampler != MaterialTextureSampler::ClampNearest ||
+                     !resource.texture->region_mask_coverage->has_index(*region.mask_index)))
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.indexed_mask_invalid",
+                        "Indexed mask requires Nearest sampling and a present nonzero key");
+                continue;
+            }
+            if (candidate->alpha_masks.contains(*region.alpha_mask))
                 continue;
             if (previous && !refresh_resources) {
                 const auto old = previous->alpha_masks.find(*region.alpha_mask);
@@ -2088,6 +2126,17 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
         const auto mask_alpha = [&](const core::InputRegion& region,
                                     Vec2 uv) -> std::optional<float> {
             if (region.alpha_mask) {
+                if (region.uses_explicit_mask_coverage()) {
+                    const auto mask = current->explicit_region_masks.find(*region.alpha_mask);
+                    if (mask == current->explicit_region_masks.end() || !mask->second.texture_lease)
+                        return std::nullopt;
+                    const auto& coverage = mask->second.texture_lease->asset().region_mask_coverage;
+                    if (coverage && assets::sample_region_mask_coverage(*coverage, uv.x, uv.y,
+                                                                        region.alpha_threshold,
+                                                                        region.mask_index))
+                        return 1.f;
+                    return std::nullopt;
+                }
                 const auto mask = current->alpha_masks.find(*region.alpha_mask);
                 if (mask != current->alpha_masks.end() && mask->second.texture_lease)
                     return coverage_alpha(&mask->second.texture_lease->asset(), uv);

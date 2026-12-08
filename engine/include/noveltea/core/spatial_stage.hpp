@@ -119,6 +119,12 @@ struct InputBox {
     Vec3 maximum;
     bool operator==(const InputBox&) const = default;
 };
+enum class InputMaskMode : std::uint8_t {
+    Alpha,
+    AlphaOrLuminance,
+    Indexed
+};
+
 struct InputRegion {
     InputRegionId id;
     std::variant<Rect, InputBox> shape;
@@ -146,6 +152,12 @@ struct InputRegion {
     float hit_tolerance_px = 0;
     // V1 Room/Interactable Hotspots rank input_order only within their owner.
     bool legacy_owner_order = false;
+    InputMaskMode mask_mode = InputMaskMode::Alpha;
+    std::optional<std::uint8_t> mask_index = std::nullopt;
+    [[nodiscard]] bool uses_explicit_mask_coverage() const noexcept
+    {
+        return mask_mode != InputMaskMode::Alpha;
+    }
     bool operator==(const InputRegion&) const = default;
 };
 

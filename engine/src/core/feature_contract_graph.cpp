@@ -50,6 +50,8 @@ void merge_closure(FeatureClosure& into, const FeatureClosure& from)
     into.reachable.insert(from.reachable.begin(), from.reachable.end());
     into.resources.insert(from.resources.begin(), from.resources.end());
     into.required_features.insert(from.required_features.begin(), from.required_features.end());
+    into.explicit_region_masks.insert(from.explicit_region_masks.begin(),
+                                      from.explicit_region_masks.end());
 }
 
 void append_composition_value(std::set<FeatureDependency>& edges, const CompositionValue& value)
@@ -118,8 +120,11 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, InputRegion>) {
                     if (std::holds_alternative<InputBox>(feature.shape))
                         entry.requires_spatial_3d = true;
-                    if (feature.alpha_mask)
+                    if (feature.alpha_mask) {
                         entry.edges.insert(*feature.alpha_mask);
+                        if (feature.uses_explicit_mask_coverage())
+                            entry.explicit_region_masks.insert(*feature.alpha_mask);
+                    }
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
                 } else if constexpr (std::is_same_v<T, StageText>) {
@@ -591,6 +596,8 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!candidate)
             return Result<FeatureContractGraph, Diagnostics>::failure(candidate.error());
         merge_closure(candidate.value(), identities);
+        candidate.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
+                                                       effective.explicit_region_masks.end());
         if (effective.requires_spatial_3d)
             candidate.value().required_features.emplace(spatial_3d_feature);
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
@@ -617,6 +624,8 @@ FeatureContractGraph::closure(std::span<const FeatureDependency> roots) const
             result.resources.insert(*r);
         if (found->second.requires_spatial_3d)
             result.required_features.emplace(spatial_3d_feature);
+        result.explicit_region_masks.insert(found->second.explicit_region_masks.begin(),
+                                            found->second.explicit_region_masks.end());
         pending.insert(pending.end(), found->second.edges.begin(), found->second.edges.end());
     }
     return Result<FeatureClosure, Diagnostics>::success(std::move(result));
@@ -753,6 +762,8 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
     if (!result)
         return result;
     merge_closure(result.value(), identities);
+    result.value().explicit_region_masks.insert(effective.explicit_region_masks.begin(),
+                                                effective.explicit_region_masks.end());
     if (effective.requires_spatial_3d)
         result.value().required_features.emplace(spatial_3d_feature);
     if (!std::ranges::includes(m_declared.required_features, result.value().required_features))

@@ -619,7 +619,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
                             "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
-                            "inputOrder", "id"})) {
+                            "inputOrder", "id", "maskMode", "maskIndex"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
@@ -702,6 +702,17 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 decoder.error(k_code_variant, "Input Region geometry does not match its shape.", p);
             region.alpha_mask = reference_field<AssetId>(decoder, *item, p, "alphaMask", "asset");
             region.alpha_threshold = number_field(decoder, *item, p, "alphaThreshold", 0.5f);
+            if (const auto* mode = field(*item, "maskMode"))
+                region.mask_mode = decoder
+                                       .enumeration<InputMaskMode>(
+                                           *mode, pointer_child(p, "maskMode"),
+                                           {{"alpha", InputMaskMode::Alpha},
+                                            {"alpha-or-luminance", InputMaskMode::AlphaOrLuminance},
+                                            {"indexed", InputMaskMode::Indexed}})
+                                       .value_or(InputMaskMode::Alpha);
+            if (const auto* key = field(*item, "maskIndex"))
+                region.mask_index = decoder.unsigned_integer<std::uint8_t>(
+                    *key, pointer_child(p, "maskIndex"), true);
             region.sample_visual_alpha =
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
             region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);

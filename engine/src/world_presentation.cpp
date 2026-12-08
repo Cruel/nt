@@ -640,6 +640,31 @@ AssetWorldPresentationResourceResolver::resolve(std::optional<core::AssetId> ass
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_region_mask(const core::AssetId& asset,
+                                                            std::string_view context)
+{
+    using Result = core::Result<WorldPreparedVisual, core::Diagnostics>;
+    const auto found = m_images.find(asset.text());
+    if (found == m_images.end())
+        return Result::failure({diagnostic("stage.region_mask_unresolved",
+                                           "Unknown Input Region mask: " + asset.text(), context)});
+    const assets::TextureAssetRequest request{.path = found->second.logical_path,
+                                              .sampler = found->second.sampler,
+                                              .retain_region_mask_coverage = true};
+    const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
+    if (!lease || !lease->asset().region_mask_coverage ||
+        !lease->asset().region_mask_coverage->valid())
+        return Result::failure({diagnostic(
+            "stage.region_mask_missing",
+            "Mandatory Input Region mask coverage is not resident: " + asset.text(), context)});
+    lease->mark_used_on_owner();
+    WorldPreparedVisual result;
+    result.texture = lease->asset();
+    result.texture_lease = *lease;
+    return Result::success(std::move(result));
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Visual& visual,
                                                        std::optional<core::MaterialId> material,
                                                        std::string_view context)

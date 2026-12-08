@@ -156,6 +156,8 @@ const inputRegion = z
     maximum: vec3.optional(),
     alphaMask: assetRefSchema.optional(),
     alphaThreshold: finite.min(0).max(1).optional(),
+    maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
+    maskIndex: z.number().int().min(1).max(255).optional(),
     sampleVisualAlpha: z.boolean().optional(),
     target: inputTarget.optional(),
     signal: compositionSchemas.emission.optional(),

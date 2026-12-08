@@ -1157,6 +1157,22 @@ private:
                     } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
                         if (region->alpha_mask)
                             image(*region->alpha_mask, location + "/inputRegion/alphaMask");
+                        if (region->mask_mode == InputMaskMode::Indexed && region->alpha_mask) {
+                            const auto* mask = asset(*region->alpha_mask);
+                            if (mask && mask->sampling != ImageSampling::Nearest)
+                                error("spatial.indexed_mask_requires_nearest",
+                                      "Indexed Input Region mask requires Nearest Image sampling.",
+                                      location + "/inputRegion/alphaMask");
+                            if (mask)
+                                for (const auto& localized : mask->localized)
+                                    if (localized.asset)
+                                        if (const auto* variant = asset(*localized.asset);
+                                            variant && variant->sampling != ImageSampling::Nearest)
+                                            error(
+                                                "spatial.indexed_mask_requires_nearest",
+                                                "Localized indexed mask requires Nearest sampling.",
+                                                location + "/inputRegion/alphaMask");
+                        }
                         if (!region->target)
                             continue;
                         const auto target_path = location + "/inputRegion/target";

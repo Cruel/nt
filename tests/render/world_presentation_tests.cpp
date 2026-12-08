@@ -125,6 +125,12 @@ public:
         m_textures.at(asset).alpha_coverage = std::move(coverage);
     }
 
+    void set_region_mask_coverage(const char* asset, assets::RegionMaskCoverage coverage)
+    {
+        m_textures.at(asset).region_mask_coverage =
+            std::make_shared<const assets::RegionMaskCoverage>(std::move(coverage));
+    }
+
     void fail_asset(const char* asset) { m_failed_asset = asset; }
     void replace_texture_handle(const char* asset, std::uint16_t handle)
     {
@@ -1089,6 +1095,62 @@ TEST_CASE("Stage Sprite Animation shares a clock and alpha sample across Camera 
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(2), {100, 100}));
     CHECK(resources.resolve_calls == 3);
     CHECK(backend.frame()->outputs[0].batch.commands()[0].texture.handle == 2);
+}
+
+TEST_CASE("Stage indexed masks pick exact keys and reject a late missing key atomically",
+          "[spatial][stage-backend][region-mask]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("mask", 1, 4, 1, MaterialTextureSampler::ClampNearest);
+    const std::array<std::uint8_t, 16> pixels{2, 2, 2, 255, 3, 3, 3, 255, 2, 2, 2, 0, 0, 0, 0, 255};
+    auto decoded = assets::decode_region_mask_coverage(pixels, 4, 1);
+    REQUIRE(decoded);
+    resources.set_region_mask_coverage("mask", std::move(*decoded));
+    StagePresentationBackend backend(resources);
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("indexed");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    const InputRegion first{.id = id<InputRegionId>("first"),
+                            .shape = Rect{0, 0, 100, 100},
+                            .alpha_mask = id<AssetId>("mask"),
+                            .input_order = 10,
+                            .mask_mode = InputMaskMode::Indexed,
+                            .mask_index = 2};
+    auto second = first;
+    second.id = id<InputRegionId>("second");
+    second.mask_index = 3;
+    second.input_order = 1;
+    sprite.attachments = {first, second};
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("stage")},
+                           stage_id};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame());
+    REQUIRE(backend.pick({10, 50}));
+    CHECK(backend.pick({10, 50})->region == first.id);
+    REQUIRE(backend.pick({40, 50}));
+    CHECK(backend.pick({40, 50})->region == second.id);
+    CHECK_FALSE(backend.pick({60, 50}));
+    CHECK_FALSE(backend.pick({90, 50}));
+    CHECK(backend.frame()->explicit_region_masks.size() == 1);
+    const auto generation = backend.generation();
+    auto& region = std::get<InputRegion>(definitions.stages.at(stage_id).nodes[1].attachments[1]);
+    region.mask_index = 4;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    CHECK_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(2), {100, 100}));
+    CHECK(backend.generation() == generation);
+    REQUIRE(backend.pick({40, 50}));
+    CHECK(backend.pick({40, 50})->region == second.id);
 }
 
 TEST_CASE("Authored Canvas regions dispatch direct Features and nested Composition exits",

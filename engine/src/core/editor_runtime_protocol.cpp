@@ -2472,7 +2472,7 @@ decode_focused_editor_document_request_text(std::string_view request_text,
             exact_fields(item,
                          {"resourceId", "sourceKind", "logicalPath", "contentHash", "byteSize",
                           "kind", "sampling", "assetId", "shaderId", "shaderStage", "shaderVariant",
-                          "retainAlphaCoverage", "width", "height"},
+                          "retainAlphaCoverage", "retainRegionMaskCoverage", "width", "height"},
                          diagnostics, path);
             if (!item.is_object())
                 continue;
@@ -2536,6 +2536,15 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.wrong_type",
                                                 "retainAlphaCoverage must be a boolean.",
                                                 path + "/retainAlphaCoverage"));
+            }
+            if (item.contains("retainRegionMaskCoverage")) {
+                if (const auto value =
+                        json_access::member_as<bool>(item, "retainRegionMaskCoverage"))
+                    entry.retain_region_mask_coverage = *value;
+                else
+                    diagnostics.push_back(error("editor_preview.wrong_type",
+                                                "retainRegionMaskCoverage must be a boolean.",
+                                                path + "/retainRegionMaskCoverage"));
             }
             optional_string("assetId", entry.asset_id);
             optional_string("shaderId", entry.shader_id);
@@ -2605,7 +2614,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     diagnostics.push_back(error("editor_preview.invalid_sampling",
                                                 "Sampling is valid only for image Assets.",
                                                 path + "/sampling"));
-                if (entry.retain_alpha_coverage && entry.kind != "image")
+                if ((entry.retain_alpha_coverage || entry.retain_region_mask_coverage) &&
+                    entry.kind != "image")
                     diagnostics.push_back(
                         error("editor_preview.invalid_alpha_coverage_requirement",
                               "Alpha coverage retention is valid only for image Assets.", path));
@@ -2614,7 +2624,8 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                     entry.resource_id != "asset:" + *entry.asset_id ||
                     (entry.kind != "video" && entry.kind != "video-alpha") || !entry.width ||
                     !entry.height || entry.sampling != "linear" || entry.retain_alpha_coverage ||
-                    entry.shader_id || entry.shader_stage || entry.shader_variant ||
+                    entry.retain_region_mask_coverage || entry.shader_id || entry.shader_stage ||
+                    entry.shader_variant ||
                     !entry.logical_path.starts_with("project:/.noveltea/build/prepared-media/"))
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",

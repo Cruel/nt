@@ -1584,6 +1584,13 @@ FocusedPreviewPresenter::build_asset_requests(
                 .retain_alpha_coverage = resource.retain_alpha_coverage};
             result.push_back(
                 {.request = typed, .cache_key = assets::make_texture_cache_key(typed, generation)});
+            if (resource.retain_region_mask_coverage) {
+                auto mask = typed;
+                mask.retain_alpha_coverage = false;
+                mask.retain_region_mask_coverage = true;
+                result.push_back({.request = mask,
+                                  .cache_key = assets::make_texture_cache_key(mask, generation)});
+            }
         } else if (resource.kind == "font") {
             const assets::FontAssetRequest typed{
                 .alias = resource.asset_id.value_or(resource.resource_id),
@@ -2531,6 +2538,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         std::make_shared<const ShaderMaterialProject>(document.shader_materials);
     std::set<core::AssetId> images;
     std::set<core::AssetId> alpha_images;
+    std::set<core::AssetId> region_mask_images;
     std::set<std::string> paths;
     for (const auto& resource : request.resources) {
         paths.insert(resource.logical_path);
@@ -2544,6 +2552,8 @@ FocusedPreviewPresenter::prepare_stage_state(
         images.insert(id.value());
         if (resource.retain_alpha_coverage)
             alpha_images.insert(id.value());
+        if (resource.retain_region_mask_coverage)
+            region_mask_images.insert(id.value());
         state.world_catalog.images.push_back({id.value(), resource.logical_path,
                                               resource.sampling == "nearest"
                                                   ? MaterialTextureSampler::ClampNearest
@@ -2654,8 +2664,15 @@ FocusedPreviewPresenter::prepare_stage_state(
                         require_image(*mesh->texture, visual_alpha);
                     require_material(mesh->material);
                 } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
-                    if (region->alpha_mask)
-                        require_image(*region->alpha_mask, true);
+                    if (region->alpha_mask) {
+                        if (!region->uses_explicit_mask_coverage())
+                            require_image(*region->alpha_mask, true);
+                        else if (!region_mask_images.contains(*region->alpha_mask))
+                            diagnostics.push_back(error(
+                                "editor_preview.manifest_asset_missing",
+                                "Explicit Input Region mask coverage is outside the manifest: " +
+                                    region->alpha_mask->text()));
+                    }
                 } else if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment)) {
                     require_material(panel->material);
                     const auto layout = std::ranges::find(

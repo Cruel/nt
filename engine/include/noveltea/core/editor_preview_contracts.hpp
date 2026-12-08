@@ -45,6 +45,7 @@ struct FocusedEditorManifestProjection {
     std::string kind;
     std::optional<std::string> sampling;
     bool retain_alpha_coverage = false;
+    bool retain_region_mask_coverage = false;
     std::optional<std::string> asset_id;
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;

@@ -125,6 +125,17 @@ local coordinates. `hitTolerance` and `inputOrder` are optional. Named regions
 without a semantic target, Composition Signal, or Layout panel remain inert.
 The legacy Room and Interactable formats are unchanged.
 
+Explicit masks use the existing Image reference `alphaMask` with an optional
+`maskMode`: `alpha` (the existing alpha-only default), `alpha-or-luminance`
+(alpha if any decoded source pixel is non-opaque; otherwise integer Rec.709 luma),
+or `indexed`. Indexed masks require Nearest sampling, including localized variants,
+and `maskIndex` in 1–255; the decoded red channel supplies the key, with zero red
+or zero alpha reserved for background. On a node, one mask asset cannot assign the
+same key to multiple regions. Missing decoded keys fail candidate preparation.
+Explicit coverage is retained as a separately keyed immutable asset realization;
+the Feature Contract includes it in package closure, prediction and mounted
+residency. Ordinary visual textures do not acquire the extra CPU channels.
+
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
 visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.

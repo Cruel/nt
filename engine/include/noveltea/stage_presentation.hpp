@@ -187,6 +187,7 @@ struct RealizedStageFrame {
     };
     std::map<StageSpriteKey, DormantMotion> dormant_motions;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
+    std::map<core::AssetId, PreparedSpriteVisual> explicit_region_masks;
     struct HotspotHighlight {
         core::PresentationHotspot definition;
         PreparedHotspotResources resources;

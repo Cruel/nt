@@ -43,6 +43,8 @@ namespace noveltea::assets {
 {
     std::string identity = "texture|" + request.path + "|" +
                            std::to_string(static_cast<std::uint32_t>(request.sampler));
+    if (request.retain_region_mask_coverage)
+        identity += "|region-mask";
     if (request.video_sample) {
         const auto& video = *request.video_sample;
         identity += "|video|" + std::to_string(video.media_path.size()) + ":" + video.media_path +

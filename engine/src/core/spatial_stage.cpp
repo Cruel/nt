@@ -193,7 +193,15 @@ bool valid_region(const InputRegion& region)
     const auto finite = [](Vec3 v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     };
-    if (!(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
+    if ((region.mask_mode != InputMaskMode::Alpha &&
+         region.mask_mode != InputMaskMode::AlphaOrLuminance &&
+         region.mask_mode != InputMaskMode::Indexed) ||
+        (region.uses_explicit_mask_coverage() &&
+         (!region.alpha_mask || region.sample_visual_alpha)) ||
+        (region.mask_mode == InputMaskMode::Indexed
+             ? (!region.mask_index || *region.mask_index == 0)
+             : region.mask_index.has_value()) ||
+        !(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
         !valid_source_uv(region.source_uv) ||
         !(region.hit_tolerance_px >= 0 &&
           region.hit_tolerance_px <= max_input_region_hit_tolerance_px) ||
@@ -798,6 +806,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     bool text_seen = false;
     bool rectangular_regions = true;
     std::set<InputRegionId> regions;
+    std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
     for (const auto& attachment : node.attachments) {
         if (const auto* camera = std::get_if<Camera>(&attachment)) {
             if (camera_seen || !valid_projection(camera->projection) ||
@@ -813,6 +822,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 (canvas && !std::holds_alternative<Rect>(region->shape)))
                 return fail<void>("spatial.invalid_input_region",
                                   "Duplicate or invalid Input Region");
+            if (region->mask_mode == InputMaskMode::Indexed &&
+                !indexed_regions.emplace(*region->alpha_mask, *region->mask_index).second)
+                return fail<void>("spatial.duplicate_mask_index",
+                                  "Indexed Input Regions on one node must have distinct keys");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",

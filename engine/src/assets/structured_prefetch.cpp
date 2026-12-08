@@ -296,6 +296,10 @@ struct StructuredAssetDependencyIndex::Impl {
                         estimate.cost.gpu_bytes = saturating_multiply(pixels, 4);
                         if (request.retain_alpha_coverage)
                             estimate.cost.prepared_cpu_bytes = pixels;
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes,
+                                saturating_add(saturating_multiply(pixels, 2u), 256u));
                         estimate.kind = PrefetchCostEstimateKind::Metadata;
                     } else {
                         // Unknown image dimensions must not force decode merely to price
@@ -303,6 +307,9 @@ struct StructuredAssetDependencyIndex::Impl {
                         estimate.cost.gpu_bytes = 16u * 1024u * 1024u;
                         if (request.retain_alpha_coverage)
                             estimate.cost.prepared_cpu_bytes = 4u * 1024u * 1024u;
+                        if (request.retain_region_mask_coverage)
+                            estimate.cost.prepared_cpu_bytes = saturating_add(
+                                estimate.cost.prepared_cpu_bytes, 8u * 1024u * 1024u + 256u);
                     }
                 } else if constexpr (std::is_same_v<T, HotspotMaskAssetRequest>) {
                     if (request.width != 0 && request.height != 0) {
@@ -346,7 +353,8 @@ struct StructuredAssetDependencyIndex::Impl {
 
     void append_asset(DescriptorAccumulator& output, const core::AssetId& id,
                       core::compiled::AssetKind expected, core::Diagnostics& collection_diagnostics,
-                      std::string_view context, bool retain_alpha_coverage = false) const
+                      std::string_view context, bool retain_alpha_coverage = false,
+                      bool retain_region_mask_coverage = false) const
     {
         const auto* asset = find_asset(id);
         if (asset == nullptr) {
@@ -360,9 +368,13 @@ struct StructuredAssetDependencyIndex::Impl {
                                "' to have the required typed kind");
             return;
         }
-        if (expected == core::compiled::AssetKind::Image)
-            output.add(texture_descriptor(*asset, source_generation, retain_alpha_coverage));
-        else if (expected == core::compiled::AssetKind::Font)
+        if (expected == core::compiled::AssetKind::Image) {
+            auto descriptor = texture_descriptor(*asset, source_generation, retain_alpha_coverage);
+            auto& request = std::get<TextureAssetRequest>(descriptor.request);
+            request.retain_region_mask_coverage = retain_region_mask_coverage;
+            descriptor.cache_key = make_texture_cache_key(request, source_generation);
+            output.add(descriptor);
+        } else if (expected == core::compiled::AssetKind::Font)
             output.add(font_descriptor(*asset, source_generation));
     }
 
@@ -752,6 +764,9 @@ struct StructuredAssetDependencyIndex::Impl {
                 },
                 resource);
         }
+        for (const auto& id : closure.value_if()->explicit_region_masks)
+            append_asset(output, id, core::compiled::AssetKind::Image, diagnostics,
+                         "Stage explicit region mask", false, true);
     }
 
     // The mounted graph carries typed Stage Text Style roots, but an inline
@@ -1289,7 +1304,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                 !region->sample_visual_alpha)
                                 m_index.m_impl->append_asset(
                                     current, *region->alpha_mask, core::compiled::AssetKind::Image,
-                                    current_diagnostics, "mounted Stage Input Region mask", true);
+                                    current_diagnostics, "mounted Stage Input Region mask",
+                                    !region->uses_explicit_mask_coverage(),
+                                    region->uses_explicit_mask_coverage());
                         } else if (const auto* layout =
                                        std::get_if<core::LayoutSurface>(&attachment)) {
                             m_index.m_impl->append_layout(current, layout->layout,

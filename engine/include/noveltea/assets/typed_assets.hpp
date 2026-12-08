@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/assets/region_mask_coverage.hpp"
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/typography.hpp"
@@ -101,6 +102,8 @@ struct TextureAssetRequest {
     bool retain_alpha_coverage = false;
     std::optional<PreparedVideoTextureSample> video_sample = std::nullopt;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
+    // Separate immutable cache realization, not an upgrade of ordinary visual alpha.
+    bool retain_region_mask_coverage = false;
 };
 
 struct TextureAlphaCoverage {
@@ -127,6 +130,7 @@ struct TextureAsset {
     std::shared_ptr<VideoTextureSource> video_source = nullptr;
     std::shared_ptr<VideoTextureSession> video_session = nullptr;
     std::shared_ptr<VideoTextureResidencyPin> video_residency_pin = nullptr;
+    std::shared_ptr<const RegionMaskCoverage> region_mask_coverage = nullptr;
 };
 
 class VideoTextureResidencyPin {

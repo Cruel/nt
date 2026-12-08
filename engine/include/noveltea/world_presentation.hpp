@@ -91,6 +91,8 @@ public:
     resolve(std::optional<core::AssetId> asset, std::optional<core::MaterialId> material,
             std::string_view context) override;
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
+    resolve_region_mask(const core::AssetId& asset, std::string_view context) override;
+    [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
     resolve_visual(const core::compiled::Visual& visual, std::optional<core::MaterialId> material,
                    std::string_view context) override;
     [[nodiscard]] core::Result<WorldPreparedHotspotResources, core::Diagnostics>
