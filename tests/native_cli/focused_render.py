@@ -158,7 +158,7 @@ def verify_pixels(path, stage, extent=(1280, 720)):
     return rgba
 
 
-def worker_witness(preparation, worker, source_root):
+def worker_witness(preparation, worker, source_root, hotspot_focus_only=False):
     env = dict(os.environ)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "NOVELTEA_ENGINE_WORKER",
                  "NOVELTEA_ENGINE_WORKER_SYSTEM_ASSET_ROOT"):
@@ -232,6 +232,68 @@ def worker_witness(preparation, worker, source_root):
                     response["pngSha256"] == digest(path.read_bytes()),
                     "Worker success identity or PNG digest mismatch")
             return verify_pixels(path, stage)
+
+        # Render an unwired, unsaved Input Region using the actual detached
+        # editor preparation, followed by the private CLI capture worker.
+        # The worker's static transport additionally needs the admitted locale
+        # catalog, which non-text interactive documents intentionally omit.
+        focus_project = base / "project-focus"
+        shutil.copytree(projects["a"], focus_project)
+        feature_lab = source_root / "tests/projects/feature-lab"
+        for relative in ("shaders/board-highlight.fs.sc", "records/materials/board-highlight.yaml"):
+            shutil.copy2(feature_lab / relative, focus_project / relative)
+        (focus_project / "records/stages/focus.yaml").write_text(
+            'id: focus\nlabel: Focus witness\ndata:\n  space: canvas-2d\n'
+            '  nodes:\n    - id: camera\n'
+            '      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n'
+            '    - id: visual\n      bounds: {x: 0, "y": 0, width: 1920, height: 1080}\n'
+            '      visual: {kind: image, image: red}\n')
+        before = authored_files(focus_project)
+        baseline_dir = base / "focus-baseline"
+        baseline_dir.mkdir(mode=0o700)
+        subprocess.run([preparation, "--emit-worker-request", focus_project, baseline_dir,
+                        "focus", "-"], check=True, timeout=60)
+        run(baseline_dir)
+        baseline_wire = json.loads((baseline_dir / "request.json").read_text())["document"]["data"]
+        draft = {"nodePath": ["visual"], "storage": "named", "selectedRegion": "triangle",
+                 "regions": [{"id": "triangle", "shape": "polygon",
+                              "polygon": [[0, 0], [1, 0], [0, 1]], "hitTolerance": 64,
+                              "alphaMask": {"$ref": {"collection": "assets", "id": "white"}},
+                              "maskMode": "indexed", "maskIndex": 255,
+                              "highlight": {"kind": "material", "materialApplication": {
+                                  "material": {"$ref": {"collection": "materials", "id": "board-highlight"}},
+                                  "parameters": {}, "textures": {}}}}]}
+        draft_file = base / "focus-draft.json"
+        draft_file.write_bytes(canonical(draft))
+        focus_dir = base / "focus-live"
+        focus_dir.mkdir(mode=0o700)
+        subprocess.run([preparation, "--emit-worker-request", focus_project, focus_dir,
+                        "focus", "-", draft_file], check=True, timeout=60)
+        request_file = focus_dir / "request.json"
+        request = json.loads(request_file.read_text())
+        document = request["document"]
+        require(document["data"]["hotspotFocus"] == {"nodePath": ["visual"], "regionId": "triangle"},
+                "Native preparation lost the draft Focus selector")
+        document["data"].setdefault("localization", baseline_wire["localization"])
+        document["revision"] = digest(canonical({"sourceRevision": request["sourceRevision"],
+                                                 "resourceRevision": document["resourceRevision"],
+                                                 "data": document["data"]}))
+        request_file.write_bytes(canonical(request))
+        run(focus_dir)
+        bw, bh, baseline_pixels = decode_png(baseline_dir / "frame.png")
+        fw, fh, focus_pixels = decode_png(focus_dir / "frame.png")
+        def pixel(pixels, width, height, u, v):
+            offset = (int(v * height) * width + int(u * width)) * 4
+            return pixels[offset:offset + 4]
+        require(pixel(focus_pixels, fw, fh, .2, .2) != pixel(baseline_pixels, bw, bh, .2, .2),
+                "The selected unwired custom Material did not render within the triangle")
+        for u, v in ((.8, .8), (.52, .5)):
+            require(pixel(focus_pixels, fw, fh, u, v) == pixel(baseline_pixels, bw, bh, u, v),
+                    "Highlight escaped the undilated polygon (including the hit-tolerance band)")
+        require(authored_files(focus_project) == before, "Focus preview wrote authored sources")
+        print("Unsaved indexed polygon HotspotOverlay worker witness passed.")
+        if hotspot_focus_only:
+            return
 
         pixels = successful_frame(prepare("layered"), "layered")
         require(successful_frame(prepare("camera", camera="/camera"), "layered") == pixels,
@@ -1525,6 +1587,7 @@ if __name__ == "__main__":
     parser.add_argument("--room-query-only", action="store_true")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--stage-text-only", action="store_true")
+    parser.add_argument("--hotspot-focus-only", action="store_true")
     parser.add_argument("--ffmpeg", type=Path)
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
@@ -1534,4 +1597,5 @@ if __name__ == "__main__":
     else:
         if not args.preparation:
             parser.error("--worker requires --preparation")
-        worker_witness(args.preparation.resolve(), args.worker.resolve(), args.source_root.resolve())
+        worker_witness(args.preparation.resolve(), args.worker.resolve(), args.source_root.resolve(),
+                       args.hotspot_focus_only)

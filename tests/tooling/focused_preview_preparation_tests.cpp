@@ -226,24 +226,37 @@ int main(int argc, char** argv)
                              .dump();
             return 0;
         }
-        if (argc == 6 && std::string_view(argv[1]) == "--emit-worker-request") {
+        if ((argc == 6 || argc == 7) && std::string_view(argv[1]) == "--emit-worker-request") {
             const auto root = fs::canonical(argv[2]);
             const auto private_root = fs::canonical(argv[3]);
             std::string error;
             auto session = authoring::ProjectSession::open_editor(root, error);
             require(session != nullptr, error);
-            const auto snapshot = session->prepare_focused_working(0, "stage", argv[4]);
+            const bool focus = argc == 7;
+            const auto snapshot = session->prepare_focused_working(
+                0, "stage", argv[4], "", focus ? std::set<std::string>{"assets/white", "materials/board-highlight"}
+                                                : std::set<std::string>{}, focus);
             require(snapshot.accepted, snapshot.error);
             cli::FocusedStageOptions options{
                 .id = argv[4], .request_id = "worker-witness", .width = 1280, .height = 720};
             if (std::string_view(argv[5]) != "-")
                 options.camera = argv[5];
+            if (focus) {
+                options.context = cli::FocusedPreparationContext::InteractiveEditor;
+                options.editor_sample_time_ms = 0;
+                std::ifstream draft(argv[6]);
+                require(bool(draft), "Could not read detached Focus draft.");
+                draft >> options.hotspot_focus;
+            }
             const auto result = cli::prepare_focused_stage(snapshot, root, private_root, options);
             std::string diagnostics;
             for (const auto& item : result.diagnostics)
                 diagnostics += item.message + "\n";
             require(result.prepared.has_value(), diagnostics);
             const auto& prepared = *result.prepared;
+            require(session->working_revision() == 0 &&
+                        cli::verify_focused_source_revisions(snapshot, root),
+                    "Worker preparation modified the admitted source.");
             const nlohmann::json request{{"schema", "noveltea.engine-render-request"},
                                          {"version", 1},
                                          {"operation", "render-frame"},
