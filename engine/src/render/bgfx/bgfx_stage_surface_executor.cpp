@@ -485,7 +485,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             continue;
         }
         const bool complete =
-            m_geometry.submit_batch(std::get<QuadBatch>(pass.content), view, 1, clip, true);
+            m_geometry.submit_batch(std::get<QuadBatch>(pass.content), view, 1, clip, true,
+                                    StageTextRasterTarget{pass.viewport, extent});
         if (!complete)
             return recover({{.code = "stage.canvas_submission_failed",
                              .message = "Canvas surface quad submission failed"}});

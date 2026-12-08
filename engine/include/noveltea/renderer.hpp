@@ -114,6 +114,14 @@ class RetainedDirectCanvasBatch;
 using RetainedDirectCanvasBatchLease = std::shared_ptr<const RetainedDirectCanvasBatch>;
 using PreparedStageTextDraw = std::function<void(std::uint16_t, std::optional<RasterScissor>)>;
 
+// Canvas producer surfaces can cover a cropped reference viewport while using
+// the full retained raster allocation. Glyph phase and raster tier must use
+// that pass's projection, rather than the final world raster.
+struct StageTextRasterTarget {
+    Rect viewport;
+    RenderSurfaceExtent extent;
+};
+
 class Renderer {
 public:
     Renderer();
@@ -243,7 +251,8 @@ public:
     void draw_active_text(const ActiveTextLayout& layout);
     [[nodiscard]] std::optional<PreparedStageTextDraw>
     prepare_stage_text_draw(const StageTextPaint& paint, bool validation_only = false,
-                            bool direct_canvas = false);
+                            bool direct_canvas = false,
+                            std::optional<StageTextRasterTarget> target = std::nullopt);
     TextMetrics measure_text(FontHandle font, std::string_view text, float size) const;
 
     const char* renderer_name() const;

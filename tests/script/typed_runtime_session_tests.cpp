@@ -364,7 +364,8 @@ void configure_scene_fast_forward_flow(nlohmann::json& document)
     opening["terminal"] = {{"kind", "complete-game"}};
 }
 
-core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string source_name)
+core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string source_name,
+                                                std::optional<std::string> active_text = {})
 {
     auto document = load_document("dialogue-program.json");
     for (auto& dialogue : document["definitions"]["dialogues"]) {
@@ -393,6 +394,17 @@ core::CompiledProject make_dialogue_cue_project(nlohmann::json cues, std::string
             {"edges", nlohmann::json::array()},
             {"entryBlockId", "start"},
         };
+        if (active_text) {
+            auto& segments = dialogue["program"]["blocks"][0]["segments"];
+            segments[0]["text"] = {{"markup", "active-text"},
+                                   {"source", {{"kind", "inline"}, {"text", *active_text}}}};
+            auto next = segments[0];
+            next["id"] = "history";
+            next["text"] = {{"markup", "plain"},
+                            {"source", {{"kind", "inline"}, {"text", "Next line"}}}};
+            next["cues"] = nlohmann::json::array();
+            segments.push_back(std::move(next));
+        }
         dialogue["completion"] = {{"kind", "end"}};
     }
     document["entrypoint"] = {{"kind", "dialogue"},
@@ -6263,6 +6275,84 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     CHECK(presentation.audio_operations.back().purpose ==
           core::compiled::AudioPurpose::SoundEffect);
     CHECK(presentation.audio_operations.back().causality == core::compiled::AudioCausality::Causal);
+}
+
+TEST_CASE("Resolved semantic dialogue replay preserves page identity and exactly-once history",
+          "[typography][semantic-replay]")
+{
+    const std::string text = "A[page][pause 1s lock]B[page 600ms]C[nw]";
+    auto project =
+        make_dialogue_cue_project(nlohmann::json::array(), "typography-semantic-replay.json", text);
+    std::vector<core::RuntimeInputMessage> recorded;
+    struct Witness {
+        std::string segment;
+        double reveal;
+        std::size_t page;
+        std::vector<std::string> history;
+        bool operator==(const Witness&) const = default;
+    };
+    std::vector<Witness> expected;
+    for (bool replay : {false, true}) {
+        test_support::MemoryScriptSource sources;
+        ScriptRuntime runtime;
+        REQUIRE(runtime.initialize({&sources}));
+        prepare_project_scripts(runtime, project);
+        FakePresentationRuntime presentation;
+        core::TypedMemorySaveSlotStore saves;
+        auto created =
+            test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+        REQUIRE(created);
+        auto session = std::move(created).value();
+        const auto started = session->dispatch(core::StartRuntimeInput{});
+        REQUIRE(started.diagnostics.empty());
+        const auto& initial = published_view(started);
+        REQUIRE(initial.dialogue);
+        REQUIRE(initial.dialogue->segment);
+        const auto frame = initial.dialogue->frame;
+        const auto dialogue = initial.dialogue->dialogue;
+        const auto segment = *initial.dialogue->segment;
+        REQUIRE(initial.text_log.entries.size() == 1);
+        if (!replay) {
+            // Record committed advances, including the page-only boundary. No
+            // pointer, frame delta, locked-pause timer or visual feather state.
+            for (const auto [progress, page] : std::array<std::pair<double, std::size_t>, 5>{
+                     {{1.0 / 3, 0}, {1.0 / 3, 1}, {2.0 / 3, 1}, {2.0 / 3, 2}, {1.0, 2}}})
+                recorded.emplace_back(core::AdvanceDialogueRevealInput{frame, dialogue, segment,
+                                                                       progress, false, page});
+            recorded.emplace_back(core::ContinueInput{});
+        }
+        REQUIRE(session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+        for (std::size_t i = 0; i < recorded.size(); ++i) {
+            const auto step = session->dispatch(recorded[i]);
+            REQUIRE(step.diagnostics.empty());
+            const auto& view = published_view(step);
+            REQUIRE(view.dialogue);
+            REQUIRE(view.dialogue->segment);
+            Witness witness{view.dialogue->segment->text(),
+                            view.dialogue->reveal_progress,
+                            view.dialogue->reveal_page,
+                            {}};
+            for (const auto& entry : view.text_log.entries)
+                witness.history.push_back(entry.text);
+            REQUIRE(witness.history.size() == (i + 1 == recorded.size() ? 2 : 1));
+            CHECK(witness.history.front() == text);
+            if (i + 1 == recorded.size()) {
+                CHECK(witness.segment == "history");
+                CHECK(witness.page == 0);
+                CHECK(witness.reveal == 0.0);
+                CHECK(witness.history.back() == "Next line");
+            } else {
+                const auto& advance = std::get<core::AdvanceDialogueRevealInput>(recorded[i]);
+                CHECK(witness.reveal == advance.progress);
+                CHECK(witness.page == *advance.page);
+            }
+            if (replay)
+                CHECK(witness == expected[i]);
+            else
+                expected.push_back(std::move(witness));
+        }
+        REQUIRE(session->dispatch(core::EndPlaybackInput{}).diagnostics.empty());
+    }
 }
 
 TEST_CASE("Dialogue fast-forward suppresses unreached disposable audio and skippable camera cues")

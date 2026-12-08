@@ -187,7 +187,8 @@ public:
         const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
         bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
         const StageTextPaint* stage = nullptr, bool validation_only = false,
-        bgfx_backend::DirectCanvasArena* reserved = nullptr);
+        bgfx_backend::DirectCanvasArena* reserved = nullptr,
+        std::optional<StageTextRasterTarget> target = std::nullopt);
 
 private:
     const CachedGlyph* ensure_glyph(const PositionedGlyph& glyph, uint8_t phase, bool requires_sdf)
@@ -444,7 +445,8 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
 std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     const ActiveTextLayout& layout, FontHandle font, const ShaderMaterialProject* materials,
     bgfx_backend::BgfxMaterialBinder* material_binder, bool viewport_local_target,
-    const StageTextPaint* stage, bool validation_only, bgfx_backend::DirectCanvasArena* reserved)
+    const StageTextPaint* stage, bool validation_only, bgfx_backend::DirectCanvasArena* reserved,
+    std::optional<StageTextRasterTarget> target)
 {
     if (!bgfx::isValid(m_program) || material_binder == nullptr) {
         return std::nullopt;
@@ -509,16 +511,22 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             // Stage shaping is retained in reference coordinates at scale 1.
             // Rasterize eligible labels at the actual Canvas target density,
             // including the projected translation in the physical X phase.
-            const auto sx = static_cast<float>(m_presentation.world_raster.size.width) /
-                            m_presentation.reference.size.width;
-            const auto sy = static_cast<float>(m_presentation.world_raster.size.height) /
-                            m_presentation.reference.size.height;
+            const auto sx = target
+                                ? static_cast<float>(target->extent.width) / target->viewport.width
+                                : static_cast<float>(m_presentation.world_raster.size.width) /
+                                      m_presentation.reference.size.width;
+            const auto sy =
+                target ? static_cast<float>(target->extent.height) / target->viewport.height
+                       : static_cast<float>(m_presentation.world_raster.size.height) /
+                             m_presentation.reference.size.height;
             if (std::isfinite(sx) && std::isfinite(sy) && sx > 0 && sy > 0) {
                 positioned.raster_pixel_size = static_cast<float>(text::normalize_raster_pixel_size(
                     positioned.logical_pixel_size * std::max(sx, sy)));
                 if (text::select_glyph_raster_mode(positioned.raster_pixel_size, requires_sdf) ==
                     text::GlyphRasterMode::Grayscale) {
-                    const float physical_x = (placement.x + stage->transform[12]) * sx;
+                    const float physical_x = (placement.x + stage->transform[12] -
+                                              (target ? target->viewport.x : 0.0f)) *
+                                             sx;
                     if (std::isfinite(physical_x)) {
                         placement.phase = text::physical_subpixel_phase(physical_x);
                         placement.x -= (physical_x - std::floor(physical_x)) / sx;
@@ -1026,9 +1034,9 @@ void Renderer::draw_active_text(const ActiveTextLayout& layout)
     }
 }
 
-std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const StageTextPaint& paint,
-                                                                       bool validation_only,
-                                                                       bool direct_canvas)
+std::optional<PreparedStageTextDraw>
+Renderer::prepare_stage_text_draw(const StageTextPaint& paint, bool validation_only,
+                                  bool direct_canvas, std::optional<StageTextRasterTarget> target)
 {
     auto* text = static_cast<BgfxTextRenderer*>(m_text_renderer);
     if (!text || !paint.layout)
@@ -1039,10 +1047,10 @@ std::optional<PreparedStageTextDraw> Renderer::prepare_stage_text_draw(const Sta
     inputs.paint_dimensions = {paint.layout->bounds.width, paint.layout->bounds.height};
     inputs.time_seconds = static_cast<float>(paint.time_seconds);
     text->set_standard_inputs(inputs);
-    return text->prepare_active_text(*paint.layout, FontHandle{m_default_text_font},
-                                     m_shader_materials, m_render_host->material_binder.get(),
-                                     false, &paint, validation_only,
-                                     direct_canvas ? &m_render_host->direct_stage_text : nullptr);
+    return text->prepare_active_text(
+        *paint.layout, FontHandle{m_default_text_font}, m_shader_materials,
+        m_render_host->material_binder.get(), false, &paint, validation_only,
+        direct_canvas ? &m_render_host->direct_stage_text : nullptr, target);
 }
 
 } // namespace noveltea

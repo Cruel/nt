@@ -364,10 +364,11 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
     REQUIRE(text.layout);
     REQUIRE_FALSE(text.layout->glyphs.empty());
     REQUIRE(text.material_resources);
-    REQUIRE(text.material_resources->bindings.contains("caption-fx"));
+    const auto binding_key =
+        std::pair{std::string("caption-fx"), std::vector<MaterialTextureOverride>{}};
+    REQUIRE(text.material_resources->bindings.contains(binding_key));
     const auto retained_text = text;
-    const auto retained_program =
-        text.material_resources->bindings.at("caption-fx").program->handle;
+    const auto retained_program = text.material_resources->bindings.at(binding_key).program->handle;
     CHECK(text.layout->visible_text == "Localized Stage Text");
     CHECK(text.fonts.front()->resolved_alias.starts_with("__focused-text/"));
     for (const auto& glyph : text.layout->glyphs) {
@@ -457,7 +458,7 @@ TEST_CASE("Focused Stage Text admits localized private fonts and scrubs reveal",
                                 .transform = core::identity_matrix,
                                 .material_resources = retained_text.material_resources};
     CHECK(renderer.prepare_stage_text_draw(replay, true).has_value());
-    CHECK(retained_text.material_resources->bindings.at("caption-fx").program->handle ==
+    CHECK(retained_text.material_resources->bindings.at(binding_key).program->handle ==
           retained_program);
 
     // The retained packet needs neither a current catalog nor fresh transient

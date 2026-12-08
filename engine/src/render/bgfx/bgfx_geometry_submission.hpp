@@ -40,7 +40,9 @@ public:
     bool ready() const noexcept;
     bool world_mesh_ready() const noexcept;
     void set_stage_text_preparer(
-        std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool)> prepare)
+        std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool,
+                                                           std::optional<StageTextRasterTarget>)>
+            prepare)
     {
         m_prepare_text = std::move(prepare);
     }
@@ -49,7 +51,8 @@ public:
     void submit_ui_batch(const QuadBatch&, std::uint16_t view, float opacity,
                          std::optional<RasterScissor> clip);
     bool submit_batch(const QuadBatch&, std::uint16_t view, float opacity,
-                      std::optional<RasterScissor> clip, bool require_complete = false);
+                      std::optional<RasterScissor> clip, bool require_complete = false,
+                      std::optional<StageTextRasterTarget> target = std::nullopt);
     bool submit_material_quad(const QuadCommand&, std::uint16_t view,
                               std::optional<RasterScissor> clip);
     bool submit_premultiplied_quad(const QuadCommand&, std::uint16_t view, bool blend,
@@ -101,9 +104,11 @@ public:
 private:
     template<class GetView>
     bool submit_ordered(const QuadBatch&, float opacity, GetView, std::optional<RasterScissor>,
-                        bool require_complete, bool explicit_clip);
+                        bool require_complete, bool explicit_clip,
+                        std::optional<StageTextRasterTarget> target = std::nullopt);
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
-                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip);
+                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
+                     std::optional<StageTextRasterTarget> target);
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
                              std::optional<RasterScissor> clip);
     bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,
@@ -114,7 +119,9 @@ private:
     const ShaderMaterialProject* const& m_shader_materials;
     const ShaderStandardInputs& m_shader_standard_inputs;
     const ShaderMaterialProject& m_builtin_hotspot_materials;
-    std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool)> m_prepare_text;
+    std::function<std::optional<PreparedStageTextDraw>(const StageTextPaint&, bool,
+                                                       std::optional<StageTextRasterTarget>)>
+        m_prepare_text;
     std::size_t m_direct_canvas_next_budget = 0;
     std::size_t m_direct_text_next_budget = 0;
     uint16_t m_quad_program = UINT16_MAX;

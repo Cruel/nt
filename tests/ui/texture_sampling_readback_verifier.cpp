@@ -109,6 +109,28 @@ TEST_CASE("ActiveText SDF style batches and offset shadow remain isolated")
     CHECK(count(775, 940, magenta) > 10);
     CHECK(count(775, 940, green) == 0);
     CHECK(count(340, 415, green) == 0);
+    // The offset green shadow has exactly one allowed destination. Any green
+    // in an adjacent glyph, the source tile, or an otherwise empty gap is bleed.
+    CHECK(count(0, 415, green) == 0);
+    CHECK(count(580, 1920, green) == 0);
     CHECK(count(1375, 1780, white) == 0);
     CHECK(count(1375, 1780, green) == 0);
+}
+
+TEST_CASE("ActiveText UI target preserves four physical subpixel phases")
+{
+    const Image image = read_ppm(std::filesystem::path(NOVELTEA_TEXTURE_SAMPLING_PPM));
+    REQUIRE(image.width == 1920);
+    REQUIRE(image.height == 1080);
+    std::array<std::vector<std::uint8_t>, 4> samples;
+    for (std::size_t phase = 0; phase < samples.size(); ++phase) {
+        const int left = 192 + 400 * static_cast<int>(phase);
+        auto& sample = samples[phase];
+        for (int y = 760; y < 840; ++y)
+            for (int x = left; x < left + 120; ++x)
+                sample.push_back(image.rgb[(static_cast<std::size_t>(y) * image.width + x) * 3]);
+        CHECK(std::ranges::count_if(sample, [](auto value) { return value > 180; }) > 100);
+        for (std::size_t prior = 0; prior < phase; ++prior)
+            CHECK(sample != samples[prior]);
+    }
 }

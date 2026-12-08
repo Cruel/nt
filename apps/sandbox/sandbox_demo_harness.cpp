@@ -210,6 +210,7 @@ struct SandboxDemoHarness::Impl {
         renderer.draw_2d(batch);
         submit_decoration_samples();
         submit_sdf_style_samples();
+        submit_subpixel_text_samples();
     }
 
     void submit_glyph_atlas_samples(QuadBatch& batch)
@@ -388,6 +389,34 @@ struct SandboxDemoHarness::Impl {
         append(800, "B", second, 1);
         // The default text shader ignores reveal; zero-progress geometry must be omitted.
         append(1400, "A", first, 0);
+        renderer.draw_active_text(active);
+    }
+
+    void submit_subpixel_text_samples()
+    {
+        if (!sampling_render_font)
+            return;
+        ActiveTextLayout active;
+        active.bounds = {0, 760, 1920, 80};
+        // This goes through the real ActiveText UI-target glyph placement
+        // path, not the raw atlas sampling quads above.
+        for (int phase = 0; phase < 4; ++phase) {
+            Text sample;
+            sample.font = sampling_render_font;
+            sample.value = "AVAV";
+            sample.style.size = 24.0f;
+            sample.bounds = {200.0f + 400.0f * phase + 0.25f * phase, 770, 180, 60};
+            const auto shaped = renderer.layout_text(sample);
+            for (const auto& line : shaped.lines)
+                for (const auto& run : line.visual_runs)
+                    for (const auto& glyph : run.glyphs) {
+                        ActiveTextGlyphVisual visual;
+                        visual.color = {1, 1, 1, 1};
+                        visual.shaped_glyph = glyph;
+                        visual.has_shaped_glyph = true;
+                        active.glyphs.push_back(std::move(visual));
+                    }
+        }
         renderer.draw_active_text(active);
     }
 
