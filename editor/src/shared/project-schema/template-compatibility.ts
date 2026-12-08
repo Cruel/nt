@@ -9,6 +9,7 @@ interface SpatialNodeFeatures {
   transform?: { billboard?: string };
   camera?: { projection: string };
   inputRegion?: { shape: string };
+  inputRegions?: { shape: string }[];
   mesh?: unknown;
 }
 
@@ -25,7 +26,8 @@ export function spatialRequiredFeatures(
       node.mesh ||
       (billboard && billboard !== 'none') ||
       (node.camera && node.camera.projection !== 'canvas-2d') ||
-      node.inputRegion?.shape === 'box'
+      node.inputRegion?.shape === 'box' ||
+      node.inputRegions?.some((region) => region.shape === 'box')
     )
       return ['spatial-3d'];
     for (const child of node.children ?? []) pending.push(child);

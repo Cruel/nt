@@ -455,6 +455,15 @@ export function lowerSpatialAuthoringProject(
       textures: fields.materialTextures ?? [],
     };
   };
+  const lowerRegion = <T extends NonNullable<StageNodeData['inputRegion']>>(region: T) => {
+    const { alphaMask, target, signal, ...geometry } = region;
+    return {
+      ...geometry,
+      ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
+      ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
+      ...(signal ? { signal: lowerSignal(signal) } : {}),
+    };
+  };
   const lowerNode = (node: StageNodeData): StageNodeWire => {
     const {
       visual,
@@ -462,6 +471,7 @@ export function lowerSpatialAuthoringProject(
       flattenMaterialApplication,
       mesh,
       inputRegion,
+      inputRegions,
       layoutSurface,
       text,
       composition,
@@ -517,19 +527,8 @@ export function lowerSpatialAuthoringProject(
             })(),
           }
         : {}),
-      ...(inputRegion
-        ? {
-            inputRegion: (() => {
-              const { alphaMask, target, signal, ...geometry } = inputRegion;
-              return {
-                ...geometry,
-                ...(alphaMask ? { alphaMask: assetRef(alphaMask)! } : {}),
-                ...(target ? { target: { ...target, room: roomRef(target.room.$ref.id) } } : {}),
-                ...(signal ? { signal: lowerSignal(signal) } : {}),
-              };
-            })(),
-          }
-        : {}),
+      ...(inputRegion ? { inputRegion: lowerRegion(inputRegion) } : {}),
+      ...(inputRegions ? { inputRegions: inputRegions.map(lowerRegion) } : {}),
       ...(layoutSurface
         ? {
             layoutSurface: (() => {

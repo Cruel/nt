@@ -140,8 +140,17 @@ struct InputRegion {
     bool canvas_bounds_linked = false;
     // Passive editor-only Room hotspot identity, including inert drafts.
     std::optional<HotspotId> room_authoring_hotspot = std::nullopt;
+    // Optional simple polygon in normalized coordinates within the Rect.
+    // Empty means the entire rectangle, preserving existing V1 lowering.
+    std::vector<Vec2> polygon = {};
+    float hit_tolerance_px = 0;
+    // V1 Room/Interactable Hotspots rank input_order only within their owner.
+    bool legacy_owner_order = false;
     bool operator==(const InputRegion&) const = default;
 };
+
+inline constexpr float max_input_region_hit_tolerance_px = 64;
+inline constexpr std::size_t max_input_region_polygon_vertices = 128;
 
 struct LayoutSurface {
     LayoutId layout;
@@ -586,9 +595,11 @@ struct SpatialPickCandidate {
     std::optional<SpatialHitResult> hit;
     float distance;
     bool opaque_occluder = false;
+    std::int32_t input_order = 0;
 };
 
-// Nearest visible hit, with stable input order for ties; opaque geometry may have no input region.
+// Visible hits sort by input priority, then depth and stable authored order.
+// Opaque geometry may have no input region.
 [[nodiscard]] std::optional<SpatialHitResult>
 pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
 

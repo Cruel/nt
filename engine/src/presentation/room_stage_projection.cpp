@@ -223,9 +223,17 @@ void add_region(StageNode& node, const HotspotId& id, const compiled::RectHotspo
                   region_uv.width / owner_uv.width * owner_bounds.width,
                   region_uv.height / owner_uv.height * owner_bounds.height};
     }
-    node.attachments.emplace_back(InputRegion{identifier<InputRegionId>(id.text()), bounds, mask,
-                                              1.0f / 255.0f, !rect, admits_input, order, region_uv,
-                                              include_max_x, include_max_y});
+    node.attachments.emplace_back(InputRegion{.id = identifier<InputRegionId>(id.text()),
+                                              .shape = bounds,
+                                              .alpha_mask = mask,
+                                              .alpha_threshold = 1.0f / 255.0f,
+                                              .sample_visual_alpha = !rect,
+                                              .admits_input = admits_input,
+                                              .input_order = order,
+                                              .source_uv = region_uv,
+                                              .include_max_x = include_max_x,
+                                              .include_max_y = include_max_y,
+                                              .legacy_owner_order = true});
 }
 
 Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, bool exploration)

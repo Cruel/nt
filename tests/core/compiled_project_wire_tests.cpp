@@ -195,6 +195,54 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
+TEST_CASE("Named planar Input Regions decode normalized geometry without replacing V1 shapes",
+          "[spatial][input-region]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"visual","bounds":{"x":10,"y":20,"width":100,"height":50},
+         "inputRegions":[
+           {"id":"triangle","shape":"polygon","polygon":[[0,0],[1,0],[0,1]],
+            "hitTolerance":4,"inputOrder":3},
+           {"id":"square","shape":"normalized-rect","rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
+           {"id":"old-rect","shape":"rect","rect":{"x":10,"y":20,"width":10,"height":10}}
+         ]}
+      ]}
+    ])");
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    const auto& attachments =
+        project.value().spatial()->stages.begin()->second.nodes[1].attachments;
+    REQUIRE(attachments.size() == 3);
+    const auto& triangle = std::get<InputRegion>(attachments[0]);
+    CHECK(triangle.id.text() == "triangle");
+    CHECK(triangle.polygon.size() == 3);
+    CHECK(triangle.hit_tolerance_px == 4);
+    CHECK(triangle.input_order == 3);
+    CHECK_FALSE(triangle.admits_input);
+    CHECK(triangle.canvas_bounds_linked);
+    const auto& square = std::get<InputRegion>(attachments[1]);
+    CHECK(square.polygon.size() == 4);
+    CHECK(square.polygon[0] == Vec2{0.25f, 0.25f});
+    auto& regions = document["stages"][0]["nodes"][1]["inputRegions"];
+    SECTION("duplicate region ID") { regions[1]["id"] = "triangle"; }
+    SECTION("missing region ID") { regions[0].erase("id"); }
+    SECTION("out of range UV") { regions[0]["polygon"][1][0] = 1.1; }
+    SECTION("self intersecting polygon")
+    {
+        regions[0]["polygon"] = nlohmann::json::parse("[[0,0],[1,1],[0,1],[1,0]]");
+    }
+    SECTION("negative tolerance") { regions[0]["hitTolerance"] = -1; }
+    SECTION("wrong geometry") { regions[0]["minimum"] = {0, 0, 0}; }
+    SECTION("mixed singular and plural")
+    {
+        document["stages"][0]["nodes"][1]["inputRegion"] = {{"shape", "bounds"}};
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
 {
     auto document = fixture("minimal");

@@ -792,6 +792,137 @@ TEST_CASE("Canvas raster crops retain source UV and exclude authored interior ed
     CHECK(*center == Vec2{960, 540});
 }
 
+TEST_CASE("Canvas polygon coverage and logical hit tolerance preserve exact priority",
+          "[spatial][input-region]")
+{
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const auto mount_key = mount(shell(), "main", "canvas").key;
+    InputRegion triangle{.id = id<InputRegionId>("triangle"),
+                         .shape = Rect{0, 0, 100, 100},
+                         .polygon = {{0, 0}, {1, 0}, {0, 1}},
+                         .hit_tolerance_px = 5};
+    CHECK(pick_canvas_region(occurrence, triangle, {20, 20}, identity_matrix));
+    CHECK_FALSE(pick_canvas_region(occurrence, triangle, {80, 80}, identity_matrix));
+
+    CanvasStageOutputFrame frame{mount_key, occurrence, {0, 0, 200, 200}, true, {}, {}};
+    frame.projection.reference_size = {100, 100};
+    auto view = identity_matrix;
+    view[0] = view[5] = 2;
+    frame.regions.push_back({occurrence, triangle, identity_matrix, view});
+    // Camera zoom does not magnify the tolerance measured in project reference pixels.
+    CHECK_FALSE(pick_canvas_output(frame, {108, 104}));
+    const auto forgiven = pick_canvas_output(frame, {104, 102});
+    REQUIRE(forgiven);
+    CHECK(forgiven->node == occurrence);
+    InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{50, 50, 20, 20}};
+    frame.regions.push_back({other, exact, identity_matrix, view});
+    const auto winner = pick_canvas_output(frame, {104, 102});
+    REQUIRE(winner);
+    CHECK(winner->node == other);
+    frame.regions.front().region.input_order = 100;
+    CHECK(pick_canvas_output(frame, {104, 102})->node == other);
+    frame.regions.back().region.shape = Rect{0, 0, 100, 100};
+    CHECK(pick_canvas_output(frame, {40, 40})->node == occurrence);
+    // Legacy cross-owner precedence remains painter order, not local hotspot priority.
+    frame.regions.front().region.legacy_owner_order = true;
+    frame.regions.back().region.legacy_owner_order = true;
+    frame.regions.back().region.input_order = 200;
+    CHECK(pick_canvas_output(frame, {40, 40})->node == occurrence);
+
+    const SpatialRay ray{{0, 0, 5}, {0, 0, -1}, .1f, 20};
+    triangle.hit_tolerance_px = 0;
+    const auto near_hit = pick_input_region(occurrence, triangle, ray, identity_matrix);
+    REQUIRE(near_hit);
+    auto far_world = identity_matrix;
+    far_world[14] = -2;
+    const auto far_hit = pick_input_region(other, frame.regions.back().region, ray, far_world);
+    REQUIRE(far_hit);
+    CHECK(pick_world_hit({{near_hit, 5}, {far_hit, 7, false, 1}})->node == other);
+    CHECK(pick_world_hit({{near_hit, 5}, {far_hit, 7, false, 1}, {std::nullopt, 6, true}})->node ==
+          occurrence);
+
+    auto invalid = node("invalid");
+    triangle.hit_tolerance_px = -1;
+    invalid.attachments.emplace_back(triangle);
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.hit_tolerance_px = 0;
+    triangle.polygon = {{0, 0}, {1, 0}, {2, 1}};
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.polygon = {{0, 0}, {1, 1}, {0, 1}, {1, 0}};
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.polygon = {{0, 0}, {1, 0}, {0, 1}};
+    triangle.hit_tolerance_px = max_input_region_hit_tolerance_px + 1;
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+    triangle.hit_tolerance_px = 5;
+    invalid.attachments.front() = triangle;
+    CHECK(validate_stage_node(invalid, StageSpace::World3D));
+    triangle.sample_visual_alpha = true;
+    invalid.attachments.front() = triangle;
+    CHECK_FALSE(validate_stage_node(invalid, StageSpace::Canvas2D));
+}
+
+TEST_CASE("World planar hit tolerance respects projected edges and opaque occlusion",
+          "[spatial][input-region]")
+{
+    const auto occurrence = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const Rect viewport{0, 0, 100, 100};
+    const CameraProjection projection = Orthographic3D{10, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame frame{mount(shell(), "main", "world").key,
+                                occurrence,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    auto world = identity_matrix;
+    world[14] = -6;
+    const InputRegion region{.id = id<InputRegionId>("plane"),
+                             .shape = Rect{-1, -1, 2, 2},
+                             .input_order = 100,
+                             .hit_tolerance_px = 4};
+    frame.regions.push_back({occurrence, region, world});
+    CHECK_FALSE(pick_world_output(frame, {65, 50}));
+    const auto forgiven = pick_world_output(frame, {63, 50});
+    REQUIRE(forgiven);
+    CHECK(forgiven->node == occurrence);
+    CHECK(forgiven->local_position.x == Approx(1));
+    REQUIRE(forgiven->uv);
+    CHECK(forgiven->uv->x == Approx(1));
+    REQUIRE(forgiven->ray_distance);
+    CHECK(*forgiven->ray_distance == Approx(6));
+    REQUIRE(forgiven->surface_normal);
+    CHECK(*forgiven->surface_normal == Vec3{0, 0, 1});
+
+    auto far = world;
+    far[14] = -7;
+    const InputRegion exact{.id = id<InputRegionId>("exact"), .shape = Rect{1, -1, 2, 2}};
+    frame.regions.push_back({other, exact, far});
+    const auto winner = pick_world_output(frame, {63, 50});
+    REQUIRE(winner);
+    CHECK(winner->node == other);
+    frame.regions.pop_back();
+    auto wall = world;
+    wall[14] = -3;
+    // An opaque mesh covering the pointer but not the original region edge still blocks.
+    frame.draws.push_back(
+        {other, 0, Mesh{.primitive = MeshPrimitive::Plane}, wall, Rect{1.2f, -1, 1, 2}, false});
+    CHECK_FALSE(pick_world_output(frame, {63, 50}));
+    // An opaque mesh covering the nearest exact point blocks the fallback as well.
+    frame.draws.back().shape = Rect{.9f, -.5f, .2f, 1};
+    CHECK_FALSE(pick_world_output(frame, {63, 50}));
+    frame.draws.back().transparent = true;
+    CHECK(pick_world_output(frame, {63, 50}));
+}
+
 TEST_CASE("Canvas painter and World depth order are explicit and deterministic", "[spatial]")
 {
     const std::vector<StageDrawItem> draws{

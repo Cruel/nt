@@ -542,6 +542,12 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // dependencies, compilation work or runtime effects from these links.
   [/\/narrativeRefs\/\*$/, NONE],
   // Attachment relationships are authoring-only Project file metadata, not gameplay dependencies.
+  // #729: region geometry, priorities and named attachments change their owning Stage/Composition.
+  [
+    /^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegion\/(?:polygon|hitTolerance|inputOrder)(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegions(?:\/|$)/, OWNER],
   [/^\/settings\/distributionNotices(?:\/|$)/, NONE],
   [
     /^\/assets\/\*\/data\/attachments\/\*\/(?:path|purpose|displayName|sourceBaselineHash|assetBaselineHash)$/,
@@ -1204,7 +1210,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '9fba5e0e',
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
-    compositions: '9b8573b4',
+    compositions: 'd80cf430',
     dialogues: 'd2acb251',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
@@ -1224,7 +1230,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
     settings: '3cb8848f',
-    stages: '11d7bb43',
+    stages: '2b125717',
     tests: '2e161d16',
     traits: '371bbceb',
     typography: '7fd73b83',

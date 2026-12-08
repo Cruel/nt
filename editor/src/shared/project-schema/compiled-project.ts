@@ -2760,6 +2760,29 @@ const spatialRectSchema = strict({
   height: positiveFiniteNumber,
 });
 const spatialVec3Schema = z.tuple([finiteNumber, finiteNumber, finiteNumber]);
+const spatialInputRegionSchema = strict({
+  shape: z.enum(['bounds', 'rect', 'box', 'polygon', 'normalized-rect']),
+  rect: spatialRectSchema.optional(),
+  polygon: z
+    .array(z.tuple([finiteNumber.min(0).max(1), finiteNumber.min(0).max(1)]))
+    .min(3)
+    .max(128)
+    .optional(),
+  hitTolerance: finiteNumber.min(0).max(64).optional(),
+  inputOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+  minimum: spatialVec3Schema.optional(),
+  maximum: spatialVec3Schema.optional(),
+  alphaMask: assetReferenceSchema.optional(),
+  alphaThreshold: finiteNumber.min(0).max(1).optional(),
+  sampleVisualAlpha: z.boolean().optional(),
+  signal: compiledCompositionSchemas.emission.optional(),
+  target: z
+    .discriminatedUnion('kind', [
+      strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
+      strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
+    ])
+    .optional(),
+});
 const stageNodeWireFields = strict({
   id,
   transform: spatialTransformSchema.optional(),
@@ -2780,22 +2803,8 @@ const stageNodeWireFields = strict({
     transparent: z.boolean().optional(),
   }).optional(),
   camera: spatialCameraSchema.optional(),
-  inputRegion: strict({
-    shape: z.enum(['bounds', 'rect', 'box']),
-    rect: spatialRectSchema.optional(),
-    minimum: spatialVec3Schema.optional(),
-    maximum: spatialVec3Schema.optional(),
-    alphaMask: assetReferenceSchema.optional(),
-    alphaThreshold: finiteNumber.min(0).max(1).optional(),
-    sampleVisualAlpha: z.boolean().optional(),
-    signal: compiledCompositionSchemas.emission.optional(),
-    target: z
-      .discriminatedUnion('kind', [
-        strict({ kind: z.literal('feature'), room: roomReferenceSchema, feature: id }),
-        strict({ kind: z.literal('exit'), room: roomReferenceSchema, exit: id }),
-      ])
-      .optional(),
-  }).optional(),
+  inputRegion: spatialInputRegionSchema.optional(),
+  inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,

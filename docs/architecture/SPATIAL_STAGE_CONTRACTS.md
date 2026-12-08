@@ -107,6 +107,24 @@ input. Hit results carry the live node and region IDs, local/world point, distan
 3D, and optional UV and normal. Alpha-masked regions require an available sample meeting
 the threshold; opaque geometry can occlude a 3D hit without providing an input region.
 
+The analytic Input Region model accepts a simple polygon of 3–128 vertices
+in normalized rectangle UV coordinates (top-left origin), or an empty polygon for
+the existing rectangle. Canvas and World planar analytic regions support a bounded tolerance of
+0–64 reference pixels, defaulting to zero. Exact coverage wins before tolerance-only
+coverage; tolerance measures distance to projected polygon or rectangle edges.
+World fallback clips edges against the camera frustum and checks opaque depth at
+both the pointer and the closest exact point. Volumes and Layout panels do not
+support tolerance; mask tolerance is not yet implemented.
+
+Standalone Stage and Composition nodes may use the existing singular `inputRegion`
+or a collection `inputRegions` (at most 128 uniquely named regions, not both).
+The additive `polygon` and `normalized-rect` shapes use the node's planar bounds
+or primitive Plane extents; `polygon` supplies normalized top-left UV vertices and
+`normalized-rect` supplies a normalized `rect`. The existing `rect` shape retains
+local coordinates. `hitTolerance` and `inputOrder` are optional. Named regions
+without a semantic target, Composition Signal, or Layout panel remain inert.
+The legacy Room and Interactable formats are unchanged.
+
 Editor viewport selection is distinct from gameplay input: visible viewport outputs are
 searched top-to-bottom until a visual is hit, including decorative/non-input-admitting
 visuals. Selection is clipped to the visible viewport and excludes render-surface outputs.
@@ -120,8 +138,8 @@ centered on the origin (size X/Y); rotate its node to place it on the ground. Vi
 rectangles use their local bounds. The same camera-facing billboard matrix applies to
 the node's draw geometry and regions. World rectangle UVs are top-left, with V increasing
 downward. Only opaque draws contribute occlusion; transparent and billboard draws
-are sorted back-to-front. Equal-distance Region hits retain authored node order and
-descending region input priority within a node. Missing alpha samples fail closed.
+are sorted back-to-front. Visible Region hits use descending input priority, then
+distance and stable authored order. Missing alpha samples fail closed.
 
 ## Shared Feature Contract graph
 

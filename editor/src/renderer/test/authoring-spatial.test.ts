@@ -33,6 +33,45 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('round-trips named normalized Input Regions and lowers their geometry', () => {
+    const project = createAuthoringProject();
+    project.rooms.classroom = {
+      id: 'classroom',
+      label: 'Classroom',
+      data: defaultRoomData('Classroom'),
+    };
+    project.entrypoint = { kind: 'room', id: 'classroom' };
+    const stage = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: regions
+label: Regions
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d}
+    - id: visual
+      bounds: {x: 0, "y": 0, width: 100, height: 100}
+      inputRegions:
+        - {id: triangle, shape: polygon, polygon: [[0, 0], [1, 0], [0, 1]], hitTolerance: 4, inputOrder: 2}
+        - {id: square, shape: normalized-rect, rect: {x: 0.2, "y": 0.2, width: 0.6, height: 0.6}}
+`,
+      ),
+    );
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', stage)),
+      ),
+    ).toEqual(stage);
+    project.stages.regions = stage;
+    const result = compileAuthoringProjectValue(project);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.project.stages?.[0]?.nodes[1]?.inputRegions).toEqual(
+      stage.data.nodes[1]?.inputRegions,
+    );
+  });
   it('lowers a driven custom float Material default without changing unrelated interfaces', () => {
     const project = createAuthoringProject();
     project.rooms.classroom = {

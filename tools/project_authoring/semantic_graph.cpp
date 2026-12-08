@@ -767,7 +767,8 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
                    "/rooms/" + escape_pointer(room) + "/data/placements");
     }
     if (value.contains("room") && value.contains("exit") && value.at("exit").is_string() &&
-        (value.at("room").is_string() || path.ends_with("/inputRegion/target"))) {
+        (value.at("room").is_string() || path.ends_with("/inputRegion/target") ||
+         (path.find("/inputRegions/") != std::string::npos && path.ends_with("/target")))) {
         const auto& room_ref = value.at("room");
         const auto room = room_ref.is_string() ? room_ref.as<std::string>()
                           : room_ref.is_object() && room_ref.contains("$ref")
@@ -3038,8 +3039,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             // identity must exist, but its Room's exits, mounts, and gameplay
             // references do not become part of the presentation closure.
             if (subject != "room" && owner.starts_with("rooms/") &&
-                member_string(edge, "sourcePath").find("/inputRegion/target") !=
-                    std::string::npos) {
+                (member_string(edge, "sourcePath").find("/inputRegion/target") !=
+                     std::string::npos ||
+                 (member_string(edge, "sourcePath").find("/inputRegions/") != std::string::npos &&
+                  member_string(edge, "sourcePath").find("/target") != std::string::npos))) {
                 identity_owners.insert(owner);
                 return true;
             }

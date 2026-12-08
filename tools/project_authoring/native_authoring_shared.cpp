@@ -1804,15 +1804,19 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             surface["layout"] = reference(surface.at("layout"), "layout");
             lower_application(surface);
         }
-        if (node.contains("inputRegion")) {
-            auto& region = node["inputRegion"];
+        const auto lower_region = [&](Json& region) {
             if (region.contains("alphaMask"))
                 region["alphaMask"] = reference(region.at("alphaMask"), "asset");
             if (region.contains("target"))
                 region["target"]["room"] = reference(region.at("target").at("room"), "room");
             if (region.contains("signal"))
                 lower_signal(region["signal"]);
-        }
+        };
+        if (node.contains("inputRegion"))
+            lower_region(node["inputRegion"]);
+        if (node.contains("inputRegions"))
+            for (auto& region : node["inputRegions"])
+                lower_region(region);
         if (node.contains("children"))
             for (auto& child : node["children"]) {
                 const auto child_path = path + "/children/@" + escape(string(child, "id"));

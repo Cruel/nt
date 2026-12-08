@@ -496,6 +496,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "mesh",
                          "camera",
                          "inputRegion",
+                         "inputRegions",
                          "layoutSurface",
                          "text",
                          "composition",
@@ -614,16 +615,27 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "camera"))
         if (auto decoded = camera(decoder, *item, pointer_child(path, "camera")))
             result.attachments.emplace_back(*decoded);
-    if (const auto* item = field(value, "inputRegion")) {
-        const auto p = pointer_child(path, "inputRegion");
+    const auto decode_region = [&](const Json* item, const std::string& p, bool named) {
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
-                            "sampleVisualAlpha", "target", "signal"})) {
+                            "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
+                            "inputOrder", "id"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
             InputRegion region{InputRegionId::create(id->text()).value(), Rect{0, 0, 1, 1}};
-            if (shape == "bounds") {
+            if (named) {
+                const auto* region_id = decoder.member(*item, "id", p);
+                if (!region_id)
+                    return;
+                const auto decoded = decoder.id<InputRegionId>(*region_id, pointer_child(p, "id"));
+                if (!decoded)
+                    return;
+                region.id = *decoded;
+            } else if (field(*item, "id")) {
+                decoder.error(k_code_variant, "Named Input Regions require inputRegions.", p);
+            }
+            if (shape == "bounds" || shape == "polygon" || shape == "normalized-rect") {
                 if (mesh && mesh->primitive == MeshPrimitive::Box)
                     region.shape =
                         InputBox{{-mesh->size.x / 2, -mesh->size.y / 2, -mesh->size.z / 2},
@@ -634,6 +646,42 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 else if (result.canvas_bounds) {
                     region.shape = *result.canvas_bounds;
                     region.canvas_bounds_linked = true;
+                }
+                if (shape != "bounds" && (!std::holds_alternative<Rect>(region.shape) ||
+                                          (!mesh && !result.canvas_bounds)))
+                    decoder.error(k_code_variant, "Normalized Input Region requires planar bounds.",
+                                  p);
+                if (shape == "polygon") {
+                    const auto* points = decoder.member(*item, "polygon", p);
+                    const auto pp = pointer_child(p, "polygon");
+                    if (points && (!points->is_array() || points->size() < 3 ||
+                                   points->size() > max_input_region_polygon_vertices)) {
+                        decoder.error(k_code_type, "Expected 3–128 polygon vertices.", pp);
+                    } else if (points) {
+                        for (std::size_t i = 0; i < points->size(); ++i) {
+                            const auto& point = (*points)[i];
+                            const auto ip = pointer_index(pp, i);
+                            if (!point.is_array() || point.size() != 2) {
+                                decoder.error(k_code_type, "Expected two UV coordinates.", ip);
+                                continue;
+                            }
+                            region.polygon.push_back(
+                                {number(decoder, point[0], pointer_index(ip, 0)),
+                                 number(decoder, point[1], pointer_index(ip, 1))});
+                        }
+                    }
+                } else if (shape == "normalized-rect") {
+                    if (const auto* entry = decoder.member(*item, "rect", p)) {
+                        const auto r = rectangle(decoder, *entry, pointer_child(p, "rect"));
+                        if (!(r.width > 0 && r.height > 0 && r.x >= 0 && r.y >= 0 &&
+                              r.x + r.width <= 1 && r.y + r.height <= 1))
+                            decoder.error(k_code_number, "Expected normalized rectangle in [0, 1].",
+                                          pointer_child(p, "rect"));
+                        region.polygon = {{r.x, r.y},
+                                          {r.x + r.width, r.y},
+                                          {r.x + r.width, r.y + r.height},
+                                          {r.x, r.y + r.height}};
+                    }
                 }
             } else if (shape == "rect") {
                 if (const auto* rect = decoder.member(*item, "rect", p))
@@ -648,19 +696,40 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             } else {
                 decoder.error(k_code_variant, "Unknown spatial Input Region shape.", p);
             }
-            if ((shape != "rect" && field(*item, "rect")) ||
+            if ((shape != "rect" && shape != "normalized-rect" && field(*item, "rect")) ||
+                (shape != "polygon" && field(*item, "polygon")) ||
                 (shape != "box" && (field(*item, "minimum") || field(*item, "maximum"))))
                 decoder.error(k_code_variant, "Input Region geometry does not match its shape.", p);
             region.alpha_mask = reference_field<AssetId>(decoder, *item, p, "alphaMask", "asset");
             region.alpha_threshold = number_field(decoder, *item, p, "alphaThreshold", 0.5f);
             region.sample_visual_alpha =
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
+            region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);
+            if (const auto* order = field(*item, "inputOrder"))
+                region.input_order =
+                    decoder.integer<std::int32_t>(*order, pointer_child(p, "inputOrder"))
+                        .value_or(0);
             if (const auto* entry = field(*item, "target"))
                 region.target = target(decoder, *entry, pointer_child(p, "target"));
             if (const auto* entry = field(*item, "signal"))
                 region.signal = composition_signal(decoder, *entry, pointer_child(p, "signal"));
+            if (named)
+                region.admits_input = region.target.has_value() || region.signal.has_value() ||
+                                      field(value, "layoutSurface") != nullptr;
             result.attachments.emplace_back(std::move(region));
         }
+    };
+    if (const auto* item = field(value, "inputRegion"))
+        decode_region(item, pointer_child(path, "inputRegion"), false);
+    if (const auto* items = field(value, "inputRegions")) {
+        const auto p = pointer_child(path, "inputRegions");
+        if (field(value, "inputRegion"))
+            decoder.error(k_code_variant, "Use either inputRegion or inputRegions, not both.", p);
+        if (!items->is_array() || items->size() > 128)
+            decoder.error(k_code_type, "Expected at most 128 named Input Regions.", p);
+        else
+            for (std::size_t i = 0; i < items->size(); ++i)
+                decode_region(&(*items)[i], pointer_index(p, i), true);
     }
     if (const auto* item = field(value, "layoutSurface")) {
         const auto p = pointer_child(path, "layoutSurface");

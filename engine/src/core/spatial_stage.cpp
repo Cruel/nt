@@ -105,19 +105,106 @@ Vec2 remap_uv(Rect uv, Vec2 point)
     return {uv.x + uv.width * point.x, uv.y + uv.height * point.y};
 }
 
+double orientation(Vec2 a, Vec2 b, Vec2 p)
+{
+    return (static_cast<double>(b.x) - a.x) * (static_cast<double>(p.y) - a.y) -
+           (static_cast<double>(b.y) - a.y) * (static_cast<double>(p.x) - a.x);
+}
+
+bool on_segment(Vec2 a, Vec2 b, Vec2 p)
+{
+    return orientation(a, b, p) == 0 && p.x >= std::min(a.x, b.x) && p.x <= std::max(a.x, b.x) &&
+           p.y >= std::min(a.y, b.y) && p.y <= std::max(a.y, b.y);
+}
+
+bool segments_intersect(Vec2 a, Vec2 b, Vec2 c, Vec2 d)
+{
+    const auto ab_c = orientation(a, b, c), ab_d = orientation(a, b, d);
+    const auto cd_a = orientation(c, d, a), cd_b = orientation(c, d, b);
+    return (((ab_c < 0 && ab_d > 0) || (ab_c > 0 && ab_d < 0)) &&
+            ((cd_a < 0 && cd_b > 0) || (cd_a > 0 && cd_b < 0))) ||
+           on_segment(a, b, c) || on_segment(a, b, d) || on_segment(c, d, a) || on_segment(c, d, b);
+}
+
+bool valid_polygon(std::span<const Vec2> vertices)
+{
+    if (vertices.empty())
+        return true;
+    if (vertices.size() < 3 || vertices.size() > max_input_region_polygon_vertices)
+        return false;
+    double area = 0;
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto a = vertices[i], b = vertices[(i + 1) % vertices.size()];
+        const auto c = vertices[(i + 2) % vertices.size()];
+        if (!(a.x >= 0 && a.x <= 1 && a.y >= 0 && a.y <= 1) || a == b || on_segment(a, b, c) ||
+            on_segment(b, c, a))
+            return false;
+        area += orientation({}, a, b);
+        for (std::size_t j = i + 2; j < vertices.size(); ++j) {
+            if (i == 0 && j == vertices.size() - 1)
+                continue;
+            if (segments_intersect(a, b, vertices[j], vertices[(j + 1) % vertices.size()]))
+                return false;
+        }
+    }
+    return area != 0;
+}
+
+bool polygon_contains(std::span<const Vec2> vertices, Vec2 uv)
+{
+    if (vertices.empty())
+        return true;
+    bool inside = false;
+    for (std::size_t i = 0, j = vertices.size() - 1; i < vertices.size(); j = i++) {
+        const auto a = vertices[j], b = vertices[i];
+        if (on_segment(a, b, uv))
+            return true;
+        if ((a.y > uv.y) != (b.y > uv.y) &&
+            uv.x < a.x + (static_cast<double>(b.x) - a.x) * (uv.y - a.y) / (b.y - a.y))
+            inside = !inside;
+    }
+    return inside;
+}
+
+bool invertible_canvas_projection(const Mat4& world)
+{
+    const float determinant = world[0] * world[5] - world[1] * world[4];
+    const float scale = std::hypot(world[0], world[1]) * std::hypot(world[4], world[5]);
+    return std::isfinite(determinant) && std::isfinite(scale) && scale > 0 &&
+           std::abs(determinant) > 1e-6f * scale;
+}
+
+std::int32_t cross_owner_priority(const InputRegion& region)
+{
+    return region.legacy_owner_order ? 0 : region.input_order;
+}
+
+bool region_order(const InputRegion& a, const InputRegion& b)
+{
+    if (a.input_order != b.input_order)
+        return a.input_order > b.input_order;
+    if (a.legacy_owner_order != b.legacy_owner_order)
+        return a.legacy_owner_order;
+    return a.legacy_owner_order && a.id < b.id;
+}
+
 bool valid_region(const InputRegion& region)
 {
     const auto finite = [](Vec3 v) {
         return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
     };
     if (!(region.alpha_threshold >= 0 && region.alpha_threshold <= 1) ||
-        !valid_source_uv(region.source_uv))
+        !valid_source_uv(region.source_uv) ||
+        !(region.hit_tolerance_px >= 0 &&
+          region.hit_tolerance_px <= max_input_region_hit_tolerance_px) ||
+        (region.hit_tolerance_px > 0 && (region.alpha_mask || region.sample_visual_alpha)))
         return false;
     if (const auto* rect = std::get_if<Rect>(&region.shape))
-        return valid_rectangle(*rect);
+        return valid_rectangle(*rect) && valid_polygon(region.polygon);
     const auto& box = std::get<InputBox>(region.shape);
-    return !region.alpha_mask && !region.sample_visual_alpha && finite(box.minimum) &&
-           finite(box.maximum) && box.minimum.x < box.maximum.x && box.minimum.y < box.maximum.y &&
+    return region.polygon.empty() && region.hit_tolerance_px == 0 && !region.alpha_mask &&
+           !region.sample_visual_alpha && finite(box.minimum) && finite(box.maximum) &&
+           box.minimum.x < box.maximum.x && box.minimum.y < box.maximum.y &&
            box.minimum.z < box.maximum.z;
 }
 
@@ -720,7 +807,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                   "Duplicate, invalid, or cross-space Camera");
             camera_seen = true;
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
-            rectangular_regions &= std::holds_alternative<Rect>(region->shape);
+            rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
+                                   region->polygon.empty() && region->hit_tolerance_px == 0;
             if (!regions.insert(region->id).second || !valid_region(*region) ||
                 (canvas && !std::holds_alternative<Rect>(region->shape)))
                 return fail<void>("spatial.invalid_input_region",
@@ -914,7 +1002,8 @@ std::optional<SpatialHitResult> pick_input_region(StageOccurrenceId node, const 
     if (!hit)
         return std::nullopt;
     if (hit->uv &&
-        ((!region.include_max_x && hit->uv->x >= 1) || (!region.include_max_y && hit->uv->y >= 1)))
+        ((!region.include_max_x && hit->uv->x >= 1) || (!region.include_max_y && hit->uv->y >= 1) ||
+         !polygon_contains(region.polygon, *hit->uv)))
         return std::nullopt;
     return SpatialHitResult{node,
                             region.id,
@@ -937,9 +1026,7 @@ std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
         return std::nullopt;
     // Solve the orthographic XY projection of the local rectangle, not a fictitious 3D distance.
     const float determinant = world[0] * world[5] - world[1] * world[4];
-    const float scale = std::hypot(world[0], world[1]) * std::hypot(world[4], world[5]);
-    if (!std::isfinite(determinant) || !std::isfinite(scale) || scale == 0 ||
-        std::abs(determinant) <= 1e-6f * scale)
+    if (!invertible_canvas_projection(world))
         return std::nullopt;
     const float x = stage_point.x - world[12], y = stage_point.y - world[13];
     const Vec3 local{(x * world[5] - y * world[4]) / determinant,
@@ -948,31 +1035,35 @@ std::optional<SpatialHitResult> pick_canvas_region(StageOccurrenceId node,
         (!region.include_max_x && local.x >= rect->x + rect->width) ||
         (!region.include_max_y && local.y >= rect->y + rect->height))
         return std::nullopt;
-    return SpatialHitResult{node,
-                            region.id,
-                            local,
-                            transform_point(world, local),
-                            std::nullopt,
-                            remap_uv(region.source_uv, {(local.x - rect->x) / rect->width,
-                                                        (local.y - rect->y) / rect->height}),
+    const Vec2 uv{(local.x - rect->x) / rect->width, (local.y - rect->y) / rect->height};
+    if (!polygon_contains(region.polygon, uv))
+        return std::nullopt;
+    return SpatialHitResult{node,         region.id,
+                            local,        transform_point(world, local),
+                            std::nullopt, remap_uv(region.source_uv, uv),
                             std::nullopt};
 }
 
 std::optional<SpatialHitResult> pick_world_hit(const std::vector<SpatialPickCandidate>& candidates)
 {
-    const SpatialPickCandidate* nearest = nullptr;
     float occlusion = std::numeric_limits<float>::infinity();
     for (const auto& candidate : candidates) {
         if (!std::isfinite(candidate.distance) || candidate.distance < 0)
             continue;
         if (candidate.opaque_occluder)
             occlusion = std::min(occlusion, candidate.distance);
-        if (candidate.hit && (!nearest || candidate.distance < nearest->distance))
+    }
+    const SpatialPickCandidate* nearest = nullptr;
+    for (const auto& candidate : candidates) {
+        if (!candidate.hit || !std::isfinite(candidate.distance) || candidate.distance < 0 ||
+            candidate.distance > occlusion)
+            continue;
+        if (!nearest || candidate.input_order > nearest->input_order ||
+            (candidate.input_order == nearest->input_order &&
+             candidate.distance < nearest->distance))
             nearest = &candidate;
     }
-    if (!nearest || nearest->distance > occlusion)
-        return std::nullopt;
-    return nearest->hit;
+    return nearest ? nearest->hit : std::nullopt;
 }
 
 Result<void, Diagnostics>
@@ -1580,10 +1671,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 regions.push_back({node.occurrence, *region, world, *view});
             }
         }
-        std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
-            if (a.region.input_order != b.region.input_order)
-                return a.region.input_order > b.region.input_order;
-            return a.region.id < b.region.id;
+        std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            return region_order(a.region, b.region);
         });
         input_by_node.push_back(std::move(regions));
     }
@@ -1598,7 +1687,12 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
 {
     if (!output.admits_input || !output.viewport.contains(pointer))
         return std::nullopt;
+    const CanvasInputTarget* exact_target = nullptr;
+    std::optional<SpatialHitResult> exact;
     for (const auto& target : output.regions) {
+        if (exact_target &&
+            cross_owner_priority(target.region) <= cross_owner_priority(exact_target->region))
+            continue;
         const auto inverse = inverse_affine(target.view);
         if (!inverse)
             continue;
@@ -1613,9 +1707,69 @@ std::optional<SpatialHitResult> pick_canvas_output(const CanvasStageOutputFrame&
                 !alpha_admits(target.region, alpha(target.node, target.region, *hit->uv)))
                 continue;
         }
-        return hit;
+        exact_target = &target;
+        exact = std::move(hit);
     }
-    return std::nullopt;
+    if (exact)
+        return exact;
+
+    // Output coordinates are already project reference pixels. Projecting the edge
+    // accounts for rotation, shear, nonuniform scale, camera zoom and sub-viewports.
+    const CanvasInputTarget* tolerant_target = nullptr;
+    std::optional<SpatialHitResult> tolerant;
+    constexpr std::array<Vec2, 4> rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    for (const auto& target : output.regions) {
+        const auto& region = target.region;
+        const auto* rect = std::get_if<Rect>(&region.shape);
+        if (!rect || !region.admits_input || !valid_region(region) ||
+            region.hit_tolerance_px == 0 || region.alpha_mask || region.sample_visual_alpha ||
+            (tolerant_target &&
+             cross_owner_priority(region) <= cross_owner_priority(tolerant_target->region)))
+            continue;
+        const auto projected = multiply(target.view, target.world);
+        if (!inverse_affine(projected) || !invertible_canvas_projection(projected))
+            continue;
+        const std::span<const Vec2> vertices = region.polygon.empty()
+                                                   ? std::span<const Vec2>{rectangle}
+                                                   : std::span<const Vec2>{region.polygon};
+        const auto local = [&](Vec2 uv) {
+            return Vec3{rect->x + rect->width * uv.x, rect->y + rect->height * uv.y, 0};
+        };
+        double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
+        std::optional<Vec2> nearest;
+        for (std::size_t i = 0; i < vertices.size(); ++i) {
+            const auto u = vertices[i], v = vertices[(i + 1) % vertices.size()];
+            const auto a = transform_point(projected, local(u));
+            const auto b = transform_point(projected, local(v));
+            const double ax = static_cast<double>(a.x) - pointer.x;
+            const double ay = static_cast<double>(a.y) - pointer.y;
+            const double dx = static_cast<double>(b.x) - a.x;
+            const double dy = static_cast<double>(b.y) - a.y;
+            const double length_squared = dx * dx + dy * dy;
+            if (!(length_squared > 0 && std::isfinite(length_squared)))
+                continue;
+            const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
+            const auto x = ax + t * dx, y = ay + t * dy;
+            const auto distance = x * x + y * y;
+            if (distance <= best) {
+                best = distance;
+                nearest = Vec2{static_cast<float>(u.x + t * (v.x - u.x)),
+                               static_cast<float>(u.y + t * (v.y - u.y))};
+            }
+        }
+        if (!nearest)
+            continue;
+        const auto p = local(*nearest);
+        tolerant_target = &target;
+        tolerant = SpatialHitResult{target.node,
+                                    region.id,
+                                    p,
+                                    transform_point(target.world, p),
+                                    std::nullopt,
+                                    remap_uv(region.source_uv, *nearest),
+                                    std::nullopt};
+    }
+    return tolerant;
 }
 
 Result<WorldStageOutputFrame, Diagnostics>
@@ -1757,10 +1911,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 regions.push_back({node.occurrence, *region, *world, panel});
             }
         }
-        std::sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
-            if (a.region.input_order != b.region.input_order)
-                return a.region.input_order > b.region.input_order;
-            return a.region.id < b.region.id;
+        std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
+            return region_order(a.region, b.region);
         });
         frame.regions.insert(frame.regions.end(), std::make_move_iterator(regions.begin()),
                              std::make_move_iterator(regions.end()));
@@ -1774,6 +1926,164 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         frame.draws.push_back(std::move(unsorted[index]));
     return Result::success(std::move(frame));
 }
+
+namespace {
+
+std::optional<float> plane_distance(const SpatialRay& ray, const Mat4& inverse)
+{
+    const auto origin = transform_point(inverse, ray.origin);
+    const auto direction = transform_vector(inverse, ray.direction);
+    const auto length = std::hypot(direction.x, direction.y, direction.z);
+    if (!std::isfinite(length) || std::abs(direction.z) <= 1e-6f * length)
+        return std::nullopt;
+    const auto distance = -origin.z / direction.z;
+    if (!std::isfinite(distance) || distance < ray.minimum_distance ||
+        distance > ray.maximum_distance)
+        return std::nullopt;
+    return distance;
+}
+
+float opaque_depth(const WorldStageOutputFrame& output, const SpatialRay& ray)
+{
+    float depth = std::numeric_limits<float>::infinity();
+    for (const auto& draw : output.draws) {
+        if (draw.transparent)
+            continue;
+        const auto hit = std::visit(
+            [&](const auto& shape) {
+                if constexpr (std::is_same_v<std::decay_t<decltype(shape)>, Rect>)
+                    return intersect_rectangle(ray, draw.world, shape);
+                else
+                    return intersect_box(ray, draw.world, shape.minimum, shape.maximum);
+            },
+            draw.shape);
+        if (hit)
+            depth = std::min(depth, hit->distance);
+    }
+    return depth;
+}
+
+// Clip before dividing by W, including the viewport and near/far planes.
+std::optional<std::array<Vec2, 2>> project_region_edge(const Mat4& matrix, Rect viewport, Vec3 a,
+                                                       Vec3 b)
+{
+    const auto clip = [&](Vec3 p) {
+        const auto xyz = transform_point(matrix, p);
+        return std::array<double, 4>{
+            xyz.x, xyz.y, xyz.z, matrix[3] * p.x + matrix[7] * p.y + matrix[11] * p.z + matrix[15]};
+    };
+    const auto start = clip(a), end = clip(b);
+    if (!std::ranges::all_of(start, [](double v) { return std::isfinite(v); }) ||
+        !std::ranges::all_of(end, [](double v) { return std::isfinite(v); }))
+        return std::nullopt;
+    double lo = 0, hi = 1;
+    const auto plane = [&](double x, double y) {
+        if (x < 0 && y < 0)
+            return false;
+        if (x < 0)
+            lo = std::max(lo, x / (x - y));
+        else if (y < 0)
+            hi = std::min(hi, x / (x - y));
+        return lo <= hi;
+    };
+    if (!plane(start[3] - 1e-6, end[3] - 1e-6))
+        return std::nullopt;
+    for (std::size_t i = 0; i < 3; ++i)
+        if (!plane(start[3] + start[i], end[3] + end[i]) ||
+            !plane(start[3] - start[i], end[3] - end[i]))
+            return std::nullopt;
+    const auto screen = [&](double t) {
+        const auto x = std::lerp(start[0], end[0], t);
+        const auto y = std::lerp(start[1], end[1], t);
+        const auto w = std::lerp(start[3], end[3], t);
+        return Vec2{static_cast<float>(viewport.x + (x / w + 1) * viewport.width / 2),
+                    static_cast<float>(viewport.y + (1 - y / w) * viewport.height / 2)};
+    };
+    return std::array{screen(lo), screen(hi)};
+}
+
+std::optional<SpatialHitResult> tolerant_world_region(const WorldStageOutputFrame& output,
+                                                      const WorldInputTarget& target, Vec2 pointer,
+                                                      const SpatialRay& pointer_ray,
+                                                      float occlusion)
+{
+    const auto& region = target.region;
+    const auto* rect = std::get_if<Rect>(&region.shape);
+    const auto inverse = inverse_affine(target.world);
+    if (!rect || !inverse || !region.admits_input || !valid_region(region) ||
+        region.hit_tolerance_px <= 0 || target.panel_bounds)
+        return std::nullopt;
+    // Do not reach around a foreground opaque object using click forgiveness.
+    const auto pointer_distance = plane_distance(pointer_ray, *inverse);
+    if (std::isfinite(occlusion) &&
+        (!pointer_distance || *pointer_distance > occlusion + 1e-5f * std::max(1.f, occlusion)))
+        return std::nullopt;
+    const auto matrix =
+        multiply(multiply(output.matrices.projection, output.matrices.view), target.world);
+    constexpr std::array<Vec2, 4> rectangle{{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+    const std::span<const Vec2> vertices = region.polygon.empty()
+                                               ? std::span<const Vec2>{rectangle}
+                                               : std::span<const Vec2>{region.polygon};
+    const auto local = [&](Vec2 uv) {
+        return Vec3{rect->x + uv.x * rect->width, rect->y + (1 - uv.y) * rect->height, 0};
+    };
+    double best = static_cast<double>(region.hit_tolerance_px) * region.hit_tolerance_px;
+    std::optional<SpatialHitResult> result;
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        const auto segment = project_region_edge(matrix, output.viewport, local(vertices[i]),
+                                                 local(vertices[(i + 1) % vertices.size()]));
+        if (!segment)
+            continue;
+        const auto a = (*segment)[0], b = (*segment)[1];
+        const double dx = static_cast<double>(b.x) - a.x, dy = static_cast<double>(b.y) - a.y;
+        const double ax = static_cast<double>(a.x) - pointer.x;
+        const double ay = static_cast<double>(a.y) - pointer.y;
+        const double length_squared = dx * dx + dy * dy;
+        if (!(length_squared > 0 && std::isfinite(length_squared)))
+            continue;
+        const auto t = std::clamp(-(ax * dx + ay * dy) / length_squared, 0.0, 1.0);
+        const auto x = ax + t * dx, y = ay + t * dy;
+        const auto distance_squared = x * x + y * y;
+        if (distance_squared > best)
+            continue;
+        const Vec2 nearest{std::clamp(static_cast<float>(pointer.x + x), output.viewport.x,
+                                      output.viewport.x + output.viewport.width),
+                           std::clamp(static_cast<float>(pointer.y + y), output.viewport.y,
+                                      output.viewport.y + output.viewport.height)};
+        const auto sample =
+            camera_ray(output.projection, output.camera_world, output.viewport, nearest);
+        if (!sample)
+            continue;
+        const auto depth = plane_distance(*sample, *inverse);
+        if (!depth)
+            continue;
+        const auto blocker = opaque_depth(output, *sample);
+        if (*depth > blocker + 1e-5f * std::max(1.f, blocker))
+            continue;
+        const Vec3 world{sample->origin.x + *depth * sample->direction.x,
+                         sample->origin.y + *depth * sample->direction.y,
+                         sample->origin.z + *depth * sample->direction.z};
+        auto point = transform_point(*inverse, world);
+        point.z = 0;
+        const Vec2 uv{std::clamp((point.x - rect->x) / rect->width, 0.f, 1.f),
+                      std::clamp(1 - (point.y - rect->y) / rect->height, 0.f, 1.f)};
+        const auto length = std::hypot((*inverse)[2], (*inverse)[6], (*inverse)[10]);
+        if (!(length > 0 && std::isfinite(length)))
+            continue;
+        best = distance_squared;
+        result = SpatialHitResult{
+            target.node,
+            region.id,
+            point,
+            world,
+            *depth,
+            remap_uv(region.source_uv, uv),
+            Vec3{(*inverse)[2] / length, (*inverse)[6] / length, (*inverse)[10] / length}};
+    }
+    return result;
+}
+
+} // namespace
 
 std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
                                                   const CanvasAlphaSampler& alpha)
@@ -1798,22 +2108,18 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
                 continue;
             hit->uv = panel->uv;
         }
-        candidates.push_back({hit, *hit->ray_distance});
+        candidates.push_back({hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
     }
-    for (const auto& draw : output.draws) {
-        if (draw.transparent)
-            continue;
-        const auto hit = std::visit(
-            [&](const auto& shape) {
-                if constexpr (std::is_same_v<std::decay_t<decltype(shape)>, Rect>)
-                    return intersect_rectangle(*ray, draw.world, shape);
-                else
-                    return intersect_box(*ray, draw.world, shape.minimum, shape.maximum);
-            },
-            draw.shape);
-        if (hit)
-            candidates.push_back({std::nullopt, hit->distance, true});
-    }
+    const auto occlusion = opaque_depth(output, *ray);
+    if (std::isfinite(occlusion))
+        candidates.push_back({std::nullopt, occlusion, true});
+    if (const auto exact = pick_world_hit(candidates))
+        return exact;
+    candidates.clear();
+    for (const auto& target : output.regions)
+        if (auto hit = tolerant_world_region(output, target, pointer, *ray, occlusion))
+            candidates.push_back(
+                {hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
     return pick_world_hit(candidates);
 }
 
