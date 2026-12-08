@@ -2982,13 +2982,19 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         // A selected highlight is meaningful only on one direct authored
         // Canvas Visual occurrence. Do not resolve a bare node ID across
         // repeated mounts, Composition instances, or a missing region.
-        const StageNode* selected = nullptr;
-        if (result.definitions && result.mounts.size() == 1 &&
-            result.definitions->stages.size() == 1) {
-            const auto stage = result.definitions->stages.find(result.mounts.front().stage);
-            if (stage != result.definitions->stages.end() &&
+        // Detached editor-only definitions may preview an unwired region. It
+        // must acquire the same mask/Material leases as a connected hotspot,
+        // without inventing a gameplay target or mutating the saved Stage.
+        auto focus_definitions = result.definitions
+                                     ? std::make_shared<SpatialDefinitions>(*result.definitions)
+                                     : nullptr;
+        StageNode* selected = nullptr;
+        if (focus_definitions && result.mounts.size() == 1 &&
+            focus_definitions->stages.size() == 1) {
+            const auto stage = focus_definitions->stages.find(result.mounts.front().stage);
+            if (stage != focus_definitions->stages.end() &&
                 stage->second.space == StageSpace::Canvas2D) {
-                const auto* nodes = &stage->second.nodes;
+                auto* nodes = &stage->second.nodes;
                 for (const auto& id : result.hotspot_focus->node_path) {
                     const auto node = std::ranges::find_if(*nodes, [&](const auto& candidate) {
                         return candidate.id == id;
@@ -3014,6 +3020,13 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
             diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
                                         "Focus selection does not identify one standalone Visual Input Region.",
                                         "/hotspotFocus"));
+        else {
+            for (auto& attachment : selected->attachments)
+                if (auto* region = std::get_if<InputRegion>(&attachment);
+                    region && region->id == result.hotspot_focus->region)
+                    region->admits_input = true;
+            result.definitions = std::move(focus_definitions);
+        }
     }
     if (const auto* animations = json_access::member(document, "animations"))
         if (auto decoded = decoder.array<compiled::AnimationResource>(

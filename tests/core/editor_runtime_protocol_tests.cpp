@@ -1113,6 +1113,13 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     REQUIRE(focused.value().hotspot_focus);
     CHECK(focused.value().hotspot_focus->region.text() == "hit");
     CHECK(focused.value().hotspot_focus->node_path.front().text() == "visual");
+    const auto& focused_node = focused.value().definitions->stages.begin()->second.nodes.back();
+    const auto region_attachment = std::ranges::find_if(focused_node.attachments, [](const auto& attachment) {
+        return std::holds_alternative<InputRegion>(attachment);
+    });
+    REQUIRE(region_attachment != focused_node.attachments.end());
+    CHECK(std::get<InputRegion>(*region_attachment).admits_input);
+    CHECK_FALSE(std::get<InputRegion>(*region_attachment).target.has_value());
     auto bad_focus = focus;
     bad_focus["hotspotFocus"]["regionId"] = "unknown";
     CHECK_FALSE(decode_editor_stage_preview_document_text(bad_focus.dump()));
