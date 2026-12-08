@@ -2931,7 +2931,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto family = owner.substr(0, split);
             if (split == owner.npos ||
                 (family != "assets" && family != "materials" &&
-                 (subject != "composition" || (family != "animations" && family != "motion-tracks"))) ||
+                 (subject != "composition" ||
+                  (family != "animations" && family != "motion-tracks"))) ||
                 !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
                 return reject("Missing focused preview input dependency: " + owner);
             result.owners.insert(owner);

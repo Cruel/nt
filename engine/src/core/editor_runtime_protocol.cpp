@@ -2996,9 +2996,8 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
                 stage->second.space == StageSpace::Canvas2D) {
                 auto* nodes = &stage->second.nodes;
                 for (const auto& id : result.hotspot_focus->node_path) {
-                    const auto node = std::ranges::find_if(*nodes, [&](const auto& candidate) {
-                        return candidate.id == id;
-                    });
+                    const auto node = std::ranges::find_if(
+                        *nodes, [&](const auto& candidate) { return candidate.id == id; });
                     if (node == nodes->end() || node->composition) {
                         selected = nullptr;
                         break;
@@ -3009,17 +3008,19 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
             }
         }
         if (!selected || !selected->canvas_bounds ||
-            std::ranges::none_of(selected->attachments, [](const auto& attachment) {
-                const auto* visual = std::get_if<Visual>(&attachment);
-                return visual && visual->source.has_value();
-            }) ||
+            std::ranges::none_of(selected->attachments,
+                                 [](const auto& attachment) {
+                                     const auto* visual = std::get_if<Visual>(&attachment);
+                                     return visual && visual->source.has_value();
+                                 }) ||
             std::ranges::none_of(selected->attachments, [&](const auto& attachment) {
                 const auto* region = std::get_if<InputRegion>(&attachment);
                 return region && region->id == result.hotspot_focus->region;
             }))
-            diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
-                                        "Focus selection does not identify one standalone Visual Input Region.",
-                                        "/hotspotFocus"));
+            diagnostics.push_back(
+                error("editor_preview.invalid_hotspot_focus",
+                      "Focus selection does not identify one standalone Visual Input Region.",
+                      "/hotspotFocus"));
         else {
             for (auto& attachment : selected->attachments)
                 if (auto* region = std::get_if<InputRegion>(&attachment);
