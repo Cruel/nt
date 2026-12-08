@@ -1763,6 +1763,28 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
         assert(not ok and type(error_message) == "string")
         ok, error_message = noveltea.notify("Found the key")
         assert(ok and error_message == nil)
+        -- Admission here queues a request; RuntimeWorld validates actual
+        -- surface coverage at execution, against its admitted Stage frame.
+        ok, error_message = noveltea.interactables.drop("key", "hall")
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 0, target = { kind = "uv", u = 0.75, v = 0.5 }
+        })
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 2, target = { kind = "slot", index = 1, offsetX = 0.25, offsetY = 0 }
+        })
+        assert(ok and error_message == nil)
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = -1
+        })
+        assert(not ok and type(error_message) == "string")
+        ok, error_message = noveltea.interactables.drop("key", "hall", 1)
+        assert(not ok and type(error_message) == "string")
+        ok, error_message = noveltea.interactables.drop("key", "hall", {
+            claimIndex = 0, target = { kind = "uv", u = 1.5, v = 0.5 }
+        })
+        assert(not ok and type(error_message) == "string")
     )",
                                     "typed-host");
     const std::string execution_error =
@@ -1775,7 +1797,7 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
     std::vector<runtime::DeferredRuntimeCommand> commands;
     while (auto command = invoker.gateway().command_queue().pop_front())
         commands.push_back(std::move(*command));
-    REQUIRE(commands.size() == 11);
+    REQUIRE(commands.size() == 14);
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[0]));
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[1]));
     CHECK(is_runtime_command<runtime::SetInteractableWorldStateCommand>(commands[2]));
@@ -1787,6 +1809,22 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[8]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[9]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[10]));
+    const auto* random_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[11].payload);
+    REQUIRE(random_drop);
+    CHECK(random_drop->require_drop);
+    CHECK_FALSE(random_drop->drop);
+    const auto* uv_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[12].payload);
+    REQUIRE(uv_drop);
+    CHECK(uv_drop->require_drop);
+    REQUIRE(uv_drop->drop);
+    CHECK(uv_drop->drop->claim_index == 0);
+    CHECK(uv_drop->drop->target == core::DropTarget{noveltea::Vec2{.75f, .5f}});
+    const auto* slot_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[13].payload);
+    REQUIRE(slot_drop);
+    CHECK(slot_drop->require_drop);
+    REQUIRE(slot_drop->drop);
+    CHECK(slot_drop->drop->claim_index == 2);
+    CHECK(slot_drop->drop->target == core::DropTarget{core::DropSlotTarget{1, {.25f, 0}}});
     auto events = invoker.gateway().take_events();
     REQUIRE(events.size() == 1);
     CHECK(std::holds_alternative<runtime::NotificationEvent>(events.front()));

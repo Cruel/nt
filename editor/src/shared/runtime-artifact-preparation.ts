@@ -1679,6 +1679,11 @@ export async function verifyPreparedRuntimeArtifact(
       'Current Project cannot be freshly compiled while verifying the prepared runtime artifact.',
       '/artifact/compiledProject',
     );
+  if (artifact.compiledProject.saveContract !== freshlyCompiled.project.saveContract)
+    return rejectedEvidence(
+      'Prepared Save Contract does not match the current admitted Project and mask revisions.',
+      '/artifact/compiledProject/saveContract',
+    );
   if (
     stableStringify(artifact.compiledProject.project) !==
     stableStringify({

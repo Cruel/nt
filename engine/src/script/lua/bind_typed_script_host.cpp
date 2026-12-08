@@ -982,7 +982,7 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
         });
     interactables.set_function(
         "drop", [binding](std::string id, std::string room_id,
-                         sol::optional<sol::table> options,
+                         sol::optional<sol::object> options,
                          sol::this_state state) -> MutationResult {
             sol::state_view view(state);
             auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
@@ -993,11 +993,14 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
             if (!room)
                 return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
             std::optional<core::DropSelection> drop;
-            if (options) {
+            if (options && options->valid() && options->get_type() != sol::type::nil) {
                 const auto reject = [&](std::string message) {
                     return mutation(view, core::Result<void, core::Diagnostics>::failure(
                                               location_error(std::move(message))));
                 };
+                if (options->get_type() != sol::type::table)
+                    return reject("Drop options require a table");
+                const auto selection = options->as<sol::table>();
                 const auto number = [](const sol::table& table, const char* key)
                     -> std::optional<double> {
                     const sol::object value = table[key];
@@ -1013,11 +1016,11 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                         return std::nullopt;
                     return static_cast<std::size_t>(*n);
                 };
-                const auto claim = index(*options, "claimIndex");
+                const auto claim = index(selection, "claimIndex");
                 if (!claim)
                     return reject("Drop requires a zero-based claimIndex");
                 drop = core::DropSelection{*claim};
-                const sol::object target = (*options)["target"];
+                const sol::object target = selection["target"];
                 if (target.valid() && target.get_type() != sol::type::nil) {
                     if (!target.is<sol::table>())
                         return reject("Drop target requires a table");

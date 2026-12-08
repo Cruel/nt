@@ -11,6 +11,7 @@
 #include "native_runtime_media.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/runtime/runtime_executor.hpp>
 #include <noveltea/presentation/runtime_presentation_model.hpp>
@@ -677,6 +678,44 @@ int main(int argc, char** argv)
         mask_revisions[mask_path] = noveltea::authoring::exact_source_revision(raster);
         require(native_project_drop_mask_diagnostics(mask_project, root, mask_revisions,
                     &mask_cache).empty(), "Changed positive coverage must invalidate the mask proof.");
+        // Use the real compiler Save Contract and save decoder on the same
+        // compiled gameplay definition with two different admitted mask rasters.
+        auto mask_wire = compiled;
+        mask_wire["resources"]["assets"].push_back(Json{
+            {"id", "certify-drop-mask"}, {"kind", "image"}, {"path", mask_path},
+            {"aliases", Json::array()}, {"sampling", "nearest"}, {"width", 1}, {"height", 1}});
+        mask_wire["stages"].push_back(Json::parse(R"json({
+            "id":"certify-drop-stage","space":"canvas-2d","nodes":[
+              {"id":"surface","dropSurface":{"kind":"canvas-region",
+                "bounds":{"x":0,"y":0,"width":1,"height":1},
+                "mask":{"kind":"asset","id":"certify-drop-mask"}}}
+            ]})json"));
+        auto pinned = source.at("sourceRevisions");
+        pinned[mask_path] = mask_revisions.at(mask_path);
+        mask_wire["saveContract"] =
+            noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
+        const auto first_project = noveltea::core::decode_compiled_project(
+            mask_wire, "certify-drop-mask-before");
+        require(static_cast<bool>(first_project), "Drop mask wire must admit before byte change.");
+        const auto first_state = noveltea::core::SessionState::create(first_project.value());
+        require(static_cast<bool>(first_state), "Could not create mask Save Contract session.");
+        const auto first_save = noveltea::core::make_save_state(first_project.value(), first_state.value());
+        require(static_cast<bool>(first_save), "Could not capture mask Save Contract save.");
+        const auto old_save = noveltea::core::encode_save_state(first_project.value(), first_save.value());
+        require(static_cast<bool>(old_save), "Could not encode mask Save Contract save.");
+        raster[18] = raster[19] = raster[20] = static_cast<char>(128);
+        write(root / mask_path, raster);
+        pinned[mask_path] = noveltea::authoring::exact_source_revision(raster);
+        mask_wire["saveContract"] =
+            noveltea::cli::compiled_project_save_contract(mask_wire, &pinned);
+        const auto second_project = noveltea::core::decode_compiled_project(
+            mask_wire, "certify-drop-mask-after");
+        require(static_cast<bool>(second_project), "Drop mask wire must admit after byte change.");
+        require(first_project.value().save_contract() != second_project.value().save_contract(),
+                "Mask-only source change must produce a different compiler-owned Save Contract.");
+        require(!noveltea::core::decode_save_state(second_project.value(), old_save.value(),
+                                                  "certify-drop-old-save"),
+                "Save decoder must reject the previous mask-content contract.");
         std::filesystem::remove(root / mask_path);
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));

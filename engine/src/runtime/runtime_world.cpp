@@ -2726,9 +2726,14 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                 world_error("runtime.invalid_interactable_location",
                             "Interactable Room Location is unresolved"));
         if (presentation != InteractableRoomPresentationPolicy::None) {
-            if (const auto* spatial = m_project.spatial();
-                presentation == InteractableRoomPresentationPolicy::Drop ||
-                (spatial && spatial->room_drop_surfaces.contains(room->room))) {
+            const auto* spatial = m_project.spatial();
+            const bool has_claims = [&] {
+                if (!spatial)
+                    return false;
+                const auto claims = spatial->room_drop_surfaces.find(room->room);
+                return claims != spatial->room_drop_surfaces.end() && !claims->second.empty();
+            }();
+            if (presentation == InteractableRoomPresentationPolicy::Drop || has_claims) {
                 auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
                 if (!request)
                     return core::Result<void, core::Diagnostics>::failure(

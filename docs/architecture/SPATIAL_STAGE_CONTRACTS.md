@@ -270,7 +270,9 @@ matrices and resident CPU coverage/luminance. A stale or unavailable frame
 rejects the drop. Committed occurrences project as independent Stage roots,
 with no invented legacy Room placement ID. Native runnable compilation folds
 the pinned source revisions of mask assets and their localized variants into
-the Save Contract. End-to-end rendered-placement certification remains required.
+the Save Contract. Render-backend witnesses sample the retained masks and
+evaluated surface/anchor matrices, realize the committed Canvas and World
+placements, and verify that subsequent surface transforms do not move them.
 Native public validation and runtime-package admission inspect pinned physical
 mask images for valid raster dimensions and positive region coverage. A fully
 black depth map is valid; unchanged resident mask revisions reuse the prior

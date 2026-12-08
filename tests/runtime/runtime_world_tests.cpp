@@ -2,6 +2,7 @@
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/session_random.hpp"
 #include "noveltea/core/shared_evaluator.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
 #include "../runtime_test_services.hpp"
@@ -648,7 +649,8 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
         {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]}
     )json");
     document["roomDropSurfaces"] = nlohmann::json::parse(R"json(
-        {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}]}
+        {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}],
+         "start":[]}
     )json");
     const auto project = decode_fixture(document, "drop-world.json");
     REQUIRE(project.spatial());
@@ -662,6 +664,7 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
         {core::compiled::ProjectInventoryOwner{}, id<core::InventoryId>("player")}};
     REQUIRE(world.move_interactable(key, inventory));
     const auto original = *world.interactable_state(key);
+    const auto original_inventory = world.inventory_members(inventory.inventory);
     const auto rng_before = state.random_state();
     const core::StageMountKey mount{core::RoomPresentationOwner{hall},
                                    id<core::StageMountSlotId>("main")};
@@ -686,6 +689,7 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     CHECK(world.interactable_state(key)->location == original.location);
     CHECK(world.interactable_state(key)->quantity == original.quantity);
     CHECK(world.interactable_state(key)->dynamic_room_occurrence == original.dynamic_room_occurrence);
+    CHECK(world.inventory_members(inventory.inventory) == original_inventory);
     CHECK(state.random_state() == rng_before);
 
     request.target = Vec2{.75f, .5f};
@@ -732,6 +736,37 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
     CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
           before_failed_drop.dynamic_room_occurrence);
     CHECK(state.random_state() == before_failed_rng);
+    // Positive coverage that none of this seed's bounded retry samples hit.
+    // The next successful draw must still start from before_failed_rng.
+    std::array<std::uint8_t, 2 * core::max_drop_attempts> sparse{};
+    auto probe_rng = before_failed_rng;
+    for (std::size_t i = 0; i < core::max_drop_attempts; ++i) {
+        const auto u = static_cast<float>(core::advance_session_random_unit(probe_rng));
+        (void)core::advance_session_random_unit(probe_rng);
+        sparse[std::min(sparse.size() - 1, static_cast<std::size_t>(u * sparse.size()))] = 1;
+    }
+    const auto missed = std::ranges::find(sparse, std::uint8_t{0});
+    REQUIRE(missed != sparse.end());
+    const auto valid_texel = static_cast<std::size_t>(missed - sparse.begin());
+    sparse.fill(0);
+    sparse[valid_texel] = 255;
+    const core::DropMaskLookup sparse_masks = [&](const core::AssetId& asset, bool luminance) {
+        return luminance ? masks(asset, true)
+                         : std::optional{core::DropMaskView{
+                               static_cast<std::uint32_t>(sparse.size()), 1, sparse}};
+    };
+    world.bind_drop_move_source([&]() -> std::optional<DropMoveRequest> {
+        return DropMoveRequest{snapshot, matrix, sparse_masks};
+    });
+    CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall},
+                                       InteractableRoomPresentationPolicy::Drop));
+    CHECK_FALSE(world.move_interactable(key, core::compiled::RoomLocation{id<core::RoomId>("tower")},
+                                       InteractableRoomPresentationPolicy::Drop));
+    CHECK(world.interactable_state(key)->location == before_failed_drop.location);
+    CHECK(world.interactable_state(key)->quantity == before_failed_drop.quantity);
+    CHECK(world.interactable_state(key)->dynamic_room_occurrence ==
+          before_failed_drop.dynamic_room_occurrence);
+    CHECK(state.random_state() == before_failed_rng);
     world.bind_drop_move_source([&]() -> std::optional<DropMoveRequest> {
         return DropMoveRequest{snapshot, matrix, masks};
     });
@@ -744,6 +779,10 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
           world.interactable_state(key)->dynamic_room_occurrence);
     CHECK(restored.value().random_state() == state.random_state());
     CHECK(state.random_state() != rng_before);
+    // An authored empty claim list does not opt ordinary moves into Drop.
+    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{id<core::RoomId>("start")}));
+    CHECK(world.interactable_state(key)->location ==
+          core::compiled::InteractableLocation{core::compiled::RoomLocation{id<core::RoomId>("start")}});
 }
 
 TEST_CASE("splitting stackable Interactable in a Room inherits resolved presentation placement")

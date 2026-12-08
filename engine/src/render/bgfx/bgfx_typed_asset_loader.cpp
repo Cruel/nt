@@ -746,7 +746,7 @@ jobs::JobStepOutcome TexturePreparationTask::step(jobs::JobContext& context) noe
                 : 0u;
         const auto mask_bytes =
             m_impl->request.retain_region_mask_coverage
-                ? saturating_add(saturating_add(base_bytes / 2u, 256u),
+                ? saturating_add(saturating_add(saturating_multiply(base_bytes / 4u, 3u), 256u),
                                  assets::RasterCoverageIndex::estimate_bytes(
                                      dimensions->width, dimensions->height, true))
                 : 0u;
