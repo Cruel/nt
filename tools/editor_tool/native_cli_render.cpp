@@ -96,7 +96,7 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             result.stage.height = static_cast<std::uint32_t>(number(value, 1, 8192));
         else if (flag == "--locale")
             result.stage.locale = value;
-        else if (flag == "--sample-text" && result.stage.subject == "text-style")
+        else if (flag == "--sample" && result.stage.subject == "text-style")
             result.stage.sample_text = value;
         else if (flag == "--camera" && result.stage.subject == "stage")
             result.stage.camera = value;
@@ -399,7 +399,7 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
     if (options.stage.motion)
         add("--motion", *options.stage.motion);
     if (options.stage.sample_text)
-        add("--sample-text", *options.stage.sample_text);
+        add("--sample", *options.stage.sample_text);
     if (options.stage.subject == "composition")
         add("--space", options.stage.space);
     const auto input = control.path / "control.json";

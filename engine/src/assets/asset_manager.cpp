@@ -41,6 +41,12 @@ FontAssetConfig project_font_config(const core::CompiledProject& project, std::s
         config.fallback_aliases.push_back(id.text());
     // Layout dependencies still use font Asset aliases; ActiveText uses Font Families.
     for (const auto& asset : project.assets()) {
+        if (asset.kind == core::compiled::AssetKind::Image && asset.sampling)
+            config.text_texture_sources.emplace(
+                asset.id.text(), std::pair{"project:/" + asset.path,
+                                           *asset.sampling == core::compiled::ImageSampling::Nearest
+                                               ? MaterialTextureSampler::ClampNearest
+                                               : MaterialTextureSampler::ClampLinear});
         if (asset.kind != core::compiled::AssetKind::Font || asset.id.text() == "sys")
             continue;
         const auto id = core::FontFamilyId::create(asset.id.text());

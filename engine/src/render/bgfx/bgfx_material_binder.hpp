@@ -78,6 +78,7 @@ struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
     const QuadCommand* quad_command = nullptr;
     std::span<const MaterialUniformOverride> occurrence_uniform_overrides{};
+    std::span<const MaterialTextureOverride> occurrence_texture_overrides{};
     bgfx::TextureHandle glyph_atlas = BGFX_INVALID_HANDLE;
     ShaderStandardInputs standard_inputs{};
     bgfx::TextureHandle hotspot_image = BGFX_INVALID_HANDLE;

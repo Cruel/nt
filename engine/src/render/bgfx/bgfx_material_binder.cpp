@@ -525,6 +525,11 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         }
 
         const MaterialTextureOverride* occurrence_texture_override = nullptr;
+        const auto explicit_override =
+            std::ranges::find_if(inputs.occurrence_texture_overrides,
+                                 [&](const auto& value) { return value.name == sampler.name; });
+        if (explicit_override != inputs.occurrence_texture_overrides.end())
+            occurrence_texture_override = &*explicit_override;
         if (inputs.quad_command != nullptr) {
             const auto found = std::find_if(
                 inputs.quad_command->material_texture_overrides.begin(),
@@ -550,10 +555,16 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         const auto source = occurrence_texture_override != nullptr
                                 ? std::string_view{occurrence_texture_override->source}
                                 : std::string_view{assignment->source};
-        const MaterialTextureSampler filtering =
-            assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear;
-        const auto texture = texture_for_source(source, filtering, diagnostics, inputs.prepared,
-                                                inputs.retained_text_binding);
+        const auto declared_sampler =
+            assignment ? assignment->filtering : MaterialTextureSampler::ClampLinear;
+        const auto resident_sampler =
+            occurrence_texture_override && occurrence_texture_override->sampler
+                ? *occurrence_texture_override->sampler
+                : declared_sampler;
+        const auto filtering = resolve_draw_texture_sampler(
+            declared_sampler, assignment && assignment->inherit_filter, resident_sampler);
+        const auto texture = texture_for_source(source, resident_sampler, diagnostics,
+                                                inputs.prepared, inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {
             if (inputs.prepared)
                 return {};
@@ -648,8 +659,11 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_stage_text_material(
 {
     if (!inputs.prepared || inputs.role != ShaderRole::ActiveText)
         return {};
-    if (const auto found = resources.bindings.find(material_id.string());
-        found != resources.bindings.end()) {
+    const auto key =
+        std::pair{material_id.string(),
+                  std::vector<MaterialTextureOverride>(inputs.occurrence_texture_overrides.begin(),
+                                                       inputs.occurrence_texture_overrides.end())};
+    if (const auto found = resources.bindings.find(key); found != resources.bindings.end()) {
         const auto& binding = found->second;
         binding.material.mark_used_on_owner();
         binding.program.mark_used_on_owner();
@@ -672,11 +686,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_stage_text_material(
         return {};
     const auto bound = bind_material(*project, material_id, inputs, diagnostics);
     if (bound.ok && inputs.prepared->material_lease && inputs.prepared->program_lease)
-        resources.bindings.emplace(
-            material_id.string(),
-            StageTextMaterialResources::Binding{*resolved.program, *inputs.prepared->material_lease,
-                                                *inputs.prepared->program_lease,
-                                                inputs.prepared->texture_leases});
+        resources.bindings.emplace(key, StageTextMaterialResources::Binding{
+                                            *resolved.program, *inputs.prepared->material_lease,
+                                            *inputs.prepared->program_lease,
+                                            inputs.prepared->texture_leases});
     return bound;
 }
 

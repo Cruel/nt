@@ -277,6 +277,14 @@ TEST_CASE("Rich text codec keeps its named wire shape and rejects malformed coll
     legacy["runs"][0]["animation"] = nlohmann::json::object();
 
     RichTextDocument output;
+    for (const auto* field : {"style_id", "font_alias", "material_id", "object_id", "font_size",
+                              "font_style", "explicit_size", "explicit_color", "outline_thickness",
+                              "diff", "material_attributes", "material_overrides", "color"}) {
+        auto malformed = encoded;
+        malformed["runs"][0]["style"][field] = nullptr;
+        INFO(field);
+        CHECK_FALSE(decode_rich_text_document(malformed, output));
+    }
     CHECK_FALSE(decode_rich_text_document(legacy, output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json::array(), output));
     CHECK_FALSE(decode_rich_text_document(nlohmann::json{{"runs", "not-an-array"}}, output));

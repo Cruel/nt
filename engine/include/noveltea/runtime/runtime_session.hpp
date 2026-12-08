@@ -149,6 +149,7 @@ private:
         core::DialogueSegmentId segment;
         double target_progress = 0.0;
         bool skipping = false;
+        std::optional<std::size_t> page = std::nullopt;
     };
     struct DialogueAudioWait : DialogueCueWait {
         core::AudioFlowBlockerHandle completion;

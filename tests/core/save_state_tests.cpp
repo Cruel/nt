@@ -630,6 +630,7 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     REQUIRE(encoded.value()["flowStack"].size() == 1);
     CHECK(encoded.value()["flowStack"][0]["position"]["nextCue"] == 1);
     CHECK(encoded.value()["flowStack"][0]["position"]["revealProgress"] == 0.4);
+    CHECK(encoded.value()["flowStack"][0]["position"]["revealPage"] == 0);
 
     auto decoded = decode_save_state(project, encoded.value(), "dialogue-cue-cursor-save.json");
     REQUIRE(decoded);
@@ -639,6 +640,10 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     REQUIRE(restored_frame != nullptr);
     CHECK(restored_frame->position.next_cue == 1);
     CHECK(restored_frame->position.reveal_progress == Catch::Approx(0.4));
+    CHECK(restored_frame->position.reveal_page == 0);
+    auto legacy = encoded.value();
+    legacy["flowStack"][0]["position"].erase("revealPage");
+    CHECK_FALSE(decode_save_state(project, legacy, "missing-dialogue-page.json"));
 
     auto locale_shifted_cursor = encoded.value();
     locale_shifted_cursor["flowStack"][0]["position"]["nextCue"] = 2;
@@ -654,6 +659,27 @@ TEST_CASE("Dialogue cue cursor round-trips independently of locale-specific cue 
     auto invalid_progress = encoded.value();
     invalid_progress["flowStack"][0]["position"]["revealProgress"] = 1.1;
     CHECK_FALSE(decode_save_state(project, invalid_progress, "dialogue-cue-invalid-progress.json"));
+
+    // Moving to the next page may leave the normalized codepoint cursor unchanged.
+    // Preserve that semantic mutation through encoding and session reconstruction.
+    REQUIRE(state.present_text(
+        project, {.text = "AB[page][pause 1s lock]CDE", .markup = TextMarkup::ActiveText}));
+    REQUIRE(flow.advance_dialogue_reveal(dialogue, frame->position, 1, 0.4, 1));
+    auto page_snapshot = make_save_state(project, state);
+    REQUIRE(page_snapshot);
+    auto page_encoded = encode_save_state(project, page_snapshot.value());
+    REQUIRE(page_encoded);
+    CHECK(page_encoded.value()["flowStack"][0]["position"]["revealPage"] == 1);
+    auto page_decoded = decode_save_state(project, page_encoded.value(), "dialogue-page-save.json");
+    REQUIRE(page_decoded);
+    auto page_restored = test_support::restore_session(project, page_decoded.value());
+    REQUIRE(page_restored);
+    const auto* page_frame = std::get_if<DialogueFrame>(&page_restored.value().flow_stack().back());
+    REQUIRE(page_frame);
+    CHECK(page_frame->position.reveal_page == 1);
+    CHECK(page_frame->position.reveal_progress == Catch::Approx(0.4));
+    page_encoded.value()["flowStack"][0]["position"]["revealPage"] = 2;
+    CHECK_FALSE(decode_save_state(project, page_encoded.value(), "invalid-dialogue-page.json"));
 }
 
 TEST_CASE("current save-state round-trips the Project undefined Interaction fallback stage")

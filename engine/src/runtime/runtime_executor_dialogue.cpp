@@ -760,7 +760,8 @@ RuntimeExecutor::dialogue_view(const core::DialogueFrame& frame) const
                             .line = m_state.presented_text(),
                             .choice = std::nullopt,
                             .stage_slots = {},
-                            .media_slots = {}};
+                            .media_slots = {},
+                            .reveal_page = frame.position.reveal_page};
     const auto* definition = m_project.find_dialogue(frame.dialogue);
     if (definition == nullptr)
         return core::Result<core::DialogueView, core::Diagnostics>::failure(execution_error(

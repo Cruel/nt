@@ -126,8 +126,11 @@ const CachedGlyph* BgfxGlyphAtlas::ensure(FontHandle font, uint32_t glyph_id,
     }
 
     if (bitmap->width > 0 && bitmap->height > 0) {
-        const auto upload = text::make_padded_glyph_upload(*bitmap, text::GlyphAtlasPool::padding);
-        const auto& pixels = m_format == GlyphAtlasFormat::R8 ? upload.r8 : upload.rgba;
+        const auto upload = text::make_padded_glyph_upload(*bitmap, text::GlyphAtlasPool::padding,
+                                                           m_format == GlyphAtlasFormat::R8
+                                                               ? text::GlyphUploadFormat::R8
+                                                               : text::GlyphUploadFormat::Rgba8);
+        const auto& pixels = upload.pixels;
         bgfx::updateTexture2D(texture, 0, 0, static_cast<uint16_t>(rect.x - upload.glyph_x),
                               static_cast<uint16_t>(rect.y - upload.glyph_y), upload.width,
                               upload.height,

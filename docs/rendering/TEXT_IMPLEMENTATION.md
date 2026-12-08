@@ -62,6 +62,13 @@ HarfBuzz cluster values are preserved as UTF-8 byte offsets.
 
 The atlas preparation layer uses separate grayscale and SDF tiers of 1024x1024 pages with two-pixel guard bands. Grayscale keys include the concrete face, glyph ID, synthetic style, raster size, and one of four X phases. Small untransformed glyphs at up to 32 physical pixels use a fractional FreeType transform and floor-snapped placement. SDF keys use a canonical 48-pixel raster size and 8-pixel spread, independent of draw size. Unsupported SDF glyphs fall back to grayscale at the requested size, with a deduplicated diagnostic.
 
+Atlas upload preparation builds only the selected texture format. Authored rich-text run
+boundaries constrain shaping so a single ligature cannot consume different colors, Materials,
+interactive objects or pacing beats. Live playback and focused interactive typography preview
+map their authored grapheme cursor to shaped source ranges; static Stage reveal retains its
+cluster-index feather contract. Text Style sampler overrides use the referenced image's admitted
+texture and sampling; retained Stage bindings are keyed by Material and texture overrides.
+
 Pages referenced during a frame are pinned. Least-recently-used unpinned pages may be recycled; each active tier keeps at least one page. The soft budget is 8 MiB, with up to 16 MiB temporary frame overflow and reclamation at the next frame boundary. Oversized or unadmittable glyphs are skipped without modifying pinned pages. Both budgets account for actual texture bytes per texel. R8 pages use one byte; the temporary RGBA8 compatibility path uses four. Existing pages receive region updates.
 
 The GPU preparation class supports both formats. Live drawing uses R8 red-channel sampling and the five-attribute text vertex layout. Small untransformed unstyled text selects grayscale; larger, transformed, styled, or Material-driven glyphs select canonical SDF. Synthetic bold (including bold italic) uses FreeType's bitmap-to-SDF renderer after unhinted grayscale rasterization: emboldened outlines can self-intersect and produce holes in the outline-based distance field. Both paths retain the same canonical size and spread. The shader uses the per-glyph SDF range to distinguish the tiers. See [Shader](../engine/SHADER.md) for the text Material interface.

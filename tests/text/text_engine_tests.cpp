@@ -940,22 +940,23 @@ TEST_CASE(
     CHECK(std::ranges::any_of(bitmap->coverage,
                               [](uint8_t value) { return value > 0 && value < 255; }));
 
-    auto upload = noveltea::text::make_padded_glyph_upload(*bitmap, 1);
+    auto upload = noveltea::text::make_padded_glyph_upload(
+        *bitmap, 1, noveltea::text::GlyphUploadFormat::Rgba8);
     REQUIRE(upload.width == bitmap->width + 2);
     REQUIRE(upload.height == bitmap->height + 2);
     for (uint16_t x = 0; x < upload.width; ++x) {
-        CHECK(upload.rgba[static_cast<size_t>(x) * 4u + 3u] == 0);
+        CHECK(upload.pixels[static_cast<size_t>(x) * 4u + 3u] == 0);
         const size_t bottom = (static_cast<size_t>(upload.height - 1u) * upload.width + x) * 4u;
-        CHECK(upload.rgba[bottom + 3u] == 0);
+        CHECK(upload.pixels[bottom + 3u] == 0);
     }
     for (uint16_t y = 0; y < upload.height; ++y) {
-        CHECK(upload.rgba[(static_cast<size_t>(y) * upload.width) * 4u + 3u] == 0);
+        CHECK(upload.pixels[(static_cast<size_t>(y) * upload.width) * 4u + 3u] == 0);
         const size_t right = (static_cast<size_t>(y) * upload.width + upload.width - 1u) * 4u;
-        CHECK(upload.rgba[right + 3u] == 0);
+        CHECK(upload.pixels[right + 3u] == 0);
     }
     const size_t first_glyph_alpha =
         (static_cast<size_t>(upload.glyph_y) * upload.width + upload.glyph_x) * 4u + 3u;
-    CHECK(upload.rgba[first_glyph_alpha] == bitmap->coverage.front());
+    CHECK(upload.pixels[first_glyph_alpha] == bitmap->coverage.front());
 
     CHECK(noveltea::text::normalize_raster_pixel_size(24.4f) == 24);
     CHECK(noveltea::text::normalize_raster_pixel_size(24.6f) == 25);
@@ -1045,16 +1046,18 @@ TEST_CASE("SDF glyphs have canonical dimensions, signed coverage and a zero guar
     CHECK(a->bearing_y == b->bearing_y);
     CHECK(std::ranges::any_of(a->coverage, [](uint8_t v) { return v > 128; }));
     CHECK(std::ranges::any_of(a->coverage, [](uint8_t v) { return v < 128; }));
-    const auto upload = make_padded_glyph_upload(*a, kSdfGuardBand);
+    const auto upload = make_padded_glyph_upload(*a, kSdfGuardBand, GlyphUploadFormat::R8);
+    const auto rgba = make_padded_glyph_upload(*a, kSdfGuardBand, GlyphUploadFormat::Rgba8);
     REQUIRE(upload.width == a->width + 4);
     REQUIRE(upload.height == a->height + 4);
-    REQUIRE(upload.r8.size() == static_cast<size_t>(upload.width) * upload.height);
+    REQUIRE(upload.pixels.size() == static_cast<size_t>(upload.width) * upload.height);
+    REQUIRE(rgba.pixels.size() == upload.pixels.size() * 4);
     for (size_t y = 0; y < upload.height; ++y) {
         for (size_t x = 0; x < upload.width; ++x) {
             const size_t i = y * upload.width + x;
-            CHECK(upload.r8[i] == upload.rgba[i * 4 + 3]);
+            CHECK(upload.pixels[i] == rgba.pixels[i * 4 + 3]);
             if (x < 2 || y < 2 || x >= upload.width - 2 || y >= upload.height - 2)
-                CHECK(upload.r8[i] == 0);
+                CHECK(upload.pixels[i] == 0);
         }
     }
 

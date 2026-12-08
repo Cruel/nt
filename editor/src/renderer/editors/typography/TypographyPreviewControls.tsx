@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
@@ -18,6 +19,7 @@ export function TypographyPreviewControls({
   generation: number | undefined;
   onError: (message: string) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const [time, setTime] = useState(0);
   const position = useRef(0);
   const [playing, setPlaying] = useState(true);
@@ -80,7 +82,7 @@ export function TypographyPreviewControls({
         disabled={!enabled || playing}
         onClick={() => setPlaying(true)}
       >
-        Play
+        {t('typographyEditor.play')}
       </Button>
       <Button
         size="sm"
@@ -88,7 +90,7 @@ export function TypographyPreviewControls({
         disabled={!enabled || !playing}
         onClick={() => setPlaying(false)}
       >
-        Pause
+        {t('typographyEditor.pause')}
       </Button>
       <Button
         size="sm"
@@ -100,7 +102,7 @@ export function TypographyPreviewControls({
           setPlaying(true);
         }}
       >
-        Replay
+        {t('typographyEditor.replay')}
       </Button>
       <Button
         size="sm"
@@ -110,10 +112,10 @@ export function TypographyPreviewControls({
           void send('click', position.current);
         }}
       >
-        Click / Continue
+        {t('typographyEditor.clickContinue')}
       </Button>
       <label className="flex items-center gap-1">
-        Scrub
+        {t('typographyEditor.scrub')}
         <Input
           className="w-24"
           type="number"
@@ -127,11 +129,11 @@ export function TypographyPreviewControls({
             sample(event.currentTarget.valueAsNumber, 'sample');
           }}
         />
-        ms
+        {t('typographyEditor.milliseconds')}
       </label>
       <input
         type="range"
-        aria-label="Scrub text playback"
+        aria-label={t('typographyEditor.scrubAria')}
         className="min-w-24 flex-1"
         min={0}
         max={Math.min(maxTime, Math.max(30_000, Math.ceil(time / 30_000) * 30_000))}

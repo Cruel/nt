@@ -2,6 +2,7 @@
 
 #include <noveltea/assets/asset_request.hpp>
 #include <noveltea/assets/typed_assets.hpp>
+#include <noveltea/render/quad_batch.hpp>
 
 #include <map>
 #include <string>
@@ -19,7 +20,7 @@ struct StageTextMaterialResources {
         assets::AssetLease<assets::ShaderProgramAsset> program;
         std::vector<assets::AssetLease<assets::TextureAsset>> textures;
     };
-    std::map<std::string, Binding> bindings;
+    std::map<std::pair<std::string, std::vector<MaterialTextureOverride>>, Binding> bindings;
 };
 
 } // namespace noveltea

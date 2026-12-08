@@ -126,6 +126,28 @@ Raw evidence: `build/reports/issue-725-phase3-qualified/phase3-gates.json`,
 the accompanying manifest and trial reports, and
 `build/reports/issue-725-pacing/d-dialogue/pixel-metrics.json`.
 
+## Post-review corrections
+
+Review of `86fddae73` exposed defects beyond the original certification
+coverage. The correction pass maps live reveal to shaped source ranges,
+respects authored formatting and interaction boundaries during shaping,
+commits page identity alongside the reveal cursor, carries style texture
+bindings through batch and retained-resource identity, permits grayscale
+for small untransformed Canvas text, checks rich-text decoding, localizes
+the Typography pane, uses the specified `--sample` flag, and prepares
+only the requested glyph upload format.
+
+The existing V1 development save envelope is unchanged. Dialogue positions
+now require `revealPage`; the earlier payload without this field is rejected.
+The new focused native regressions cover ligatures with hard stops, styled
+ligatures, page-boundary save/restore, malformed rich-text fields, and
+format-specific atlas upload. Editor tests cover live locale switching.
+The added CLI pixel witnesses for span colors and distinct texture overrides
+still require execution with the corrected CLI and renderer. Qualification
+also needs physical subpixel measurements on ordinary Canvas, flattened
+surfaces and UI targets. Prior benchmark and cross-platform evidence must
+not be attributed to the corrected revision.
+
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing

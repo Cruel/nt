@@ -1,4 +1,5 @@
 #include <noveltea/active_text_layout.hpp>
+#include <noveltea/active_text_playback.hpp>
 #include <noveltea/assets/asset_manager.hpp>
 #include <noveltea/text/text.hpp>
 
@@ -47,6 +48,48 @@ TEST_CASE("ActiveTextLayout reveals UTF-8 glyphs without splitting codepoints")
     REQUIRE(layout.glyphs.size() == 3);
     CHECK(layout.glyphs[0].text == "c");
     CHECK(layout.glyphs[2].text == "f");
+}
+
+TEST_CASE("ActiveTextLayout respects hard stops and formatting inside potential ligatures")
+{
+    auto assets = make_assets();
+    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    text::TextEngine engine(assets);
+    REQUIRE(engine.register_font_family(FontFamilyDesc{
+        .alias = "test-ligature", .regular = FontDesc{"lab:/fonts/DejaVuSans.ttf"}}));
+    ActiveTextLayoutOptions options{.bounds = {0, 0, 400, 100},
+                                    .default_font_alias = "test-ligature",
+                                    .reveal_progress = 0.75f,
+                                    .source_range_reveal = true};
+    const auto shape = [&](const StyledText& text) { return engine.layout_text(text); };
+    for (const auto* text : {"ffi[wait]B", "ffi[pause 1s lock]B"}) {
+        const auto document = parse_rich_text(text);
+        ActiveTextPlaybackInput input{.body_key = "ligature-beat",
+                                      .glyph_count = 4,
+                                      .pacing = make_active_text_pacing_plan(document)};
+        auto playback = update_active_text_playback({}, input);
+        input.click = true;
+        playback = update_active_text_playback(playback, input);
+        REQUIRE((playback.locked || playback.inline_wait));
+        CHECK(playback.reveal_progress == Catch::Approx(0.75f));
+        options.reveal_progress = playback.reveal_progress;
+        const auto layout = build_active_text_layout(document, options, shape);
+        REQUIRE(layout.used_shaped_layout);
+        REQUIRE(layout.glyphs.size() == 1);
+        CHECK(layout.glyphs.front().source_byte_end == 3);
+        CHECK(layout.glyphs.front().glyph_reveal_progress == 1.0f);
+    }
+    options.reveal_progress = 1.0f;
+    const auto colored =
+        build_active_text_layout(parse_rich_text("f[color=#ff0000]fi[/color]"), options, shape);
+    REQUIRE(colored.glyphs.size() >= 2);
+    CHECK(colored.glyphs.front().source_byte_end == 1);
+    CHECK(colored.glyphs.back().color == Color::from_rgba8(255, 0, 0));
+    const auto linked =
+        build_active_text_layout(parse_rich_text("f[obj=key]fi[/obj]"), options, shape);
+    REQUIRE(linked.object_spans.size() == 1);
+    CHECK(linked.object_spans.front().object_id == "key");
+    CHECK_FALSE(linked.object_spans.front().rects.empty());
 }
 
 TEST_CASE("ActiveTextLayout can map rich text metadata onto shaped glyph positions")

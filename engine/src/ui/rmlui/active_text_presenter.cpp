@@ -88,7 +88,8 @@ double active_text_overall_progress(const core::RichTextDocument& document, std:
 }
 
 void remap_active_text_progress(const core::RichTextDocument& document, double overall_progress,
-                                std::size_t& page_index, float& page_progress)
+                                std::size_t& page_index, float& page_progress,
+                                std::size_t preferred_page = 0)
 {
     const auto page_count = active_text_page_count(document);
     std::uint64_t total = 0;
@@ -100,7 +101,9 @@ void remap_active_text_progress(const core::RichTextDocument& document, double o
     for (std::size_t page = 0; page < page_count; ++page) {
         const auto length =
             utf8_codepoint_count(active_text_document_page(document, page).plain_text);
-        if (page + 1u == page_count || target <= static_cast<double>(prefix + length)) {
+        const double end = static_cast<double>(prefix + length);
+        if (page + 1u == page_count || target < end - 1e-8 ||
+            (std::abs(target - end) <= 1e-8 && page >= preferred_page)) {
             page_index = page;
             // The saved semantic cursor counts codepoints (also used by
             // Dialogue cues), but the playback evaluator counts graphemes.
@@ -134,11 +137,12 @@ dialogue_reveal_input(const core::TypedRuntimeUIViewState* view, std::size_t pag
         return std::nullopt;
     const auto document = active_text_document(*view, shader_materials);
     const double progress = active_text_overall_progress(document, page_index, reveal_progress);
-    if (progress <= view->dialogue->reveal_progress)
+    if (progress < view->dialogue->reveal_progress ||
+        (progress == view->dialogue->reveal_progress && page_index == view->dialogue->reveal_page))
         return std::nullopt;
     return core::RuntimeInputMessage{
         core::AdvanceDialogueRevealInput{view->dialogue->frame, view->dialogue->dialogue,
-                                         *view->dialogue->segment, progress, skipping}};
+                                         *view->dialogue->segment, progress, skipping, page_index}};
 }
 
 bool interactable_available(const core::TypedRuntimeUIViewState& view,
@@ -184,6 +188,7 @@ void ActiveTextPresenter::reset_playback() noexcept
     m_realization_key.clear();
     m_overall_reveal_progress = 0.0;
     m_committed_reveal_progress = 0.0;
+    m_committed_reveal_page = 0;
     m_time_seconds = 0.0;
     m_timed_page_click_pending = false;
     m_timed_page_expired_this_tick = false;
@@ -288,8 +293,11 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     const bool same_occurrence = !content_key.empty() && content_key == m_content_key;
     const bool realization_changed =
         view && same_occurrence && realization_key != m_realization_key;
-    const bool cursor_rolled_back = view && same_occurrence && view->dialogue &&
-                                    view->dialogue->reveal_progress < m_committed_reveal_progress;
+    const bool cursor_rolled_back =
+        view && same_occurrence && view->dialogue &&
+        (view->dialogue->reveal_progress < m_committed_reveal_progress ||
+         (view->dialogue->reveal_progress == m_committed_reveal_progress &&
+          view->dialogue->reveal_page < m_committed_reveal_page));
     const double preserved_progress =
         (realization_changed || cursor_rolled_back)
             ? (view->dialogue ? std::clamp(view->dialogue->reveal_progress, 0.0, 1.0)
@@ -301,11 +309,13 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         m_overall_reveal_progress = 0.0;
         m_timed_page_click_pending = false;
         m_no_wait_emitted = false;
-        if (view->dialogue && view->dialogue->reveal_progress > 0.0)
+        if (view->dialogue &&
+            (view->dialogue->reveal_progress > 0.0 || view->dialogue->reveal_page > 0))
             remap_active_text_progress(document, view->dialogue->reveal_progress, m_page_index,
-                                       initial_progress);
+                                       initial_progress, view->dialogue->reveal_page);
     } else if (realization_changed || cursor_rolled_back) {
-        remap_active_text_progress(document, preserved_progress, m_page_index, initial_progress);
+        remap_active_text_progress(document, preserved_progress, m_page_index, initial_progress,
+                                   view->dialogue ? view->dialogue->reveal_page : m_page_index);
         m_playback.body_key.clear();
         m_timed_page_click_pending = false;
         if (cursor_rolled_back)
@@ -314,6 +324,7 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     m_content_key = content_key;
     m_realization_key = realization_key;
     m_committed_reveal_progress = view && view->dialogue ? view->dialogue->reveal_progress : 0.0;
+    m_committed_reveal_page = view && view->dialogue ? view->dialogue->reveal_page : 0;
     m_dialogue_cursor_owned =
         view && view->dialogue && view->dialogue->segment && view->dialogue->line.has_value();
     m_page_count = active_text_page_count(document);
@@ -387,11 +398,13 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
             if (!options.named_styles.contains(run.style.style_id))
                 if (const auto* style = config.named_style(run.style.style_id))
                     options.named_styles.emplace(
-                        run.style.style_id, project_span_style(*style, surface->text_scale_factor));
+                        run.style.style_id, project_span_style(*style, config.text_texture_sources,
+                                                               surface->text_scale_factor));
         }
         if (const auto found = config.locale_styles.find(config.active_locale);
             found != config.locale_styles.end()) {
-            const auto style = project_span_style(found->second, surface->text_scale_factor);
+            const auto style = project_span_style(found->second, config.text_texture_sources,
+                                                  surface->text_scale_factor);
             options.default_text_size = style.size;
             options.line_spacing = style.line_spacing;
             options.letter_spacing = style.letter_spacing;
@@ -400,9 +413,11 @@ void ActiveTextPresenter::refresh_layout(const core::TypedRuntimeUIViewState* vi
             options.text_style = style.text_style;
             options.material_id = style.material_id;
             options.material_overrides = style.material_overrides;
+            options.material_texture_overrides = style.material_texture_overrides;
         }
     }
     options.reveal_progress = m_playback.reveal_progress;
+    options.source_range_reveal = true;
     options.alpha = m_playback.alpha;
     options.page_index = m_page_index;
     options.time_seconds = m_time_seconds;
@@ -516,6 +531,8 @@ ActiveTextPresenter::activate_continue(const core::TypedRuntimeUIViewState* view
                     active_text_document(*view, m_shader_materials), m_page_index, 0.0f);
             m_time_seconds = 0.0;
             activation.local_state_changed = true;
+            activation.input =
+                dialogue_reveal_input(view, m_page_index, 0.0f, false, m_shader_materials);
         } else if (!m_no_wait_emitted) {
             activation.input = core::RuntimeInputMessage{core::ContinueInput{}};
             if (m_playback.no_wait)

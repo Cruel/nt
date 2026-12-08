@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <unordered_map>
@@ -646,7 +647,9 @@ bool valid_dialogue_position(const compiled::DialogueDefinition& dialogue,
           std::visit([&position](const auto& item) { return item.from_block_id != position.block; },
                      *edge))) ||
         !std::isfinite(position.reveal_progress) || position.reveal_progress < 0.0 ||
-        position.reveal_progress > 1.0)
+        position.reveal_progress > 1.0 ||
+        (position.stage != DialogueFramePosition::Stage::ApplySegmentEffects &&
+         position.reveal_page != 0))
         return false;
     switch (position.stage) {
     case DialogueFramePosition::Stage::EnterBlock:
@@ -2582,6 +2585,17 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
     if (!valid_presented_text(project, save, save.presented_text))
         error("save_codec.invalid_presentation_record",
               "Presented text has a stale speaker or invalid markup mode.");
+    if (save.presented_text && !save.flow_stack.empty()) {
+        if (const auto* dialogue = std::get_if<SavedDialogueFrame>(&save.flow_stack.back());
+            dialogue && dialogue->position.reveal_page != 0) {
+            const auto pages = save.presented_text->markup == TextMarkup::Plain
+                                   ? std::size_t{0}
+                                   : parse_rich_text(save.presented_text->text).page_breaks.size();
+            if (dialogue->position.reveal_page > pages)
+                error("save_codec.invalid_dialogue_reveal_page",
+                      "Dialogue reveal page is outside the saved presented text.");
+        }
+    }
     if (!valid_active_choice(project, save.active_choice))
         error("save_codec.invalid_presentation_record",
               "Active choice has stale or incoherent authored references.");

@@ -69,6 +69,7 @@ struct FontAssetConfig {
     std::vector<FontFamilyAssetDesc> families;
     std::map<std::string, core::compiled::ResolvedTypography> locale_styles{};
     std::map<std::string, std::map<std::string, core::compiled::ResolvedTypography>> named_styles{};
+    std::map<std::string, std::pair<std::string, MaterialTextureSampler>> text_texture_sources{};
 
     [[nodiscard]] const core::compiled::ResolvedTypography* named_style(std::string_view id) const
     {

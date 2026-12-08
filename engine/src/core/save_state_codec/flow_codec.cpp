@@ -470,6 +470,7 @@ nlohmann::json encode_dialogue_position(const DialogueFramePosition& value)
             {"awaitingCompletion", value.awaiting_completion},
             {"nextCue", value.next_cue},
             {"revealProgress", value.reveal_progress},
+            {"revealPage", value.reveal_page},
             {"effectCommand", encode_optional_id(value.effect_command)}};
 }
 
@@ -478,7 +479,7 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
 {
     if (!d.object(value, pointer,
                   {"block", "segment", "edge", "stage", "nextEffect", "awaitingCompletion",
-                   "nextCue", "revealProgress", "effectCommand"}))
+                   "nextCue", "revealProgress", "revealPage", "effectCommand"}))
         return std::nullopt;
     const auto* block = d.member(value, "block", pointer);
     const auto* segment = d.member(value, "segment", pointer);
@@ -488,6 +489,7 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
     const auto* awaiting = d.member(value, "awaitingCompletion", pointer);
     const auto* next_cue = d.member(value, "nextCue", pointer);
     const auto* reveal_progress = d.member(value, "revealProgress", pointer);
+    const auto* reveal_page = d.member(value, "revealPage", pointer);
     const auto* effect_command = d.member(value, "effectCommand", pointer);
     auto block_id = block ? d.id<DialogueBlockId>(*block, child(pointer, "block")) : std::nullopt;
     auto segment_id = segment
@@ -510,8 +512,11 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
     auto effect_command_id = effect_command ? d.optional_id<InteractionInstructionId>(
                                                   *effect_command, child(pointer, "effectCommand"))
                                             : Decoder::OptionalId<InteractionInstructionId>{};
+    auto page = reveal_page
+                    ? d.unsigned_integer<std::size_t>(*reveal_page, child(pointer, "revealPage"))
+                    : std::nullopt;
     if (!block_id || !segment_id || !edge_id || !name || !effect_index || !awaiting_value ||
-        !next_cue_index || !reveal_value || !effect_command_id)
+        !next_cue_index || !reveal_value || !effect_command_id || !page)
         return std::nullopt;
     const std::array<std::string_view, 7> names = {
         "enter-block",     "present-segment",      "apply-segment-effects",
@@ -531,7 +536,8 @@ decode_dialogue_position(Decoder& d, const nlohmann::json& value, std::string_vi
         *awaiting_value,
         *next_cue_index,
         *reveal_value,
-        std::move(effect_command_id.value)};
+        std::move(effect_command_id.value),
+        *page};
 }
 
 nlohmann::json encode_interaction_program(const InteractionProgramRef& value)

@@ -75,6 +75,13 @@ prepare_focused_text_fonts(const core::editor::FocusedEditorDocumentRequest& req
         if (resource.kind == "font" && resource.source_kind == "authoring-asset" &&
             resource.asset_id)
             faces.emplace(*resource.asset_id, FontDesc{.asset_path = resource.logical_path});
+        else if (resource.kind == "image" && resource.source_kind == "authoring-asset" &&
+                 resource.asset_id)
+            config.text_texture_sources.emplace(
+                *resource.asset_id,
+                std::pair{resource.logical_path, resource.sampling == "nearest"
+                                                     ? MaterialTextureSampler::ClampNearest
+                                                     : MaterialTextureSampler::ClampLinear});
     const auto face = [&](const std::optional<core::AssetId>& id) -> std::optional<FontDesc> {
         if (!id)
             return std::nullopt;

@@ -85,8 +85,12 @@ struct GlyphAtlasUpload {
     uint16_t height = 0;
     uint16_t glyph_x = 0;
     uint16_t glyph_y = 0;
-    std::vector<uint8_t> rgba;
-    std::vector<uint8_t> r8;
+    std::vector<uint8_t> pixels;
+};
+
+enum class GlyphUploadFormat {
+    R8,
+    Rgba8
 };
 
 struct FontFaceAccess {
@@ -160,8 +164,8 @@ private:
 [[nodiscard]] std::optional<size_t> unibreak_marker_index_for_boundary(std::string_view value,
                                                                        size_t offset);
 [[nodiscard]] bool is_utf8_boundary(std::string_view value, size_t offset);
-[[nodiscard]] GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap,
-                                                        uint16_t padding);
+[[nodiscard]] GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t padding,
+                                                        GlyphUploadFormat format);
 
 struct AtlasRect {
     uint16_t page = 0;

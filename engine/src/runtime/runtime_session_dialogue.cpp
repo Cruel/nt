@@ -3,6 +3,7 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 
 #include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/rich_text.hpp"
 
 #include <algorithm>
 
@@ -122,6 +123,15 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
     const auto presented_text = m_kernel->state().presented_text();
     const auto realized_text =
         presented_text ? std::string_view{presented_text->text} : std::string_view{};
+    if (input.page && *input.page != frame->position.reveal_page) {
+        const auto document = core::parse_rich_text(
+            presented_text && presented_text->markup == core::TextMarkup::Plain
+                ? core::escape_rich_text_literal(realized_text)
+                : std::string(realized_text));
+        if (*input.page > document.page_breaks.size())
+            return {diagnostic("runtime.invalid_dialogue_reveal_page",
+                               "Dialogue reveal page is outside the realized text")};
+    }
     std::optional<core::MessageId> message_id;
     if (presented_text && presented_text->localized_message)
         message_id = presented_text->localized_message->message_id;
@@ -218,7 +228,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 m_pending_audio = operation;
                 m_dialogue_audio_wait =
                     DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping},
+                                       input.progress, input.skipping, input.page},
                                       *completion};
                 return {};
             }
@@ -259,7 +269,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 m_pending_audio = operation;
                 m_dialogue_audio_wait =
                     DialogueAudioWait{{frame->frame_id, frame->dialogue, input.segment,
-                                       input.progress, input.skipping},
+                                       input.progress, input.skipping, input.page},
                                       *completion};
                 return {};
             }
@@ -362,16 +372,18 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
                 std::visit([](const auto& value) { return value.common.id; }, *operation);
             m_pending_presentation =
                 PendingPresentationCompletion{operation_id, frame->frame_id, *completion, false};
-            m_dialogue_presentation_wait = DialoguePresentationWait{
-                {frame->frame_id, frame->dialogue, input.segment, input.progress, input.skipping},
-                *completion};
+            m_dialogue_presentation_wait =
+                DialoguePresentationWait{{frame->frame_id, frame->dialogue, input.segment,
+                                          input.progress, input.skipping, input.page},
+                                         *completion};
             return {};
         }
     }
 
-    if (frame->position.reveal_progress < input.progress) {
+    if (frame->position.reveal_progress < input.progress ||
+        (input.page && *input.page != frame->position.reveal_page)) {
         auto advanced = m_kernel->flow().advance_dialogue_reveal(
-            frame->dialogue, frame->position, frame->position.next_cue, input.progress);
+            frame->dialogue, frame->position, frame->position.next_cue, input.progress, input.page);
         if (!advanced)
             return std::move(advanced).error();
         record_structural_mutation();

@@ -313,24 +313,30 @@ std::optional<size_t> unibreak_marker_index_for_boundary(std::string_view value,
     return offset - 1u;
 }
 
-GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t padding)
+GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t padding,
+                                          GlyphUploadFormat format)
 {
     GlyphAtlasUpload upload;
     upload.width = static_cast<uint16_t>(bitmap.width + padding * 2u);
     upload.height = static_cast<uint16_t>(bitmap.height + padding * 2u);
     upload.glyph_x = padding;
     upload.glyph_y = padding;
-    upload.rgba.assign(static_cast<size_t>(upload.width) * upload.height * 4u, 0);
-    upload.r8.assign(static_cast<size_t>(upload.width) * upload.height, 0);
+    const bool rgba = format == GlyphUploadFormat::Rgba8;
+    upload.pixels.assign(static_cast<size_t>(upload.width) * upload.height * (rgba ? 4u : 1u), 0);
     for (uint32_t y = 0; y < bitmap.height; ++y) {
+        if (!rgba) {
+            std::copy_n(
+                bitmap.coverage.begin() + static_cast<size_t>(y) * bitmap.width, bitmap.width,
+                upload.pixels.begin() + static_cast<size_t>(y + padding) * upload.width + padding);
+            continue;
+        }
         for (uint32_t x = 0; x < bitmap.width; ++x) {
             const size_t src = static_cast<size_t>(y) * bitmap.width + x;
             const size_t dst = (static_cast<size_t>(y + padding) * upload.width + x + padding) * 4u;
-            upload.rgba[dst + 0u] = 255;
-            upload.rgba[dst + 1u] = 255;
-            upload.rgba[dst + 2u] = 255;
-            upload.rgba[dst + 3u] = bitmap.coverage[src];
-            upload.r8[dst / 4u] = bitmap.coverage[src];
+            upload.pixels[dst + 0u] = 255;
+            upload.pixels[dst + 1u] = 255;
+            upload.pixels[dst + 2u] = 255;
+            upload.pixels[dst + 3u] = bitmap.coverage[src];
         }
     }
     return upload;

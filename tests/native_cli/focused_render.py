@@ -544,7 +544,7 @@ data:
                         "Unrevealed Stage Text emitted visible glyphs")
             style = ["--project", str(projects["a"]), "render", "text-style", "sample",
                      "--output", str(output), "--backend", requested_backend, "--width", "640",
-                     "--sample-text", "[b]Sample[/b]", "--time-ms", "250"]
+                     "--sample", "[b]Sample[/b]", "--time-ms", "250"]
             call(style)
             _, _, pixels = decode_png(output)
             require(sum(1 for i in range(0, len(pixels), 4) if pixels[i] > 200) > 100,
