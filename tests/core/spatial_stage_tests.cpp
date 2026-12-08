@@ -1369,7 +1369,11 @@ TEST_CASE("Claimed Drop Surface masks close the Stage dependency graph", "[spati
     auto& geometry =
         std::get<CanvasDropRegion>(std::get<DropSurface>(target.attachments.front()).geometry);
     geometry.depth->min_scale = 3;
-    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    const auto invalid = FeatureContractGraph::compile(source, resources);
+    REQUIRE_FALSE(invalid);
+    REQUIRE(invalid.error().size() == 1);
+    CHECK(invalid.error().front().code == "spatial.invalid_drop_surface");
+    CHECK(invalid.error().front().message.find("Stage canvas, node direct-a") != std::string::npos);
 }
 
 TEST_CASE("Animation and Material application dependencies share the spatial graph", "[spatial]")

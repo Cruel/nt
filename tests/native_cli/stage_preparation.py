@@ -65,7 +65,8 @@ def witness(cli, source, render, package):
 
         def rejected(*args, fragment):
             response = call(*args, expected=4)
-            assert any(fragment.lower() in (d["code"] + " " + d["message"]).lower()
+            assert any(d["severity"] == "error" and fragment.lower() in
+                       (d["code"] + " " + d["message"] + " " + d["path"]).lower()
                        for d in response["diagnostics"]), response
             return response
 
@@ -123,7 +124,8 @@ data:
 """)
         manifest.write_text(baseline_manifest.replace(
             "      kind: cut\n      durationMs: 0\n      color: null",
-            "      kind: material\n      durationMs: 300\n      color: null\n      material: wipe",
+            "      kind: material\n      durationMs: 300\n      color: null\n"
+            "      material: {$ref: {collection: materials, id: wipe}}",
             1))
 
         call("validate")
@@ -142,21 +144,23 @@ data:
         rejected("validate", fragment="drop")
         stage.write_text(authored_stage)
         project_source = manifest.read_text()
-        manifest.write_text(project_source.replace("material: wipe", "material: tint", 1))
+        manifest.write_text(project_source.replace("collection: materials, id: wipe",
+                                                   "collection: materials, id: tint", 1))
         rejected("validate", fragment="transition")
         manifest.write_text(project_source)
         call("validate")
 
         if package:
-            archive = root / "game.ntpkg"
-            call("package", "export", "--output", archive)
-            with zipfile.ZipFile(archive) as exported:
-                names = set(exported.namelist())
-                assert {mask_path, drop_path, depth_path, transition_path} <= names, names
-                assert unused_path not in names, names
-                game = json.loads(exported.read("game"))
-                assert next(s for s in game["stages"] if s["id"] == "layered")["continuity"] == "continuous"
-                assert game["settings"]["roomNavigationTransition"]["material"]["id"] == "wipe"
+            for name, profile in (("default", ()), ("profile", ("--profile", "runtime-default"))):
+                archive = root / f"{name}.ntpkg"
+                call("package", "export", "--output", archive, *profile)
+                with zipfile.ZipFile(archive) as exported:
+                    names = set(exported.namelist())
+                    assert {mask_path, drop_path, depth_path, transition_path} <= names, names
+                    assert unused_path not in names, names
+                    game = json.loads(exported.read("game"))
+                    assert next(s for s in game["stages"] if s["id"] == "layered")["continuity"] == "continuous"
+                    assert game["settings"]["roomNavigationTransition"]["material"]["id"] == "wipe"
 
         if render:
             output = root / "frame.png"
@@ -200,7 +204,7 @@ data:
   source: {kind: project-file, path: scripts/stage-hooks.lua}
 """)
             (project / "scripts/stage-hooks.lua").write_text("""return { resolve = function(ctx, stage)
-    stage.set_node_visible(ctx.slot, 'witness', false)
+    assert(stage.set_node_visible(ctx.slot, 'witness', false))
 end }
 """)
             frame("stage", "layered")

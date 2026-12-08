@@ -460,17 +460,25 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             add_interactable(archetype.id, *definition);
 
     const auto collect = [&](const auto& self, Node& entry, const std::vector<StageNode>& nodes,
-                             std::size_t depth) -> bool {
+                             std::size_t depth, const std::string& owner,
+                             const std::string& owner_code) -> Result<void, Diagnostics> {
         if (nodes.empty())
-            return true;
+            return Result<void, Diagnostics>::success();
         if (depth >= max_stage_node_depth)
-            return false;
+            return graph_error<void>(owner_code, owner + ": Stage Node depth limit exceeded");
         std::set<StageNodeId> siblings;
         for (const auto& node : nodes) {
-            if (!siblings.insert(node.id).second ||
-                (node.bindings.empty() && !validate_stage_node(node)) ||
-                ++entry.direct_nodes > max_expanded_stage_nodes)
-                return false;
+            if (!siblings.insert(node.id).second || ++entry.direct_nodes > max_expanded_stage_nodes)
+                return graph_error<void>(owner_code,
+                                         owner + ": duplicate or excessive Stage Nodes");
+            if (node.bindings.empty()) {
+                auto checked = validate_stage_node(node);
+                if (!checked) {
+                    for (auto& issue : checked.error())
+                        issue.message = owner + ", node " + node.id.text() + ": " + issue.message;
+                    return Result<void, Diagnostics>::failure(std::move(checked.error()));
+                }
+            }
             if (node.composition) {
                 entry.edges.insert(*node.composition);
                 ++entry.composition_counts[*node.composition];
@@ -480,19 +488,24 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 append_composition_value(entry.edges, value);
             }
             collect_node(entry, node, node.transform, graph.m_animation_mask_images);
-            if (!self(self, entry, node.children, depth + 1))
-                return false;
+            auto children = self(self, entry, node.children, depth + 1, owner, owner_code);
+            if (!children)
+                return children;
         }
-        return true;
+        return Result<void, Diagnostics>::success();
     };
 
     for (const auto& [id, stage] : definitions.stages) {
         declared.emplace_back(id);
         auto& entry = graph.m_nodes[id];
         entry.requires_spatial_3d = stage.space == StageSpace::World3D;
-        if (id != stage.id || !collect(collect, entry, stage.nodes, 0))
+        if (id != stage.id)
             return graph_error<FeatureContractGraph>("spatial.invalid_stage",
                                                      "Invalid Stage: " + id.text());
+        auto collected =
+            collect(collect, entry, stage.nodes, 0, "Stage " + id.text(), "spatial.invalid_stage");
+        if (!collected)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(collected.error()));
         const auto tracks = validate_inline_tracks(stage.motion_tracks, stage.nodes);
         if (!tracks)
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
@@ -525,9 +538,13 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                     entry.edges.insert(style);
             }
         }
-        if (id != composition.id || !collect(collect, entry, composition.nodes, 0))
+        if (id != composition.id)
             return graph_error<FeatureContractGraph>("spatial.invalid_composition",
                                                      "Invalid Composition: " + id.text());
+        auto collected = collect(collect, entry, composition.nodes, 0, "Composition " + id.text(),
+                                 "spatial.invalid_composition");
+        if (!collected)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(collected.error()));
         const auto tracks = validate_inline_tracks(composition.motion_tracks, composition.nodes);
         if (!tracks)
             return Result<FeatureContractGraph, Diagnostics>::failure(tracks.error());
