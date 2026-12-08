@@ -1045,6 +1045,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
     for (const auto& attachment : node.attachments) {
         if (const auto* camera = std::get_if<Camera>(&attachment)) {
+            if (node.id.text() == "inherit")
+                return fail<void>("spatial.reserved_camera_id",
+                                  "Camera node ID 'inherit' is reserved for Room mount policy");
             if (camera_seen || !valid_projection(camera->projection) ||
                 node.transform.billboard != Billboard::None ||
                 (space && canvas != std::holds_alternative<Canvas2D>(camera->projection)))

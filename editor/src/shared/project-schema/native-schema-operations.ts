@@ -37,6 +37,7 @@ export const nativeOperationCatalog = {
   'property.local-unique': 'refinement',
   'property.local-value': 'refinement',
   'scene.material-value': 'refinement',
+  'spatial.camera-id': 'refinement',
   'string.trim': 'overwrite',
   'string.utf16-length': 'refinement',
   'trait.definition': 'refinement',

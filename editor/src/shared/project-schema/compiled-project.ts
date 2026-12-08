@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeOperation } from './native-schema-operations';
 import { compiledMotionTrackSchema } from './authoring-motion-tracks';
 import {
   compositionBindingsSchema,
@@ -2885,7 +2886,15 @@ const stageNodeWireFields = strict({
 });
 export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
 const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
-  stageNodeWireFields.extend({ children: z.array(stageNodeWireSchema).optional() }),
+  nativeOperation(
+    'spatial.camera-id',
+    stageNodeWireFields
+      .extend({ children: z.array(stageNodeWireSchema).optional() })
+      .refine((node) => node.camera === undefined || node.id !== 'inherit', {
+        path: ['id'],
+        message: "Camera node ID 'inherit' is reserved for Room mount policy",
+      }),
+  ),
 );
 export const compiledProjectWireSchema = strict({
   typography: compiledTypographySchema.optional(),

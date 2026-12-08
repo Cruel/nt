@@ -34,6 +34,18 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('reserves inherit for the Room camera handoff policy, not Camera node IDs', () => {
+    const record = decodeSparseRecordYaml(
+      'stages',
+      stageSource.replace('id: main-cam', 'id: inherit'),
+    );
+    expect(stageRecordSchema.safeParse(record).success).toBe(false);
+    expect(
+      stageRecordSchema.safeParse(
+        decodeSparseRecordYaml('stages', stageSource.replace('id: desk-box', 'id: inherit')),
+      ).success,
+    ).toBe(true);
+  });
   it('round-trips named normalized Input Regions and lowers their geometry', () => {
     const project = createAuthoringProject();
     project.rooms.classroom = {

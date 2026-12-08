@@ -612,9 +612,16 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             }
         }
     }
-    if (const auto* item = field(value, "camera"))
+    if (const auto* item = field(value, "camera")) {
+        if (id->text() == "inherit") {
+            decoder.error("spatial.reserved_camera_id",
+                          "Camera node ID 'inherit' is reserved for Room mount policy",
+                          pointer_child(path, "id"));
+            return std::nullopt;
+        }
         if (auto decoded = camera(decoder, *item, pointer_child(path, "camera")))
             result.attachments.emplace_back(*decoded);
+    }
     const auto decode_region = [&](const Json* item, const std::string& p, bool named) {
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",

@@ -477,6 +477,19 @@ private:
         return found == m_assets.end() ? nullptr : &m_input.assets[found->second];
     }
 
+    void validate_indexed_mask_sampling(const AssetResource& mask, const std::string& path)
+    {
+        if (mask.sampling != ImageSampling::Nearest)
+            error("spatial.indexed_mask_requires_nearest",
+                  "Indexed Input Region mask requires Nearest Image sampling.", path);
+        for (const auto& localized : mask.localized)
+            if (localized.asset)
+                if (const auto* variant = asset(*localized.asset);
+                    variant && variant->sampling != ImageSampling::Nearest)
+                    error("spatial.indexed_mask_requires_nearest",
+                          "Localized indexed mask requires Nearest sampling.", path);
+    }
+
     const AnimationResource* animation(const AnimationId& id) const
     {
         const auto found = m_animations.find(id);
@@ -1176,19 +1189,9 @@ private:
                             image(*region->alpha_mask, location + "/inputRegion/alphaMask");
                         if (region->mask_mode == InputMaskMode::Indexed && region->alpha_mask) {
                             const auto* mask = asset(*region->alpha_mask);
-                            if (mask && mask->sampling != ImageSampling::Nearest)
-                                error("spatial.indexed_mask_requires_nearest",
-                                      "Indexed Input Region mask requires Nearest Image sampling.",
-                                      location + "/inputRegion/alphaMask");
                             if (mask)
-                                for (const auto& localized : mask->localized)
-                                    if (localized.asset)
-                                        if (const auto* variant = asset(*localized.asset);
-                                            variant && variant->sampling != ImageSampling::Nearest)
-                                            error(
-                                                "spatial.indexed_mask_requires_nearest",
-                                                "Localized indexed mask requires Nearest sampling.",
-                                                location + "/inputRegion/alphaMask");
+                                validate_indexed_mask_sampling(*mask,
+                                                               location + "/inputRegion/alphaMask");
                         }
                         if (!region->target)
                             continue;
@@ -3518,19 +3521,8 @@ private:
                         if (mask && mask->kind != AssetKind::Image)
                             error("compiled_project.invalid_asset_kind",
                                   "Input Region mask requires an Image.", p + "/alphaMask");
-                        if (mask && region.mask_mode == InputMaskMode::Indexed) {
-                            if (mask->sampling != ImageSampling::Nearest)
-                                error("spatial.indexed_mask_requires_nearest",
-                                      "Indexed Input Region mask requires Nearest sampling.",
-                                      p + "/alphaMask");
-                            for (const auto& localized : mask->localized)
-                                if (localized.asset)
-                                    if (const auto* variant = asset(*localized.asset);
-                                        variant && variant->sampling != ImageSampling::Nearest)
-                                        error("spatial.indexed_mask_requires_nearest",
-                                              "Localized indexed mask requires Nearest sampling.",
-                                              p + "/alphaMask");
-                        }
+                        if (mask && region.mask_mode == InputMaskMode::Indexed)
+                            validate_indexed_mask_sampling(*mask, p + "/alphaMask");
                     }
                     if (const auto* highlight =
                             std::get_if<MaterialHotspotHighlight>(&region.highlight))

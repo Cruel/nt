@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
@@ -243,7 +244,17 @@ const nodeFields = z
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
 export const stageNodeSchema: z.ZodType<StageNodeData> = z
-  .lazy(() => nodeFields.extend({ children: z.array(stageNodeSchema).optional() }))
+  .lazy(() =>
+    nativeOperation(
+      'spatial.camera-id',
+      nodeFields
+        .extend({ children: z.array(stageNodeSchema).optional() })
+        .refine((node) => node.camera === undefined || node.id !== 'inherit', {
+          path: ['id'],
+          message: "Camera node ID 'inherit' is reserved for Room mount policy",
+        }),
+    ),
+  )
   .meta({ title: 'StageNode' });
 
 const cameraAddress = z
