@@ -142,7 +142,7 @@ Explicit coverage is retained as a separately keyed immutable asset realization;
 the Feature Contract includes it in package closure, prediction and mounted
 residency. Ordinary visual textures do not acquire the extra CPU channels.
 
-For aligned, rectangular explicit-mask regions, the optional `highlight` accepts
+For aligned, planar masked regions, the optional `highlight` accepts
 the existing `none`, `default`, and `material` HotspotOverlay forms (default
 `none`). The highlight is independently keyed by Image Asset, mask mode,
 threshold or index, and asset source generation; tolerance and occurrence are
@@ -151,10 +151,17 @@ coverage predicate as picking. Candidate preparation retains the mask and
 Material leases before publication. The owner texture remains sampler stage 0,
 and the mask is bound at stage 1. On a World plane, the overlay is a blended,
 depth-tested draw immediately following the owning geometry, without depth writes.
-Custom overlay shaders must declare the mask sampler at stage 1. The current
-explicit-mask highlight contract requires alignment with a single raster Visual
-or textured Plane; polygon and visual-alpha highlights are not yet admitted by
-this additive contract.
+Custom overlay shaders must declare the mask sampler at stage 1. Analytic
+polygons clip the overlay with exact triangulated geometry, independently of
+mask resolution. Canvas direct reservations account for all triangles, and
+World overlays use the same triangulation on depth-tested planes.
+Visual-alpha highlights on Images and sprite-sequence Animations use binary
+alpha-threshold masks derived from each source frame, including frames
+selectable by finite motion operations. Candidate leases keep the masks
+available; the displayed image path selects the exact corresponding mask.
+Video-backed visual-alpha highlights require a future exact threshold-page
+realization; unsupported video highlight combinations fail closed. Highlights
+currently require a fixed envelope aligned with the raster owner.
 
 Reusable Interactable definitions can declare `presentation.inputRegions` while
 keeping the legacy `hotspots` variant at `none`. Each region has a stable ID,
@@ -165,7 +172,8 @@ The mask and tolerance fields have the same coverage semantics as Stage regions.
 The synthetic Canvas Room Stage lowers each definition region separately for each
 live instance; an owner-relative Feature target resolves to that exact instance
 and Feature ID. A `none` target retains geometry but admits no input. Explicit
-mask highlights currently require a fixed envelope aligned with the full raster.
+mask and visual-alpha highlights currently require a fixed envelope aligned with
+the full raster.
 The bounded focused Room document carries the same region envelope, motion
 tracks, polygon and mask/tolerance fields as passive editor geometry, including
 regions with no target. This does not enable gameplay dispatch or hover-mask

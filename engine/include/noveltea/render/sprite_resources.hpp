@@ -81,6 +81,7 @@ struct PreparedSpriteVisual {
         std::uint64_t duration_ms = 0;
         assets::TextureAsset texture;
         std::optional<assets::AssetLease<assets::TextureAsset>> texture_lease;
+        std::optional<core::AssetId> image_id = std::nullopt;
     };
     std::optional<assets::TextureAsset> texture;
     std::optional<MaterialId> material;
@@ -95,6 +96,9 @@ struct PreparedSpriteVisual {
     std::optional<core::MotionPlaybackPolicy> motion_policy;
     std::uint64_t motion_initial_ms = 0;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> motion_loop_ms;
+    // All sprite images selectable by finite motion operations on this
+    // Animation. Highlight masks can be admitted before any such operation.
+    std::vector<core::AssetId> animation_images = {};
 };
 
 struct PreparedHotspotResources {

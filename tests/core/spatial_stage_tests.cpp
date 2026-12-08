@@ -931,6 +931,38 @@ TEST_CASE("Raster tolerance measures covered cropped UV cells rather than whole 
     CHECK(pick_canvas_output(canvas, {28, 50}));
     CHECK(pick_canvas_output(canvas, {72, 50}));
     CHECK_FALSE(pick_canvas_output(canvas, {50, 50}));
+    // Renderer triangles cover exactly the two islands, including reverse
+    // authored winding. Compare interior samples against neutral CPU picking.
+    for (bool reverse : {false, true}) {
+        if (reverse)
+            std::reverse(cropped.polygon.begin(), cropped.polygon.end());
+        const auto triangles = input_region_highlight_triangles(cropped);
+        REQUIRE(triangles);
+        REQUIRE_FALSE(triangles->empty());
+        double area = 0;
+        for (const auto& t : *triangles)
+            area += std::abs(double(t[1].x - t[0].x) * (t[2].y - t[0].y) -
+                             double(t[1].y - t[0].y) * (t[2].x - t[0].x)) /
+                    2;
+        CHECK(area == Approx(.5).margin(1e-6));
+        const auto original = cropped.hit_tolerance_px;
+        cropped.hit_tolerance_px = 0;
+        const auto inside_triangle = [](const std::array<Vec2, 3>& triangle, Vec2 p) {
+            const auto cross = [](Vec2 a, Vec2 b, Vec2 c) {
+                return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            };
+            const auto a = cross(triangle[0], triangle[1], p);
+            const auto b = cross(triangle[1], triangle[2], p);
+            const auto c = cross(triangle[2], triangle[0], p);
+            return (a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0);
+        };
+        for (float y : {.1f, .4f, .9f})
+            for (float x : {.1f, .3f, .5f, .7f, .9f})
+                CHECK(std::ranges::any_of(*triangles, [&](const auto& t) {
+                          return inside_triangle(t, {x, y});
+                      }) == pick_canvas_output(canvas, {x * 100, y * 100}).has_value());
+        cropped.hit_tolerance_px = original;
+    }
 
     const CameraProjection projection = Orthographic3D{10, .1f, 20};
     const auto matrices = camera_matrices(projection, identity_matrix, viewport);
@@ -1051,6 +1083,42 @@ TEST_CASE("Animation and Material application dependencies share the spatial gra
     CHECK(graph.value().package_inclusion().resources.size() == 4);
     CHECK(graph.value().package_inclusion().resources.contains(frame));
     CHECK(graph.value().package_inclusion().resources.contains(texture));
+}
+
+TEST_CASE("Visual-alpha overlay closure includes every selectable sprite image",
+          "[spatial][input-region]")
+{
+    auto source = definitions();
+    const auto animation = id<AnimationId>("motion");
+    const auto first = id<AssetId>("first");
+    const auto second = id<AssetId>("second");
+    const auto video = id<AssetId>("video");
+    auto& leaf = source.compositions.at(id<CompositionId>("inner")).nodes.front();
+    leaf.attachments.emplace_back(
+        Visual{.source = compiled::AnimationVisual{animation, std::nullopt},
+               .material = std::nullopt,
+               .color = std::nullopt});
+    leaf.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("alpha"),
+                                              .shape = Rect{0, 0, 1, 1},
+                                              .alpha_threshold = .75f,
+                                              .sample_visual_alpha = true,
+                                              .highlight = compiled::DefaultHotspotHighlight{}});
+    const FeatureResources resources{
+        {animation, {first, second, video}}, {first, {}}, {second, {}}, {video, {}}};
+    const CompositionAssetKinds kinds{{first, compiled::AssetKind::Image},
+                                      {second, compiled::AssetKind::Image},
+                                      {video, compiled::AssetKind::Video}};
+    const auto graph = FeatureContractGraph::compile(source, resources, {}, {}, &kinds);
+    REQUIRE(graph);
+    const auto& declared = graph.value().package_inclusion().region_highlight_masks;
+    REQUIRE(declared.size() == 2);
+    CHECK(declared.contains({first, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+    CHECK(declared.contains({second, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+    StageOccurrences mounted;
+    REQUIRE(mounted.recompose(source, {mount(shell(), "main", "canvas")}));
+    auto ready = graph.value().mounted_readiness(mounted.snapshot());
+    REQUIRE(ready);
+    CHECK(ready.value().region_highlight_masks == declared);
 }
 
 TEST_CASE("Phase 1 Material applications respect effective Stage space", "[spatial]")

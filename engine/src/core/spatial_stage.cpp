@@ -197,6 +197,9 @@ bool valid_region(const InputRegion& region)
     if ((region.mask_mode != InputMaskMode::Alpha &&
          region.mask_mode != InputMaskMode::AlphaOrLuminance &&
          region.mask_mode != InputMaskMode::Indexed) ||
+        // V1 visual-alpha lowering also retains its source Image reference.
+        // The additive highlighted contract must identify only one mask.
+        (region.has_highlight() && region.alpha_mask && region.sample_visual_alpha) ||
         (region.uses_explicit_mask_coverage() &&
          (!region.alpha_mask || region.sample_visual_alpha)) ||
         (region.mask_mode == InputMaskMode::Indexed
@@ -772,6 +775,97 @@ SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOw
 
 } // namespace
 
+std::optional<std::vector<std::array<Vec2, 3>>>
+input_region_highlight_triangles(const InputRegion& region)
+{
+    if (!std::holds_alternative<Rect>(region.shape) || !valid_polygon(region.polygon) ||
+        !valid_source_uv(region.polygon_uv))
+        return std::nullopt;
+    std::vector<Vec2> vertices = region.polygon;
+    if (vertices.empty())
+        vertices = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    double area = 0;
+    for (std::size_t i = 0; i < vertices.size(); ++i)
+        area += orientation({}, vertices[i], vertices[(i + 1) % vertices.size()]);
+    const double winding = area > 0 ? 1 : -1;
+    const auto crop = region.polygon_uv;
+    std::vector<std::array<Vec2, 3>> result;
+    const auto append = [&](Vec2 a, Vec2 b, Vec2 c) {
+        // Clip each convex triangle independently; disconnected intersections
+        // of a concave authored polygon cannot introduce a bridging edge.
+        std::vector<Vec2> clipped{a, b, c};
+        for (int edge = 0; edge < 4 && !clipped.empty(); ++edge) {
+            const auto distance = [&](Vec2 p) -> double {
+                switch (edge) {
+                case 0:
+                    return double{p.x} - crop.x;
+                case 1:
+                    return double{crop.x} + crop.width - p.x;
+                case 2:
+                    return double{p.y} - crop.y;
+                default:
+                    return double{crop.y} + crop.height - p.y;
+                }
+            };
+            std::vector<Vec2> next;
+            for (std::size_t i = 0; i < clipped.size(); ++i) {
+                const auto from = clipped[i], to = clipped[(i + 1) % clipped.size()];
+                const auto d0 = distance(from), d1 = distance(to);
+                if (d0 >= 0)
+                    next.push_back(from);
+                if ((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0)) {
+                    const auto t = d0 / (d0 - d1);
+                    next.push_back(
+                        {static_cast<float>(std::lerp(double{from.x}, double{to.x}, t)),
+                         static_cast<float>(std::lerp(double{from.y}, double{to.y}, t))});
+                }
+            }
+            clipped = std::move(next);
+        }
+        for (auto& point : clipped)
+            point = {std::clamp((point.x - crop.x) / crop.width, 0.f, 1.f),
+                     std::clamp((point.y - crop.y) / crop.height, 0.f, 1.f)};
+        for (std::size_t i = 2; i < clipped.size(); ++i)
+            if (orientation(clipped[0], clipped[i - 1], clipped[i]) != 0)
+                result.push_back({clipped[0], clipped[i - 1], clipped[i]});
+    };
+    while (vertices.size() > 3) {
+        bool removed = false;
+        for (std::size_t i = 0; i < vertices.size(); ++i) {
+            const auto before = (i + vertices.size() - 1) % vertices.size();
+            const auto after = (i + 1) % vertices.size();
+            const auto a = vertices[before], b = vertices[i], c = vertices[after];
+            const auto turn = orientation(a, b, c) * winding;
+            if (turn < 0)
+                continue;
+            if (turn > 0) {
+                bool occupied = false;
+                for (std::size_t j = 0; j < vertices.size(); ++j) {
+                    if (j == before || j == i || j == after)
+                        continue;
+                    const auto p = vertices[j];
+                    if (orientation(a, b, p) * winding >= 0 &&
+                        orientation(b, c, p) * winding >= 0 &&
+                        orientation(c, a, p) * winding >= 0) {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if (occupied)
+                    continue;
+                append(a, b, c);
+            }
+            vertices.erase(vertices.begin() + i);
+            removed = true;
+            break;
+        }
+        if (!removed)
+            return std::nullopt;
+    }
+    append(vertices[0], vertices[1], vertices[2]);
+    return result;
+}
+
 InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
                                             Rect owner_bounds, bool admits_input)
 {
@@ -798,6 +892,50 @@ InputRegion lower_interactable_input_region(const compiled::InteractableInputReg
     for (const auto& vertex : region.polygon)
         result.polygon.push_back({static_cast<float>(vertex.x), static_cast<float>(vertex.y)});
     return result;
+}
+
+std::optional<compiled::Visual> input_region_highlight_source(const StageAttachment& attachment)
+{
+    if (const auto* visual = std::get_if<Visual>(&attachment))
+        return visual->source;
+    if (const auto* mesh = std::get_if<Mesh>(&attachment);
+        mesh && mesh->primitive == MeshPrimitive::Plane && mesh->texture)
+        return compiled::ImageVisual{*mesh->texture};
+    return std::nullopt;
+}
+
+std::optional<std::size_t>
+input_region_highlight_owner(const InputRegion& region,
+                             std::span<const StageAttachment> attachments)
+{
+    const auto* bounds = std::get_if<Rect>(&region.shape);
+    if (!bounds)
+        return std::nullopt;
+    std::optional<std::size_t> result;
+    std::size_t raster_owners = 0;
+    for (std::size_t i = 0; i < attachments.size(); ++i) {
+        if (input_region_highlight_source(attachments[i]) ||
+            (std::holds_alternative<Mesh>(attachments[i]) &&
+             std::get<Mesh>(attachments[i]).primitive == MeshPrimitive::Box &&
+             std::get<Mesh>(attachments[i]).texture))
+            ++raster_owners;
+        bool aligned = false;
+        if (const auto* visual = std::get_if<Visual>(&attachments[i]))
+            aligned = visual->source && visual->bounds == *bounds &&
+                      visual->source_uv == region.source_uv && visual->tracks.empty() &&
+                      visual->scroll_per_second == Vec2{};
+        else if (const auto* mesh = std::get_if<Mesh>(&attachments[i]))
+            aligned =
+                mesh->primitive == MeshPrimitive::Plane && mesh->texture &&
+                *bounds == Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y} &&
+                region.source_uv == Rect{0, 0, 1, 1};
+        if (!aligned)
+            continue;
+        if (result)
+            return std::nullopt;
+        result = i;
+    }
+    return region.sample_visual_alpha && raster_owners != 1 ? std::nullopt : result;
 }
 
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
@@ -854,12 +992,12 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 !indexed_regions.emplace(*region->alpha_mask, *region->mask_index).second)
                 return fail<void>("spatial.duplicate_mask_index",
                                   "Indexed Input Regions on one node must have distinct keys");
-            if (!std::holds_alternative<compiled::NoHotspotHighlight>(region->highlight) &&
-                (!region->highlight_mask() || !std::holds_alternative<Rect>(region->shape) ||
-                 !region->polygon.empty()))
+            if (region->has_highlight() &&
+                ((!region->highlight_mask() && !region->sample_visual_alpha) ||
+                 !std::holds_alternative<Rect>(region->shape)))
                 return fail<void>(
                     "spatial.invalid_region_highlight",
-                    "Region highlights currently require a rectangular explicit mask");
+                    "Region highlights require planar explicit or visual-alpha coverage");
         } else if (const auto* visual = std::get_if<Visual>(&attachment)) {
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
@@ -902,21 +1040,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                           "Input Region on the same World Stage Node");
     for (const auto& attachment : node.attachments) {
         const auto* region = std::get_if<InputRegion>(&attachment);
-        if (!region || !region->highlight_mask())
+        if (!region || !region->has_highlight())
             continue;
-        const auto& bounds = std::get<Rect>(region->shape);
-        const auto count = std::ranges::count_if(node.attachments, [&](const auto& item) {
-            if (const auto* visual = std::get_if<Visual>(&item))
-                return visual->source.has_value() && visual->bounds == bounds &&
-                       visual->source_uv == region->source_uv;
-            if (const auto* mesh = std::get_if<Mesh>(&item))
-                return mesh->primitive == MeshPrimitive::Plane && mesh->texture &&
-                       bounds ==
-                           Rect{-mesh->size.x / 2, -mesh->size.y / 2, mesh->size.x, mesh->size.y} &&
-                       region->source_uv == Rect{0, 0, 1, 1};
-            return false;
-        });
-        if (layout_count || count != 1)
+        if (layout_count || !input_region_highlight_owner(*region, node.attachments))
             return fail<void>(
                 "spatial.invalid_region_highlight_owner",
                 "A highlighted mask must align with one raster Visual or textured Plane");

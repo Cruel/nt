@@ -81,7 +81,13 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                     overlay.editor_occurrence.reset();
 #endif
-                    commands.insert(commands.begin() + highlight->sprite + 1, std::move(overlay));
+                    const auto first = highlight->sprite + 1;
+                    commands.insert(commands.begin() + first, overlay);
+                    std::size_t offset = 1;
+                    for (const auto& command : highlight->additional_commands) {
+                        overlay.hotspot_overlay = command;
+                        commands.insert(commands.begin() + first + offset++, overlay);
+                    }
                 }
             }
             if (!output.surface) {

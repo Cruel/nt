@@ -153,10 +153,13 @@ struct InputRegion {
     // Realized crop in the authored polygon's normalized envelope. Keeping
     // the original vertices avoids joining disconnected concave components.
     Rect polygon_uv{0, 0, 1, 1};
+    [[nodiscard]] bool has_highlight() const noexcept
+    {
+        return !std::holds_alternative<compiled::NoHotspotHighlight>(highlight);
+    }
     [[nodiscard]] std::optional<InputRegionMaskDependency> highlight_mask() const
     {
-        if (!alpha_mask || sample_visual_alpha ||
-            std::holds_alternative<compiled::NoHotspotHighlight>(highlight))
+        if (!alpha_mask || sample_visual_alpha || !has_highlight())
             return std::nullopt;
         return InputRegionMaskDependency{
             *alpha_mask,
@@ -171,6 +174,12 @@ struct InputRegion {
 
 inline constexpr float max_input_region_hit_tolerance_px = 64;
 inline constexpr std::size_t max_input_region_polygon_vertices = 128;
+
+// Triangulate the exact analytic coverage, clipping to the realized crop.
+// Each triangle is in visible-envelope UV coordinates; no tolerance or
+// raster resampling is applied. nullopt denotes invalid geometry.
+[[nodiscard]] std::optional<std::vector<std::array<Vec2, 3>>>
+input_region_highlight_triangles(const InputRegion& region);
 
 // Lower a reusable normalized Interactable region into the owning raster's
 // local coordinates. Semantic eligibility is resolved per live Instance.
@@ -209,6 +218,14 @@ struct StageText {
 };
 
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText>;
+
+// A highlight must have exactly one aligned raster owner. Share this lookup
+// between validation, dependency traversal and realization.
+[[nodiscard]] std::optional<std::size_t>
+input_region_highlight_owner(const InputRegion& region,
+                             std::span<const StageAttachment> attachments);
+[[nodiscard]] std::optional<compiled::Visual>
+input_region_highlight_source(const StageAttachment& attachment);
 
 struct CanvasGridMesh {
     std::uint16_t columns = 1;

@@ -337,10 +337,31 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
     REQUIRE(changed);
     CHECK(changed.value().feature_contract()->package_inclusion().region_highlight_masks == masks);
     SECTION("misaligned owner") { node.erase("visual"); }
-    SECTION("unsupported geometry")
+    SECTION("polygon highlight preserves mask identity")
     {
         node["inputRegions"][0]["shape"] = "polygon";
         node["inputRegions"][0]["polygon"] = {{0, 0}, {1, 0}, {0, 1}};
+        const auto polygon = decode_compiled_project(document);
+        REQUIRE(polygon);
+        CHECK(polygon.value().feature_contract()->package_inclusion().region_highlight_masks ==
+              masks);
+        return;
+    }
+    SECTION("visual alpha source becomes a threshold mask dependency")
+    {
+        auto& region = node["inputRegions"][0];
+        region.erase("alphaMask");
+        region.erase("maskIndex");
+        region["maskMode"] = "alpha";
+        region["sampleVisualAlpha"] = true;
+        region["alphaThreshold"] = .75;
+        const auto visual_alpha = decode_compiled_project(document);
+        REQUIRE(visual_alpha);
+        const auto& coverage =
+            visual_alpha.value().feature_contract()->package_inclusion().region_highlight_masks;
+        CHECK(coverage.contains({asset, {InputMaskMode::Alpha, .75f, std::nullopt}}));
+        CHECK_FALSE(coverage.contains({asset, {InputMaskMode::Indexed, .5f, 2}}));
+        return;
     }
     CHECK_FALSE(decode_compiled_project(document));
 }

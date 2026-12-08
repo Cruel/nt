@@ -1606,9 +1606,40 @@ FocusedPreviewPresenter::build_asset_requests(
         for (const auto& stage : room->snapshot->stages->stages)
             for (const auto& node : stage.nodes)
                 for (const auto& attachment : node.attachments)
-                    if (const auto* region = std::get_if<core::InputRegion>(&attachment))
-                        if (const auto mask = region->highlight_mask())
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                        if (const auto mask = region->highlight_mask()) {
                             masks.insert(*mask);
+                        } else if (region->has_highlight() && region->sample_visual_alpha) {
+                            const auto owner =
+                                core::input_region_highlight_owner(*region, node.attachments);
+                            const auto source =
+                                owner
+                                    ? core::input_region_highlight_source(node.attachments[*owner])
+                                    : std::nullopt;
+                            if (!source)
+                                continue;
+                            const auto add = [&](const core::AssetId& asset) {
+                                masks.insert({asset,
+                                              {core::InputMaskMode::Alpha, region->alpha_threshold,
+                                               std::nullopt}});
+                            };
+                            if (const auto* image =
+                                    std::get_if<core::compiled::ImageVisual>(&*source))
+                                add(image->image);
+                            else {
+                                const auto& selection =
+                                    std::get<core::compiled::AnimationVisual>(*source);
+                                const auto animation = std::ranges::find(
+                                    room->world_catalog.animations, selection.animation,
+                                    &core::compiled::AnimationResource::id);
+                                if (animation != room->world_catalog.animations.end()) {
+                                    for (const auto& motion : animation->motions)
+                                        for (const auto& frame : motion.frames)
+                                            add(frame.image);
+                                }
+                            }
+                        }
+                    }
         for (const auto& mask : masks) {
             const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
                 return entry.source_kind == "authoring-asset" && entry.kind == "image" &&

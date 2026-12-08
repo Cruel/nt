@@ -1353,7 +1353,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                             if (mesh->texture)
                                 m_index.m_impl->append_asset(
                                     current, *mesh->texture, core::compiled::AssetKind::Image,
-                                    current_diagnostics, "mounted Stage Mesh texture");
+                                    current_diagnostics, "mounted Stage Mesh texture",
+                                    sample_alpha);
                             if (mesh->material)
                                 append_application(*mesh->material, authored);
                         }

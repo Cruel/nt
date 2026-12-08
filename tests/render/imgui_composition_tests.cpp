@@ -455,6 +455,19 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
         241, 193, 112, 94, 195, 0,  0,  0,   0,   73, 69,  78,  68,  174, 66,  96,  130};
     images->add("owner.png", owner_bytes);
     images->add("owner-b.png", owner_bytes);
+    // White RGB; different coverage at the .75 alpha threshold.
+    images->add("alpha-a.png",
+                {137, 80,  78,  71, 13,  10, 26, 10, 0,  0,   0,   13,  73,  72,  68,
+                 82,  0,   0,   0,  4,   0,  0,  0,  1,  8,   6,   0,   0,   0,   249,
+                 60,  15,  205, 0,  0,   0,  17, 73, 68, 65,  84,  120, 156, 99,  248,
+                 15,  1,   245, 64, 204, 0,  98, 0,  0,  126, 14,  14,  114, 222, 57,
+                 13,  232, 0,   0,  0,   0,  73, 69, 78, 68,  174, 66,  96,  130});
+    images->add("alpha-b.png",
+                {137, 80,  78,  71,  13,  10, 26, 10,  0,  0,  0,   13,  73,  72,  68,
+                 82,  0,   0,   0,   4,   0,  0,  0,   1,  8,  6,   0,   0,   0,   249,
+                 60,  15,  205, 0,   0,   0,  18, 73,  68, 65, 84,  120, 156, 99,  248,
+                 255, 255, 127, 253, 127, 8,  0,  209, 12, 0,  125, 138, 13,  242, 255,
+                 103, 232, 172, 0,   0,   0,  0,  73,  69, 78, 68,  174, 66,  96,  130});
     images->add("mask.png",
                 {137, 80,  78,  71,  13, 10, 26, 10, 0,   0,   0,   13,  73,  72,  68, 82,
                  0,   0,   0,   4,   0,  0,  0,  1,  8,   6,   0,   0,   0,   249, 60, 15,
@@ -499,6 +512,13 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     };
     add({.path = "project:/owner.png", .sampler = sampler});
     add({.path = "project:/owner-b.png", .sampler = sampler});
+    for (const auto* path : {"project:/alpha-a.png", "project:/alpha-b.png"}) {
+        add({.path = path, .sampler = sampler, .retain_alpha_coverage = true});
+        add({.path = path,
+             .sampler = sampler,
+             .region_highlight =
+                 InputRegionMaskSelection{InputMaskMode::Alpha, .75f, std::nullopt}});
+    }
     add({.path = "project:/mask.png", .sampler = sampler, .retain_region_mask_coverage = true});
     for (const auto index : {std::uint8_t{2}, std::uint8_t{3}})
         add({.path = "project:/mask.png",
@@ -536,14 +556,21 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     fixture.assets.set_supplemental_leases_on_owner(std::move(*leases));
     const auto owner = AssetId::create("owner").value(), mask = AssetId::create("mask").value();
     const auto owner_b = AssetId::create("owner-b").value();
+    const auto alpha_a = AssetId::create("alpha-a").value();
+    const auto alpha_b = AssetId::create("alpha-b").value();
+    const auto alpha_animation = AnimationId::create("alpha-animation").value();
     const auto animation = AnimationId::create("owner-animation").value();
     const auto motion = AnimationMotionId::create("idle").value();
     AssetWorldPresentationResourceResolver resources(fixture.assets);
     WorldPresentationResourceCatalog catalog;
     catalog.images = {{owner, "project:/owner.png", sampler},
                       {mask, "project:/mask.png", sampler},
-                      {owner_b, "project:/owner-b.png", sampler}};
-    catalog.animations = {{animation, {4, 1}, motion, {{motion, {{owner, 50}, {owner_b, 100}}}}}};
+                      {owner_b, "project:/owner-b.png", sampler},
+                      {alpha_a, "project:/alpha-a.png", sampler},
+                      {alpha_b, "project:/alpha-b.png", sampler}};
+    catalog.animations = {
+        {animation, {4, 1}, motion, {{motion, {{owner, 50}, {owner_b, 100}}}}},
+        {alpha_animation, {4, 1}, motion, {{motion, {{alpha_a, 50}, {alpha_b, 100}}}}}};
     catalog.text_materials = materials;
     resources.bind_catalog(std::move(catalog));
     StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
@@ -551,9 +578,27 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     });
     bool world = false;
     bool animated_crop = false;
+    bool polygon = false;
+    bool visual_alpha = false;
     SECTION("Canvas") {}
     SECTION("World") { world = true; }
     SECTION("Animated cropped Canvas") { animated_crop = true; }
+    SECTION("Concave Canvas polygon") { polygon = true; }
+    SECTION("Concave World polygon")
+    {
+        world = true;
+        polygon = true;
+    }
+    SECTION("Visual-alpha cropped Animation")
+    {
+        animated_crop = true;
+        visual_alpha = true;
+    }
+    SECTION("Visual-alpha World plane")
+    {
+        world = true;
+        visual_alpha = true;
+    }
     const Rect uv = animated_crop ? Rect{.125f, 0, .75f, 1} : Rect{0, 0, 1, 1};
     const auto stage_id = StageId::create("stage").value();
     StageNode camera{.id = StageNodeId::create("camera").value()};
@@ -564,36 +609,47 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     const auto bounds = world ? Rect{-5, -5, 10, 10} : Rect{0, 0, size, size};
     if (world) {
         visual.transform.position.z = -6;
-        visual.attachments.emplace_back(
-            Mesh{.primitive = MeshPrimitive::Plane, .texture = owner, .size = {10, 10, 1}});
+        visual.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane,
+                                             .texture = visual_alpha ? alpha_b : owner,
+                                             .transparent = visual_alpha,
+                                             .size = {10, 10, 1}});
     } else {
         const compiled::Visual source =
-            animated_crop ? compiled::Visual{compiled::AnimationVisual{animation, motion}}
+            animated_crop ? compiled::Visual{compiled::AnimationVisual{
+                                visual_alpha ? alpha_animation : animation, motion}}
                           : compiled::Visual{compiled::ImageVisual{owner}};
         visual.attachments.emplace_back(
             core::Visual{.source = source, .bounds = bounds, .source_uv = uv});
     }
     const auto first = InputRegionId::create("first").value();
     const auto second = InputRegionId::create("second").value();
-    visual.attachments.emplace_back(InputRegion{.id = first,
-                                                .shape = bounds,
-                                                .alpha_mask = mask,
-                                                .input_order = 10,
-                                                .source_uv = uv,
-                                                .hit_tolerance_px = 4,
-                                                .mask_mode = InputMaskMode::Indexed,
-                                                .mask_index = 2,
-                                                .highlight = compiled::DefaultHotspotHighlight{}});
-    visual.attachments.emplace_back(
-        InputRegion{.id = second,
-                    .shape = bounds,
-                    .alpha_mask = mask,
-                    .source_uv = uv,
-                    .hit_tolerance_px = 4,
-                    .mask_mode = InputMaskMode::Indexed,
-                    .mask_index = 3,
-                    .highlight = compiled::MaterialHotspotHighlight{
-                        core::MaterialId::create("region-overlay-test").value(), {}, {}}});
+    if (!visual_alpha)
+        visual.attachments.emplace_back(
+            InputRegion{.id = first,
+                        .shape = bounds,
+                        .alpha_mask = mask,
+                        .input_order = 10,
+                        .source_uv = uv,
+                        .hit_tolerance_px = 4,
+                        .mask_mode = InputMaskMode::Indexed,
+                        .mask_index = 2,
+                        .highlight = compiled::DefaultHotspotHighlight{}});
+    visual.attachments.emplace_back(InputRegion{
+        .id = second,
+        .shape = bounds,
+        .alpha_mask = visual_alpha ? std::nullopt : std::optional{mask},
+        .alpha_threshold = visual_alpha ? .75f : .5f,
+        .sample_visual_alpha = visual_alpha,
+        .source_uv = uv,
+        .polygon =
+            polygon
+                ? std::vector<Vec2>{{0, 0}, {1, 0}, {1, .65f}, {.375f, .65f}, {.375f, 1}, {0, 1}}
+                : std::vector<Vec2>{},
+        .hit_tolerance_px = 4,
+        .mask_mode = visual_alpha ? InputMaskMode::Alpha : InputMaskMode::Indexed,
+        .mask_index = visual_alpha ? std::nullopt : std::optional<std::uint8_t>{3},
+        .highlight = compiled::MaterialHotspotHighlight{
+            core::MaterialId::create("region-overlay-test").value(), {}, {}}});
     Stage definition{stage_id,
                      world ? StageSpace::World3D : StageSpace::Canvas2D,
                      {camera, visual},
@@ -617,6 +673,10 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     if (animated_crop) {
         RuntimeClockUpdate clock;
         backend.realize(clock);
+        if (visual_alpha) {
+            REQUIRE(backend.pick({10, 64}));
+            CHECK_FALSE(backend.pick({50, 64}));
+        }
         const auto first_texture =
             backend.frame()->outputs.front().batch.commands().front().texture.handle;
         clock.gameplay_time = std::chrono::milliseconds{75};
@@ -633,6 +693,11 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     CHECK(selected->region == second); // Pointer is just outside the exact region.
     if (world)
         CHECK_FALSE(backend.pick({39, 64}));
+    if (polygon) {
+        CHECK_FALSE(backend.pick({56, 110}));
+        REQUIRE(backend.pick({44, 110}));
+        CHECK(backend.pick({44, 110})->region == second);
+    }
     const auto* frame = backend.frame();
     REQUIRE(frame);
     auto plan = make_stage_draw_plan(frame->outputs, {size, size}, [&](const auto& output) {
@@ -641,11 +706,30 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     });
     fixture.renderer.begin_frame();
     REQUIRE(fixture.renderer.draw_stage_surface_passes(plan.surfaces));
+    if (polygon && !world) {
+        DirectCanvasDemand demand;
+        demand.add_frame(*frame);
+        REQUIRE(demand.quads >= plan.outputs.front().world.commands().size());
+        const auto samples = backend.direct_canvas_binding_samples(demand);
+        REQUIRE(samples);
+        REQUIRE(
+            fixture.renderer.admit_direct_canvas(demand.batches, demand.quads, &samples.value()));
+    }
     bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
     bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
-    for (const auto& output : plan.outputs)
-        fixture.renderer.draw_stage_canvas(output.world, output.viewport,
-                                           WorldCompositionPass::Ordinary);
+    for (const auto& output : plan.outputs) {
+        if (polygon && !world) {
+            const QuadBatch* batch = &output.world;
+            const auto prepared = fixture.renderer.prepare_direct_canvas(
+                std::span<const QuadBatch* const>{&batch, 1});
+            REQUIRE(prepared);
+            fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.viewport,
+                                                WorldCompositionPass::Ordinary);
+        } else {
+            fixture.renderer.draw_stage_canvas(output.world, output.viewport,
+                                               WorldCompositionPass::Ordinary);
+        }
+    }
     fixture.renderer.end_frame();
     bgfx::TextureRegion dst, src;
     dst.init(fixture.readback, 0, 0, size, size);
@@ -656,15 +740,34 @@ TEST_CASE("Input Region R8 highlights remain undilated on Canvas and occluded Wo
     for (int i = 0; i < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready; ++i)
         fixture.renderer.end_frame();
     REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
-    const auto pixel = [&](unsigned x, unsigned y) { return fixture.pixels[y * size + x]; };
+    const auto pixel = [&](unsigned x, unsigned y) {
+        const auto row = bgfx::getCaps()->originBottomLeft ? size - 1 - y : y;
+        return fixture.pixels[row * size + x];
+    };
     const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
-    CHECK(pixel(16, 64) == white);
+    if (!visual_alpha)
+        CHECK(pixel(16, 64) == white);
+    else {
+        CHECK(pixel(16, 64)[0] == pixel(16, 64)[2]);
+        CHECK(pixel(16, 64)[0] > 0);
+    }
     if (animated_crop)
         CHECK(pixel(25, 64)[2] > pixel(25, 64)[0]);
     CHECK(pixel(56, 64) != white);
     CHECK(pixel(56, 64)[2] > pixel(56, 64)[0]);
-    CHECK(pixel(66, 64) == white); // No dilation of rendered coverage.
-    CHECK(pixel(96, 64) == white);
+    if (!visual_alpha) {
+        CHECK(pixel(66, 64) == white); // No dilation of rendered coverage.
+        CHECK(pixel(96, 64) == white);
+    } else {
+        CHECK(pixel(66, 64)[0] == pixel(66, 64)[2]); // Below threshold, despite tolerance.
+        CHECK(pixel(66, 64)[0] > 0);
+        CHECK(pixel(96, 64)[0] == pixel(96, 64)[2]);
+    }
+    if (polygon) {
+        CHECK(pixel(56, 110) == white);
+        CHECK(pixel(44, 110)[2] > pixel(44, 110)[0]);
+        CHECK(pixel(56, 18)[2] > pixel(56, 18)[0]);
+    }
     if (world)
         CHECK(pixel(39, 64) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
     backend.reset();

@@ -80,7 +80,8 @@ void append_signal_values(std::set<FeatureDependency>& edges,
 }
 
 template<class Entry, class StageNodeType>
-void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform)
+void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform,
+                  const std::map<AnimationId, std::set<AssetId>>& animation_mask_images)
 {
     if (node.motion && node.motion->track)
         entry.edges.insert(*node.motion->track);
@@ -129,6 +130,31 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     }
                     if (const auto mask = feature.highlight_mask())
                         entry.region_highlight_masks.insert(*mask);
+                    else if (feature.has_highlight() && feature.sample_visual_alpha) {
+                        const auto owner = input_region_highlight_owner(feature, node.attachments);
+                        const auto source =
+                            owner ? input_region_highlight_source(node.attachments[*owner])
+                                  : std::nullopt;
+                        const auto add_alpha = [&](const AssetId& asset) {
+                            entry.edges.insert(asset);
+                            entry.region_highlight_masks.insert(
+                                {asset,
+                                 {InputMaskMode::Alpha, feature.alpha_threshold, std::nullopt}});
+                        };
+                        if (source) {
+                            if (const auto* image = std::get_if<compiled::ImageVisual>(&*source))
+                                add_alpha(image->image);
+                            else {
+                                const auto& animation =
+                                    std::get<compiled::AnimationVisual>(*source);
+                                if (const auto found =
+                                        animation_mask_images.find(animation.animation);
+                                    found != animation_mask_images.end())
+                                    for (const auto& asset : found->second)
+                                        add_alpha(asset);
+                            }
+                        }
+                    }
                     if (const auto* highlight =
                             std::get_if<compiled::MaterialHotspotHighlight>(&feature.highlight)) {
                         entry.edges.insert(highlight->material);
@@ -368,8 +394,14 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     for (const auto& [key, edges] : resources) {
         auto& node = graph.m_nodes[dependency(key)];
         node.requires_spatial_3d = spatial_3d_resources.contains(key);
-        for (const auto& edge : edges)
+        for (const auto& edge : edges) {
             node.edges.insert(dependency(edge));
+            if (const auto* animation = std::get_if<AnimationId>(&key))
+                if (const auto* asset = std::get_if<AssetId>(&edge);
+                    asset && (!assets || (assets->contains(*asset) &&
+                                          assets->at(*asset) == compiled::AssetKind::Image)))
+                    graph.m_animation_mask_images[*animation].insert(*asset);
+        }
     }
     const auto add_interactable = [&](FeatureDependency key,
                                       const compiled::InteractableDefinition& definition) {
@@ -377,10 +409,14 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             return;
         auto& node = graph.m_nodes[key];
         StageNode region_node{.id = StageNodeId::create("interactable-regions").value()};
+        if (definition.presentation.visual)
+            region_node.attachments.emplace_back(Visual{.source = definition.presentation.visual,
+                                                        .material = std::nullopt,
+                                                        .color = std::nullopt});
         for (const auto& region : definition.presentation.input_regions)
             region_node.attachments.emplace_back(
                 lower_interactable_input_region(region, {0, 0, 1, 1}, false));
-        collect_node(node, region_node, Transform{});
+        collect_node(node, region_node, Transform{}, graph.m_animation_mask_images);
         declared.push_back(std::move(key));
     };
     for (const auto& definition : interactables)
@@ -410,7 +446,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 (void)name;
                 append_composition_value(entry.edges, value);
             }
-            collect_node(entry, node, node.transform);
+            collect_node(entry, node, node.transform, graph.m_animation_mask_images);
             if (!self(self, entry, node.children, depth + 1))
                 return false;
         }
@@ -603,7 +639,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         const auto checked = visit_effective_stage_nodes(
             definitions, stage,
             [&](const StageNode& node, const CompositionInputs& mounted) {
-                collect_node(effective, node, node.transform);
+                collect_node(effective, node, node.transform, graph.m_animation_mask_images);
                 if (node.composition && identities.reachable.insert(*node.composition).second) {
                     const auto owner = definitions.compositions.find(*node.composition);
                     if (owner != definitions.compositions.end())
@@ -746,16 +782,24 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
                     .id = StageNodeId::create("mounted-interactable-regions").value()};
                 for (const auto& attachment : node.attachments)
                     if (const auto* region = std::get_if<InputRegion>(&attachment);
-                        region && !region->legacy_owner_order && region->admits_input)
+                        region && !region->legacy_owner_order && region->admits_input) {
                         region_node.attachments.emplace_back(*region);
-                collect_node(effective, region_node, Transform{});
+                    }
+                if (std::ranges::any_of(region_node.attachments, [](const auto& item) {
+                        const auto& region = std::get<InputRegion>(item);
+                        return region.has_highlight() && region.sample_visual_alpha;
+                    }))
+                    for (const auto& attachment : node.attachments)
+                        if (input_region_highlight_source(attachment))
+                            region_node.attachments.push_back(attachment);
+                collect_node(effective, region_node, Transform{}, m_animation_mask_images);
             }
             continue;
         }
         identities.reachable.insert(stage.stage);
         effective.requires_spatial_3d |= stage.space == StageSpace::World3D;
         for (const auto& node : stage.nodes) {
-            collect_node(effective, node, node.authored_transform);
+            collect_node(effective, node, node.authored_transform, m_animation_mask_images);
             if (const auto desired = snapshot.desired_motion.find(node.key);
                 desired != snapshot.desired_motion.end()) {
                 if (const auto* binding = std::get_if<BoundStageNodeMotion>(&desired->second);

@@ -305,8 +305,11 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         const auto group =
             found == output.sprite_groups.end() ? std::nullopt : std::optional{found->second};
         append(group, {sprite.canvas, commands[i], rank(sprite.node)});
-        if (highlight && highlight->sprite == i)
+        if (highlight && highlight->sprite == i) {
             append(group, {sprite.canvas, highlight->command, rank(sprite.node)});
+            for (const auto& command : highlight->additional_commands)
+                append(group, {sprite.canvas, command, rank(sprite.node)});
+        }
     }
     const auto sort = [](std::vector<Item>& items) {
         std::stable_sort(items.begin(), items.end(), [](const auto& a, const auto& b) {

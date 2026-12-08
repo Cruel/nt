@@ -624,7 +624,7 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             }
         }
         const auto validate_region_highlight = [&](const InputRegion& region) {
-            if (!region.highlight_mask())
+            if (!region.has_highlight())
                 return;
             const auto* highlight =
                 std::get_if<compiled::MaterialHotspotHighlight>(&region.highlight);

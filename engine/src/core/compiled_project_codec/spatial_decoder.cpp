@@ -719,6 +719,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     region.highlight = std::move(*decoded);
             region.sample_visual_alpha =
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
+            if (named && region.alpha_mask && region.sample_visual_alpha)
+                decoder.error(k_code_variant, "Explicit and visual-alpha masks are exclusive.", p);
             region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);
             if (const auto* order = field(*item, "inputOrder"))
                 region.input_order =

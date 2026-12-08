@@ -800,6 +800,11 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                            std::to_string(resource->second.canvas.width) + "x" +
                            std::to_string(resource->second.canvas.height);
     result.animation_motion = motion_id;
+    for (const auto& candidate : resource->second.motions)
+        for (const auto& frame : candidate.frames)
+            if (std::ranges::find(result.animation_images, frame.image) ==
+                result.animation_images.end())
+                result.animation_images.push_back(frame.image);
     result.motion_policy = selection.playback;
     result.motion_initial_ms = *initial;
     result.motion_loop_ms =
@@ -857,8 +862,8 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             }
             result.animation_key += ":" + std::to_string(frame.image.text().size()) + ":" +
                                     frame.image.text() + ":" + std::to_string(frame.duration_ms);
-            result.animation_frames.push_back(
-                {frame.duration_ms, *prepared.texture, std::move(prepared.texture_lease)});
+            result.animation_frames.push_back({frame.duration_ms, *prepared.texture,
+                                               std::move(prepared.texture_lease), frame.image});
         }
     }
     if (!prepared_video && !result.animation_frames.empty()) {

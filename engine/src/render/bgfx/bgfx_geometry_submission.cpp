@@ -95,6 +95,20 @@ void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* 
             vertex.y = command.rotation_origin.y + local_x * sine + local_y * cosine;
         }
     }
+    if (command.overlay_triangle) {
+        const std::array<QuadVertex, 4> corners{vertices[0], vertices[1], vertices[2], vertices[3]};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const auto uv = (*command.overlay_triangle)[i];
+            const auto blend = [&](float QuadVertex::*field) {
+                return std::lerp(std::lerp(corners[0].*field, corners[1].*field, uv.x),
+                                 std::lerp(corners[3].*field, corners[2].*field, uv.x), uv.y);
+            };
+            vertices[i] = {blend(&QuadVertex::x), blend(&QuadVertex::y), blend(&QuadVertex::u),
+                           blend(&QuadVertex::v), corners[0].r,          corners[0].g,
+                           corners[0].b,          corners[0].a};
+        }
+        vertices[3] = vertices[2];
+    }
 }
 
 bgfx::VertexLayout quad_vertex_layout()

@@ -129,6 +129,7 @@ struct StageHotspotSelection {
 struct CanvasHighlight {
     std::size_t sprite;
     QuadCommand command;
+    std::vector<QuadCommand> additional_commands = {};
 };
 
 struct StageDirectReplay;
@@ -196,12 +197,15 @@ struct RealizedStageFrame {
     };
     std::map<StageHotspotSelection, HotspotHighlight> highlights;
     struct RegionHighlight {
-        core::InputRegionMaskDependency dependency;
+        std::optional<core::InputRegionMaskDependency> dependency;
         core::compiled::HotspotHighlight definition;
         std::size_t owner_attachment;
-        PreparedRegionHighlight resources;
+        // Explicit masks use an empty path as a wildcard. Visual-alpha
+        // masks use the resolved Image path, not a recyclable GPU handle.
+        std::map<std::string, PreparedRegionHighlight> resources;
         std::optional<std::chrono::microseconds> gameplay_start;
         std::optional<std::chrono::microseconds> unscaled_start;
+        std::optional<std::vector<std::array<Vec2, 3>>> triangles = std::nullopt;
     };
     std::map<StageHotspotSelection, RegionHighlight> region_highlights;
     std::map<StageHotspotSelection, core::compiled::RectHotspotShape> animated_regions;

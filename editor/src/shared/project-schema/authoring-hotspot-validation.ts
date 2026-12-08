@@ -401,9 +401,7 @@ export function validateInteractableHotspotAuthoringSemantics(
     const { x, y, width, height } = region.shape.bounds;
     if (
       region.highlight.kind !== 'none' &&
-      (!region.alphaMask ||
-        region.sampleVisualAlpha ||
-        region.polygon ||
+      ((!region.alphaMask && !region.sampleVisualAlpha) ||
         (region.shape.motionTracks?.length ?? 0) > 0 ||
         x !== 0 ||
         y !== 0 ||
@@ -414,7 +412,7 @@ export function validateInteractableHotspotAuthoringSemantics(
         diagnostic(
           'Interactables',
           `${path}/highlight`,
-          'Input Region highlights currently require a fixed, aligned explicit mask.',
+          'Input Region highlights require a fixed, aligned planar mask.',
           'spatial.invalid_region_highlight',
         ),
       );

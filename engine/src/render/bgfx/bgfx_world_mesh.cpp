@@ -3,6 +3,8 @@
 #include "render_host.hpp"
 #include "bgfx_material_binder.hpp"
 
+#include <cmath>
+
 namespace noveltea::bgfx_backend {
 namespace {
 struct MeshVertex {
@@ -73,7 +75,27 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
     };
     if (const auto* rect = std::get_if<Rect>(&command.shape)) {
         const auto x = rect->x, y = rect->y, r = x + rect->width, t = y + rect->height;
-        write_face({{{x, t, 0}, {r, t, 0}, {r, y, 0}, {x, y, 0}}});
+        if (command.hotspot_overlay && command.hotspot_overlay->overlay_triangle) {
+            const auto& triangle = *command.hotspot_overlay->overlay_triangle;
+            for (std::size_t i = 0; i < 3; ++i) {
+                const auto p = triangle[i];
+                const auto c = command.color;
+                vertices[i] = {std::lerp(x, r, p.x),
+                               std::lerp(t, y, p.y),
+                               0,
+                               uv.x + uv.width * p.x,
+                               uv.y + uv.height * p.y,
+                               c.r,
+                               c.g,
+                               c.b,
+                               c.a};
+            }
+            vertices[3] = vertices[2];
+            for (auto index : {0, 1, 2, 0, 2, 3})
+                *indices++ = static_cast<std::uint16_t>(index);
+        } else {
+            write_face({{{x, t, 0}, {r, t, 0}, {r, y, 0}, {x, y, 0}}});
+        }
     } else {
         const auto& bounds = std::get<core::InputBox>(command.shape);
         const auto a = bounds.minimum, b = bounds.maximum;

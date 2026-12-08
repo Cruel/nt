@@ -106,6 +106,7 @@ private:
     std::map<CompositionId, std::set<FeatureDependency>> m_composition_signal_roots;
     std::map<CompositionId, CompositionContract> m_composition_contracts;
     std::optional<CompositionAssetKinds> m_asset_kinds;
+    std::map<AnimationId, std::set<AssetId>> m_animation_mask_images;
 
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     closure(std::span<const FeatureDependency> roots) const;
