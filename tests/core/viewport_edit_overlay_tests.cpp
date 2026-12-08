@@ -621,6 +621,107 @@ TEST_CASE("Native viewport selects visible visuals through missed foreground out
     CHECK_FALSE(pick_viewport_node(snapshot, outputs, {0, 0, 1, 1}, low_point));
 }
 
+TEST_CASE("World attachment-only nodes have native authoring pick and marquee geometry",
+          "[viewport-edit]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("world");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.transform.position = {0, 0, 5};
+    camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    StageNode box{.id = id<StageNodeId>("box")};
+    box.attachments.emplace_back(
+        InputRegion{id<InputRegionId>("region"), InputBox{{-.5f, -.5f, -.5f}, {.5f, .5f, .5f}}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position.x = 2;
+    plane.attachments.emplace_back(DropSurface{WorldDropPlane{DropRegion{{-.5f, -.5f, 1, 1}}}});
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::World3D,
+                                {camera, box, plane},
+                                {{{{}, {camera.id}}, ViewportOutput{.admits_input = false}}}});
+    StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                      id<StageMountSlotId>("main")},
+                     stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount}));
+    const auto& snapshot = occurrences.snapshot();
+    const Rect viewport{0, 0, 100, 100};
+    const auto& stage = snapshot.stages.front();
+    auto world = evaluate_world_output(stage, snapshot.outputs.front(), viewport, {});
+    REQUIRE(world);
+    CHECK(world.value().draws.empty());
+    const CanvasStageOutputFrame canvas{mount.key, world.value().camera, viewport, false, {}, {}};
+    std::array outputs{ViewportPickOutput{canvas, &world.value()}};
+    const auto* box_hit = pick_viewport_node(snapshot, outputs, viewport, {50, 50});
+    REQUIRE(box_hit);
+    CHECK(box_hit->key.address.terminal == StageNodePath{box.id});
+    const auto plane_point =
+        noveltea::editor_preview::project_world_point(world.value(), {2, 0, 0});
+    REQUIRE(plane_point);
+    const auto* plane_hit = pick_viewport_node(snapshot, outputs, viewport, *plane_point);
+    REQUIRE(plane_hit);
+    CHECK(plane_hit->key.address.terminal == StageNodePath{plane.id});
+    const auto marquee = noveltea::editor_preview::marquee_world_nodes(
+        stage, world.value(), {plane_point->x - 5, plane_point->y - 5}, *plane_point);
+    CHECK(std::ranges::find(marquee, plane_hit->occurrence) != marquee.end());
+    outputs[0].include_markers = false;
+    CHECK_FALSE(pick_viewport_node(snapshot, outputs, viewport, *plane_point));
+    CHECK_FALSE(pick_world_output(world.value(), *plane_point));
+
+    // The face/edge handles edit attachment-local geometry, not Stage TRS.
+    // Select the positive X face/edge in each case, then project the desired
+    // world endpoint using the same perspective camera.
+    ViewportEditOverlay overlay;
+    for (const auto* node : {box_hit, plane_hit}) {
+        const auto handles = overlay.attachment_handles(world.value(), *node, 1);
+        const auto handle =
+            std::ranges::find_if(handles, [](const auto& h) { return h.axis == 0 && h.maximum; });
+        REQUIRE(handle != handles.end());
+        const auto destination =
+            project_world_point(world.value(), {handle->world_point.x + .25f, handle->world_point.y,
+                                                handle->world_point.z});
+        REQUIRE(destination);
+        REQUIRE(overlay.begin_attachment_resize(stage, world.value(), node->occurrence,
+                                                handle->point, *handle, 1));
+        REQUIRE(overlay.update(*destination, 1));
+        CHECK(overlay.displayed_bounds_samples(1).empty());
+        CHECK(overlay.displayed_samples(1).empty());
+        const auto sample = overlay.promote_bounds(node == box_hit ? "box" : "plane", 1);
+        REQUIRE(sample);
+        REQUIRE(sample->attachment);
+        if (node == box_hit) {
+            CHECK(sample->attachment->region == id<InputRegionId>("region"));
+            const auto changed = std::get<InputBox>(sample->attachment->geometry);
+            CHECK(changed.minimum == Vec3{-.5f, -.5f, -.5f});
+            CHECK(changed.maximum.x == Approx(.75f));
+            CHECK(changed.maximum.y == Approx(.5f));
+            CHECK(changed.maximum.z == Approx(.5f));
+        } else {
+            CHECK_FALSE(sample->attachment->region);
+            const auto changed = std::get<Rect>(sample->attachment->geometry);
+            CHECK(changed.x == Approx(-.5f));
+            CHECK(changed.width == Approx(1.25f));
+            CHECK(changed.height == Approx(1.f));
+        }
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 1) ==
+              sample->attachment->geometry);
+        auto removed = snapshot;
+        auto& removed_nodes = removed.stages.front().nodes;
+        const auto removed_node =
+            std::ranges::find(removed_nodes, node->occurrence, &MountedStageNode::occurrence);
+        REQUIRE(removed_node != removed_nodes.end());
+        removed_node->attachments.clear();
+        CHECK_FALSE(overlay.rebind(removed, 1, 2, {}));
+        REQUIRE(overlay.rebind(snapshot, 1, 2, {}));
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 2) ==
+              sample->attachment->geometry);
+        CHECK(overlay.discard_from(node == box_hit ? "box" : "plane"));
+        CHECK(overlay.displayed_attachment_geometry(node->occurrence, handle->attachment, 2) ==
+              handle->attachment.geometry);
+    }
+}
+
 TEST_CASE("Native viewport World selection favors the later exact depth tie", "[viewport-edit]")
 {
     SpatialDefinitions source;

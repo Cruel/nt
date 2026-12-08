@@ -294,6 +294,8 @@ int main(int argc, char** argv)
             << "local import_id = import(\"feature-lab-bootstrap\")\n"
             << "hooks.register(\"room\", \"active-text\", \"enter\", "
                "\"notice-board-hooks\")\n"
+            << "hooks.register(\"stage\", \"resolve\", \"shared\", "
+               "\"notice-board-hooks\", \"resolve\")\n"
             << "local current = noveltea.project.room(\"active-text\")\n"
             << "local title = Game.prop(\"board-title\")\n"
             << "local not_a_query = 'world-composition-enabled'\n"
@@ -437,7 +439,8 @@ int main(int argc, char** argv)
                               Json("/layouts/flow-counter")) != style_owners.array_range().end(),
                 "Native source proof must expose the Asset and dependent Layout ownership");
         bool lexical = false, exact = false, recognized_import = false, recognized_hook = false,
-             recognized_room = false, false_comment = false, recognized_cursor = false;
+             recognized_stage_hook = false, recognized_room = false, false_comment = false,
+             recognized_cursor = false;
         for (const auto& item : base.at("occurrences").array_range()) {
             lexical |= item.at("classification") == "possible-lexical";
             recognized_cursor |=
@@ -452,6 +455,8 @@ int main(int argc, char** argv)
                                      item.at("value") == "feature-lab-bootstrap";
                 recognized_hook |=
                     by == "noveltea.room-hook-module" && item.at("value") == "notice-board-hooks";
+                recognized_stage_hook |=
+                    by == "noveltea.stage-hook-module" && item.at("value") == "notice-board-hooks";
                 recognized_room |=
                     by == "noveltea.gameplay-identity" && item.at("value") == "active-text";
                 false_comment |= by == "noveltea.script-module-import" &&
@@ -468,6 +473,7 @@ int main(int argc, char** argv)
             }
         }
         require(lexical && exact, "Native source query needs possible and exact rewrite evidence.");
+        require(recognized_stage_hook, "Stage resolve handler must be a Script Module dependency.");
         require(recognized_import && recognized_hook && recognized_room && recognized_cursor &&
                     !false_comment,
                 "Native token recognizers: import=" + std::to_string(recognized_import) + " hook=" +

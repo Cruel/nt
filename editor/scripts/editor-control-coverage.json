@@ -539,15 +539,24 @@
       "onClick": 3,
       "onValueChange": 2
     },
+    "stages/StageAttachmentInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 15,
+      "onClick": 6
+    },
     "stages/StageEditor.tsx": {
-      "onChange": 5,
+      "onChange": 6,
       "onClick": 12,
-      "onError": 3,
+      "onError": 4,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onSelection": 1,
       "onValue": 1
+    },
+    "stages/StageOwnershipPanel.tsx": {
+      "onChange": 1,
+      "onClick": 1
     },
     "stages/StageTextInspector.tsx": {
       "onBlur": 3,

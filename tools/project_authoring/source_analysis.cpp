@@ -699,14 +699,17 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                       "cursor", "noveltea.presentation.cursor.set");
             if (i >= 10 && tokens[i - 10].text == "hooks" && tokens[i - 9].text == "." &&
                 tokens[i - 8].text == "register" && tokens[i - 7].text == "(" &&
-                tokens[i - 6].text == "room" && tokens[i - 6].kind == Token::Kind::String &&
-                tokens[i - 5].text == "," && tokens[i - 4].kind == Token::Kind::String &&
-                tokens[i - 3].text == "," && tokens[i - 2].kind == Token::Kind::String &&
-                tokens[i - 1].text == ",")
+                (tokens[i - 6].text == "room" ||
+                 (tokens[i - 6].text == "stage" && tokens[i - 4].text == "resolve")) &&
+                tokens[i - 6].kind == Token::Kind::String && tokens[i - 5].text == "," &&
+                tokens[i - 4].kind == Token::Kind::String && tokens[i - 3].text == "," &&
+                tokens[i - 2].kind == Token::Kind::String && tokens[i - 1].text == ",")
                 recognize(i,
-                          {"hooks", ".", "register", "(", "room", ",", tokens[i - 4].text, ",",
-                           tokens[i - 2].text, ","},
-                          "scripts", "noveltea.room-hook-module");
+                          {"hooks", ".", "register", "(", tokens[i - 6].text, ",",
+                           tokens[i - 4].text, ",", tokens[i - 2].text, ","},
+                          "scripts",
+                          tokens[i - 6].text == "stage" ? "noveltea.stage-hook-module"
+                                                        : "noveltea.room-hook-module");
         }
     }
     const auto utf16_at = [&](std::size_t offset) {

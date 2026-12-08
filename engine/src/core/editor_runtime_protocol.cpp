@@ -2867,7 +2867,7 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
         exact_fields(document,
                      {"schema", "environment", "stages", "compositions", "mounts", "animations",
                       "layouts", "shaderMaterials", "sampleTimeMs", "motionTracks", "localization",
-                      "typography", "textStylePlayback", "hotspotFocus"},
+                      "typography", "textStylePlayback", "hotspotFocus", "inlineStageRoom"},
                      diagnostics, "/");
     if (json_access::member_as<std::string>(document, "schema") !=
         (composition_preview ? "noveltea.composition-preview" : "noveltea.stage-preview"))
@@ -2978,6 +2978,40 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (!composition_preview && !room_stack && result.mounts.empty())
         diagnostics.push_back(error("editor_preview.stage_mount_missing",
                                     "Stage preview requires a nonempty mounts array.", "/mounts"));
+    if (const auto* owner = json_access::member(document, "inlineStageRoom")) {
+        const auto room = decoder.id<RoomId>(*owner, "/inlineStageRoom");
+        if (!room || room_stack || composition_preview || result.text_style_playback ||
+            !result.definitions || result.definitions->stages.size() != 1 ||
+            result.mounts.size() != 1 ||
+            result.mounts.front().slot.text() != result.mounts.front().stage.text() ||
+            !result.definitions->stages.contains(result.mounts.front().stage)) {
+            diagnostics.push_back(error("editor_preview.inline_stage_origin",
+                                        "Inline Stage requires one local Room-owned mount.",
+                                        "/inlineStageRoom"));
+        } else {
+            auto definitions = std::make_shared<SpatialDefinitions>(*result.definitions);
+            auto stage = definitions->stages.extract(result.mounts.front().stage);
+            if (stage.mapped().continuity != StageContinuity::RoomLocal)
+                diagnostics.push_back(error("editor_preview.inline_stage_origin",
+                                            "Inline Stage cannot be continuous.",
+                                            "/inlineStageRoom"));
+            else {
+                const CurrentRoomPresentationOwner origin{RoomVisitInstanceId::from_number(1),
+                                                          *room};
+                auto lowered = lower_inline_room_stage(
+                    *definitions, origin, result.mounts.front().slot, std::move(stage.mapped()));
+                if (!lowered) {
+                    auto errors = std::move(lowered).error();
+                    diagnostics.insert(diagnostics.end(), std::make_move_iterator(errors.begin()),
+                                       std::make_move_iterator(errors.end()));
+                } else {
+                    result.mounts.front().stage = lowered.value().stage;
+                    result.inline_stage_room = *room;
+                    result.definitions = std::move(definitions);
+                }
+            }
+        }
+    }
     if (result.hotspot_focus) {
         // A selected highlight is meaningful only on one direct authored
         // Canvas Visual occurrence. Do not resolve a bare node ID across

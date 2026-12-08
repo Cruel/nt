@@ -4,6 +4,7 @@
 #include "noveltea/core/result.hpp"
 
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -11,6 +12,8 @@
 #include <utility>
 
 namespace noveltea::core {
+
+struct StageIdTag;
 
 enum class StrongIdSyntax {
     KebabCase,
@@ -55,6 +58,18 @@ public:
     }
 
     [[nodiscard]] const std::string& text() const noexcept { return m_value; }
+    // Synthetic Stage IDs are never admitted by the ordinary record-ID parser.
+    [[nodiscard]] static Result<StrongId, Diagnostics> create_inline_stage(std::string_view room,
+                                                                           std::string_view local)
+        requires std::same_as<Tag, StageIdTag>
+    {
+        if (!valid_strong_id(room, StrongIdSyntax::KebabCase) ||
+            !valid_strong_id(local, StrongIdSyntax::KebabCase))
+            return Result<StrongId, Diagnostics>::failure(Diagnostics{Diagnostic{
+                .code = "domain.invalid_id", .message = "Invalid Room or inline Stage ID"}});
+        return Result<StrongId, Diagnostics>::success(
+            StrongId("room:" + std::string(room) + ":" + std::string(local)));
+    }
     [[nodiscard]] explicit operator std::string_view() const noexcept { return m_value; }
 
     auto operator<=>(const StrongId&) const = default;

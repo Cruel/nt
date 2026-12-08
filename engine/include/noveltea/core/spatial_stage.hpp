@@ -785,6 +785,15 @@ struct SpatialDefinitions {
     std::map<RoomId, std::vector<DropSurfaceClaim>> room_drop_surfaces = {};
 };
 
+// Internal lowering boundary. The public Room decoder does not accept inline Stages yet.
+[[nodiscard]] Result<StageMount, Diagnostics>
+lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentationOwner& owner,
+                        const StageMountSlotId& local, Stage stage);
+
+// Resolve a focused identity against the lowered catalogue, not an authored record alias.
+[[nodiscard]] const Stage* resolve_focused_stage_identity(const SpatialDefinitions& spatial,
+                                                          std::string_view identity);
+
 [[nodiscard]] const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
                                                                const RoomId& room,
                                                                const StageId& stage);

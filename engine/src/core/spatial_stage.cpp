@@ -1188,6 +1188,63 @@ const StageNode* find_stage_slot(const Stage& stage, const StageNodePath& path)
     return result;
 }
 
+Result<StageMount, Diagnostics> lower_inline_room_stage(SpatialDefinitions& spatial,
+                                                        const CurrentRoomPresentationOwner& owner,
+                                                        const StageMountSlotId& local, Stage stage)
+{
+    auto identity = StageId::create_inline_stage(owner.room.text(), local.text());
+    if (!identity)
+        return Result<StageMount, Diagnostics>::failure(identity.error());
+    const auto id = identity.value();
+    const auto mounts = spatial.room_mounts.find(owner.room);
+    if (spatial.stages.contains(id) ||
+        (mounts != spatial.room_mounts.end() &&
+         std::ranges::find(mounts->second, local, &RoomStageMount::slot) != mounts->second.end()))
+        return Result<StageMount, Diagnostics>::failure(
+            {Diagnostic{.code = "spatial.duplicate_inline_stage",
+                        .message = "Duplicate inline Stage or Room mount slot"}});
+    stage.id = id;
+    stage.continuity = StageContinuity::RoomLocal;
+    if (auto valid = validate_stage_definition(spatial, stage); !valid)
+        return Result<StageMount, Diagnostics>::failure(std::move(valid.error()));
+    spatial.stages.emplace(id, std::move(stage));
+    spatial.room_mounts[owner.room].push_back(RoomStageMount{local, id});
+    return Result<StageMount, Diagnostics>::success(StageMount{{owner, local}, id});
+}
+
+const Stage* resolve_focused_stage_identity(const SpatialDefinitions& spatial,
+                                            std::string_view identity)
+{
+    if (!identity.starts_with("room:")) {
+        const auto id = StageId::create(std::string(identity));
+        if (!id)
+            return nullptr;
+        const auto stage = spatial.stages.find(id.value());
+        return stage == spatial.stages.end() ? nullptr : &stage->second;
+    }
+    identity.remove_prefix(5);
+    const auto delimiter = identity.find(':');
+    if (delimiter == std::string_view::npos)
+        return nullptr;
+    const auto room = RoomId::create(std::string(identity.substr(0, delimiter)));
+    const auto local = StageMountSlotId::create(std::string(identity.substr(delimiter + 1)));
+    if (!room || !local)
+        return nullptr;
+    const auto id = StageId::create_inline_stage(room.value().text(), local.value().text());
+    if (!id)
+        return nullptr;
+    const auto mounts = spatial.room_mounts.find(room.value());
+    if (mounts == spatial.room_mounts.end() ||
+        std::ranges::none_of(mounts->second, [&](const RoomStageMount& mount) {
+            return mount.slot == local.value() && mount.stage == id.value();
+        }))
+        return nullptr;
+    const auto stage = spatial.stages.find(id.value());
+    return stage == spatial.stages.end() || stage->second.continuity != StageContinuity::RoomLocal
+               ? nullptr
+               : &stage->second;
+}
+
 const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
                                                  const RoomId& room, const StageId& stage)
 {

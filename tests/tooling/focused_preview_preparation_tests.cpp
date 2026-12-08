@@ -4,6 +4,7 @@
 #include "pseudo_localization.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/editor_runtime_protocol.hpp>
 
 #include <chrono>
 #include <fstream>
@@ -373,6 +374,12 @@ int main(int argc, char** argv)
         require(session != nullptr, error);
         const auto snapshot = session->prepare_focused_working(0, "stage", "layered");
         require(snapshot.accepted, snapshot.error);
+        // V1 does not expose inline Stage source yet. A qualified identity
+        // must never fall back to the standalone Stage of the same local ID.
+        const auto inline_snapshot =
+            session->prepare_focused_working(0, "stage", "room:hall:layered");
+        require(!inline_snapshot.accepted,
+                "Current-format source admitted an unowned inline Stage identity.");
         cli::FocusedStageOptions options{
             .id = "layered", .request_id = "fixture", .width = 640, .height = 480};
         auto result = cli::prepare_focused_stage(snapshot, root, staging, options);
@@ -407,6 +414,48 @@ int main(int argc, char** argv)
         const auto repeated = cli::prepare_focused_stage(snapshot, root, repeated_dir, options);
         require(repeated.prepared && repeated.prepared->request_wire == prepared.request_wire,
                 "Repeated fixed-input preparation produced a different document or manifest.");
+        {
+            // Exercise the private normalized projection which #735 will
+            // supply from a Room-owned source. No V1 source record is migrated.
+            auto detached = snapshot;
+            detached.owners.erase("stages/layered");
+            detached.owners.insert("rooms/hall");
+            const std::string room_path = "records/rooms/hall.yaml";
+            std::ifstream room_source(root / room_path, std::ios::binary);
+            require(room_source.is_open(), "Missing fixture Room source.");
+            const std::string room_bytes{std::istreambuf_iterator<char>(room_source),
+                                         std::istreambuf_iterator<char>()};
+            detached.source_revisions[room_path] = authoring::exact_source_revision(room_bytes);
+            detached.inline_stage_origin =
+                authoring::ProjectSession::FocusedWorkingPreparation::InlineStageOrigin{"hall",
+                                                                                        "layered"};
+            const auto inline_dir = fixture.directory / "inline-stage";
+            fs::create_directory(inline_dir);
+            auto inline_options = options;
+            inline_options.id = "room:hall:layered";
+            inline_options.camera = "/camera";
+            const auto candidate =
+                cli::prepare_focused_stage(detached, root, inline_dir, inline_options);
+            require(candidate.prepared.has_value(), candidate.diagnostics.empty()
+                                                        ? "Inline Stage preparation failed."
+                                                        : candidate.diagnostics.front().message);
+            require(candidate.prepared->request.record_id == inline_options.id &&
+                        candidate.prepared->source_revision != prepared.source_revision &&
+                        candidate.prepared->request_wire.at("data").at("inlineStageRoom") == "hall",
+                    "Inline Stage lost its private owner or source identity.");
+            auto decoded = core::editor::decode_editor_stage_preview_document_text(
+                candidate.prepared->request.data_json);
+            require(decoded && decoded.value().mounts.size() == 1 &&
+                        decoded.value().mounts.front().stage.text() == inline_options.id,
+                    "Inline Stage did not survive focused preparation and decoding.");
+            const auto wrong_dir = fixture.directory / "wrong-inline-stage";
+            fs::create_directory(wrong_dir);
+            inline_options.id = "room:lobby:layered";
+            require(
+                !cli::prepare_focused_stage(detached, root, wrong_dir, inline_options).prepared &&
+                    fs::is_empty(wrong_dir),
+                "Wrong inline Stage owner was admitted or leaked private resources.");
+        }
         {
             require(!prepared.request_wire.at("data").contains("typography"),
                     "Absent Typography should use engine defaults.");

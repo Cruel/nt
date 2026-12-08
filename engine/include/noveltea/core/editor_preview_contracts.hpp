@@ -575,6 +575,8 @@ struct TypedEditorStagePreviewDocument {
         StageId stage;
     };
     std::vector<Mount> mounts;
+    // A detached inline Stage has exactly one Room-owned mount.
+    std::optional<RoomId> inline_stage_room;
     std::vector<compiled::AnimationResource> animations;
     std::vector<TypedEditorLayoutPreviewDocument> layouts;
     ShaderMaterialProject shader_materials;

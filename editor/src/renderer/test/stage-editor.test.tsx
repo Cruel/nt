@@ -12,6 +12,8 @@ import { applyJsonPatch } from '@/project/json-patch';
 import { getJsonAtPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import type {
   StageViewportEditConfig,
@@ -254,7 +256,7 @@ describe('Stage editor viewport command boundary', () => {
     event:
       | { phase: 'begin'; nodePath?: string[] }
       | { phase: 'begin'; nodePaths: string[][]; intentKind: 'group' }
-      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' }
+      | { phase: 'begin'; nodePath: string[]; intentKind: 'bounds' | 'attachment' }
       | { phase: 'cancel' }
       | { phase: 'update' | 'release'; position: [number, number, number] }
       | { phase: 'update' | 'release'; transform: ViewportTransform }
@@ -269,6 +271,60 @@ describe('Stage editor viewport command boundary', () => {
       ...event,
     });
   }
+
+  it('links to the Rooms mounting the Stage', () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    project.rooms.foyer = {
+      id: 'foyer',
+      label: 'Foyer',
+      data: {
+        ...defaultRoomData('Foyer'),
+        stages: [{ slotId: 'main', stage: { $ref: { collection: 'stages', id: 'hall' } } }],
+      },
+    };
+    useWorkbenchStore.getState().resetWorkbench();
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Foyer' }));
+    expect(Object.values(useWorkbenchStore.getState().tabsById)).toContainEqual(
+      expect.objectContaining({
+        editorType: 'room-detail',
+        resource: expect.objectContaining({ entityId: 'foyer' }),
+      }),
+    );
+    useWorkbenchStore.getState().resetWorkbench();
+  });
+
+  it('authors Stage continuity and neutral attachments through undoable commands', async () => {
+    render(<StageEditor tab={tab} />);
+    const data = () => useProjectStore.getState().admittedProject!.stages.hall.data;
+    const continuity = screen.getByLabelText('Continuity');
+    expect(continuity).toHaveValue('room-local');
+    fireEvent.change(continuity, { target: { value: 'continuous' } });
+    await waitFor(() => expect(data().continuity).toBe('continuous'));
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Input Region' }));
+    await waitFor(() =>
+      expect(data().nodes[0].inputRegions).toEqual([
+        { id: 'region', shape: 'rect', rect: { x: 0, y: 0, width: 10, height: 10 } },
+      ]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add Drop Surface' }));
+    await waitFor(() =>
+      expect(data().nodes[0].dropSurface).toEqual({
+        kind: 'canvas-region',
+        bounds: { x: 0, y: 0, width: 10, height: 10 },
+      }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(data().nodes[0].dropSurface).toBeUndefined();
+    expect(data().nodes[0].inputRegions).toBeUndefined();
+    expect(data().continuity ?? 'room-local').toBe('room-local');
+  });
 
   it('samples the resident preview without authoring changes or a history entry', async () => {
     render(<StageEditor tab={tab} />);
@@ -382,6 +438,67 @@ describe('Stage editor viewport command boundary', () => {
       expect(node().text?.bounds).toEqual(original);
     },
   );
+
+  it('commits named InputBox and Drop Surface viewport geometry without changing node transforms', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [
+          {
+            id: 'sprite',
+            transform: { position: [1, 2, 3] },
+            inputRegions: [
+              { id: 'first', shape: 'box', minimum: [0, 0, 0], maximum: [1, 1, 1] },
+              { id: 'second', shape: 'box', minimum: [2, 2, 2], maximum: [3, 3, 3], inputOrder: 4 },
+            ],
+            dropSurface: { kind: 'world-plane', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const node = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!;
+    const original = structuredClone(node());
+    const resize = async (
+      dragId: string,
+      geometry: Extract<ViewportGestureIntent, { kind: 'attachment' }>['geometry'],
+    ) => {
+      const config = await editConfiguration();
+      act(() => {
+        emit(config, dragId, { phase: 'begin', intentKind: 'attachment', nodePath: ['sprite'] });
+        emit(config, dragId, { phase: 'release', intent: { kind: 'attachment', geometry } });
+      });
+      await act(async () => {
+        await flushSpeculativeGestures();
+      });
+    };
+    await resize('box', {
+      kind: 'input-box',
+      regionId: 'second',
+      minimum: [2, 2, 2],
+      maximum: [4, 5, 6],
+    });
+    expect(node().inputRegions).toEqual([
+      original.inputRegions![0],
+      { ...original.inputRegions![1], maximum: [4, 5, 6] },
+    ]);
+    const bounds = { x: -1, y: 0, width: 3, height: 1 };
+    await resize('plane', { kind: 'drop-plane', bounds });
+    expect(node().dropSurface).toEqual({ kind: 'world-plane', bounds });
+    expect(node().transform).toEqual(original.transform);
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(node()).toEqual(original);
+  });
 
   it('authors timeline keyframes as single Stage-owned commands and undoes them', async () => {
     render(<StageEditor tab={tab} />);

@@ -441,6 +441,14 @@ public:
         // selected physical realization changes for this detached snapshot.
         std::map<std::string, std::string> localized_assets;
         std::vector<Diagnostic> diagnostics;
+        // Private normalized projection for the Room schema cutover. The
+        // Stage catalogue contains exactly one Stage under its local ID;
+        // the owning Room, not a standalone Stage record, proves admission.
+        struct InlineStageOrigin {
+            std::string room;
+            std::string local;
+        };
+        std::optional<InlineStageOrigin> inline_stage_origin;
     };
     FocusedWorkingPreparation
     prepare_focused_working(std::uint64_t expected_revision, std::string_view subject,

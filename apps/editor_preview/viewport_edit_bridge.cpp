@@ -1048,14 +1048,22 @@ void world_node_helpers(QuadBatch& batch, const core::WorldStageOutputFrame& geo
     // Render authoring geometry independently of gameplay input admission.
     // Non-interactive stacked outputs still show selected Input Regions.
     for (const auto& attachment : node.attachments) {
-        const auto* region = std::get_if<core::InputRegion>(&attachment);
-        if (!region)
+        auto shape = world_attachment_edit_geometry(attachment);
+        if (!shape)
             continue;
-        if (const auto* rect = std::get_if<Rect>(&region->shape))
+        if (configured_generation) {
+            if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                *shape = overlay.displayed_attachment_geometry(
+                    node.occurrence, {region->id, *shape}, *configured_generation);
+            else
+                *shape = overlay.displayed_attachment_geometry(
+                    node.occurrence, {std::nullopt, *shape}, *configured_generation);
+        }
+        if (const auto* rect = std::get_if<Rect>(&*shape))
             world_helper_box(batch, geometry, world, {rect->x, rect->y, 0},
                              {rect->x + rect->width, rect->y + rect->height, 0}, color, true);
         else {
-            const auto& box = std::get<core::InputBox>(region->shape);
+            const auto& box = std::get<core::InputBox>(*shape);
             world_helper_box(batch, geometry, world, box.minimum, box.maximum, color, true);
         }
         has_helper = true;
@@ -1500,6 +1508,14 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
             if (is_selected && writable && selected_addresses.size() == 1 &&
                 (selected_operation.tool == EditTool::Move ||
                  selected_operation.tool == EditTool::Select)) {
+                if (configured_generation) {
+                    const auto logical =
+                        EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+                    for (const auto& handle :
+                         overlay.attachment_handles(geometry, entry, *configured_generation))
+                        handle_square(batch, handle.point, 7 * logical,
+                                      hovered_color(color, handle.point, 8 * logical), viewport);
+                }
                 if (const auto bounds = editable_canvas_bounds(entry)) {
                     const auto current =
                         configured_generation
@@ -1768,6 +1784,23 @@ const char* group_json(const std::vector<ViewportEditOverlay::GroupSample>& samp
 
 const char* bounds_json(const ViewportEditOverlay::BoundsSample& sample)
 {
+    if (const auto& attachment = sample.attachment) {
+        nlohmann::json geometry;
+        if (const auto* box = std::get_if<core::InputBox>(&attachment->geometry)) {
+            geometry = {{"kind", "input-box"},
+                        {"regionId", attachment->region->text()},
+                        {"minimum", {box->minimum.x, box->minimum.y, box->minimum.z}},
+                        {"maximum", {box->maximum.x, box->maximum.y, box->maximum.z}}};
+        } else {
+            const auto r = std::get<Rect>(attachment->geometry);
+            geometry = {
+                {"kind", "drop-plane"},
+                {"bounds", {{"x", r.x}, {"y", r.y}, {"width", r.width}, {"height", r.height}}}};
+        }
+        result_json =
+            nlohmann::json{{"kind", "attachment"}, {"geometry", std::move(geometry)}}.dump();
+        return result_json.c_str();
+    }
     const auto b = sample.bounds;
     result_json =
         nlohmann::json{
@@ -2580,6 +2613,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
                 node && selected_addresses.size() == 1 && overlay.writable(*stage, *node) &&
                 (selected_operation.tool == EditTool::Select ||
                  selected_operation.tool == EditTool::Move)) {
+                if (overlay.hit_attachment_handle(output->world->geometry, *node, view->generation,
+                                                  *point, 8 * ui))
+                    return "grab";
                 if (const auto bounds = editable_canvas_bounds(*node))
                     if (const auto outline = project_world_text_bounds(
                             output->world->geometry, node->occurrence,
@@ -2966,6 +3002,16 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_begin(const char* project, const
         if (already_selected && output->world && selected_addresses.size() == 1 &&
             overlay.writable(*stage, *node) &&
             (operation.tool == EditTool::Select || operation.tool == EditTool::Move)) {
+            const auto ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+            if (const auto hit = overlay.hit_attachment_handle(output->world->geometry, *node,
+                                                               view->generation, *point, 8 * ui);
+                hit &&
+                overlay.begin_attachment_resize(*stage, output->world->geometry, node->occurrence,
+                                                *point, *hit, view->generation)) {
+                preserve_workspace_views(*frame);
+                generation = view->generation;
+                return 4;
+            }
             if (const auto bounds = editable_canvas_bounds(*node))
                 if (const auto outline = project_world_text_bounds(
                         output->world->geometry, node->occurrence,

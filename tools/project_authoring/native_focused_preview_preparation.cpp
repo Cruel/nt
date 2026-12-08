@@ -38,8 +38,11 @@ using Limits = core::editor::FocusedEditorDocumentLimits;
 
 struct Failure : std::runtime_error {
     int code;
-    Failure(int exit_code, std::string message)
-        : std::runtime_error(std::move(message)), code(exit_code)
+    std::string diagnostic_code;
+    Failure(int exit_code, std::string message,
+            std::string diagnostic = "focused.preparation.failed")
+        : std::runtime_error(std::move(message)), code(exit_code),
+          diagnostic_code(std::move(diagnostic))
     {
     }
 };
@@ -352,6 +355,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         const bool standalone_layout = options.subject == "layout";
         const bool room = options.subject == "room";
         const bool text_style = options.subject == "text-style";
+        auto local_id = options.id;
+        if (const auto& origin = snapshot.inline_stage_origin) {
+            const auto identity = core::StageId::create_inline_stage(origin->room, origin->local);
+            const auto owner_source =
+                snapshot.source_revisions.find("records/rooms/" + origin->room + ".yaml");
+            if (options.subject != "stage" || !identity || identity.value().text() != options.id ||
+                !snapshot.owners.contains("rooms/" + origin->room) ||
+                snapshot.owners.contains("stages/" + origin->local) ||
+                owner_source == snapshot.source_revisions.end() || owner_source->second == "absent")
+                throw Failure(4, "Invalid focused inline Stage source origin.");
+            local_id = origin->local;
+        }
         if (interactive &&
             (animation || options.camera || options.motion || options.width || options.height))
             throw Failure(4, "Unsupported interactive focused preparation options.");
@@ -368,7 +383,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                           !project.contains(collection) ||
                           (!composition && !standalone_layout && !room &&
                            project.at(collection).size() != 1) ||
-                          !project.at(collection).contains(options.id) ||
+                          !project.at(collection).contains(local_id) ||
                           (options.subject != "stage" && options.camera) ||
                           (!animation && options.motion)))
             throw Failure(4, "Focused source snapshot does not match the requested subject.");
@@ -381,7 +396,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 !focus.contains("nodePath") || !focus.contains("storage") ||
                 !focus.contains("regions") || !focus.contains("selectedRegion"))
                 throw Failure(4, "Invalid Stage Hotspot Focus projection.");
-            auto& stage = project.at("stages").at(options.id).at("data");
+            auto& stage = project.at("stages").at(local_id).at("data");
             const auto& path = focus.at("nodePath");
             const auto& regions = focus.at("regions");
             const auto storage = focus.at("storage");
@@ -470,8 +485,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!staging.revisions.contains(path))
                 throw Failure(4, "Unpinned focused shader overlay: " + path);
 
-        const auto source_revision =
-            digest(Json{{"project", project}, {"sources", staging.source_digests}}.dump());
+        Json source_identity{{"project", project}, {"sources", staging.source_digests}};
+        if (snapshot.inline_stage_origin)
+            source_identity["inlineStageIdentity"] = options.id;
+        const auto source_revision = digest(source_identity.dump());
         const auto& settings = project.at("settings");
         const auto& display = settings.at("display");
         const auto& reference =
@@ -864,12 +881,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                   {"stages", spatial.value("stages", Json::array())},
                   {"compositions", spatial.value("compositions", Json::array())},
                   {"motionTracks", spatial.value("motionTracks", Json::array())},
-                  {"mounts", Json::array({{{"slotId", options.id}, {"stageId", options.id}}})},
+                  {"mounts", Json::array({{{"slotId", local_id}, {"stageId", local_id}}})},
                   {"animations", resources.at("animations")},
                   {"layouts", std::move(layout_documents)},
                   {"shaderMaterials", materials},
                   {"sampleTimeMs", options.time_ms},
                   {"localization", std::move(compiled_localization)}};
+        if (snapshot.inline_stage_origin)
+            data["inlineStageRoom"] = snapshot.inline_stage_origin->room;
         if (project.contains("typography"))
             data["typography"] = lower_typography(project.at("typography"));
         if (text_style && interactive && options.text_playback)
@@ -920,9 +939,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             data.dump(), {}, composition, standalone_layout || room);
         if (!typed)
             throw Failure(4, diagnostic_message(typed.error()));
+        const auto* focused_stage =
+            !composition && !standalone_layout && !room
+                ? core::resolve_focused_stage_identity(*typed.value().definitions, options.id)
+                : nullptr;
+        if (!composition && !standalone_layout && !room && !focused_stage)
+            throw Failure(4, "Focused Stage identity is not present in the prepared definitions.");
+        const auto focused_stage_id =
+            focused_stage ? std::optional{focused_stage->id} : std::nullopt;
         if (options.camera) {
-            const auto stage_id = checked_id<core::StageId>(options.id);
-            const auto& stage = typed.value().definitions->stages.at(stage_id);
+            const auto& stage = *focused_stage;
             const auto address_path = [](const core::StageNodeAddress& address) {
                 std::string path;
                 const auto append = [&](const core::StageNodePath& segment) {
@@ -975,13 +1001,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // physical bytes and image sampling policy.
         auto media_project = project;
         std::set<core::AssetId> explicit_region_masks;
+        std::set<core::AssetId> indexed_region_masks;
         const auto collect_masks = [&](const auto& self,
                                        const std::vector<core::StageNode>& nodes) -> void {
             for (const auto& node : nodes) {
                 for (const auto& attachment : node.attachments) {
                     if (const auto* region = std::get_if<core::InputRegion>(&attachment);
-                        region && region->uses_explicit_mask_coverage() && region->alpha_mask)
-                        explicit_region_masks.insert(*region->alpha_mask);
+                        region && region->alpha_mask) {
+                        if (region->uses_explicit_mask_coverage())
+                            explicit_region_masks.insert(*region->alpha_mask);
+                        if (region->mask_mode == core::InputMaskMode::Indexed)
+                            indexed_region_masks.insert(*region->alpha_mask);
+                    }
                     if (const auto* surface = std::get_if<core::DropSurface>(&attachment))
                         std::visit(
                             [&](const auto& geometry) {
@@ -1014,6 +1045,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             const auto selected_id =
                 selected == snapshot.localized_assets.end() ? id.text() : selected->second;
             const auto& physical_asset = project.at("assets").at(selected_id).at("data");
+            if (indexed_region_masks.contains(id) &&
+                (project.at("assets").at(id.text()).at("data").value("sampling", "linear") !=
+                     "nearest" ||
+                 physical_asset.value("sampling", "linear") != "nearest"))
+                throw Failure(4,
+                              "Indexed Input Region mask requires Nearest sampling: " + id.text(),
+                              "spatial.indexed_mask_requires_nearest");
             const auto physical_path = physical_asset.at("source").at("path").get<std::string>();
             if (physical_asset.at("kind") != asset.at("kind") ||
                 !staging.revisions.contains(physical_path))
@@ -1061,7 +1099,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!standalone_layout && !room) {
             const std::array<core::FeatureDependency, 1> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
-                            : core::FeatureDependency{checked_id<core::StageId>(options.id)}};
+                            : core::FeatureDependency{focused_stage_id.value()}};
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
@@ -1323,7 +1361,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         return result;
     } catch (const Failure& failure) {
         result.exit_code = failure.code;
-        result.diagnostics.push_back({"focused.preparation.failed", failure.what()});
+        result.diagnostics.push_back({failure.diagnostic_code, failure.what()});
     } catch (const std::exception& error) {
         result.diagnostics.push_back({"focused.preparation.failed", error.what()});
     }
@@ -1390,6 +1428,14 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                 throw Failure(4, "Invalid focused graph owner.");
             snapshot.owners.insert(owner.get<std::string>());
         }
+        if (detached.contains("inlineStageOrigin")) {
+            const auto& origin = object(detached, "inlineStageOrigin");
+            if (origin.size() != 2)
+                throw Failure(4, "Invalid focused inline Stage origin.");
+            snapshot.inline_stage_origin =
+                authoring::ProjectSession::FocusedWorkingPreparation::InlineStageOrigin{
+                    string(origin, "room"), string(origin, "local")};
+        }
         const auto& preview = object(request, "request");
         FocusedStageOptions options;
         options.context = FocusedPreparationContext::InteractiveEditor;
@@ -1406,10 +1452,13 @@ nlohmann::json prepare_editor_focused_working(std::string_view request_text)
                             : options.subject == "layout"      ? "layouts/"
                             : options.subject == "room"        ? "rooms/"
                                                                : "";
-        const auto owns_subject = options.subject == "text-style"
-                                      ? snapshot.owners.contains("typography")
-                                      : !std::string_view(family).empty() &&
-                                            snapshot.owners.contains(family + options.id);
+        const auto owns_subject =
+            snapshot.inline_stage_origin
+                ? options.subject == "stage" &&
+                      snapshot.owners.contains("rooms/" + snapshot.inline_stage_origin->room)
+            : options.subject == "text-style" ? snapshot.owners.contains("typography")
+                                              : !std::string_view(family).empty() &&
+                                                    snapshot.owners.contains(family + options.id);
         if (!owns_subject)
             throw Failure(4, "Focused request does not match its admitted graph root.");
         const auto& inputs = object(preview, "previewInputs");

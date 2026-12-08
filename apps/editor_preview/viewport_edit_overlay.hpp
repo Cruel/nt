@@ -5,6 +5,10 @@
 
 namespace noveltea::editor_preview {
 
+// Local authoring geometry, independent of gameplay input admission.
+[[nodiscard]] std::optional<core::WorldPrimitive>
+world_attachment_edit_geometry(const core::StageAttachment& attachment);
+
 // Canonical authored YXZ angles for a native quaternion. Rotation gestures
 // compose in node-local space, never decompose a sheared world matrix.
 [[nodiscard]] Vec3 authored_euler(core::Quaternion rotation);
@@ -244,7 +248,38 @@ public:
         core::AuthoredStageNodeId source;
         core::StageOccurrenceId occurrence;
         Rect bounds;
+        struct Attachment {
+            // A named Input Region, or the node's unique Drop Surface.
+            std::optional<core::InputRegionId> region;
+            core::WorldPrimitive geometry;
+            bool operator==(const Attachment&) const = default;
+        };
+        std::optional<Attachment> attachment = std::nullopt;
     };
+    struct AttachmentHandle {
+        BoundsSample::Attachment attachment;
+        Vec2 point;
+        Vec3 world_point;
+        Vec3 world_axis;
+        unsigned axis;
+        bool maximum;
+    };
+    [[nodiscard]] std::vector<AttachmentHandle>
+    attachment_handles(const core::WorldStageOutputFrame& output,
+                       const core::MountedStageNode& node, std::uint64_t generation) const;
+    [[nodiscard]] std::optional<AttachmentHandle>
+    hit_attachment_handle(const core::WorldStageOutputFrame& output,
+                          const core::MountedStageNode& node, std::uint64_t generation,
+                          Vec2 pointer, float radius) const;
+    [[nodiscard]] bool begin_attachment_resize(const core::MountedStage& stage,
+                                               const core::WorldStageOutputFrame& output,
+                                               core::StageOccurrenceId occurrence, Vec2 pointer,
+                                               const AttachmentHandle& handle,
+                                               std::uint64_t generation);
+    [[nodiscard]] core::WorldPrimitive
+    displayed_attachment_geometry(core::StageOccurrenceId occurrence,
+                                  const BoundsSample::Attachment& authored,
+                                  std::uint64_t generation) const;
     [[nodiscard]] bool begin_canvas_resize(const core::MountedStage& stage,
                                            const core::CanvasStageOutputFrame& output,
                                            core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -420,6 +455,11 @@ private:
             Vec3 start_local;
         };
         std::optional<WorldProjection> world = std::nullopt;
+        struct AttachmentProjection {
+            AttachmentHandle handle;
+            core::WorldStageOutputFrame output;
+        };
+        std::optional<AttachmentProjection> attachment = std::nullopt;
     };
     std::optional<Resize> m_resize;
 };
