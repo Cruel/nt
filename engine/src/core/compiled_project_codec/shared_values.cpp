@@ -659,9 +659,11 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder& decoder,
                 presentation = RoomPresentationPolicy::Resolve;
             else if (*text == "none")
                 presentation = RoomPresentationPolicy::None;
+            else if (*text == "drop")
+                presentation = RoomPresentationPolicy::Drop;
             else {
                 decoder.error(k_code_variant,
-                              "Room presentation policy must be 'resolve' or 'none'.",
+                              "Room presentation policy must be 'resolve', 'none', or 'drop'.",
                               pointer_child(pointer, "roomPresentation"));
                 return std::nullopt;
             }

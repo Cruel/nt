@@ -772,7 +772,8 @@ RuntimeBuild load_runtime(const std::filesystem::path& root, bool force = false,
             profile["includeShaderSources"] = true;
             profile["stripShaderSources"] = false;
         }
-        const auto compiled = compile_native_compiled_project(admitted.at("project"));
+        const auto compiled = compile_native_compiled_project(
+            admitted.at("project"), &admitted.at("sourceRevisions"));
         auto prepared = prepare_native_runtime_artifact(
             admitted.at("project"), compiled, admitted.at("referencedAssetIds"), profile,
             admitted.at("materialEffectiveInputs"), root_text);
@@ -3623,7 +3624,8 @@ int run(const std::vector<std::string>& argv)
             platform_tools.check_runtime = [&](const Json& admitted,
                                                const Json& native_profile) -> Json {
                 try {
-                    const auto compiled = compile_native_compiled_project(admitted.at("project"));
+                    const auto compiled = compile_native_compiled_project(
+                        admitted.at("project"), &admitted.at("sourceRevisions"));
                     const auto checked = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         native_profile, admitted.at("materialEffectiveInputs"),
@@ -3654,7 +3656,8 @@ int run(const std::vector<std::string>& argv)
                             {"ok", false},
                             {"code", "WORKSPACE_REVISION_CONFLICT"},
                             {"error", "Platform source generation changed before compilation."}};
-                    const auto compiled = compile_native_compiled_project(admitted.at("project"));
+                    const auto compiled = compile_native_compiled_project(
+                        admitted.at("project"), &admitted.at("sourceRevisions"));
                     auto prepared = prepare_native_runtime_artifact(
                         admitted.at("project"), compiled, admitted.at("referencedAssetIds"),
                         runtime_profile, admitted.at("materialEffectiveInputs"), root_text);

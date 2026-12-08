@@ -66,7 +66,8 @@ struct InteractableQuantityMutation {
 
 enum class InteractableRoomPresentationPolicy : std::uint8_t {
     Resolve,
-    None
+    None,
+    Drop
 };
 
 // Read-only sampling inputs from the current evaluated presentation. The caller
@@ -78,6 +79,7 @@ struct DropMoveRequest {
     std::optional<std::size_t> claim_index = std::nullopt;
     std::optional<core::DropTarget> target = std::nullopt;
 };
+using DropMoveSource = std::function<std::optional<DropMoveRequest>()>;
 
 enum class InteractableRoomPlacementSource : std::uint8_t {
     Dynamic,
@@ -98,6 +100,11 @@ public:
     RuntimeWorld(const core::CompiledProject& project, core::SessionState& state) noexcept
         : m_project(project), m_state(state)
     {
+    }
+    void bind_drop_move_source(DropMoveSource source) { m_drop_move_source = std::move(source); }
+    [[nodiscard]] const DropMoveSource& drop_move_source() const noexcept
+    {
+        return m_drop_move_source;
     }
     RuntimeWorld(const RuntimeWorld&) = delete;
     RuntimeWorld& operator=(const RuntimeWorld&) = delete;
@@ -253,6 +260,7 @@ private:
     void erase_interactable_quantity_instance(const core::InteractableInstanceId& id);
     const core::CompiledProject& m_project;
     core::SessionState& m_state;
+    DropMoveSource m_drop_move_source;
 };
 
 } // namespace noveltea::runtime

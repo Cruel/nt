@@ -426,6 +426,13 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
 {
     m_scripts.set_runtime_locale(m_runtime_locale);
     m_kernel->gateway().bind_services(this);
+    m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
+        auto request = m_presentation.drop_move_request();
+        if (!request || !m_current_publication || !m_current_publication->presentation.stages ||
+            &request->stages != m_current_publication->presentation.stages.get())
+            return std::nullopt;
+        return request;
+    });
     m_kernel->bind_scene_event_dependency_checker([this](const core::FlowFrameId& owner,
                                                          const core::SceneId& scene,
                                                          const core::SceneStepId& event) {
@@ -895,7 +902,10 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
             using T = std::decay_t<decltype(payload)>;
             if constexpr (std::is_same_v<T, runtime::MoveInteractableCommand>) {
                 auto changed =
-                    m_kernel->world().move_interactable(payload.interactable, payload.target);
+                    m_kernel->world().move_interactable(
+                        payload.interactable, payload.target,
+                        payload.require_drop ? InteractableRoomPresentationPolicy::Drop
+                                             : InteractableRoomPresentationPolicy::Resolve);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::SetInteractableWorldStateCommand>) {

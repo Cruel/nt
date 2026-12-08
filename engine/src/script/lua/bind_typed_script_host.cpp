@@ -980,6 +980,26 @@ void bind_typed_script_host(lua_State* state, LuaRuntimeBindingState* binding)
                 }));
         });
     interactables.set_function(
+        "drop", [binding](std::string id, std::string room_id,
+                         sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto interactable = parse_id<core::InteractableInstanceId>(std::move(id));
+            auto room = parse_id<core::RoomId>(std::move(room_id));
+            if (!interactable)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          interactable.error()));
+            if (!room)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(room.error()));
+            return mutation(view, with_capabilities(
+                                      binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                                          return caps.request_interactable_location(
+                                              std::move(*interactable.value_if()),
+                                              core::compiled::RoomLocation{
+                                                  std::move(*room.value_if())},
+                                              true);
+                                      }));
+        });
+    interactables.set_function(
         "quantity", [binding](std::string id, sol::this_state state) -> ObjectResult {
             sol::state_view view(state);
             auto parsed = parse_id<core::InteractableInstanceId>(std::move(id));

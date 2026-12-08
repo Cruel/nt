@@ -179,6 +179,8 @@ struct RoomVisualLoweringDraft {
 
 struct PresentationLoweringDraft : RoomVisualLoweringDraft {
     RuntimePresentationSnapshot publication;
+    // Spatial drops have no legacy Room bounds or placement ID.
+    std::vector<ResolvedRoomInteractable> stage_drops = {};
     bool operator==(const PresentationLoweringDraft&) const = default;
 };
 

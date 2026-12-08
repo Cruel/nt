@@ -35,6 +35,7 @@ struct RuntimeSourceContext {
 struct MoveInteractableCommand {
     core::InteractableInstanceId interactable;
     core::compiled::InteractableLocation target;
+    bool require_drop = false;
     bool operator==(const MoveInteractableCommand&) const = default;
 };
 

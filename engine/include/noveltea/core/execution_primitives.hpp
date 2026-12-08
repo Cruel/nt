@@ -180,6 +180,7 @@ struct SetVisibleCommand {
 enum class RoomPresentationPolicy : std::uint8_t {
     Resolve,
     None,
+    Drop,
 };
 struct MoveInstanceCommand {
     LocationSubjectOperand subject;

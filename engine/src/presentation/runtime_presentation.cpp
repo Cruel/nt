@@ -689,10 +689,14 @@ RoomLoweringDraftBuilder::prepare(const RoomPresentationResolution& resolution,
         return found == visuals.placements.end() ? nullptr : &*found;
     };
     for (const auto& interactable : passive.presentation.interactables) {
+        if (interactable.stage_drop) {
+            result.stage_drops.push_back(interactable);
+            continue;
+        }
         const auto visual = std::find_if(
             visuals.interactables.begin(), visuals.interactables.end(),
             [&](const auto& value) { return value.interactable == interactable.interactable; });
-        const auto* bounds = placement(interactable.placement);
+        const auto* bounds = interactable.placement ? placement(*interactable.placement) : nullptr;
         if (visual == visuals.interactables.end() || bounds == nullptr) {
             diagnostics.push_back(invalid("presentation.room_interactable_visual_missing",
                                           "Room Interactable visual catalog entry is missing"));
@@ -700,7 +704,7 @@ RoomLoweringDraftBuilder::prepare(const RoomPresentationResolution& resolution,
         }
         result.interactables.push_back(
             PresentationInteractable{interactable.interactable,
-                                     {passive.presentation.visit.room, interactable.placement},
+                                     {passive.presentation.visit.room, *interactable.placement},
                                      bounds->bounds,
                                      visual->visual,
                                      material_application_material(visual->material_application),
@@ -937,10 +941,14 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
             true});
     }
     for (const auto& interactable : resolution.presentation.interactables) {
+        if (interactable.stage_drop) {
+            result.stage_drops.push_back(interactable);
+            continue;
+        }
         const auto visual = std::find_if(
             visuals.interactables.begin(), visuals.interactables.end(),
             [&](const auto& value) { return value.interactable == interactable.interactable; });
-        const auto* bounds = placement(interactable.placement);
+        const auto* bounds = interactable.placement ? placement(*interactable.placement) : nullptr;
         if (visual == visuals.interactables.end() || bounds == nullptr) {
             diagnostics.push_back(invalid("presentation.room_interactable_visual_missing",
                                           "Room Interactable visual catalog entry is missing"));
@@ -948,7 +956,7 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
         }
         result.interactables.push_back(PresentationInteractable{
             interactable.interactable,
-            {resolution.presentation.visit.room, interactable.placement},
+            {resolution.presentation.visit.room, *interactable.placement},
             bounds->bounds,
             visual->visual,
             material_application_material(visual->material_application),
@@ -1027,7 +1035,11 @@ RoomLoweringDraftBuilder::prepare(const CompiledProject& project,
             width = image->width.value_or(0);
             height = image->height.value_or(0);
         }
-        if (width == 0 || height == 0 || width > UINT16_MAX || height > UINT16_MAX) {
+        const bool spatial_drop = !hotspot.interactable_placement &&
+            hotspot.interactable_occurrence &&
+            std::holds_alternative<DynamicRoomInteractableOccurrenceId>(*hotspot.interactable_occurrence);
+        if ((!spatial_drop && (width == 0 || height == 0)) ||
+            width > UINT16_MAX || height > UINT16_MAX) {
             diagnostics.push_back(invalid("presentation.hotspot_source_image_invalid",
                                           "Presented hotspot requires a dimensioned source image"));
             continue;
@@ -1143,6 +1155,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             result.background = std::move(value.background);
             result.actors = std::move(value.actors);
             result.interactables = std::move(value.interactables);
+            result.stage_drops = std::move(value.stage_drops);
             result.props = std::move(value.props);
             result.environments = std::move(value.environments);
             result.publication.hotspots = std::move(value.publication.hotspots);
@@ -1170,6 +1183,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         result.camera.reset();
         result.actors.clear();
         result.interactables.clear();
+        result.stage_drops.clear();
         result.props.clear();
         result.environments.clear();
         result.publication.hotspots.clear();
@@ -1230,6 +1244,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
             result.background->material_owner = PresentationOwner{owner};
         result.actors = std::move(staged_value.actors);
         result.interactables = std::move(staged_value.interactables);
+        result.stage_drops = std::move(staged_value.stage_drops);
         result.props = std::move(staged_value.props);
         result.environments = std::move(staged_value.environments);
         result.publication.hotspots = std::move(staged_value.publication.hotspots);

@@ -380,7 +380,7 @@ Json lower_compiled_localization(const Json& project, const NativeMessageProject
     return localization(project, messages);
 }
 
-Json compile_native_compiled_project(const Json& project)
+Json compile_native_compiled_project(const Json& project, const Json* source_revisions)
 {
     if (!project.contains("entrypoint") || project.at("entrypoint").is_null())
         throw std::runtime_error("at /entrypoint: A Room, Scene, or Dialogue entrypoint is "
@@ -405,7 +405,7 @@ Json compile_native_compiled_project(const Json& project)
     validate_closure(wire);
     if (const auto flow = compile_native_flow_prediction(wire, object(project, "prefetchHints")))
         wire["flowPrediction"] = *flow;
-    wire["saveContract"] = compiled_project_save_contract(wire);
+    wire["saveContract"] = compiled_project_save_contract(wire, source_revisions);
     const auto decoded = noveltea::core::decode_compiled_project(wire, "native-cold-compiler");
     if (!decoded) {
         // Preserve actionable, deterministic engine diagnostics instead of

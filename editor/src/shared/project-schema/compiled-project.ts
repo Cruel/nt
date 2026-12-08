@@ -431,7 +431,7 @@ export type CompiledGameplayCommand =
       kind: 'move-instance';
       subject: z.infer<typeof compiledLocationSubjectOperandSchema>;
       location: z.infer<typeof compiledLocationOperandSchema>;
-      roomPresentation?: 'resolve' | 'none';
+      roomPresentation?: 'resolve' | 'none' | 'drop';
     }
   | {
       id: string;
@@ -592,7 +592,7 @@ export const compiledGameplayCommandSchema: z.ZodType<CompiledGameplayCommand> =
       kind: z.literal('move-instance'),
       subject: compiledLocationSubjectOperandSchema,
       location: compiledLocationOperandSchema,
-      roomPresentation: z.enum(['resolve', 'none']).optional(),
+      roomPresentation: z.enum(['resolve', 'none', 'drop']).optional(),
     }),
     strict({
       id,

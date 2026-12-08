@@ -274,6 +274,10 @@ struct PresentationAcceptance {
 class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
+    [[nodiscard]] virtual std::optional<DropMoveRequest> drop_move_request() const
+    {
+        return std::nullopt;
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     reconcile_snapshot(const core::RuntimePresentationSnapshot& snapshot) = 0;

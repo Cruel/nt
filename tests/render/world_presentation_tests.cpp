@@ -1,4 +1,5 @@
 #include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
@@ -774,6 +775,88 @@ TEST_CASE("Focused Stage transform delta retains leases and occurrence identity"
     REQUIRE(replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners);
     CHECK(*replacement.value()->frame()->outputs.front().batch.commands().front().affine_corners ==
           actual);
+}
+
+TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
+          "[spatial][stage-backend][drop]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("drop-image", 7, 20, 20);
+    const auto room = id<RoomId>("room");
+    const auto slot = id<StageMountSlotId>("main");
+    const auto stage_id = id<StageId>("drop-stage");
+    const auto interactable = id<InteractableInstanceId>("dropped");
+    const PresentationOwner owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), room};
+    const bool world_space = GENERATE(false, true);
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    if (world_space)
+        camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    else
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode surface{.id = id<StageNodeId>("surface")};
+    surface.transform.position = {90, 80, 0};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+        world_space ? StageSpace::World3D : StageSpace::Canvas2D,
+        {camera, surface}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    definitions.room_mounts.emplace(room, std::vector<RoomStageMount>{{slot, stage_id}});
+    const Vec3 position = world_space ? Vec3{0, 0, -4} : Vec3{50, 60, 0};
+    const StageRootDropPlacement placement{
+        {RoomPresentationOwner{room}, slot}, position, Quaternion{}, 2, 3, 0};
+    auto draft = room_draft();
+    draft.stage_drops.push_back({DynamicRoomInteractableOccurrenceId{interactable},
+                                 interactable, std::nullopt, true, true, 3, placement});
+    compiled::InteractablePresentation presentation{};
+    if (world_space)
+        presentation.mesh = compiled::InteractableMesh{
+            MeshPrimitive::Plane, {1, 1, 1}, id<AssetId>("drop-image")};
+    else
+        presentation.visual = compiled::ImageVisual{id<AssetId>("drop-image")};
+    RoomStageCatalog catalog{
+        {100, 100},
+        [&](const compiled::Visual& visual) { return resources.visual_size(visual); },
+        {},
+        [&](const InteractableInstanceId& instance) -> const compiled::InteractablePresentation* {
+            return instance == interactable ? &presentation : nullptr;
+        }};
+    const RoomStageGeometry geometry{};
+    StageOccurrences previous;
+    auto lowered = RoomStageProjection::prepare(
+        previous, catalog,
+        {{owner, room, nullptr, draft, {}, {}, true, nullptr, &geometry}}, definitions);
+    REQUIRE(lowered);
+    const auto& mounted = lowered.value().snapshot().stages.front();
+    const auto node = std::ranges::find_if(mounted.nodes, [&](const auto& candidate) {
+        return candidate.key.address.terminal ==
+               std::vector{stage_semantic_node("interactable-dynamic", interactable)};
+    });
+    REQUIRE(node != mounted.nodes.end());
+    CHECK_FALSE(node->parent);
+    CHECK(node->authored_transform.position == position);
+    CHECK(node->authored_transform.scale == Vec3{2, 2, 2});
+    CHECK(node->canvas.painter_order == 3);
+    StagePresentationBackend backend(resources, {}, [](Rect viewport) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {1, 1}, {static_cast<std::uint16_t>(viewport.width),
+                         static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    REQUIRE(backend.reconcile(
+        std::make_shared<const StageSnapshot>(lowered.value().snapshot()),
+        PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(backend.frame()->outputs.size() == 1);
+    const auto& output = backend.frame()->outputs.front();
+    if (world_space) {
+        REQUIRE(output.world);
+        const auto& meshes = std::get<WorldMeshBatch>(output.world->pass.content).commands;
+        REQUIRE(meshes.size() == 1);
+        CHECK(meshes.front().texture.handle == 7);
+    } else {
+        REQUIRE(output.batch.commands().size() == 1);
+        CHECK(output.batch.commands().front().texture.handle == 7);
+        REQUIRE(output.batch.commands().front().affine_corners);
+    }
 }
 
 TEST_CASE("World Stage admission retains the projected output, picking and texture leases",

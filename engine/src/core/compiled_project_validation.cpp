@@ -1742,6 +1742,13 @@ private:
                         else if constexpr (std::is_same_v<T, MoveInstanceCommand>) {
                             validate_location_subject(value.subject, command_path + "/subject");
                             validate_location_operand(value.location, command_path + "/location");
+                            if (value.room_presentation == RoomPresentationPolicy::Drop &&
+                                (std::holds_alternative<CharacterId>(value.subject) ||
+                                 std::holds_alternative<InventoryLocationOperand>(value.location) ||
+                                 std::holds_alternative<compiled::UnplacedLocation>(value.location)))
+                                error("compiled_project.command_operand_type_mismatch",
+                                      "Drop requires an Interactable and a Room Location.",
+                                      command_path + "/roomPresentation");
                             if (std::holds_alternative<CharacterId>(value.subject) &&
                                 std::holds_alternative<InventoryLocationOperand>(value.location))
                                 error("compiled_project.command_operand_type_mismatch",

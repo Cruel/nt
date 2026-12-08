@@ -144,7 +144,8 @@ public:
     character_world_state(const core::CharacterId& character) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_location(core::InteractableInstanceId interactable,
-                                  core::compiled::InteractableLocation target);
+                                  core::compiled::InteractableLocation target,
+                                  bool require_drop = false);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_state(core::InteractableInstanceId interactable,
                                std::optional<core::compiled::InteractableLocation> location,

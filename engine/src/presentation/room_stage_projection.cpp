@@ -810,13 +810,108 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 mounts.push_back({key, mount.stage, reset});
                 const auto draft =
                     std::ranges::find(room.stage_drafts, mount.slot, &RoomStageResolveDraft::slot);
+                const auto committed_mount = room.room
+                    ? std::optional{normalize_room_stage_mount(
+                          authored, RoomPresentationOwner{*room.room}, mount.slot)}
+                    : std::nullopt;
+                const auto committed_drop = [&](const ResolvedRoomInteractable& state)
+                    -> const StageRootDropPlacement* {
+                    return committed_mount && state.stage_drop &&
+                                   state.stage_drop->mount_key == *committed_mount
+                               ? &*state.stage_drop : nullptr;
+                };
+                const bool has_drops = std::ranges::any_of(
+                    room.presentation.stage_drops, [&](const auto& state) {
+                        return committed_drop(state) != nullptr;
+                    });
                 if (!exploration || !room.output_visible || mount.camera ||
+                    has_drops ||
                     draft != room.stage_drafts.end() ||
                     std::holds_alternative<ContinuousStagePresentationOwner>(key.owner)) {
                     const auto found = authored.stages.find(mount.stage);
                     if (found == authored.stages.end())
                         continue;
                     auto stage = found->second;
+                    for (const auto& state : room.presentation.stage_drops) {
+                        const auto* placement = committed_drop(state);
+                        if (!placement)
+                            continue;
+                        const auto* definition = catalog.interactable_presentation
+                            ? catalog.interactable_presentation(state.interactable) : nullptr;
+                        if (!definition)
+                            continue;
+                        auto node = make_node(
+                            stage_semantic_node("interactable-dynamic", state.interactable).text(),
+                            PresentationPlane::WorldContent, placement->painter_order,
+                            state.visible);
+                        node.transform.position = placement->stage_position;
+                        node.transform.rotation = placement->stage_rotation;
+                        node.transform.scale = {placement->scale, placement->scale, placement->scale};
+                        node.canvas.zpos = placement->zpos;
+                        const auto application = definition->material
+                            ? std::optional{compiled::MaterialApplication{
+                                  *definition->material, definition->material_parameters,
+                                  definition->material_textures}}
+                            : std::nullopt;
+                        if (stage.space == StageSpace::World3D && definition->mesh) {
+                            auto mesh = lower_interactable_mesh(*definition->mesh);
+                            node.attachments.emplace_back(std::move(mesh));
+                        } else if (definition->visual) {
+                            const auto pixels = visual_size(catalog, definition->visual, {1, 1});
+                            const auto extent = stage.space == StageSpace::Canvas2D
+                                ? pixels : Size{pixels.width / pixels.height, 1};
+                            const Rect bounds{-extent.width / 2,
+                                stage.space == StageSpace::Canvas2D ? -extent.height : 0,
+                                extent.width, extent.height};
+                            node.canvas_bounds = bounds;
+                            visual(node, definition->visual,
+                                   stage.space == StageSpace::Canvas2D ? application : std::nullopt,
+                                   bounds);
+                        }
+                        if (node.attachments.empty())
+                            continue;
+                        // Eligibility is resolved by RoomPresentationResolver, never by
+                        // the renderer or an independent gameplay-state lookup.
+                        const auto eligible = [&](const HotspotId& id) {
+                            return exploration && state.enabled && state.visible &&
+                                std::ranges::any_of(room.presentation.publication.hotspots,
+                                    [&](const auto& hotspot) {
+                                        const auto* ref = std::get_if<compiled::InteractableHotspotRef>(&hotspot.ref);
+                                        return ref && ref->interactable == state.interactable &&
+                                            ref->hotspot_id == id && hotspot.interactable_occurrence == state.occurrence &&
+                                            hotspot.condition_eligible && hotspot.target_available;
+                                    });
+                        };
+                        for (const auto& region : definition->input_regions) {
+                            if (stage.space == StageSpace::World3D && definition->mesh)
+                                node.attachments.emplace_back(lower_world_interactable_input_region(
+                                    region, *definition->mesh, state.interactable, eligible(region.id)));
+                            else if (node.canvas_bounds &&
+                                     std::holds_alternative<compiled::RectHotspotShape>(region.shape))
+                                node.attachments.emplace_back(lower_interactable_input_region(
+                                    region, *node.canvas_bounds, eligible(region.id), stage.space));
+                        }
+                        if (node.canvas_bounds && stage.space == StageSpace::Canvas2D) {
+                            if (const auto* alpha = std::get_if<compiled::VisualAlphaHotspots>(&definition->hotspots))
+                                add_region(node, alpha->hotspot.id, nullptr, *node.canvas_bounds,
+                                           alpha->hotspot.input_order, eligible(alpha->hotspot.id));
+                            else if (const auto* custom = std::get_if<compiled::CustomInteractableHotspots>(&definition->hotspots))
+                                for (const auto& hotspot : custom->hotspots)
+                                    add_region(node, hotspot.id, &hotspot.shape, *node.canvas_bounds,
+                                               hotspot.input_order, eligible(hotspot.id));
+                        }
+                        const StageNodeKey node_key{key, {{}, {node.id}}};
+                        if (std::ranges::any_of(stage.nodes, [&](const auto& existing) {
+                                return existing.id == node.id;
+                            }))
+                            return Result<StageOccurrences, Diagnostics>::failure(
+                                {Diagnostic{.code = "spatial.drop_node_collision",
+                                            .message = "Committed Drop node conflicts with an authored root"}});
+                        bindings.emplace(node_key, StageInteractableBinding{
+                            state.interactable, std::nullopt,
+                            DynamicRoomInteractableOccurrenceId{state.interactable}, state.enabled});
+                        stage.nodes.push_back(std::move(node));
+                    }
                     if (draft != room.stage_drafts.end() && draft->stage == stage.id) {
                         const auto apply = [&](const auto& self, std::vector<StageNode>& nodes,
                                                StageNodePath parent) -> void {
@@ -942,7 +1037,8 @@ RoomStageProjection::semantic_hotspot(const StageSnapshot& stages,
         return nullptr;
     for (const auto& stage : stages.stages) {
         const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
-        if (!owner || owner->room != *metadata.current_room)
+        const bool continuous = std::holds_alternative<ContinuousStagePresentationOwner>(stage.key.owner);
+        if ((!owner || owner->room != *metadata.current_room) && !continuous)
             continue;
         const bool admits = std::ranges::any_of(stage.outputs, [](const auto& output) {
             const auto* viewport = std::get_if<ViewportOutput>(&output.target);
@@ -970,11 +1066,11 @@ RoomStageProjection::semantic_hotspot(const StageSnapshot& stages,
                         return false;
                     using Ref = std::decay_t<decltype(ref)>;
                     if constexpr (std::is_same_v<Ref, compiled::RoomHotspotRef>) {
-                        return ref.room == owner->room &&
+                        return owner && ref.room == owner->room &&
                                node->key.address.terminal.front().text() == "background";
                     } else {
                         if (hotspot.interactable_placement &&
-                            hotspot.interactable_placement->room != owner->room)
+                            hotspot.interactable_placement->room != *metadata.current_room)
                             return false;
                         return hotspot_node_id(ref, hotspot) == node->key.address.terminal.front();
                     }

@@ -1232,6 +1232,7 @@ RuntimeExecutor::run_interaction_unit(std::string_view runtime_locale)
         core::FlowExecutor staged_flow(m_project, staged_state);
         core::SharedPrimitiveEvaluator staged_primitives(m_project, staged_state, staged_flow);
         RuntimeWorld staged_world(m_project, staged_state);
+        staged_world.bind_drop_move_source(m_world.drop_move_source());
         auto staged_results = frame->command_results;
         std::vector<const core::GameplayCommand*> batch;
         auto cursor = std::optional<core::InteractionInstructionId>{instruction_id};

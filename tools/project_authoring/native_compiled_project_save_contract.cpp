@@ -1,4 +1,5 @@
 #include "native_compiled_project_save_contract.hpp"
+#include "source_authority.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,6 +8,8 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <set>
+#include <stdexcept>
 #include <string_view>
 
 namespace noveltea::cli {
@@ -103,9 +106,62 @@ Json resource_contract(const Json& compiled)
     result["scripts"] = resources.at("scripts");
     return result;
 }
+
+Json drop_mask_revisions(const Json& compiled, const Json& revisions)
+{
+    std::set<std::string> masks;
+    const auto visit = [&](const auto& self, const Json& nodes) -> void {
+        for (const auto& node : nodes) {
+            if (node.contains("dropSurface")) {
+                const auto& surface = node.at("dropSurface");
+                if (surface.contains("mask"))
+                    masks.insert(surface.at("mask").at("id").get<std::string>());
+                if (surface.contains("depthMask"))
+                    masks.insert(surface.at("depthMask").at("image").at("id").get<std::string>());
+            }
+            if (node.contains("children"))
+                self(self, node.at("children"));
+        }
+    };
+    for (const auto* field : {"stages", "compositions"})
+        if (compiled.contains(field))
+            for (const auto& record : compiled.at(field))
+                visit(visit, record.at("nodes"));
+
+    Json result = Json::object();
+    const auto& assets = compiled.at("resources").at("assets");
+    // Include localized realizations as well as source images, since the
+    // renderer resolves masks through the active locale's Asset catalog.
+    while (!masks.empty()) {
+        const auto id = *masks.begin();
+        masks.erase(masks.begin());
+        if (result.contains(id))
+            continue;
+        const auto asset = std::ranges::find_if(assets, [&](const auto& value) {
+            return value.at("id") == id;
+        });
+        if (asset == assets.end() || asset->at("kind") != "image")
+            throw std::runtime_error("Drop Surface mask is not an Image Asset: " + id);
+        const auto path = asset->at("path").get<std::string>();
+        if (!revisions.contains(path) || !revisions.at(path).is_string() ||
+            authoring::source_revision_algorithm(revisions.at(path).get<std::string>()) !=
+                authoring::SourceRevisionAlgorithm::Xxh3_128)
+            throw std::runtime_error("Drop Surface mask has no pinned source revision: " + path);
+        Json entry{{"revision", revisions.at(path)}};
+        if (asset->contains("localized")) {
+            entry["localized"] = asset->at("localized");
+            for (const auto& realization : asset->at("localized"))
+                if (realization.contains("asset"))
+                    masks.insert(realization.at("asset").at("id").get<std::string>());
+        }
+        result[id] = std::move(entry);
+    }
+    return result;
+}
 } // namespace
 
-std::string compiled_project_save_contract(const nlohmann::json& compiled_project)
+std::string compiled_project_save_contract(const nlohmann::json& compiled_project,
+                                            const nlohmann::json* source_revisions)
 {
     Json projection{{"bootstrapModule", compiled_project.at("bootstrapModule")},
                     {"archetypes", compiled_project.at("archetypes")},
@@ -118,6 +174,11 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     for (const auto* field : {"stages", "compositions", "roomStageMounts", "roomDropSurfaces"})
         if (compiled_project.contains(field))
             projection[field] = compiled_project.at(field);
+    if (source_revisions) {
+        auto revisions = drop_mask_revisions(compiled_project, *source_revisions);
+        if (!revisions.empty())
+            projection["dropMaskRevisions"] = std::move(revisions);
+    }
     if (compiled_project.contains("motionTracks") && !compiled_project.at("motionTracks").empty())
         projection["motionTracks"] = compiled_project.at("motionTracks");
     for (const auto* field : {"stages", "compositions"})

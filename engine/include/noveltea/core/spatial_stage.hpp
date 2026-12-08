@@ -502,7 +502,7 @@ struct StageCharacterBinding {
 };
 struct StageInteractableBinding {
     InteractableInstanceId interactable;
-    compiled::RoomPlacementRef placement;
+    std::optional<compiled::RoomPlacementRef> placement;
     std::optional<ResolvedRoomInteractableOccurrenceId> occurrence;
     bool enabled = true;
     bool operator==(const StageInteractableBinding&) const = default;

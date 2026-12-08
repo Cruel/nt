@@ -276,7 +276,8 @@ public:
     character_location(const core::CharacterId& character) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_interactable_location(core::InteractableInstanceId interactable,
-                                  core::compiled::InteractableLocation target) const;
+                                  core::compiled::InteractableLocation target,
+                                  bool require_drop = false) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_character_location(core::CharacterId character,
                                core::CharacterWorldLocation target) const;

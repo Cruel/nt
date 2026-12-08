@@ -256,10 +256,16 @@ the still-supported authored Room-placement fallback pending #735. The old
 undiscriminated wire shape is not admitted. Restore validates the mount and
 finite transform without reading or sampling the mask.
 
-The initial implementation exposes this transaction through a typed
-`RuntimeWorld::move_interactable` overload; production command/Lua integration,
-CPU mask realization, mask-content Save Contract hashing and rendered-placement
-certification are outstanding within #730.
+The typed `RuntimeWorld::move_interactable` overload accepts explicit UV/slot
+targets. Ordinary resolved Room moves use claimed surfaces when present;
+`move-instance` with `roomPresentation: drop` and
+`noveltea.interactables.drop(id, roomId)` require a claimed surface. The
+production provider borrows the current admitted presentation's evaluated
+matrices and resident CPU coverage/luminance. A stale or unavailable frame
+rejects the drop. Committed occurrences project as independent Stage roots,
+with no invented legacy Room placement ID. Native runnable compilation folds
+the pinned source revisions of mask assets and their localized variants into
+the Save Contract. End-to-end rendered-placement certification remains required.
 
 ## Shared Feature Contract graph
 

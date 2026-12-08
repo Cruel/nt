@@ -261,7 +261,8 @@ int main(int argc, char** argv)
             }
             try {
                 const auto wire =
-                    noveltea::cli::compile_native_compiled_project(source.at("project"));
+                    noveltea::cli::compile_native_compiled_project(
+                        source.at("project"), &source.at("sourceRevisions"));
                 const auto current = prepare();
                 if (!current.value("ok", false) ||
                     current.at("sourceGeneration") != source.at("sourceGeneration") ||
@@ -316,7 +317,8 @@ int main(int argc, char** argv)
             }
             try {
                 const auto compiled =
-                    noveltea::cli::compile_native_compiled_project(source.at("project"));
+                    noveltea::cli::compile_native_compiled_project(
+                        source.at("project"), &source.at("sourceRevisions"));
                 auto result = noveltea::cli::prepare_native_runtime_artifact(
                     source.at("project"), compiled, source.at("referencedAssetIds"),
                     source.at("profile"), source.at("materialEffectiveInputs"),
@@ -520,7 +522,8 @@ int main(int argc, char** argv)
             Json{{"action", "runtime-package-preparation"}, {"projectRoot", root.string()}});
         require(source.value("ok", false),
                 "Small cache-publish fixture runtime-package-preparation failed.");
-        const auto compiled = noveltea::cli::compile_native_compiled_project(source.at("project"));
+        const auto compiled = noveltea::cli::compile_native_compiled_project(
+            source.at("project"), &source.at("sourceRevisions"));
         auto prepared = noveltea::cli::prepare_native_runtime_artifact(
             source.at("project"), compiled, source.at("referencedAssetIds"), source.at("profile"),
             source.at("materialEffectiveInputs"), root.string());
@@ -604,6 +607,39 @@ int main(int argc, char** argv)
         require(noveltea::cli::compiled_project_save_contract(empty_compiled) ==
                     "sc2:6d78b64fe43492cdb2bbc17fe4782241",
                 "Native Save Contract must match independently computed canonical hash.");
+        auto drop_compiled = empty_compiled;
+        drop_compiled["resources"]["assets"] = Json::parse(R"json([
+            {"id":"coverage","kind":"image","path":"assets/coverage.png"},
+            {"id":"depth","kind":"image","path":"assets/depth.png"},
+            {"id":"unrelated","kind":"image","path":"assets/unrelated.png"}
+        ])json");
+        drop_compiled["stages"] = Json::parse(R"json([
+            {"id":"drop-stage","nodes":[{"id":"parent","children":[
+                {"id":"surface","dropSurface":{"kind":"canvas-region",
+                    "mask":{"kind":"asset","id":"coverage"},
+                    "depthMask":{"image":{"kind":"asset","id":"depth"}}}}
+            ]}]}
+        ])json");
+        Json revisions{{"assets/coverage.png", "xxh3-128:11111111111111111111111111111111"},
+                       {"assets/depth.png", "xxh3-128:22222222222222222222222222222222"},
+                       {"assets/unrelated.png", "xxh3-128:33333333333333333333333333333333"}};
+        const auto drop_contract =
+            noveltea::cli::compiled_project_save_contract(drop_compiled, &revisions);
+        auto changed_revisions = revisions;
+        changed_revisions["assets/coverage.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) !=
+                    drop_contract,
+                "Coverage-mask-only change must invalidate the Save Contract.");
+        changed_revisions = revisions;
+        changed_revisions["assets/depth.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) !=
+                    drop_contract,
+                "Depth-mask-only change must invalidate the Save Contract.");
+        changed_revisions = revisions;
+        changed_revisions["assets/unrelated.png"] = "xxh3-128:44444444444444444444444444444444";
+        require(noveltea::cli::compiled_project_save_contract(drop_compiled, &changed_revisions) ==
+                    drop_contract,
+                "An unrelated image-only change must not invalidate the Drop Save Contract.");
         const auto retained =
             noveltea::cli::compiled_project_save_contract(artifact.at("compiledProject"));
         auto changed_presentation = artifact.at("compiledProject");

@@ -145,6 +145,7 @@ struct RoomPresentationStateView {
         bool visible = true;
         bool room_location_matches = false;
         std::optional<RoomPlacementId> dynamic_placement;
+        std::optional<StageRootDropPlacement> stage_drop = std::nullopt;
     };
     struct OverlayVisibility {
         RoomOverlayId overlay;
@@ -198,10 +199,12 @@ using ResolvedRoomInteractableOccurrenceId =
 struct ResolvedRoomInteractable {
     ResolvedRoomInteractableOccurrenceId occurrence;
     InteractableInstanceId interactable;
-    RoomPlacementId placement;
+    std::optional<RoomPlacementId> placement;
     bool enabled = true;
     bool visible = true;
     std::int32_t order = 0;
+    std::optional<StageRootDropPlacement> stage_drop = std::nullopt;
+    bool operator==(const ResolvedRoomInteractable&) const = default;
 };
 
 struct ResolvedRoomProp {

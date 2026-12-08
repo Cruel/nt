@@ -407,13 +407,14 @@ RuntimeCapabilitySet::character_location(const core::CharacterId& character) con
 }
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_interactable_location(
-    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target) const
+    core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
+    bool require_drop) const
 {
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable move"),
         [&](RuntimeCommandGateway* gateway) {
             return gateway->request_interactable_location(std::move(interactable),
-                                                          std::move(target));
+                                                          std::move(target), require_drop);
         });
 }
 

@@ -1994,6 +1994,14 @@ bool RuntimeWorld::interactable_quantity_compatible(const core::InteractableInst
 
     const auto* left_room = std::get_if<core::compiled::RoomLocation>(&left_state->location);
     const auto* right_room = std::get_if<core::compiled::RoomLocation>(&right_state->location);
+    const auto spatial_drop = [](const core::InteractableState& state) {
+        return state.dynamic_room_occurrence &&
+               std::holds_alternative<core::StageRootDropPlacement>(
+                   state.dynamic_room_occurrence->placement);
+    };
+    if ((spatial_drop(*left_state) || spatial_drop(*right_state)) &&
+        left_state->dynamic_room_occurrence != right_state->dynamic_room_occurrence)
+        return false;
     if (left_room != nullptr && right_room != nullptr && left_room->room == right_room->room) {
         const auto left_placement = resolve_interactable_room_placement(left, left_room->room);
         const auto right_placement = resolve_interactable_room_placement(right, right_room->room);
@@ -2095,8 +2103,13 @@ RuntimeWorld::clone_interactable_quantity_instance(const core::InteractableInsta
         return allocated;
     const auto id = *allocated.value_if();
     std::optional<ResolvedInteractableRoomPlacement> inherited_room_placement;
+    std::optional<core::InteractableState::DynamicRoomOccurrence> inherited_drop;
     if (location == source_state->location) {
-        if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location))
+        if (source_state->dynamic_room_occurrence &&
+            std::holds_alternative<core::StageRootDropPlacement>(
+                source_state->dynamic_room_occurrence->placement))
+            inherited_drop = source_state->dynamic_room_occurrence;
+        else if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location))
             inherited_room_placement = resolve_interactable_room_placement(source, room->room);
     }
     m_state.m_runtime_interactables.push_back(core::RuntimeInteractableConfiguration{
@@ -2108,7 +2121,11 @@ RuntimeWorld::clone_interactable_quantity_instance(const core::InteractableInsta
     m_state.m_interactables.push_back(
         core::InteractableState{id, core::compiled::UnplacedLocation{}, source_state->enabled,
                                 source_state->visible, quantity, std::nullopt});
-    if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location);
+    if (inherited_drop) {
+        auto* created_state = find_record(m_state.m_interactables, id);
+        created_state->location = location;
+        created_state->dynamic_room_occurrence = std::move(inherited_drop);
+    } else if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location);
         room != nullptr && inherited_room_placement) {
         auto* created_state = find_record(m_state.m_interactables, id);
         created_state->location = location;
@@ -2183,6 +2200,7 @@ RuntimeWorld::create_interactable_quantity(const core::InteractableDefinitionId&
     const auto saved_configurations = m_state.m_runtime_interactables;
     const auto saved_states = m_state.m_interactables;
     const auto saved_allocator = m_state.m_next_runtime_instance_id;
+    const auto saved_random = m_state.random_state();
     InteractableQuantityMutation result{quantity, {}, {}, {}, {}};
     auto remaining = quantity;
     const auto limit =
@@ -2196,6 +2214,7 @@ RuntimeWorld::create_interactable_quantity(const core::InteractableDefinitionId&
             m_state.m_runtime_interactables = saved_configurations;
             m_state.m_interactables = saved_states;
             m_state.m_next_runtime_instance_id = saved_allocator;
+            m_state.seed_random(saved_random);
             return core::Result<InteractableQuantityMutation, core::Diagnostics>::failure(
                 allocated.error());
         }
@@ -2212,6 +2231,7 @@ RuntimeWorld::create_interactable_quantity(const core::InteractableDefinitionId&
             m_state.m_runtime_interactables = saved_configurations;
             m_state.m_interactables = saved_states;
             m_state.m_next_runtime_instance_id = saved_allocator;
+            m_state.seed_random(saved_random);
             return core::Result<InteractableQuantityMutation, core::Diagnostics>::failure(
                 moved.error());
         }
@@ -2468,6 +2488,7 @@ RuntimeWorld::transfer_interactable_quantity(const InteractableQuantityFilter& f
     const auto saved_states = m_state.m_interactables;
     const auto saved_overrides = m_state.m_property_overrides;
     const auto saved_allocator = m_state.m_next_runtime_instance_id;
+    const auto saved_random = m_state.random_state();
     InteractableQuantityMutation result{quantity, {}, {}, {}, {}};
     auto remaining = quantity;
     for (const auto& id : matches) {
@@ -2481,6 +2502,7 @@ RuntimeWorld::transfer_interactable_quantity(const InteractableQuantityFilter& f
             m_state.m_interactables = saved_states;
             m_state.m_property_overrides = saved_overrides;
             m_state.m_next_runtime_instance_id = saved_allocator;
+            m_state.seed_random(saved_random);
             return core::Result<InteractableQuantityMutation, core::Diagnostics>::failure(
                 mutation.error());
         }
@@ -2690,12 +2712,25 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
         return core::Result<void, core::Diagnostics>::failure(world_error(
             "runtime.unknown_interactable", "Interactable Gameplay Instance is not live"));
     std::optional<core::InteractableState::DynamicRoomOccurrence> dynamic_occurrence;
+    if (presentation == InteractableRoomPresentationPolicy::Drop &&
+        !std::holds_alternative<core::compiled::RoomLocation>(location))
+        return core::Result<void, core::Diagnostics>::failure(
+            world_error("runtime.invalid_drop_location", "Drop requires a Room Location"));
     if (const auto* room = std::get_if<core::compiled::RoomLocation>(&location)) {
         if (resolved_configuration(room->room) == nullptr)
             return core::Result<void, core::Diagnostics>::failure(
                 world_error("runtime.invalid_interactable_location",
                             "Interactable Room Location is unresolved"));
-        if (presentation == InteractableRoomPresentationPolicy::Resolve) {
+        if (presentation != InteractableRoomPresentationPolicy::None) {
+            if (const auto* spatial = m_project.spatial();
+                presentation == InteractableRoomPresentationPolicy::Drop ||
+                (spatial && spatial->room_drop_surfaces.contains(room->room))) {
+                const auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
+                if (!request)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        world_error("runtime.drop_unready", "Destination Drop Surface is not realized"));
+                return move_interactable(id, *room, *request);
+            }
             const auto resolved = resolve_interactable_room_placement(id, room->room);
             if (!resolved)
                 return core::Result<void, core::Diagnostics>::failure(

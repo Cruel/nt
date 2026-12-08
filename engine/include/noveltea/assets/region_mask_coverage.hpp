@@ -26,10 +26,12 @@ struct RegionMaskCoverage {
     std::vector<std::uint8_t> indices;
     std::array<bool, 256> present_indices{};
     std::shared_ptr<const RasterCoverageIndex> spatial_index = nullptr;
+    // Depth maps use authored luminance even if their source has an alpha channel.
+    std::vector<std::uint8_t> luminance = {};
 
     [[nodiscard]] std::size_t retained_bytes() const noexcept
     {
-        return coverage.capacity() + indices.capacity() + sizeof(present_indices) +
+        return coverage.capacity() + indices.capacity() + luminance.capacity() + sizeof(present_indices) +
                (spatial_index ? spatial_index->retained_bytes() : 0);
     }
 
@@ -64,13 +66,15 @@ decode_region_mask_coverage(std::span<const std::uint8_t> rgba8, std::uint16_t w
     result.height = height;
     result.coverage.resize(count);
     result.indices.resize(count);
+    result.luminance.resize(count);
     for (std::size_t i = 0; i < count; ++i) {
         const auto r = rgba8[i * 4], g = rgba8[i * 4 + 1], b = rgba8[i * 4 + 2],
                    a = rgba8[i * 4 + 3];
         // Integer Rec.709 luma approximation in authored (not linearized)
         // channel space; white maps exactly to 255 and black to zero.
-        result.coverage[i] =
-            opaque ? static_cast<std::uint8_t>((54u * r + 183u * g + 19u * b + 128u) / 256u) : a;
+        result.luminance[i] =
+            static_cast<std::uint8_t>((54u * r + 183u * g + 19u * b + 128u) / 256u);
+        result.coverage[i] = opaque ? result.luminance[i] : a;
         const auto key = a == 0 ? std::uint8_t{0} : r;
         result.indices[i] = key;
         result.present_indices[key] = true;

@@ -144,9 +144,9 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
             }
         }
     }
-    if (!selected || !visible)
+    if (!selected || !visible || !selected->placement)
         return reject("Motion requires a visible placed Interactable occurrence");
-    core::InteractableMotionOperationTarget target{request.interactable, selected->placement};
+    core::InteractableMotionOperationTarget target{request.interactable, *selected->placement};
     if (selected->occurrence)
         target.occurrence = std::visit(
             [](const auto& value) -> core::InteractableMotionOperationOccurrence {
