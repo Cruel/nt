@@ -382,14 +382,17 @@ TEST_CASE("world transition scene plan uses one native scene for fade-to-color p
     CHECK(make_world_transition_scene_plan(state) == target_plan);
 }
 
-TEST_CASE("world transition scene plan completes both native scenes for dissolve")
+TEST_CASE("world transition scene plan completes both native scenes for dissolve and Material")
 {
-    const auto state = transition_render_state(WorldTransitionVisualKind::Dissolve, 0.25f);
     const WorldTransitionScenePlan plan{.render_source = true,
                                         .render_target = true,
                                         .blend_completed_scenes = true,
                                         .native_scene_target_count = 2};
-    CHECK(make_world_transition_scene_plan(state) == plan);
+    for (const auto kind : {WorldTransitionVisualKind::Dissolve,
+                            WorldTransitionVisualKind::Material}) {
+        const auto state = transition_render_state(kind, 0.25f);
+        CHECK(make_world_transition_scene_plan(state) == plan);
+    }
 }
 
 TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
@@ -875,6 +878,40 @@ TEST_CASE("scene and room transitions share the whole-stage target")
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->operation ==
           PresentationOperationRef{PresentationOperationId::from_number(41)});
+}
+
+TEST_CASE("Room Material transitions retain their exact revisions until Skip", "[spatial][stage-backend]")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{4});
+    const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5});
+    const auto material = id<core::MaterialId>("rule-mask");
+    RoomNavigationTransitionOperation navigation{
+        .common = common(42, 1, 2),
+        .target = {.source_room = id<RoomId>("hall"), .target_room = id<RoomId>("garden")},
+        .kind = compiled::TransitionKind::Material,
+        .color = std::nullopt,
+        .completion = PresentationFlowCompletion{owner, blocker},
+        .material = material,
+    };
+    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(42, navigation))));
+    (void)transitions.take_acknowledgements();
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->material == material);
+    CHECK(transitions.active_revisions() ==
+          std::vector{PresentationSnapshotRevision::from_number(1),
+                      PresentationSnapshotRevision::from_number(2)});
+    transitions.skip_operation(PresentationOperationId::from_number(42));
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.active_revisions().empty());
+    const auto facts = transitions.take_acknowledgements();
+    REQUIRE(facts.size() == 1);
+    CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
 }
 
 TEST_CASE("gameplay world transitions freeze while gameplay is paused")

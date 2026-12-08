@@ -5,7 +5,8 @@ namespace noveltea {
 WorldTransitionScenePlan
 make_world_transition_scene_plan(const WorldTransitionRenderState& state) noexcept
 {
-    if (state.kind == WorldTransitionVisualKind::Dissolve)
+    if (state.kind == WorldTransitionVisualKind::Dissolve ||
+        state.kind == WorldTransitionVisualKind::Material)
         return {.render_source = true,
                 .render_target = true,
                 .blend_completed_scenes = true,

@@ -439,12 +439,14 @@ std::optional<RectHotspotShape> decode_rect_hotspot_shape(Decoder& decoder,
         return std::nullopt;
     return RectHotspotShape{std::move(*bounds), std::move(*tracks)};
 }
+} // namespace
+
 std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& decoder,
                                                                      const nlohmann::json& value,
                                                                      std::string_view pointer)
 {
     if (!decoder.object(value, pointer,
-                        {"color", "durationMs", "kind", "skippable", "resetContinuous"}))
+                        {"color", "durationMs", "kind", "skippable", "resetContinuous", "material"}))
         return std::nullopt;
     const auto* kind_value = decoder.member(value, "kind", pointer);
     const auto* duration_value = decoder.member(value, "durationMs", pointer);
@@ -455,7 +457,8 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
             ? decoder.enumeration<TransitionKind>(*kind_value, pointer_child(pointer, "kind"),
                                                   {{"fade", TransitionKind::Fade},
                                                    {"cut", TransitionKind::Cut},
-                                                   {"dissolve", TransitionKind::Dissolve}})
+                                                   {"dissolve", TransitionKind::Dissolve},
+                                                   {"material", TransitionKind::Material}})
             : std::nullopt;
     auto duration = duration_value ? decoder.unsigned_integer<std::uint64_t>(
                                          *duration_value, pointer_child(pointer, "durationMs"))
@@ -484,9 +487,21 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
             return std::nullopt;
         reset = *parsed;
     }
-    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, reset};
+    std::optional<MaterialId> material;
+    if (const auto it = value.find("material"); it != value.end() && !it->is_null()) {
+        material = decode_reference<MaterialId>(decoder, *it, pointer_child(pointer, "material"),
+                                                "material");
+        if (!material)
+            return std::nullopt;
+    }
+    if ((*kind == TransitionKind::Material) != material.has_value()) {
+        decoder.error(k_code_variant, "Only Material transitions require a Material reference.",
+                      std::string(pointer));
+        return std::nullopt;
+    }
+    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, reset,
+                                    std::move(material)};
 }
-} // namespace
 
 std::optional<RectHotspotShape>
 decode_region_envelope(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)

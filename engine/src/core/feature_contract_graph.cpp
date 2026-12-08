@@ -227,8 +227,11 @@ compiled_feature_resources(std::span<const compiled::AssetResource> assets,
     FeatureResources result;
     for (const auto& asset : assets)
         result.try_emplace(asset.id);
-    for (const auto& material : materials)
-        result.try_emplace(material.id);
+    for (const auto& material : materials) {
+        auto& edges = result[material.id];
+        for (const auto& asset : material.texture_assets)
+            edges.emplace_back(asset);
+    }
     for (const auto& animation : animations) {
         auto& edges = result[animation.id];
         for (const auto& motion : animation.motions) {

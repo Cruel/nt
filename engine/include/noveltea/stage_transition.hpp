@@ -98,6 +98,7 @@ private:
     struct WholeStage {
         WorldTransitionVisualKind kind;
         Color color;
+        std::optional<core::MaterialId> material = std::nullopt;
     };
     struct SpriteTrackEffect {
         core::StageNodeOperationTarget target;

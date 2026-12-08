@@ -751,7 +751,8 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
             PendingRoomNavigationOperation{
                 transition.source_room, transition.target_room, policy.kind,
                 std::chrono::milliseconds{policy.duration_ms}, policy.color, policy.skippable,
-                core::PresentationFlowCompletion{presentation->owner, presentation->handle}},
+                core::PresentationFlowCompletion{presentation->owner, presentation->handle},
+                policy.material},
             source_state, source_room);
         m_room_precommit_state.reset();
         return core::FlowBlockedOutcome{*m_state.blocker()};

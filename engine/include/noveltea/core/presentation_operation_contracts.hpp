@@ -116,6 +116,7 @@ struct RoomNavigationTransitionOperation {
     compiled::TransitionKind kind;
     std::optional<std::string> color;
     PresentationFlowCompletion completion;
+    std::optional<MaterialId> material = std::nullopt;
     bool operator==(const RoomNavigationTransitionOperation&) const = default;
 };
 
@@ -295,6 +296,7 @@ using AuthoredPresentationOperation =
 struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;
     std::optional<std::string> color;
+    std::optional<MaterialId> material = std::nullopt;
     bool operator==(const WholeStageFiniteEffect&) const = default;
 };
 

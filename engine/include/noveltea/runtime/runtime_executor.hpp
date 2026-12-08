@@ -56,6 +56,7 @@ struct PendingRoomNavigationOperation {
     std::optional<std::string> color;
     bool skippable = true;
     std::optional<core::PresentationFlowCompletion> completion;
+    std::optional<core::MaterialId> material = std::nullopt;
 };
 
 struct PendingBackgroundOperation {

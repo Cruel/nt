@@ -2093,9 +2093,24 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
       });
       continue;
     }
+    const textureAssets = new Set<string>();
+    if (resolved.data.role === 'transition') {
+      for (const texture of Object.values(resolved.data.textures)) {
+        const source = texture.source;
+        if (!source) continue;
+        if ('$ref' in source) textureAssets.add(source.$ref.id);
+        else for (const asset of assets) {
+          if (('uri' in source && source.uri === `project:/${asset.path}`) ||
+              ('alias' in source && asset.aliases.includes(source.alias))) textureAssets.add(asset.id);
+        }
+      }
+    }
     materialInterfaces.push({
       id,
       role: resolved.data.role,
+      ...(resolved.data.role === 'transition' ? {
+        textureAssets: [...textureAssets].sort().map((id) => ({ kind: 'asset' as const, id })),
+      } : {}),
       parameters: [
         ...new Set([
           ...Object.keys(resolved.data.preset.uniforms),

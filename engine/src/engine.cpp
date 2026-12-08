@@ -386,7 +386,7 @@ Engine::Impl::Impl()
           m_stage_presentation,
           [this](WorldTransitionVisualKind kind, const std::function<bool()>& admit) {
               return m_renderer.reserve_world_transition_surfaces(
-                  kind == WorldTransitionVisualKind::Dissolve
+                  kind != WorldTransitionVisualKind::Fade
                       ? WorldTransitionSceneMode::Dual
                       : WorldTransitionSceneMode::SourceOnly,
                   admit);
@@ -4663,7 +4663,16 @@ void Engine::Impl::render()
             render_ordered_world_overlay(false, current_stage_plan.overlays);
         }
 
-        if (transition_scene_plan->blend_completed_scenes) {
+        if (transition->kind == WorldTransitionVisualKind::Material) {
+            if (!transition->material ||
+                !m_renderer.composite_world_transition_material(
+                    MaterialId(transition->material->text()), transition->progress)) {
+                m_stage_transitions.fail_active(
+                    {.code = "presentation.transition_material_failed",
+                     .message = "Transition Material composition failed"});
+                m_renderer.composite_world_transition_scene(WorldCompositionPass::Target);
+            }
+        } else if (transition_scene_plan->blend_completed_scenes) {
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Source);
             m_renderer.composite_world_transition_scene(WorldCompositionPass::Target,
                                                         transition->progress);

@@ -340,6 +340,8 @@ Json navigation_transition(const Json& value)
     Json result = value;
     result["durationMs"] = string(value, "kind") == "cut" ? Json(0) : value.at("durationMs");
     result["color"] = string(value, "kind") == "fade" ? value.at("color") : Json(nullptr);
+    if (value.contains("material") && !value.at("material").is_null())
+        result["material"] = reference(value.at("material"), "material");
     return result;
 }
 
@@ -1081,7 +1083,40 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                         param.contains("value") && param.at("value").is_number() ? param.at("value")
                                                                                  : Json(0.0);
             }
-        result.push_back({{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}});
+        Json interface{{"id", id}, {"role", preset->at("role")}, {"parameters", parameters}};
+        if (preset->at("role") == "transition") {
+            Json textures = Json::object();
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+                for (const auto& [name, override] : object(**it, "textures").items()) {
+                    Json merged = textures.value(name, Json::object());
+                    merged.update(override);
+                    textures[name] = std::move(merged);
+                }
+            std::set<std::string> texture_assets;
+            for (const auto& [_, texture] : textures.items()) {
+                const auto source = optional(texture, "source");
+                if (source.is_null())
+                    continue;
+                if (source.contains("$ref")) {
+                    texture_assets.insert(source.at("$ref").at("id").get<std::string>());
+                    continue;
+                }
+                for (const auto& [asset_id, record] : object(project, "assets").items()) {
+                    const auto& asset = record.at("data");
+                    if (source.contains("uri") && source.at("uri") ==
+                        "project:/" + string(object(asset, "source"), "path"))
+                        texture_assets.insert(asset_id);
+                    if (source.contains("alias"))
+                        for (const auto& alias : asset.value("aliases", Json::array()))
+                            if (alias == source.at("alias"))
+                                texture_assets.insert(asset_id);
+                }
+            }
+            interface["textureAssets"] = Json::array();
+            for (const auto& asset : texture_assets)
+                interface["textureAssets"].push_back({{"kind", "asset"}, {"id", asset}});
+        }
+        result.push_back(std::move(interface));
     }
     return result;
 }

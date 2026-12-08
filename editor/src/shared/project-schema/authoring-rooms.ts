@@ -44,7 +44,7 @@ export const roomExitDirectionValues = [
   'southeast',
   'custom',
 ] as const;
-export const roomNavigationTransitionKindValues = ['cut', 'fade', 'dissolve'] as const;
+export const roomNavigationTransitionKindValues = ['cut', 'fade', 'dissolve', 'material'] as const;
 export const roomEnvironmentPlaneValues = [
   'world-background',
   'world-content',
@@ -111,6 +111,7 @@ export const roomNavigationTransitionSchema = strict({
   color: z.string().nullable(),
   skippable: z.boolean(),
   resetContinuous: z.boolean().optional(),
+  material: roomMaterialRefSchema.nullable().optional(),
 });
 export const roomOverlayDataSchema = strict({
   id: entityIdSchema,
@@ -406,7 +407,12 @@ export function validateRoomNavigationTransition(
   value: z.infer<typeof roomNavigationTransitionSchema>,
   path: string,
   diagnostics: RoomSchemaDiagnostic[],
+  project: AuthoringProject,
 ) {
+  if ((value.kind === 'material') !== Boolean(value.material))
+    diagnostics.push(diagnostic(`${path}/material`, 'Only Material transitions require a Material reference.'));
+  if (value.material && resolveMaterialData(project, value.material.$ref.id).data?.role !== 'transition')
+    diagnostics.push(diagnostic(`${path}/material`, 'Room navigation requires a Transition Material.'));
   if (value.kind !== 'cut' && value.durationMs === 0)
     diagnostics.push(
       diagnostic(`${path}/durationMs`, 'Animated transitions require a positive duration.'),
@@ -416,10 +422,12 @@ export function validateRoomNavigationTransition(
 export function compileRoomNavigationTransition(
   value: z.infer<typeof roomNavigationTransitionSchema>,
 ) {
+  const { material, ...fields } = value;
   return {
-    ...value,
+    ...fields,
     durationMs: value.kind === 'cut' ? 0 : value.durationMs,
     color: value.kind === 'fade' ? value.color : null,
+    ...(material !== undefined ? { material: material ? { kind: 'material' as const, id: material.$ref.id } : null } : {}),
   };
 }
 export function validateRoomPrecommitCommands(
@@ -625,6 +633,7 @@ export function validateRoomData(
         exit.transition,
         `${base}/exits/${index}/transition`,
         diagnostics,
+        project,
       );
   });
   data.placements.forEach((placement, index) => {

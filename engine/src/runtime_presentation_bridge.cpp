@@ -74,14 +74,17 @@ RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
     if (!accepted)
         return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::failure(
             std::move(accepted).error());
-    const bool finite_motion = std::visit(
+    const bool finite_resource_demand = std::visit(
         [](const auto& value) {
             using T = std::decay_t<decltype(value)>;
-            return std::is_same_v<T, core::PlayMotionOperation> ||
-                   std::is_same_v<T, core::TransitionMotionOperation>;
+            if constexpr (std::is_same_v<T, core::RoomNavigationTransitionOperation>)
+                return value.material.has_value();
+            else
+                return std::is_same_v<T, core::PlayMotionOperation> ||
+                       std::is_same_v<T, core::TransitionMotionOperation>;
         },
         operation);
-    if (finite_motion && m_mandatory_asset_gate) {
+    if (finite_resource_demand && m_mandatory_asset_gate) {
         auto included = m_mandatory_asset_gate->include_presentation_operation_on_owner(operation);
         if (!included) {
             auto diagnostics = std::move(included).error();

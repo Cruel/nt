@@ -564,6 +564,8 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
         if constexpr (std::is_same_v<T, core::WholeStageFiniteEffect>) {
             if (value.kind == core::compiled::TransitionKind::Dissolve)
                 return WholeStage{WorldTransitionVisualKind::Dissolve, {}};
+            if (value.kind == core::compiled::TransitionKind::Material && value.material)
+                return WholeStage{WorldTransitionVisualKind::Material, {}, value.material};
             if (value.kind != core::compiled::TransitionKind::Fade)
                 return std::nullopt;
             if (const auto color = parse_transition_color(value.color.value_or("#000000")))
@@ -1079,7 +1081,7 @@ void StageTransitionBackend::update_whole_stage()
                                                        active.common.revisions.target,
                                                        whole->kind,
                                                        whole->color,
-                                                       progress(active)};
+                                                       progress(active), whole->material};
             return;
         }
 }

@@ -934,6 +934,22 @@ void WorldComposition::composite_world_transition_scene(WorldCompositionPass pas
                                          true);
 }
 
+bool WorldComposition::composite_world_transition_material(const MaterialId& material,
+                                                             float progress)
+{
+    if (!m_initialized || m_world_transition_scene_mode != WorldTransitionSceneMode::Dual)
+        return false;
+    QuadCommand command;
+    command.material = material;
+    command.rect = {0.0f, 0.0f, static_cast<float>(reference_width()),
+                    static_cast<float>(reference_height())};
+    command.uv = RenderHost::surface_uv();
+    command.color = {1.0f, 1.0f, 1.0f, 1.0f};
+    return m_geometry.submit_transition_quad(command, ViewWorldTransitionTargetComposite,
+                                             m_world_transition_scene_targets[0],
+                                             m_world_transition_scene_targets[1], progress);
+}
+
 std::uint16_t WorldComposition::world_transition_framebuffer(WorldCompositionPass pass) const
 {
     if (!transition_mode_uses_pass(m_world_transition_scene_mode, pass))

@@ -346,6 +346,7 @@ struct MaterialInterfaceResource {
     MaterialId id;
     MaterialRole role = MaterialRole::Engine2D;
     std::vector<MaterialParameterDeclaration> parameters;
+    std::vector<AssetId> texture_assets{};
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 
@@ -720,7 +721,8 @@ struct CursorSettings {
 enum class TransitionKind : std::uint8_t {
     Fade,
     Cut,
-    Dissolve
+    Dissolve,
+    Material
 };
 struct RoomNavigationTransition {
     TransitionKind kind;
@@ -728,6 +730,7 @@ struct RoomNavigationTransition {
     std::optional<std::string> color;
     bool skippable;
     bool reset_continuous = false;
+    std::optional<MaterialId> material = std::nullopt;
 };
 struct RuntimeSettings {
     DisplaySettings display;

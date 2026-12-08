@@ -65,8 +65,13 @@ void collect_material_ids(const CompiledProject& project, std::unordered_set<std
         for (const auto& appearance : character.appearances)
             add_overrides(appearance);
     }
-    for (const auto& room : project.rooms())
+    add(project.settings().room_navigation_transition.material);
+    for (const auto& room : project.rooms()) {
         add(room.background.material);
+        for (const auto& exit : room.exits)
+            if (exit.transition)
+                add(exit.transition->material);
+    }
     for (const auto& interactable : project.interactables())
         add(interactable.presentation.material);
     for (const auto& instance : project.interactable_instances())

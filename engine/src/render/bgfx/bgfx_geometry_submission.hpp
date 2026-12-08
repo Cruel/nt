@@ -60,6 +60,8 @@ public:
     void submit_copy_quad(const QuadCommand&, std::uint16_t view);
     bool submit_postprocess_quad(const QuadCommand&, std::uint16_t view, RenderSurface input,
                                  std::optional<RenderSurface> output);
+    bool submit_transition_quad(const QuadCommand&, std::uint16_t view, RenderSurface source,
+                                RenderSurface target, float progress);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

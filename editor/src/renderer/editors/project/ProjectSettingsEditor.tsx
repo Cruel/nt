@@ -1703,7 +1703,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
 
   function setRoomNavigationTransition(
     patch: Partial<{
-      kind: 'cut' | 'fade' | 'dissolve';
+      kind: 'cut' | 'fade' | 'dissolve' | 'material';
       durationMs: number;
       color: string | null;
       skippable: boolean;
@@ -1724,7 +1724,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
     );
   }
 
-  function setRoomNavigationTransitionKind(kind: 'cut' | 'fade' | 'dissolve') {
+  function setRoomNavigationTransitionKind(kind: 'cut' | 'fade' | 'dissolve' | 'material') {
     if (!settings) return false;
     const current = settings.presentation.roomNavigationTransition;
     return setRoomNavigationTransition({

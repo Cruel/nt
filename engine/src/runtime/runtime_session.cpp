@@ -278,7 +278,7 @@ std::optional<core::PresentationOperation> materialize_operation(
                     return core::RoomNavigationTransitionOperation{
                         common,
                         core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                        value.kind, value.color, *value.completion};
+                        value.kind, value.color, *value.completion, value.material};
                 } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
                     return core::BackgroundPresentationOperation{
                         common, core::BackgroundOperationKind::CrossFade, value.completion};

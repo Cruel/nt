@@ -148,6 +148,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/rooms\/\*\/data\/stages\//, OWNER],
   [/^\/rooms\/\*\/data\/exits\/\*\/transition\/resetContinuous$/, OWNER],
   [/^\/settings\/presentation\/roomNavigationTransition\/resetContinuous$/, OWNER],
+  [/^\/rooms\/\*\/data\/exits\/\*\/transition\/material(?:\/|$)/, OWNER],
+  [/^\/settings\/presentation\/roomNavigationTransition\/material(?:\/|$)/, OWNER],
   // #197 replaces detached localization catalogs with canonical Message identity, locale policy,
   // and sparse target storage. Default locale preserves its prior reviewed slot; the replacement
   // leaves all participate in localization reverse impact without shifting unrelated legacy effects.
@@ -1228,11 +1230,11 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     'motion-tracks': '92a7e956',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
-    rooms: '7769aa81',
+    rooms: 'f2e2567c',
     scenes: 'f8918b12',
     schema: '63fb9bb9',
     scripts: 'c85b2d0d',
-    settings: '1828fb9a',
+    settings: '348d343d',
     stages: '93040b80',
     tests: '2e161d16',
     traits: '371bbceb',

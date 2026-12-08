@@ -1376,6 +1376,21 @@ private:
         if (transition.kind != TransitionKind::Fade && transition.color)
             error("compiled_project.invalid_navigation_transition",
                   "Only Fade transitions may specify a color.", path + "/color");
+        if ((transition.kind == TransitionKind::Material) != transition.material.has_value())
+            error("compiled_project.invalid_navigation_transition",
+                  "Only Material transitions require a Material reference.", path + "/material");
+        if (transition.material) {
+            const auto* material = material_interface(*transition.material);
+            if (!material || material->role != MaterialRole::Transition)
+                error("compiled_project.transition_material_role_mismatch",
+                      "Room navigation requires a Transition Material.", path + "/material");
+            else for (const auto& id : material->texture_assets) {
+                require(m_assets, id, "asset", path + "/material");
+                if (const auto* source = asset(id); source && source->kind != AssetKind::Image)
+                    error("compiled_project.invalid_asset_kind",
+                          "Transition Material textures require Image Assets.", path + "/material");
+            }
+        }
     }
 
     void
