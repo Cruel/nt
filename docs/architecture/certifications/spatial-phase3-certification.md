@@ -305,17 +305,60 @@ from that checkout.
 
 Source-level checks: Debug compiler syntax checks for the presenter, its
 regression, GameHost and player main passed; shell, JavaScript and Python
-syntax and synthetic RGBA/BGRA mask checks passed. No rebuild or live
-replay/Web execution was performed in this implementation pass, so the
-new witnesses are pending qualification.
+syntax and synthetic RGBA/BGRA mask checks passed.
+
+### Live replay verification
+
+At clean revision `be1ad943859803b9dd54d9e6898fc13aaa56327a`,
+the Debug player and UI test targets rebuilt successfully. All 54
+ActiveText/focused text playback cases (535 assertions) passed.
+The actual player restored the page-0 checkpoint and replayed the captured
+page-1 semantic input against the freshly reconstructed FlowFrame.
+Both runs completed all ten scheduled actions, with the following committed
+cursor/history witnesses:
+
+| Frame | Segment | Page | Reveal | History entries |
+|---:|---|---:|---:|---:|
+| 19 (save) | pages | 0 | 1/3 | 1 |
+| 25 (after real click) | pages | 1 | 1/3 | 1 |
+| 30 (load) | pages | 0 | 1/3 | 1 |
+| 35 (semantic replay) | pages | 1 | 1/3 | 1 |
+| 80 (reconstructed lock) | pages | 1 | 1/3 | 1 |
+| 110 (timed page) | pages | 1 | 2/3 | 1 |
+| 175 | history | 0 | 0.363636364 | 2 |
+| 240 | history | 0 | 1 | 2 |
+
+The original checkpoint is explicitly ready at frame 19, and the load
+reports success at frame 30. The two fresh data-directory runs produced
+identical semantic traces and decoded framebuffer RGB bytes
+(SHA-256 `6c3c7b42237b13375821421a160f8f168b05f9955ae6f5e80332c8dffc72ac8e`).
+Both portrait text regions were visible (1,058 and 1,782 bright pixels).
+Backend: X11/Xvfb OpenGL 4.3, 1280×720 physical, 1920×1080 reference.
+Player SHA-256 `ec2a006be4a3850212fb28e6bc3266085ecc9303fcde7bdb3034d3c1fddb93cb`;
+UI test SHA-256 `7296017de4f7b06c770de4ba7abea5eb138de6600c5b2aa05e10b798f66ee5ce`.
+The fixture was validated and exported with the earlier retained CLI
+(`b988ec37383c5a7b34a04ace2b3a00e0749154d17c3ea85c2dcd32eabfae3ec4`),
+then its archive, features, Save Contract, Typography and Materials passed
+readback. Package SHA-256
+`3c1de75f830e55c2abe91d320b2eefc77f375581541ba5b9fe6e3ccc4355f0a2`.
+This is current player replay evidence, not final exact-revision CLI
+qualification. Reports: `build/reports/issue-741-live-replay-be1ad9438`,
+`issue-741-live-replay-unit.log`, `issue-741-live-replay-package.log`
+and `issue-741-live-replay-capture.log`.
+
+All 15 expected cross-backend comparison region predicates also passed
+self-comparison on the previously captured native images; the actual
+native/WASM comparison remains unexecuted. No Web or release rebuild or
+full test suite was started in this pass.
 
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing
 #725 does not waive these requirements or accept ADR 0007.
 
-- Run the implemented live portrait replay and remaining preview parity and
-  verify the focused native witnesses at the final accepted revision. The dedicated
+- Verify the focused native witnesses at the final accepted revision,
+  including the now-passing live portrait semantic replay, and complete the
+  remaining Web preview parity. The dedicated
   native typed replay, history, physical-phase, atlas and shadow witnesses
   above are passing, but are not cross-platform acceptance.
 - Rebuild current Web player and editor preview, run Web C++ policy and
