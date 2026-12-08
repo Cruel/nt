@@ -613,7 +613,15 @@ export function StageEditor({
     snap,
   ]);
   if (!composition && hotspotFocus?.stageVisual && project) {
-    return <HotspotFocusWorkspace tabId={tab.id} projectAssets={project.assets} createHotspot={() => { throw new Error('Stage Focus requires canonical Input Regions'); }} />;
+    return (
+      <HotspotFocusWorkspace
+        tabId={tab.id}
+        projectAssets={project.assets}
+        createHotspot={() => {
+          throw new Error('Stage Focus requires canonical Input Regions');
+        }}
+      />
+    );
   }
   if (!stage || !space)
     return (
@@ -976,12 +984,30 @@ export function StageEditor({
                     .join(', ')}
                 </dd>
               </dl>
-              {!composition && edit && selectedKeys.length === 1 && !selection.compositionId && project &&
-                captureStageVisualFocus(project, { stageId, nodePath: JSON.parse(selection.key) as string[] }) && (
-                <button type="button" className="mt-3 rounded border px-2 py-1" onClick={() => {
-                  useHotspotFocusStore.getState().startStageVisual(tab.id, { stageId, nodePath: JSON.parse(selection.key) as string[] });
-                }}>{t('hotspots.focus.editRegions')}</button>
-              )}
+              {!composition &&
+                edit &&
+                selectedKeys.length === 1 &&
+                !selection.compositionId &&
+                project &&
+                captureStageVisualFocus(project, {
+                  stageId,
+                  nodePath: JSON.parse(selection.key) as string[],
+                }) && (
+                  <button
+                    type="button"
+                    className="mt-3 rounded border px-2 py-1"
+                    onClick={() => {
+                      useHotspotFocusStore
+                        .getState()
+                        .startStageVisual(tab.id, {
+                          stageId,
+                          nodePath: JSON.parse(selection.key) as string[],
+                        });
+                    }}
+                  >
+                    {t('hotspots.focus.editRegions')}
+                  </button>
+                )}
               {selection.node.text && project && (
                 <StageTextInspector
                   key={selection.key}

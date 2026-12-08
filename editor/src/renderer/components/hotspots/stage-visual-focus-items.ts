@@ -30,11 +30,19 @@ export function stageFocusItem(
   };
 }
 
-export function stageFocusGeometry(item: EditableHotspot, bounds: StageVisualFocusBaseline['bounds']): HotspotStageItem {
+export function stageFocusGeometry(
+  item: EditableHotspot,
+  bounds: StageVisualFocusBaseline['bounds'],
+): HotspotStageItem {
   const tolerance = item.stageRegion?.hitTolerance ?? 0;
-  const base = { id: item.id, label: item.label, inputOrder: item.inputOrder,
+  const base = {
+    id: item.id,
+    label: item.label,
+    inputOrder: item.inputOrder,
     masked: !!(item.stageRegion?.alphaMask || item.stageRegion?.sampleVisualAlpha),
-    ...(tolerance > 0 && bounds.width > 0 && bounds.height > 0 ? { hitTolerance: { x: tolerance / bounds.width, y: tolerance / bounds.height } } : {}),
+    ...(tolerance > 0 && bounds.width > 0 && bounds.height > 0
+      ? { hitTolerance: { x: tolerance / bounds.width, y: tolerance / bounds.height } }
+      : {}),
   };
   if (item.stageRegion?.shape === 'polygon' && item.stageRegion.polygon)
     return {
@@ -47,7 +55,10 @@ export function stageFocusGeometry(item: EditableHotspot, bounds: StageVisualFoc
   return item.shape ? { ...base, bounds: item.shape.bounds } : base;
 }
 
-export function stageFocusRect(region: StageVisualRegion, bounds: ImageNormalizedRect): StageVisualRegion {
+export function stageFocusRect(
+  region: StageVisualRegion,
+  bounds: ImageNormalizedRect,
+): StageVisualRegion {
   const { polygon: _polygon, minimum: _minimum, maximum: _maximum, ...rest } = region;
   return { ...rest, shape: 'normalized-rect', rect: bounds };
 }

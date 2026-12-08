@@ -3,7 +3,10 @@ import type { PreviewDisplayPreference } from './preview-display';
 import { assetKindValues, imageSamplingValues } from './project-schema/authoring-assets';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { entityIdSchema } from './project-schema/authoring-common';
-import { spatialTransformSchema, stageNamedInputRegionSchema } from './project-schema/authoring-spatial';
+import {
+  spatialTransformSchema,
+  stageNamedInputRegionSchema,
+} from './project-schema/authoring-spatial';
 import { compositionSchemas } from './project-schema/authoring-composition-contract';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();

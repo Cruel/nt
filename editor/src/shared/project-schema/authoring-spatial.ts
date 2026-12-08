@@ -197,7 +197,11 @@ export const dropSurfaceSchemaFor = <T extends z.ZodType>(asset: T) => {
       .object({
         kind: z.literal('canvas-region'),
         ...region,
-        polygon: z.array(z.tuple([uv, uv])).min(3).max(128).optional(),
+        polygon: z
+          .array(z.tuple([uv, uv]))
+          .min(3)
+          .max(128)
+          .optional(),
         depthMask: z
           .object({
             image: asset,
@@ -215,7 +219,9 @@ export const dropSurfaceSchemaFor = <T extends z.ZodType>(asset: T) => {
       .object({
         kind: z.literal('world-slots'),
         slots: z
-          .array(z.object({ anchor: dropNodeAddressSchema, radius: nonnegative.optional() }).strict())
+          .array(
+            z.object({ anchor: dropNodeAddressSchema, radius: nonnegative.optional() }).strict(),
+          )
           .min(1),
       })
       .strict(),
@@ -270,10 +276,7 @@ const nodeFields = z
     mesh: mesh.optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
-    inputRegions: z
-      .array(stageNamedInputRegionSchema)
-      .max(128)
-      .optional(),
+    inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
     layoutSurface: layoutSurface.optional(),
     dropSurface: dropSurfaceSchemaFor(assetRefSchema).optional(),
     text: stageTextSchema.optional(),

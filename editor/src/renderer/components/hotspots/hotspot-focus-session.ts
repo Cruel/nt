@@ -28,7 +28,10 @@ export function replaceHotspotFocusItem(
 ): HotspotFocusHistory {
   const current = history.present.find((candidate) => candidate.id === item.id);
   if (!current || !hotspotGeometryChanged([current], [item])) return history;
-  return pushHistory(history, history.present.map((candidate) => candidate.id === item.id ? item : candidate));
+  return pushHistory(
+    history,
+    history.present.map((candidate) => (candidate.id === item.id ? item : candidate)),
+  );
 }
 
 export function addHotspotGeometry(

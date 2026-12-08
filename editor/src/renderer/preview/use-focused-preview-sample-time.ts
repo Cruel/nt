@@ -33,7 +33,9 @@ export function useFocusedPreviewSampleTime(
         const sequence = ++nextSampleRequest;
         lastSequence = sequence;
         void lease
-          .send((controller) => controller.setFocusedPreviewSampleTime(generation, sequence, sample))
+          .send((controller) =>
+            controller.setFocusedPreviewSampleTime(generation, sequence, sample),
+          )
           .catch((error: unknown) => {
             if (current && sequence === lastSequence && sample === latestSample.current)
               latestError.current(error instanceof Error ? error.message : String(error));

@@ -105,8 +105,12 @@ export function captureStageVisualFocus(
   const regions = readRegions(node);
   if (!source || !regions || !node.visual || !node.bounds) return null;
   return {
-    origin, storage: node.inputRegion ? 'single' : 'named', source,
-    visual: node.visual, bounds: node.bounds, regions,
+    origin,
+    storage: node.inputRegion ? 'single' : 'named',
+    source,
+    visual: node.visual,
+    bounds: node.bounds,
+    regions,
   };
 }
 
@@ -123,7 +127,10 @@ export function captureStageVisualMasks(
     const id = region.alphaMask?.$ref.id;
     if (id && !Object.hasOwn(result, id))
       Object.defineProperty(result, id, {
-        value: imageIdentity(project, id), enumerable: true, configurable: true, writable: true,
+        value: imageIdentity(project, id),
+        enumerable: true,
+        configurable: true,
+        writable: true,
       });
   }
   return result;
@@ -137,7 +144,13 @@ export function stageVisualMaskIssue(
   const asset = id ? project.assets[id]?.data : undefined;
   if (id && (asset?.kind !== 'image' || !asset.imageMetadata)) return 'missing-image';
   if (region.maskMode !== 'indexed') return null;
-  if (!id || !region.maskIndex || region.maskIndex < 1 || region.maskIndex > 255 || !Number.isInteger(region.maskIndex))
+  if (
+    !id ||
+    !region.maskIndex ||
+    region.maskIndex < 1 ||
+    region.maskIndex > 255 ||
+    !Number.isInteger(region.maskIndex)
+  )
     return 'indexed-requires-index';
   return asset?.sampling !== 'nearest' ? 'indexed-requires-nearest' : null;
 }
@@ -163,8 +176,7 @@ function mergeRegion(
   for (const group of fieldGroups) {
     const fields = (region: StageVisualRegion) => group.map((key) => region[key]);
     if (equal(fields(base), fields(draft))) continue;
-    if (!equal(fields(base), fields(latest)) && !equal(fields(draft), fields(latest)))
-      return null;
+    if (!equal(fields(base), fields(latest)) && !equal(fields(draft), fields(latest))) return null;
     for (const key of group) {
       if (draft[key] === undefined) delete (result as Partial<StageVisualRegion>)[key];
       else Object.assign(result, { [key]: draft[key] });
@@ -178,7 +190,8 @@ export function mergeStageVisualRegions(
   draft: readonly StageVisualRegion[],
   latest: readonly StageVisualRegion[],
 ): StageVisualRegion[] | null {
-  const byId = (items: readonly StageVisualRegion[]) => new Map(items.map((item) => [item.id, item]));
+  const byId = (items: readonly StageVisualRegion[]) =>
+    new Map(items.map((item) => [item.id, item]));
   const before = byId(base);
   const mine = byId(draft);
   const theirs = byId(latest);
@@ -193,7 +206,10 @@ export function mergeStageVisualRegions(
   const result: StageVisualRegion[] = [];
   for (const item of latest) {
     const original = before.get(item.id);
-    if (!original) { result.push(item); continue; }
+    if (!original) {
+      result.push(item);
+      continue;
+    }
     const edited = mine.get(item.id);
     if (!edited) {
       if (!equal(original, item)) return null;
@@ -215,17 +231,28 @@ export function projectStageVisualFocus(
 ): StageVisualFocusResult {
   const stage = project.stages[baseline.origin.stageId]?.data;
   const latest = captureStageVisualFocus(project, baseline.origin);
-  if (!stage || !latest || !equal(baseline.source, latest.source) || baseline.storage !== latest.storage)
+  if (
+    !stage ||
+    !latest ||
+    !equal(baseline.source, latest.source) ||
+    baseline.storage !== latest.storage
+  )
     return { ok: false, reason: 'stale-source' };
   for (const region of draft) {
     const id = region.alphaMask?.$ref.id;
-    if (id && (!Object.hasOwn(maskSources, id) || !equal(maskSources[id], imageIdentity(project, id))))
+    if (
+      id &&
+      (!Object.hasOwn(maskSources, id) || !equal(maskSources[id], imageIdentity(project, id)))
+    )
       return { ok: false, reason: 'stale-mask' };
   }
   const regions = mergeStageVisualRegions(baseline.regions, draft, latest.regions);
   if (!regions) return { ok: false, reason: 'conflict' };
-  if (regions.length > 128 || (baseline.storage === 'single' && regions.length > 1) ||
-      regions.some((region) => region.shape === 'box' || stageVisualMaskIssue(project, region)))
+  if (
+    regions.length > 128 ||
+    (baseline.storage === 'single' && regions.length > 1) ||
+    regions.some((region) => region.shape === 'box' || stageVisualMaskIssue(project, region))
+  )
     return { ok: false, reason: 'invalid-region' };
   const node = findNode(stage.nodes, baseline.origin.nodePath)!;
   const { inputRegion: _single, inputRegions: _named, ...rest } = node;
@@ -236,5 +263,9 @@ export function projectStageVisualFocus(
   } else if (baseline.storage === 'named' && (regions.length || node.inputRegions)) {
     replacement = { ...rest, inputRegions: regions };
   }
-  return { ok: true, nodes: replaceNode(stage.nodes, baseline.origin.nodePath, replacement), regions };
+  return {
+    ok: true,
+    nodes: replaceNode(stage.nodes, baseline.origin.nodePath, replacement),
+    regions,
+  };
 }

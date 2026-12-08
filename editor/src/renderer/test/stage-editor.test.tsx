@@ -295,26 +295,41 @@ describe('Stage editor viewport command boundary', () => {
   it('scrubs Stage Visual Hotspot Focus through the resident native preview without a record mutation', async () => {
     const project = structuredClone(useProjectStore.getState().admittedProject!);
     project.stages.hall!.data.nodes[0]!.visual = {
-      kind: 'animation', animation: { $ref: { collection: 'animations', id: 'pulse' } },
-      motionId: 'idle', playback: null,
+      kind: 'animation',
+      animation: { $ref: { collection: 'animations', id: 'pulse' } },
+      motionId: 'idle',
+      playback: null,
     };
     admitNativeRendererCommandFixture(project);
     const focus = useHotspotFocusStore.getState();
     expect(focus.startStageVisual(tab.id, { stageId: 'hall', nodePath: ['sprite'] })).toBe(true);
     try {
-      render(<HotspotFocusWorkspace tabId={tab.id} projectAssets={project.assets}
-        createHotspot={() => { throw new Error('Legacy geometry creation is not available here'); }} />);
+      render(
+        <HotspotFocusWorkspace
+          tabId={tab.id}
+          projectAssets={project.assets}
+          createHotspot={() => {
+            throw new Error('Legacy geometry creation is not available here');
+          }}
+        />,
+      );
       await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(0));
       const generation = host.sample.mock.calls.at(-1)![0];
       const before = useProjectStore.getState().admittedProject;
       const nativeRevision = useCommandStore.getState().nativeWorkingRevision;
-      fireEvent.change(screen.getByRole('slider', { name: 'Animation timeline' }), { target: { value: '75' } });
-      await waitFor(() => expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), 75]));
+      fireEvent.change(screen.getByRole('slider', { name: 'Animation timeline' }), {
+        target: { value: '75' },
+      });
+      await waitFor(() =>
+        expect(host.sample.mock.calls.at(-1)).toEqual([generation, expect.any(Number), 75]),
+      );
       expect(useProjectStore.getState().admittedProject).toBe(before);
       expect(useCommandStore.getState().nativeWorkingRevision).toBe(nativeRevision);
       expect(useCommandStore.getState().history.entries).toHaveLength(0);
     } finally {
-      act(() => { focus.discard(tab.id); });
+      act(() => {
+        focus.discard(tab.id);
+      });
     }
   });
 

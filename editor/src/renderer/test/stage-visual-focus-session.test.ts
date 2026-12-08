@@ -5,7 +5,10 @@ import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { stageFocusItem } from '@/components/hotspots/stage-visual-focus-items';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
-import { stagePreviewInputsSchema, compositionPreviewInputsSchema } from '../../shared/focused-preview-contracts';
+import {
+  stagePreviewInputsSchema,
+  compositionPreviewInputsSchema,
+} from '../../shared/focused-preview-contracts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   captureStageVisualFocus,
@@ -18,10 +21,20 @@ import {
 
 const imageRef = (id: string) => ({ $ref: { collection: 'assets' as const, id } });
 const region: StageVisualRegion = {
-  id: 'triangle', shape: 'polygon', polygon: [[0, 0], [1, 0], [0, 1]],
+  id: 'triangle',
+  shape: 'polygon',
+  polygon: [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+  ],
 };
 const mask: StageVisualRegion = {
-  id: 'masked', shape: 'bounds', alphaMask: imageRef('mask'), maskMode: 'indexed', maskIndex: 3,
+  id: 'masked',
+  shape: 'bounds',
+  alphaMask: imageRef('mask'),
+  maskMode: 'indexed',
+  maskIndex: 3,
 };
 const origin = { stageId: 'stage', nodePath: ['group', 'visual'] };
 
@@ -29,20 +42,37 @@ function fixture() {
   const project = createAuthoringProject();
   for (const id of ['image', 'mask']) {
     project.assets[id] = {
-      id, label: id,
+      id,
+      label: id,
       data: {
-        kind: 'image', aliases: [], source: { type: 'project-file', path: `assets/${id}.png` },
-        sampling: 'nearest', contentHash: `sha256:${'a'.repeat(64)}`,
+        kind: 'image',
+        aliases: [],
+        source: { type: 'project-file', path: `assets/${id}.png` },
+        sampling: 'nearest',
+        contentHash: `sha256:${'a'.repeat(64)}`,
         imageMetadata: { width: 32, height: 32, orientation: 1, hasAlpha: true },
       },
     };
   }
   project.stages.stage = {
-    id: 'stage', label: 'Stage', data: {
-      kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'group', children: [{
-        id: 'visual', visual: { kind: 'image', image: imageRef('image') },
-        bounds: { x: 0, y: 0, width: 100, height: 100 }, inputRegions: [region],
-      }] }],
+    id: 'stage',
+    label: 'Stage',
+    data: {
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [
+        {
+          id: 'group',
+          children: [
+            {
+              id: 'visual',
+              visual: { kind: 'image', image: imageRef('image') },
+              bounds: { x: 0, y: 0, width: 100, height: 100 },
+              inputRegions: [region],
+            },
+          ],
+        },
+      ],
     },
   };
   return project;
@@ -54,7 +84,12 @@ describe('standalone Stage Visual Focus projection', () => {
     const before = structuredClone(project);
     const baseline = captureStageVisualFocus(project, origin)!;
     const draft = [{ ...region, hitTolerance: 6 }, mask];
-    const projection = projectStageVisualFocus(project, baseline, draft, captureStageVisualMasks(project, draft));
+    const projection = projectStageVisualFocus(
+      project,
+      baseline,
+      draft,
+      captureStageVisualMasks(project, draft),
+    );
     expect(projection.ok).toBe(true);
     if (!projection.ok) throw new Error(projection.reason);
     expect(projection.nodes[0]?.children?.[0]?.inputRegions).toEqual(draft);
@@ -80,10 +115,16 @@ describe('standalone Stage Visual Focus projection', () => {
     const draft = [region, mask];
     const maskSources = captureStageVisualMasks(project, draft);
     project.assets.mask!.data.contentHash = 'changed';
-    expect(projectStageVisualFocus(project, baseline, draft, maskSources)).toEqual({ ok: false, reason: 'stale-mask' });
+    expect(projectStageVisualFocus(project, baseline, draft, maskSources)).toEqual({
+      ok: false,
+      reason: 'stale-mask',
+    });
     expect(captureStageVisualMasks(project, draft, maskSources)).toEqual(maskSources);
     project.assets.image!.data.contentHash = 'changed';
-    expect(projectStageVisualFocus(project, baseline, draft, maskSources)).toEqual({ ok: false, reason: 'stale-source' });
+    expect(projectStageVisualFocus(project, baseline, draft, maskSources)).toEqual({
+      ok: false,
+      reason: 'stale-source',
+    });
   });
 
   it('diagnoses non-Nearest indexed masks without rewriting Asset sampling', () => {
@@ -91,7 +132,9 @@ describe('standalone Stage Visual Focus projection', () => {
     const baseline = captureStageVisualFocus(project, origin)!;
     project.assets.mask!.data.sampling = 'linear';
     expect(stageVisualMaskIssue(project, mask)).toBe('indexed-requires-nearest');
-    expect(projectStageVisualFocus(project, baseline, [mask], captureStageVisualMasks(project, [mask]))).toEqual({ ok: false, reason: 'invalid-region' });
+    expect(
+      projectStageVisualFocus(project, baseline, [mask], captureStageVisualMasks(project, [mask])),
+    ).toEqual({ ok: false, reason: 'invalid-region' });
     expect(project.assets.mask!.data.sampling).toBe('linear');
   });
 
@@ -101,10 +144,18 @@ describe('standalone Stage Visual Focus projection', () => {
     delete visual.inputRegions;
     visual.inputRegion = { shape: 'bounds' };
     const baseline = captureStageVisualFocus(project, origin)!;
-    const result = projectStageVisualFocus(project, baseline, [{ id: 'visual', shape: 'bounds', hitTolerance: 2 }], {});
+    const result = projectStageVisualFocus(
+      project,
+      baseline,
+      [{ id: 'visual', shape: 'bounds', hitTolerance: 2 }],
+      {},
+    );
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(result.reason);
-    expect(result.nodes[0]?.children?.[0]?.inputRegion).toEqual({ shape: 'bounds', hitTolerance: 2 });
+    expect(result.nodes[0]?.children?.[0]?.inputRegion).toEqual({
+      shape: 'bounds',
+      hitTolerance: 2,
+    });
     expect(result.nodes[0]?.children?.[0]?.inputRegions).toBeUndefined();
   });
 });
@@ -126,24 +177,46 @@ describe('Stage Focus transaction', () => {
     focus.setStageRegion('stage-tab', { ...region, hitTolerance: 12 });
     focus.add('stage-tab', stageFocusItem(mask, baseline.bounds));
     focus.undo('stage-tab');
-    expect(useHotspotFocusStore.getState().sessionsByTabId['stage-tab']?.history.present).toHaveLength(1);
+    expect(
+      useHotspotFocusStore.getState().sessionsByTabId['stage-tab']?.history.present,
+    ).toHaveLength(1);
     focus.redo('stage-tab');
-    expect(useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]?.inputRegions).toEqual([region]);
+    expect(
+      useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]
+        ?.inputRegions,
+    ).toEqual([region]);
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
     expect(await focus.commit('stage-tab')).toBe(true);
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
-    expect(useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]?.inputRegions).toEqual([{ ...region, hitTolerance: 12 }, mask]);
+    expect(
+      useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]
+        ?.inputRegions,
+    ).toEqual([{ ...region, hitTolerance: 12 }, mask]);
     expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
-    expect(useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]?.inputRegions).toEqual([region]);
+    expect(
+      useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]
+        ?.inputRegions,
+    ).toEqual([region]);
     expect(focus.startStageVisual('stage-tab', origin)).toBe(true);
     focus.setStageRegion('stage-tab', { ...region, hitTolerance: 32 });
     expect(focus.discard('stage-tab')).toBe(true);
-    expect(useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]?.inputRegions).toEqual([region]);
+    expect(
+      useProjectStore.getState().admittedProject?.stages.stage?.data.nodes[0]?.children?.[0]
+        ?.inputRegions,
+    ).toEqual([region]);
   });
 
   it('admits ephemeral regions only for standalone Stage preview inputs', () => {
-    const inputs = { displayPreference: { mode: 'project' }, sampleTimeMs: 0,
-      hotspotFocus: { nodePath: origin.nodePath, storage: 'named', regions: [region, mask], selectedRegion: 'masked' } };
+    const inputs = {
+      displayPreference: { mode: 'project' },
+      sampleTimeMs: 0,
+      hotspotFocus: {
+        nodePath: origin.nodePath,
+        storage: 'named',
+        regions: [region, mask],
+        selectedRegion: 'masked',
+      },
+    };
     expect(stagePreviewInputsSchema.safeParse(inputs).success).toBe(true);
     expect(compositionPreviewInputsSchema.safeParse(inputs).success).toBe(false);
   });
