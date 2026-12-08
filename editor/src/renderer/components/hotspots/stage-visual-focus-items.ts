@@ -33,6 +33,7 @@ export function stageFocusItem(
 export function stageFocusGeometry(item: EditableHotspot, bounds: StageVisualFocusBaseline['bounds']): HotspotStageItem {
   const tolerance = item.stageRegion?.hitTolerance ?? 0;
   const base = { id: item.id, label: item.label, inputOrder: item.inputOrder,
+    masked: !!(item.stageRegion?.alphaMask || item.stageRegion?.sampleVisualAlpha),
     ...(tolerance > 0 && bounds.width > 0 && bounds.height > 0 ? { hitTolerance: { x: tolerance / bounds.width, y: tolerance / bounds.height } } : {}),
   };
   if (item.stageRegion?.shape === 'polygon' && item.stageRegion.polygon)

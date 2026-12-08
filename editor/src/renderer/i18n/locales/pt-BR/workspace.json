@@ -1913,6 +1913,8 @@
       "maskIndex": "Índice da máscara (1–255)",
       "alphaThreshold": "Limiar alfa",
       "hitTolerance": "Tolerância de acerto (px lógicos)",
+      "maskFeedbackLegend": "Ciano: cobertura exata da máscara. Âmbar: tolerância adicional de acerto.",
+      "maskFeedbackUnavailable": "Feedback da máscara indisponível ou carregando. A prévia nativa continua sendo a referência.",
       "maskIssues": {
         "missing-image": "A máscara deve referenciar um recurso de imagem.",
         "indexed-requires-nearest": "Máscaras indexadas exigem amostragem Nearest. Altere a amostragem no editor de recursos.",

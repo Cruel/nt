@@ -34,6 +34,7 @@ interface HotspotStageItemBase {
   inputOrder?: number;
   /** Neutral logical pixel tolerance, converted through the Visual's logical bounds. */
   hitTolerance?: { x: number; y: number };
+  masked?: boolean;
 }
 
 export type HotspotStageGeometry =
@@ -61,6 +62,7 @@ export interface HotspotImageStageProps {
   camera: ImageStageCamera;
   alphaVisualization?: boolean;
   alphaCoverage?: ImageData | null;
+  maskFeedback?: { regionId: string; path: string; logicalSize: StageSize; tolerance: number } | null;
   visibleImageGuide?: ImageNormalizedRect | null;
   zoomBasis?: ImageStageZoomBasis;
   placedObjectLayer?: ReactNode;
@@ -566,6 +568,12 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
           data-geometry-layer=""
           style={{ visibility: spatialLayersVisible ? 'visible' : 'hidden' }}
         >
+          {props.maskFeedback && !gesture && props.maskFeedback.regionId === props.selectedHotspotId && (
+            <g data-mask-feedback="" opacity={0.55} transform={`translate(${imageRect.x} ${imageRect.y}) scale(${imageRect.width / props.maskFeedback.logicalSize.width} ${imageRect.height / props.maskFeedback.logicalSize.height})`}>
+              {props.maskFeedback.tolerance > 0 && <path data-mask-hit-tolerance="" d={props.maskFeedback.path} className="fill-amber-400 stroke-amber-400" strokeWidth={2 * props.maskFeedback.tolerance} strokeLinejoin="round" strokeLinecap="round" />}
+              <path data-mask-exact-coverage="" d={props.maskFeedback.path} className="fill-cyan-400" />
+            </g>
+          )}
           {props.visibleImageGuide
             ? (() => {
                 const guide = imageRectToStage(props.visibleImageGuide, imageRect);
@@ -616,12 +624,12 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
                   data-selected={selected ? 'true' : 'false'}
                   onMouseDown={selectOnly}
                 >
-                  {selected && toleranceX > 0 && toleranceY > 0 && (
+                  {selected && !item.masked && toleranceX > 0 && toleranceY > 0 && (
                     <polygon data-hit-tolerance-guide="" points={vertices.map((vertex) => `${vertex.x * imageRect.width / toleranceX},${vertex.y * imageRect.height / toleranceY}`).join(' ')} transform={toleranceTransform} className="pointer-events-none fill-none stroke-amber-400/70" strokeWidth={2} strokeLinejoin="round" strokeDasharray="1 1" />
                   )}
                   <polygon
                     points={points}
-                    className="fill-primary/15 stroke-primary"
+                    className={item.masked ? 'fill-transparent stroke-primary' : 'fill-primary/15 stroke-primary'}
                     strokeWidth={2}
                     vectorEffect="non-scaling-stroke"
                   />
@@ -672,7 +680,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
                 data-selected={selected ? 'true' : 'false'}
                 onMouseDown={beginMove}
               >
-                {selected && toleranceX > 0 && toleranceY > 0 && (
+                {selected && !item.masked && toleranceX > 0 && toleranceY > 0 && (
                   <rect data-hit-tolerance-guide="" x={(rect.x - imageRect.x) / toleranceX} y={(rect.y - imageRect.y) / toleranceY} width={rect.width / toleranceX} height={rect.height / toleranceY} transform={toleranceTransform} className="pointer-events-none fill-none stroke-amber-400/70" strokeWidth={2} strokeLinejoin="round" strokeDasharray="1 1" />
                 )}
                 <rect
@@ -680,7 +688,7 @@ export function HotspotImageStage(props: HotspotImageStageProps) {
                   y={rect.y}
                   width={rect.width}
                   height={rect.height}
-                  className="fill-primary/15 stroke-primary"
+                  className={item.masked ? 'fill-transparent stroke-primary' : 'fill-primary/15 stroke-primary'}
                   strokeWidth={2}
                   vectorEffect="non-scaling-stroke"
                 />

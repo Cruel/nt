@@ -1102,6 +1102,26 @@ TEST_CASE("focused Layout Shader and Stage envelopes preserve kind-specific nati
     auto stage = decode_editor_stage_preview_document_text(stage_request.value().data_json);
     REQUIRE(stage);
     CHECK(stage.value().sample_time_ms == 75);
+    auto focus = stage_data;
+    focus["stages"][0]["nodes"].push_back({
+        {"id", "visual"}, {"bounds", {{"x", 0}, {"y", 0}, {"width", 100}, {"height", 100}}},
+        {"visual", {{"kind", "image"}, {"image", "image"}}},
+        {"inputRegions", nlohmann::json::array({{{"id", "hit"}, {"shape", "bounds"}}})}});
+    focus["hotspotFocus"] = {{"nodePath", {"visual"}}, {"regionId", "hit"}};
+    const auto focused = decode_editor_stage_preview_document_text(focus.dump());
+    REQUIRE(focused);
+    REQUIRE(focused.value().hotspot_focus);
+    CHECK(focused.value().hotspot_focus->region.text() == "hit");
+    CHECK(focused.value().hotspot_focus->node_path.front().text() == "visual");
+    auto bad_focus = focus;
+    bad_focus["hotspotFocus"]["regionId"] = "unknown";
+    CHECK_FALSE(decode_editor_stage_preview_document_text(bad_focus.dump()));
+    bad_focus = focus;
+    bad_focus["hotspotFocus"]["nodePath"] = {"camera"};
+    CHECK_FALSE(decode_editor_stage_preview_document_text(bad_focus.dump()));
+    bad_focus = focus;
+    bad_focus["mounts"].push_back({{"slotId", "second"}, {"stageId", "fixture-record"}});
+    CHECK_FALSE(decode_editor_stage_preview_document_text(bad_focus.dump()));
     auto repeated = stage_data;
     repeated["mounts"].push_back({{"slotId", "second"}, {"stageId", "fixture-record"}});
     auto repeated_stage = decode_editor_stage_preview_document_text(repeated.dump());

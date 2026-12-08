@@ -45,6 +45,7 @@ import { stageFocusGeometry, stageFocusItem } from './stage-visual-focus-items';
 import { StageVisualFocusFields } from './StageVisualFocusFields';
 import { projectStageVisualFocus, type StageVisualRegion } from './stage-visual-focus-session';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
+import { useStageMaskFeedback } from './use-stage-mask-feedback';
 import type { FocusTransitionImagePresentation } from '@/components/focus-transition/focus-transition-presentation';
 
 export interface HotspotFocusWorkspaceHandle {
@@ -325,6 +326,10 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [tabId]);
 
+    const selectedRegion = session?.history.present.find((item) => item.id === session.selectedHotspotId)?.stageRegion;
+    const selectedMaskAsset = selectedRegion?.alphaMask?.$ref.id;
+    const maskAssetRevision = selectedMaskAsset ? JSON.stringify(projectAssets[selectedMaskAsset]?.data) : undefined;
+    const maskFeedback = useStageMaskFeedback(projectSessionId, selectedRegion, session?.stageVisual?.baseline.bounds, imageUrl, maskAssetRevision);
     const focusProjection = useMemo(() => {
       if (!session?.stageVisual || !isAuthoringProjectView(project)) return null;
       return projectStageVisualFocus(project, session.stageVisual.baseline,
@@ -339,8 +344,9 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         storage: session.stageVisual.baseline.storage,
         regions: focusProjection.regions,
         selectedRegion: focusProjection.regions.some((region) => region.id === session.selectedHotspotId) ? session.selectedHotspotId : null,
+        ...(motion?.motion.id ? { motionId: motion.motion.id } : {}),
       } };
-    }, [session?.stageVisual, session?.selectedHotspotId, focusProjection, previewSampleTime]);
+    }, [session?.stageVisual, session?.selectedHotspotId, focusProjection, previewSampleTime, motion?.motion.id]);
     if (!session) return null;
     const hotspots = session.history.present;
     const stageVisual = session.stageVisual;
@@ -691,6 +697,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               camera={session.camera}
               alphaVisualization={session.mode === 'visual-alpha'}
               alphaCoverage={alphaCoverage}
+              maskFeedback={maskFeedback}
               snapToImagePixels={session.snapToPixels}
               onViewportChange={setViewport}
               onImageRectChange={setImageRect}
@@ -726,6 +733,9 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               deferSpatialLayersUntilImageReady
             />
             {stageVisual && isAuthoringProjectView(project) && <div className="flex min-h-0 w-72 shrink-0 flex-col overflow-y-auto border-l">
+              {selectedRegion && (selectedRegion.alphaMask || selectedRegion.sampleVisualAlpha) && <p className="px-3 py-2 text-xs text-muted-foreground" data-mask-feedback-status="">
+                {maskFeedback ? t('hotspots.focus.maskFeedbackLegend') : t('hotspots.focus.maskFeedbackUnavailable')}
+              </p>}
               <Button variant="ghost" size="sm" aria-pressed={showNativeFocusPreview} onClick={() => setShowNativeFocusPreview((value) => !value)}>{t('hotspots.focus.nativePreview')}</Button>
               {showNativeFocusPreview && (focusPreviewInputs ? <DerivedPreviewPane
                 ownerTabId={tabId} paneId="hotspot-focus" previewMode="stage" root={focusPreviewRoot}

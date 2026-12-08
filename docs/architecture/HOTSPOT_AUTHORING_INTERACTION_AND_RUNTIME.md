@@ -81,8 +81,9 @@ command. Cancel discards the draft. Mask source evidence is captured when a mask
 The optional native highlight preview projects the merged draft into a private focused Stage
 snapshot and admits draft-only mask and Material dependencies via the semantic graph. Selecting a
 region invokes the runtime's undilated highlight renderer without changing saved files or working
-revision. The image workspace's dashed tolerance guide describes the geometric envelope in Visual
-logical pixels, not a dilation of the raster mask. Legacy Room background and Interactable Focus
+revision. For explicit raster masks and sampled Visual alpha, the image workspace displays the
+covered texel cells clipped to the authored shape, with a separate rounded tolerance expansion in
+neutral Visual logical pixels. Unmasked shapes retain a geometric tolerance guide. Legacy Room background and Interactable Focus
 continue to serialize their original V1 geometry until the single schema cutover (#735).
 
 Hotspot authoring separates geometry from semantics. The owning Room or Interactable editor keeps

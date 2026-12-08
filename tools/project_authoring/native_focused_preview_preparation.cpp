@@ -377,7 +377,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (!options.hotspot_focus.is_null()) {
             const auto& focus = options.hotspot_focus;
             if (!interactive || options.subject != "stage" || !focus.is_object() ||
-                focus.size() != 4 || !focus.contains("nodePath") || !focus.contains("storage") ||
+                focus.size() != (focus.contains("motionId") ? 5 : 4) || !focus.contains("nodePath") || !focus.contains("storage") ||
                 !focus.contains("regions") || !focus.contains("selectedRegion"))
                 throw Failure(4, "Invalid Stage Hotspot Focus projection.");
             auto& stage = project.at("stages").at(options.id).at("data");
@@ -406,6 +406,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 (node->contains("inputRegion") != (storage == "single")) ||
                 (storage == "single" && regions.size() > 1))
                 throw Failure(4, "Stage Hotspot Focus requires a standalone planar Visual.");
+            if (focus.contains("motionId")) {
+                auto& visual = node->at("visual");
+                if (visual.at("kind") != "animation" || !focus.at("motionId").is_string())
+                    throw Failure(4, "Stage Hotspot Focus motion requires an Animation Visual.");
+                // Override only the detached Visual. Native lowering and
+                // validation still resolve the motion within its Animation.
+                visual["motionId"] = focus.at("motionId");
+            }
             std::set<std::string> ids;
             for (const auto& region : regions) {
                 if (!region.is_object() || region.at("shape") == "box" ||

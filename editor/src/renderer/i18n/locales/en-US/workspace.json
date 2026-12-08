@@ -1863,6 +1863,8 @@
       "maskIndex": "Mask index (1–255)",
       "alphaThreshold": "Alpha threshold",
       "hitTolerance": "Hit tolerance (logical px)",
+      "maskFeedbackLegend": "Cyan: exact mask coverage. Amber: additional hit tolerance.",
+      "maskFeedbackUnavailable": "Mask feedback unavailable or loading. Native preview remains authoritative.",
       "maskIssues": {
         "missing-image": "The mask must reference an Image Asset.",
         "indexed-requires-nearest": "Indexed masks require Nearest Image sampling. Change the sampling in the Asset editor.",

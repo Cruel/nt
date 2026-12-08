@@ -2978,6 +2978,43 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (!composition_preview && !room_stack && result.mounts.empty())
         diagnostics.push_back(error("editor_preview.stage_mount_missing",
                                     "Stage preview requires a nonempty mounts array.", "/mounts"));
+    if (result.hotspot_focus) {
+        // A selected highlight is meaningful only on one direct authored
+        // Canvas Visual occurrence. Do not resolve a bare node ID across
+        // repeated mounts, Composition instances, or a missing region.
+        const StageNode* selected = nullptr;
+        if (result.definitions && result.mounts.size() == 1 &&
+            result.definitions->stages.size() == 1) {
+            const auto stage = result.definitions->stages.find(result.mounts.front().stage);
+            if (stage != result.definitions->stages.end() &&
+                stage->second.space == StageSpace::Canvas2D) {
+                const auto* nodes = &stage->second.nodes;
+                for (const auto& id : result.hotspot_focus->node_path) {
+                    const auto node = std::ranges::find_if(*nodes, [&](const auto& candidate) {
+                        return candidate.id == id;
+                    });
+                    if (node == nodes->end() || node->composition) {
+                        selected = nullptr;
+                        break;
+                    }
+                    selected = &*node;
+                    nodes = &selected->children;
+                }
+            }
+        }
+        if (!selected || !selected->canvas_bounds ||
+            std::ranges::none_of(selected->attachments, [](const auto& attachment) {
+                const auto* visual = std::get_if<Visual>(&attachment);
+                return visual && visual->source.has_value();
+            }) ||
+            std::ranges::none_of(selected->attachments, [&](const auto& attachment) {
+                const auto* region = std::get_if<InputRegion>(&attachment);
+                return region && region->id == result.hotspot_focus->region;
+            }))
+            diagnostics.push_back(error("editor_preview.invalid_hotspot_focus",
+                                        "Focus selection does not identify one standalone Visual Input Region.",
+                                        "/hotspotFocus"));
+    }
     if (const auto* animations = json_access::member(document, "animations"))
         if (auto decoded = decoder.array<compiled::AnimationResource>(
                 *animations, "/animations", [&](const auto& value, const auto& path) {

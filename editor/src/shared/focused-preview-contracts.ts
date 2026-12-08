@@ -89,6 +89,7 @@ export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
     storage: z.enum(['single', 'named']),
     regions: z.array(stageNamedInputRegionSchema).max(128),
     selectedRegion: entityIdSchema.nullable(),
+    motionId: entityIdSchema.optional(),
   }).optional(),
 });
 export const compositionPreviewInputsSchema = spatialPreviewInputsSchema.extend({
