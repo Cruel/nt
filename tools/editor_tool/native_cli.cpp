@@ -1964,23 +1964,10 @@ int project_read(const Arguments& args, std::string action,
                 valid = false;
             }
         }
-        if (valid && response.contains("spatialProject")) {
-            try {
-                (void)compile_native_compiled_project(response.at("spatialProject"));
-            } catch (const NativeCompileDiagnostic& error) {
-                const bool markup = error.code.starts_with("rich_text.");
-                diagnostics.push_back(
-                    diagnostic(markup ? error.code : "compiler.spatial.invalid", error.path,
-                               std::string(error.what()) +
-                                   (markup ? ". See .noveltea/agent/technical/ACTIVE_TEXT.md "
-                                             "(noveltea agent sync)."
-                                           : "")));
-                valid = false;
-            } catch (const std::exception& error) {
-                diagnostics.push_back(
-                    diagnostic("compiler.spatial.invalid", "/compiler", error.what()));
-                valid = false;
-            }
+        if (valid && response.contains("spatialDiagnostics")) {
+            for (const auto& item : response.at("spatialDiagnostics"))
+                diagnostics.push_back(item);
+            valid = response.at("spatialDiagnostics").empty();
         }
         if (response.at("valid").get<bool>()) {
             if (response.contains("noticeValidationFailure") &&

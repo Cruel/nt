@@ -2165,6 +2165,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         ...new Set([
           ...Object.keys(resolved.data.preset.uniforms),
           ...Object.keys(resolved.data.preset.standardUniforms),
+          ...(resolved.data.role === 'active-text' ? Object.keys(resolved.data.parameters) : []),
           ...(driven.get(id) ?? []),
         ]),
       ]

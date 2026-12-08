@@ -474,7 +474,8 @@ core::LoadedCompiledPackage package_from_document(nlohmann::json document, std::
     return std::move(package).value();
 }
 
-core::LoadedCompiledPackage collector_package(bool include_text_style = false)
+core::LoadedCompiledPackage collector_package(bool include_text_style = false,
+                                              bool include_stage = false)
 {
     auto document = read_comprehensive_project();
     auto french_locale = document["localization"]["locales"].front();
@@ -584,6 +585,19 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false)
                                {{{"name", "s_pattern"},
                                  {"source", {{"kind", "asset"}, {"id", "image-current"}}}}})}}}};
         document["typography"]["defaultStyle"] = "pattern";
+    }
+    if (include_stage) {
+        document["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"stage","stage":{"kind":"stage","id":"stage"}}]})");
+        document["stages"] = nlohmann::json::parse(R"([
+          {"id":"stage","space":"canvas-2d","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"sprite","bounds":{"x":0,"y":0,"width":1,"height":1},
+             "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+             "inputRegions":[{"id":"hit","shape":"bounds",
+                 "alphaMask":{"kind":"asset","id":"image-current"},
+                 "target":{"kind":"exit","room":{"kind":"room","id":"start"},"exit":"north-exit"}}]}]}
+        ])");
     }
     return package_from_document(std::move(document), "structured-prefetch-project.json",
                                  include_text_style, include_text_style);
@@ -1956,33 +1970,16 @@ TEST_CASE("Text Style sampler residency and projection resolve the same localize
 TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region dependencies",
           "[assets][structured-prefetch][spatial]")
 {
-    auto package = collector_package();
+    auto package = collector_package(false, true);
     const auto index = assets::StructuredAssetDependencyIndex::build(
         package, "glsl-330", assets::AssetSourceGeneration{42});
-    core::SpatialDefinitions definitions;
     const auto stage_id = id<core::StageId>("stage");
-    core::StageNode camera{.id = id<core::StageNodeId>("camera")};
-    camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
-    core::StageNode sprite{.id = id<core::StageNodeId>("sprite")};
-    sprite.attachments.emplace_back(
-        core::Visual{.source = core::compiled::ImageVisual{id<core::AssetId>("image-main")},
-                     .material = std::nullopt,
-                     .color = std::nullopt});
-    sprite.attachments.emplace_back(
-        core::InputRegion{.id = id<core::InputRegionId>("hit"),
-                          .shape = Rect{0, 0, 1, 1},
-                          .alpha_mask = id<core::AssetId>("image-current")});
-    definitions.stages.emplace(stage_id,
-                               core::Stage{stage_id,
-                                           core::StageSpace::Canvas2D,
-                                           {camera, sprite},
-                                           {{{{}, {camera.id}}, core::ViewportOutput{}}}});
     const core::StageMount mount{
         {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
          id<core::StageMountSlotId>("stage")},
         stage_id};
     core::StageOccurrences occurrences;
-    REQUIRE(occurrences.recompose(definitions, {mount}));
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
     core::RuntimePresentationSnapshot snapshot;
     snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     // Readiness must not depend on unreferenced Project assets.

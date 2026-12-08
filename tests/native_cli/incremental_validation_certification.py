@@ -173,6 +173,8 @@ with tempfile.TemporaryDirectory(
     def no_stages(result):
         assert "validationWork" in result, result
         counters = result["validationWork"]
+        if "spatialCompilerReuses" in counters:
+            assert counters["spatialCompilerReuses"] == 1, counters
         for key in ("recheckedRecords", "recheckedContributions", "globalStageExecutions",
                     "localizationRebuilds", "fontCoverageRuns", "materialInterfaceValidations",
                     "shaderCompileRuns", "completeProjectProjected"):

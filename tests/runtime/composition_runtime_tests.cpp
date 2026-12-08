@@ -40,6 +40,7 @@ public:
 
 class Presentation final : public runtime::PresentationRuntimePort {
 public:
+    bool defer_operations = true;
     std::optional<PresentationOperationId> pending;
     std::optional<StageMotionOperation> motion;
     std::vector<CompositionSignalInput> deliveries;
@@ -63,7 +64,8 @@ public:
     reconcile_operation_snapshot(const RuntimePresentationSnapshot&,
                                  PresentationOperationId operation) override
     {
-        pending = operation;
+        if (defer_operations)
+            pending = operation;
         return Result<void, Diagnostics>::success();
     }
     bool operation_publication_pending(PresentationOperationId operation) const noexcept override
@@ -340,6 +342,8 @@ TEST_CASE("Current Room Composition binding yields to a matching Scene wait",
     auto& project = decoded.value();
     Scripts scripts;
     Presentation port;
+    // This signal-routing test uses synchronous presentation admission.
+    port.defer_operations = false;
     presentation::RuntimePresentationModel model;
     TypedMemorySaveSlotStore saves;
     auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);

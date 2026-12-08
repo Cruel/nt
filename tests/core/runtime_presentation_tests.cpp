@@ -611,7 +611,8 @@ TEST_CASE("staged Scene Room composition is visual-only and nested Stage unwind 
         },
         &composition, RoomPresentationResolveMode::StagedScene);
     REQUIRE(staged);
-    CHECK(composition.calls == 0);
+    // Staged Rooms resolve visual composition but never admit exploration input.
+    CHECK(composition.calls == 1);
     CHECK(staged.value().presentation.visit.room == id<RoomId>("hall"));
     CHECK(staged.value().eligible_subjects.empty());
     CHECK(staged.value().presentation.hotspots.empty());

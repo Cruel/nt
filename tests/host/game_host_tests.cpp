@@ -667,7 +667,8 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
                                   const assets::AssetManager&) {
         ++prepare_calls;
         CHECK(candidate.package().project().identity().name == "Golden Minimal");
-        CHECK(publication.revision.number() == 1);
+        // Loading stopped dispatches Start and Stop before admission.
+        CHECK(publication.revision.number() == 2);
         return core::Result<void, core::Diagnostics>::success();
     };
     hooks.detach_current_resources = [&]() { ++detach_calls; };
@@ -705,7 +706,7 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
     CHECK(host.compiled_project_path() == "project:/minimal.json");
     REQUIRE(host.runtime_publication());
-    CHECK(host.runtime_publication()->revision.number() == 1);
+    CHECK(host.runtime_publication()->revision.number() == 2);
     CHECK(prepare_calls == 1);
     CHECK(detach_calls == 1);
     CHECK(commit_calls == 1);

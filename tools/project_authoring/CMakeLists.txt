@@ -136,19 +136,13 @@ target_compile_definitions(noveltea_project_authoring_session PUBLIC
 # The standalone Node authoring addon does not compile or link this target.
 if(TARGET noveltea_content AND TARGET noveltea_runtime)
     find_package(nlohmann_json CONFIG REQUIRED)
+    # Semantic lowering lives with the resident native tooling owner, which
+    # needs to validate and cache it without a CLI round trip.
     add_library(noveltea_native_project_compiler STATIC
-        native_compiled_project_save_contract.cpp
-        native_compiled_project.cpp
         native_runtime_artifact.cpp
         native_runtime_physical.cpp
         native_runtime_media.cpp
-        native_runtime_materials.cpp
-        native_flow_prediction.cpp
-        native_authoring_resources.cpp
-        native_authoring_messages.cpp
-        native_authoring_shared.cpp
-        native_authoring_programs.cpp
-        native_authoring_dialogue_interaction.cpp)
+        native_runtime_materials.cpp)
     target_compile_features(noveltea_native_project_compiler PUBLIC cxx_std_20)
     target_include_directories(noveltea_native_project_compiler PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE

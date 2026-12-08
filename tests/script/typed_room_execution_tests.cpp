@@ -752,7 +752,8 @@ TEST_CASE("Directed Room Change diagnoses false guards and remains authoritative
     auto diagnostics = kernel->take_room_presentation_diagnostics();
     REQUIRE_FALSE(diagnostics.empty());
     CHECK(std::any_of(diagnostics.begin(), diagnostics.end(), [](const core::Diagnostic& item) {
-        return item.code == "execution.directed_room_guard_false";
+        return item.code == "execution.directed_room_guard_false" &&
+               item.severity == core::ErrorSeverity::Warning;
     }));
     CHECK(std::get<core::RoomMode>(kernel->state().mode()).room == id<core::RoomId>("hall"));
 }

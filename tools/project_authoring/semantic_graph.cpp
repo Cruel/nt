@@ -1143,6 +1143,27 @@ TraitGraphContribution trait_contribution(const std::optional<RoomSessionSnapsho
     return result;
 }
 
+void add_locale_typography(Builder& graph, const Json& config)
+{
+    if (config.contains("locales") && config.at("locales").is_object())
+        for (const auto& locale : config.at("locales").object_range()) {
+            const auto path = "/localization/locales/" + escape_pointer(locale.key());
+            const auto key = project_key(path);
+            graph.node(key, path, std::string(locale.key()));
+            if (!locale.value().contains("fontStack") || !locale.value().at("fontStack").is_array())
+                continue;
+            std::size_t index = 0;
+            for (const auto& family : locale.value().at("fontStack").array_range()) {
+                if (!family.is_string())
+                    continue;
+                const auto target =
+                    "/typography/fontFamilies/" + escape_pointer(family.as<std::string>());
+                graph.edge(key, project_key(target), path + "/fontStack/" + std::to_string(index++),
+                           target, "typography-family");
+            }
+        }
+}
+
 ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manifest)
 {
     ManifestGraphContribution result;
@@ -2501,6 +2522,21 @@ struct ProjectSession::ResidentSemanticGraph {
             if (incomplete.contains("i18n/locales/" + locale + ".yaml"))
                 return false;
         auto delta = empty_graph_delta();
+        Builder previous_typography, next_typography;
+        if (old_fragment != localization_fragments.end() && old_fragment->second.value)
+            add_locale_typography(previous_typography, *old_fragment->second.value);
+        add_locale_typography(next_typography, value);
+        delta["nodes"] = array_delta(previous_typography.nodes, next_typography.nodes);
+        delta["edges"] = array_delta(previous_typography.edges, next_typography.edges);
+        const auto structural_edges = delta.at("edges");
+        for (const auto* operation : {"removed", "added"})
+            for (const auto& edge : structural_edges.at(operation).array_range())
+                if (text_edge_counts.contains(edge.at("id").as<std::string>()))
+                    return false;
+        for (const auto& node : delta.at("nodes").at("removed").array_range())
+            text_environment.node_keys.erase(node.at("keyText").as<std::string>());
+        for (const auto& node : delta.at("nodes").at("added").array_range())
+            text_environment.node_keys.insert(node.at("keyText").as<std::string>());
         for (const auto& locale : affected_locales) {
             for (const auto& [id, label] : message_labels) {
                 const auto key = localization_key(locale, id);
@@ -2545,6 +2581,10 @@ struct ProjectSession::ResidentSemanticGraph {
             return false;
         if (!replace_texts(replacements, delta))
             return false;
+        for (const auto& edge : structural_edges.at("removed").array_range())
+            nontext_edges.erase(edge.at("id").as<std::string>());
+        for (const auto& edge : structural_edges.at("added").array_range())
+            nontext_edges.insert(edge.at("id").as<std::string>());
         localization_fragments.insert_or_assign(
             "i18n/project.yaml",
             LocalizationFragment{"working:" + state.source_json, value, state.valid});
@@ -3707,7 +3747,7 @@ bool ProjectSession::advance_semantic_graph_owners(const std::set<std::string>& 
     auto& resident = *semantic_graph_;
     // Optional root membership and its complete dependency contribution are
     // rebuilt together. Typography edits are infrequent configuration edits.
-    if (affected.contains("typography") || affected.contains("i18n/project.yaml"))
+    if (affected.contains("typography"))
         return false;
     std::set<std::string> structural, fixed;
     for (const auto& owner : affected) {
@@ -4187,24 +4227,8 @@ std::string ProjectSession::rebuild_semantic_graph(std::uint64_t expected_revisi
             }
         }
     }
-    if (const auto config = localization_source("i18n/project.yaml");
-        config && config->contains("locales") && config->at("locales").is_object())
-        for (const auto& locale : config->at("locales").object_range()) {
-            const auto path = "/localization/locales/" + escape_pointer(locale.key());
-            const auto key = project_key(path);
-            graph.node(key, path, std::string(locale.key()));
-            if (!locale.value().contains("fontStack") || !locale.value().at("fontStack").is_array())
-                continue;
-            std::size_t index = 0;
-            for (const auto& family : locale.value().at("fontStack").array_range()) {
-                if (!family.is_string())
-                    continue;
-                const auto target =
-                    "/typography/fontFamilies/" + escape_pointer(family.as<std::string>());
-                graph.edge(key, project_key(target), path + "/fontStack/" + std::to_string(index++),
-                           target, "typography-family");
-            }
-        }
+    if (const auto config = localization_source("i18n/project.yaml"))
+        add_locale_typography(graph, *config);
     Json occurrences = Json::array();
     std::map<std::string, std::string> supplemental_sources;
     const auto& named_cursors = manifest_graph.named_cursors;

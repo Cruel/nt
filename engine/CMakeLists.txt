@@ -113,6 +113,11 @@ list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
 )
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
+if(MSVC)
+    # Focused preview's typed resource and presentation transport exceeds
+    # the standard COFF object section count in both Debug and Release.
+    set_property(SOURCE src/host/focused_preview_presenter.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 target_link_libraries(noveltea_engine PRIVATE noveltea_xxhash)
 if(NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER)
     target_sources(noveltea_engine PRIVATE

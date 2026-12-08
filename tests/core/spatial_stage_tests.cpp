@@ -201,6 +201,8 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
                                            .material = std::nullopt,
                                            .color = Color{1, 1, 1, 1},
                                            .bounds = {0, 0, 20, 20}});
+    sprite.attachments.emplace_back(
+        StageText{.content = {InlineText{"label"}, TextMarkup::Plain}, .bounds = {0, 0, 20, 20}});
     sprite.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("region"),
                                                 .shape = Rect{0, 0, 20, 20},
                                                 .alpha_mask = std::nullopt,
@@ -223,7 +225,7 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
                                               {0, 0, 100, 100}, snapshot.desired);
     REQUIRE(frame);
-    REQUIRE(frame.value().sprites.size() == 1);
+    REQUIRE(frame.value().sprites.size() == 2);
     REQUIRE(frame.value().regions.size() == 1);
     const auto& draw = frame.value().sprites.front();
     // At z=100, d=100: pan=10, zoom=0.5. World (30,10) maps to (35,30).
@@ -233,20 +235,24 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     CHECK(draw.corners[2].y == Approx(40));
     StageEvaluationSamples padded;
     padded.text_effect_padding.emplace(draw.node, 4.0f);
-    const auto padded_canvas = evaluate_canvas_output(
-        snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100}, {}, padded);
+    const auto padded_canvas =
+        evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100},
+                               snapshot.desired, padded);
     REQUIRE(padded_canvas);
-    const auto& padded_draw = padded_canvas.value().sprites.front();
+    REQUIRE(padded_canvas.value().sprites.size() == 2);
+    CHECK(padded_canvas.value().sprites.front().visual.bounds == Rect{0, 0, 20, 20});
+    const auto& padded_draw = padded_canvas.value().sprites[1];
     CHECK(padded_draw.visual.bounds == Rect{-4, -4, 28, 28});
     CHECK(padded_draw.corners[0].x == Approx(33));
     CHECK(padded_draw.corners[2].y == Approx(42));
     CHECK_FALSE(padded_draw.text_culled);
     padded.disposable[draw.node].position = Vec3{1000, 0, 0};
     const auto offscreen = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
-                                                  {0, 0, 100, 100}, {}, padded);
+                                                  {0, 0, 100, 100}, snapshot.desired, padded);
     REQUIRE(offscreen);
-    REQUIRE(offscreen.value().sprites.size() == 1);
-    CHECK(offscreen.value().sprites.front().text_culled);
+    REQUIRE(offscreen.value().sprites.size() == 2);
+    CHECK_FALSE(offscreen.value().sprites.front().text_culled);
+    CHECK(offscreen.value().sprites[1].text_culled);
     CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
     CHECK_FALSE(
         pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));

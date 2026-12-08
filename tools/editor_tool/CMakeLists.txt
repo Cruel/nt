@@ -48,6 +48,14 @@ add_library(noveltea_tooling_native STATIC
     tooling_daemon_broker.cpp
     tooling_daemon_broker.hpp
     tooling_native_project_validation.cpp
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project_save_contract.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_flow_prediction.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_resources.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_messages.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_shared.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_programs.cpp"
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_authoring_dialogue_interaction.cpp"
     tooling_native_project_shader_validation.cpp
     tooling_native_project_shader_validation.hpp
     tooling_native_project_commands.cpp
@@ -127,6 +135,8 @@ elseif(APPLE)
     target_link_libraries(noveltea_tooling_native PRIVATE "-framework CoreServices")
 endif()
 target_include_directories(noveltea_tooling_native PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE
+    "${CMAKE_SOURCE_DIR}/tools/project_authoring"
+    "${CMAKE_BINARY_DIR}/tools/project_authoring"
     "${NOVELTEA_EMBEDDED_SHADERC_INCLUDE_DIR}"
     "${CMAKE_SOURCE_DIR}/engine/src")
 if(TARGET bgfx::bimg)
@@ -586,7 +596,7 @@ if(BUILD_TESTING)
         set_tests_properties(native_cli_cache_writer_editor_interop PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform_commands.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"
             "$<TARGET_FILE:noveltea-cli-windows-pe-certify>")
     add_test(NAME native_cli_agent_tools

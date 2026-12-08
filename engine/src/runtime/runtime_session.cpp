@@ -1295,6 +1295,19 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     auto gameplay_ui = std::move(*view.value_if());
     std::optional<std::string> required_room_description;
     auto room_diagnostics = m_kernel->take_room_presentation_diagnostics();
+    // Directed Room Changes deliberately bypass false guards. Their warning
+    // is observable but is not a failed Room presentation or a rollback.
+    core::Diagnostics room_warnings;
+    std::erase_if(room_diagnostics, [&](const core::Diagnostic& diagnostic) {
+        if (diagnostic.severity != core::ErrorSeverity::Warning &&
+            diagnostic.severity != core::ErrorSeverity::Info)
+            return false;
+        room_warnings.push_back(diagnostic);
+        return true;
+    });
+    if (!room_warnings.empty() && m_kernel->state().room_visit())
+        work.observations.emplace_back(core::RoomPresentationDiagnosticObservation{
+            m_kernel->state().room_visit()->room, std::move(room_warnings)});
     const bool retain_previous_presentation = !room_diagnostics.empty();
     if (!room_diagnostics.empty()) {
         const auto& pending = m_kernel->pending_presentation_operation();
