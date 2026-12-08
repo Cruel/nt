@@ -10,11 +10,6 @@
 
 namespace noveltea::bgfx_backend {
 
-enum class GlyphAtlasFormat {
-    R8,
-    Rgba8
-};
-
 struct GlyphCacheKey {
     uint32_t font = 0;
     uint32_t glyph_id = 0;
@@ -61,7 +56,7 @@ struct AtlasPage {
 
 class BgfxGlyphAtlas {
 public:
-    BgfxGlyphAtlas(text::TextEngine& engine, GlyphAtlasFormat format);
+    explicit BgfxGlyphAtlas(text::TextEngine& engine);
     ~BgfxGlyphAtlas();
     BgfxGlyphAtlas(const BgfxGlyphAtlas&) = delete;
     BgfxGlyphAtlas& operator=(const BgfxGlyphAtlas&) = delete;
@@ -78,7 +73,6 @@ private:
     void evict_page(uint16_t page);
 
     text::TextEngine& m_text;
-    GlyphAtlasFormat m_format;
     text::GlyphAtlasPool m_atlas;
     std::vector<AtlasPage> m_pages;
     std::unordered_map<GlyphCacheKey, CachedGlyph, GlyphCacheKeyHash> m_glyphs;

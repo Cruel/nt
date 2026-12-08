@@ -2,12 +2,18 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { SAVE_UNIT_IDS } from '@/project/save-unit-registry';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
@@ -28,7 +34,6 @@ const emptyTypography: AuthoringTypography = {
   styles: {},
   fallbackFontStack: [],
 };
-const selectClass = 'block w-full rounded border bg-background px-2 py-1';
 
 export function eligibleStyleParents(styles: AuthoringTypography['styles'], id: string): string[] {
   return Object.keys(styles).filter((candidate) => {
@@ -58,22 +63,30 @@ function Choice({
 }) {
   const { t } = useTranslation('workspace');
   const emptyLabel = empty === undefined ? t('typographyEditor.inherit') : empty;
+  const items = [
+    ...(emptyLabel !== null ? [{ value: '', label: emptyLabel }] : []),
+    ...options.map((id) => ({ value: id, label: id })),
+  ];
   return (
-    <label className="block space-y-1">
-      {label}
-      <select
-        className={selectClass}
+    <div className="space-y-1">
+      <span>{label}</span>
+      <Select
+        items={items}
         value={value ?? ''}
-        onChange={(event) => onChange(event.target.value || undefined)}
+        onValueChange={(next) => onChange(next || undefined)}
       >
-        {emptyLabel !== null && <option value="">{emptyLabel}</option>}
-        {options.map((id) => (
-          <option key={id} value={id}>
-            {id}
-          </option>
-        ))}
-      </select>
-    </label>
+        <SelectTrigger aria-label={label} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {items.map((item) => (
+            <SelectItem key={item.value} value={item.value}>
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -141,12 +154,14 @@ function StyleFields({
   style,
   typography,
   project,
+  disabled,
   onChange,
 }: {
   id: string;
   style: TextStyle;
   typography: AuthoringTypography;
   project: AuthoringProject;
+  disabled: boolean;
   onChange: (patch: Partial<TextStyle>) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -242,11 +257,11 @@ function StyleFields({
       {(['outline', 'shadow', 'glow'] as const).map((effect) => (
         <div key={effect} className="space-y-2">
           <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
+            <Switch
+              disabled={disabled}
               checked={!!style[effect]}
-              onChange={(event) => {
-                if (!event.target.checked) onChange({ [effect]: undefined });
+              onCheckedChange={(checked) => {
+                if (!checked) onChange({ [effect]: undefined });
                 else if (effect === 'outline') onChange({ outline: { color: '#000000', size: 1 } });
                 else if (effect === 'shadow')
                   onChange({ shadow: { color: '#000000', offset: { x: 2, y: 2 }, softness: 1 } });
@@ -399,12 +414,6 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
   const instanceId = useProjectStore((state) => state.projectInstanceId);
   const failure = useCommandStore((state) => state.nativeMutationFailure);
   const pending = useCommandStore((state) => state.nativeMutationPending);
-  const diagnostics = useNativeProjectDiagnostics().filter(
-    (item) =>
-      item.sourcePath === 'typography.yaml' ||
-      item.path === '/typography' ||
-      item.path?.startsWith('/typography/'),
-  );
   const typography = project?.typography ?? emptyTypography;
   const [familyId, setFamilyId] = useState('');
   const [styleId, setStyleId] = useState('');
@@ -464,6 +473,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
     (id) => project.assets[id]?.data.kind === 'font',
   );
   function commit(edit: (next: AuthoringTypography) => void) {
+    if (failure || pending) return;
     const before = project?.typography;
     try {
       const next = structuredClone(before ?? emptyTypography);
@@ -518,7 +528,6 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
             {error}
           </p>
         )}
-        {diagnostics.length > 0 && <DiagnosticList items={diagnostics} />}
         <fieldset disabled={!!failure || pending} className="space-y-4">
           <Choice
             label={t('typographyEditor.defaultFamily')}
@@ -630,11 +639,10 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                 />
               ))}
               <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
+                <Switch
+                  disabled={!!failure || pending}
                   checked={family.syntheticStyles}
-                  onChange={(event) => {
-                    const value = event.target.checked;
+                  onCheckedChange={(value) => {
                     commit((next) => {
                       next.fontFamilies[selectedFamily]!.syntheticStyles = value;
                     });
@@ -684,6 +692,7 @@ export function TypographyEditor({ tab }: WorkbenchEditorProps) {
                 style={style}
                 typography={typography}
                 project={project}
+                disabled={!!failure || pending}
                 onChange={(patch) =>
                   commit((next) => {
                     next.styles[selectedStyle] = { ...next.styles[selectedStyle], ...patch };

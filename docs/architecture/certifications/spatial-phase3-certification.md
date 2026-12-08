@@ -148,6 +148,28 @@ also needs physical subpixel measurements on ordinary Canvas, flattened
 surfaces and UI targets. Prior benchmark and cross-platform evidence must
 not be attributed to the corrected revision.
 
+## Second review corrections
+
+Following `959ba640e`, the Stage Text inspector now uses the maintained locale
+resources and shared Select controls. Typography uses shared Select/Switch
+controls and leaves ordinary native validation findings in Problems. The #607
+control inventory and regression witnesses cover the changed callbacks.
+Rich-text decoding rejects malformed or missing document, run and page fields
+without changing the output. The glyph atlas is exclusively R8, with the former
+unused RGBA8 path and byte-width configuration removed. Both draw paths use
+the canonical text vertex layout, and the dead CPU glow mix is removed.
+Agent Kit examples use `--sample`; ADR 0007 and #718 explicitly require paired
+`[speed ...]...[/speed]` spans, preserving the existing grammar.
+
+- Rebuilt Linux Debug player, sandbox, text and content tests. Targeted results:
+  33 text-engine cases (3,633 assertions), 13 rich-text cases (275 assertions),
+  and both Linux texture-sampling capture/readback tests passed.
+- Editor: 50 targeted Stage, Typography, inspector and localization tests passed;
+  TypeScript, lint, formatting, Select contract and control coverage passed.
+- These are focused post-review witnesses, not a fresh Phase 3 benchmark or
+  complete cross-platform qualification. The distinct texture override and
+  span-color CLI capture gate and physical Stage subpixel witnesses remain #741.
+
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing

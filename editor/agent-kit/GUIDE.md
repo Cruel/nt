@@ -76,7 +76,7 @@ options. Use `render layout <id>` for a standalone document or fragment host
 with authored defaults and restricted initialization. Use `render room <id>`
 for the initial declared Room presentation, including its authored Stage stack
 or implicit Canvas and pure compose hooks, without gameplay entry or lifecycle
-execution. Use `render text-style <id>` with optional `--sample-text <text>`
+execution. Use `render text-style <id>` with optional `--sample <text>`
 to capture the authored Text Style using static ActiveText markup. Composition
 Text Style input values in `--inputs` are objects of the form
 `{"kind":"text-style","id":"style-id"}` and must belong to the declared

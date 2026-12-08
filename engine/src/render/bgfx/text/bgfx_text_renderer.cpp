@@ -122,23 +122,6 @@ struct ActiveTextDrawBatch {
     std::vector<uint16_t> indices;
 };
 
-Color active_text_glow_color(Color base, float glow)
-{
-    const float intensity = std::clamp(glow, 0.0f, 1.0f);
-    if (intensity <= 0.0f) {
-        return base;
-    }
-
-    constexpr Color warm_glow = Color::from_rgba8(255, 210, 78);
-    const float mix_amount = 0.65f * intensity;
-    base.r =
-        std::clamp(base.r + (warm_glow.r - base.r) * mix_amount + 0.20f * intensity, 0.0f, 1.0f);
-    base.g =
-        std::clamp(base.g + (warm_glow.g - base.g) * mix_amount + 0.14f * intensity, 0.0f, 1.0f);
-    base.b = std::clamp(base.b + (warm_glow.b - base.b) * mix_amount, 0.0f, 1.0f);
-    return base;
-}
-
 float effective_alpha(const TextStyle& style)
 {
     return std::clamp(style.color.a * style.alpha, 0.0f, 1.0f);
@@ -161,7 +144,7 @@ Vec2 transform_point(Vec2 point, Vec2 origin, const Transform2D& transform)
 class BgfxTextRenderer {
 public:
     explicit BgfxTextRenderer(const assets::AssetManager& assets)
-        : m_assets(assets), m_text(assets), m_atlas(m_text, bgfx_backend::GlyphAtlasFormat::R8)
+        : m_assets(assets), m_text(assets), m_atlas(m_text)
     {
     }
     bool initialize();
@@ -409,14 +392,7 @@ void BgfxTextRenderer::draw_text(const TextLayout& layout, bool viewport_local_t
             }
         }
     }
-    bgfx::VertexLayout vertex_layout;
-    vertex_layout.begin()
-        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord1, 4, bgfx::AttribType::Float)
-        .add(bgfx::Attrib::TexCoord2, 4, bgfx::AttribType::Float)
-        .end();
+    const auto vertex_layout = bgfx_backend::active_text_vertex_layout();
 
     const Rect physical_bounds =
         reference_to_text_target_raster(layout.bounds, viewport_local_target);
@@ -593,8 +569,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
         const float y0 = pivot_y + (base_y0 - pivot_y) * visual_scale;
         const float x1 = x0 + glyph_width;
         const float y1 = y0 + glyph_height;
-        const Color color = active_text_glow_color(
-            visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
+        const Color color = visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color;
         const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
         const uint16_t base = static_cast<uint16_t>(vertices.size());
         vertices.push_back({x0, y0, glyph->u0, glyph->v0, color.r, color.g, color.b, alpha});
@@ -650,8 +625,7 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
             auto& vertices = batch.vertices;
             if (vertices.size() > std::numeric_limits<uint16_t>::max() - 4u)
                 return;
-            const Color color = active_text_glow_color(
-                visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color, 0.0f);
+            const Color color = visual.diff ? Color::from_rgba8(255, 214, 92) : visual.color;
             const float alpha = std::clamp(visual.alpha * color.a, 0.0f, 1.0f);
             const uint16_t base = static_cast<uint16_t>(vertices.size());
             vertices.push_back({x0, y0, 0.5f, 0.5f, color.r, color.g, color.b, alpha});

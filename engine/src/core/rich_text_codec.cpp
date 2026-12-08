@@ -147,6 +147,11 @@ template<class T> bool read_optional(const nlohmann::json& object, std::string_v
     return true;
 }
 
+template<class T> bool read_required(const nlohmann::json& object, std::string_view key, T& out)
+{
+    return json_access::member(object, key) != nullptr && read_optional(object, key, out);
+}
+
 bool decode_color(const nlohmann::json& value, RichTextColor& color)
 {
     return value.is_object() && read_optional(value, "r", color.r) &&
@@ -192,20 +197,24 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
         return false;
 
     RichTextDocument document;
-    document.source = json_access::value_or(value, "source", std::string());
-    document.plain_text = json_access::value_or(value, "plain_text", std::string());
+    if (!read_required(value, "source", document.source) ||
+        !read_required(value, "plain_text", document.plain_text))
+        return false;
 
     const auto runs = value.find("runs");
-    if (runs != value.end()) {
+    if (runs == value.end())
+        return false;
+    {
         if (!runs->is_array())
             return false;
         for (const auto& run_value : *runs) {
             if (!run_value.is_object())
                 return false;
             RichTextRun run;
-            run.text = json_access::value_or(run_value, "text", std::string());
-            run.new_group = json_access::value_or(run_value, "new_group", false);
-            run.start_on_new_line = json_access::value_or(run_value, "start_on_new_line", false);
+            if (!read_required(run_value, "text", run.text) ||
+                !read_required(run_value, "new_group", run.new_group) ||
+                !read_required(run_value, "start_on_new_line", run.start_on_new_line))
+                return false;
 
             const auto style_value = run_value.find("style");
             if (style_value != run_value.end()) {
@@ -294,16 +303,23 @@ bool decode_rich_text_document(const nlohmann::json& value, RichTextDocument& ou
     }
 
     const auto page_breaks = value.find("page_breaks");
-    if (page_breaks != value.end()) {
+    if (page_breaks == value.end())
+        return false;
+    {
         if (!page_breaks->is_array())
             return false;
         for (const auto& break_value : *page_breaks) {
             if (!break_value.is_object())
                 return false;
-            document.page_breaks.push_back(RichTextPageBreak{
-                json_access::value_or(break_value, "run_index", std::size_t{}),
-                json_access::value_or(break_value, "delay_ms", 0),
-            });
+            RichTextPageBreak page;
+            if (!read_required(break_value, "run_index", page.run_index) ||
+                !read_required(break_value, "delay_ms", page.delay_ms) ||
+                page.run_index > document.runs.size() || page.delay_ms < 0 ||
+                page.delay_ms > 60000 ||
+                (!document.page_breaks.empty() &&
+                 page.run_index < document.page_breaks.back().run_index))
+                return false;
+            document.page_breaks.push_back(page);
         }
     }
 

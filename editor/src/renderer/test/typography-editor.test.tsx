@@ -1,6 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { I18nextProvider } from 'react-i18next';
+import userEvent from '@testing-library/user-event';
+import {
+  currentNativeProjectDiagnostics,
+  refreshNativeProjectDiagnostics,
+} from '@/project/native-project-diagnostics';
 import { createTestI18n } from '@/i18n/test-utils';
 import { TypographyEditor, eligibleStyleParents } from '@/editors/typography/TypographyEditor';
 import { TypographyPreviewControls } from '@/editors/typography/TypographyPreviewControls';
@@ -26,6 +31,68 @@ afterEach(() => {
 });
 
 describe('Typography workspace', () => {
+  it('uses shared controls to edit the default style and effects', async () => {
+    const user = userEvent.setup();
+    const project = createAuthoringProject();
+    project.typography = {
+      fontFamilies: {},
+      styles: { body: { size: 24 } },
+      fallbackFontStack: [],
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<TypographyEditor tab={buildTypographyTab()} />);
+    await user.click(screen.getByRole('combobox', { name: 'Default Text Style' }));
+    await user.click(await screen.findByRole('option', { name: 'body' }));
+    const typography = () => useProjectStore.getState().admittedProject?.typography;
+    await waitFor(() => expect(typography()?.defaultStyle).toBe('body'));
+    await user.click(screen.getByRole('switch', { name: 'outline' }));
+    await waitFor(() =>
+      expect(typography()?.styles.body?.outline).toEqual({ color: '#000000', size: 1 }),
+    );
+    act(() => useCommandStore.setState({ nativeMutationPending: true }));
+    expect(screen.getByRole('switch', { name: 'outline' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+    await user.click(screen.getByRole('switch', { name: 'outline' }));
+    expect(typography()?.styles.body?.outline).toEqual({ color: '#000000', size: 1 });
+  });
+
+  it('leaves ordinary native validation findings to the shared diagnostics surface', async () => {
+    const project = createAuthoringProject();
+    project.typography = {
+      fontFamilies: {},
+      styles: { body: { size: 24 } },
+      fallbackFontStack: [],
+    };
+    admitNativeRendererCommandFixture(project);
+    const finding = {
+      code: 'typography.test',
+      severity: 'warning' as const,
+      path: '/typography/styles/body',
+      category: 'Typography',
+      message: 'A project validation witness.',
+    };
+    const previous = Object.getOwnPropertyDescriptor(window.noveltea, 'nativeProjectValidate');
+    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
+      configurable: true,
+      value: vi.fn().mockResolvedValue({ diagnostics: [finding] }),
+    });
+    try {
+      await act(async () => {
+        await refreshNativeProjectDiagnostics(true);
+      });
+      expect(currentNativeProjectDiagnostics()).toEqual([
+        { ...finding, observedAgainst: 'working' },
+      ]);
+      render(<TypographyEditor tab={buildTypographyTab()} />);
+      expect(screen.queryByText(finding.message)).not.toBeInTheDocument();
+    } finally {
+      if (previous) Object.defineProperty(window.noveltea, 'nativeProjectValidate', previous);
+      else Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
+    }
+  });
+
   it('updates typography labels when the editor language changes', async () => {
     const project = createAuthoringProject();
     project.typography = {

@@ -4,10 +4,7 @@
 
 namespace noveltea::bgfx_backend {
 
-BgfxGlyphAtlas::BgfxGlyphAtlas(text::TextEngine& engine, GlyphAtlasFormat format)
-    : m_text(engine), m_format(format), m_atlas(format == GlyphAtlasFormat::R8 ? 1u : 4u)
-{
-}
+BgfxGlyphAtlas::BgfxGlyphAtlas(text::TextEngine& engine) : m_text(engine) {}
 
 BgfxGlyphAtlas::~BgfxGlyphAtlas() { clear(); }
 
@@ -19,7 +16,7 @@ void BgfxGlyphAtlas::clear()
     }
     m_pages.clear();
     m_glyphs.clear();
-    m_atlas = text::GlyphAtlasPool(m_format == GlyphAtlasFormat::R8 ? 1u : 4u);
+    m_atlas = text::GlyphAtlasPool{};
     m_atlas_diagnostics.clear();
 }
 
@@ -36,11 +33,10 @@ bgfx::TextureHandle BgfxGlyphAtlas::ensure_page(uint16_t page_index)
         m_pages.resize(static_cast<size_t>(page_index) + 1u);
     auto& page = m_pages[page_index];
     if (!bgfx::isValid(page.texture)) {
-        const bool r8 = m_format == GlyphAtlasFormat::R8;
-        const auto format = r8 ? bgfx::TextureFormat::R8 : bgfx::TextureFormat::RGBA8;
+        constexpr auto format = bgfx::TextureFormat::R8;
         if (!bgfx::isTextureValid(0, false, 1, format, BGFX_TEXTURE_NONE))
             return BGFX_INVALID_HANDLE;
-        std::vector<uint8_t> zeroes(static_cast<size_t>(extent) * extent * (r8 ? 1u : 4u), 0);
+        std::vector<uint8_t> zeroes(static_cast<size_t>(extent) * extent, 0);
         page.texture = bgfx::createTexture2D(extent, extent, false, 1, format,
                                              BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, nullptr);
         if (bgfx::isValid(page.texture)) {
@@ -126,10 +122,7 @@ const CachedGlyph* BgfxGlyphAtlas::ensure(FontHandle font, uint32_t glyph_id,
     }
 
     if (bitmap->width > 0 && bitmap->height > 0) {
-        const auto upload = text::make_padded_glyph_upload(*bitmap, text::GlyphAtlasPool::padding,
-                                                           m_format == GlyphAtlasFormat::R8
-                                                               ? text::GlyphUploadFormat::R8
-                                                               : text::GlyphUploadFormat::Rgba8);
+        const auto upload = text::make_padded_glyph_upload(*bitmap, text::GlyphAtlasPool::padding);
         const auto& pixels = upload.pixels;
         bgfx::updateTexture2D(texture, 0, 0, static_cast<uint16_t>(rect.x - upload.glyph_x),
                               static_cast<uint16_t>(rect.y - upload.glyph_y), upload.width,

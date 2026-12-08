@@ -88,11 +88,6 @@ struct GlyphAtlasUpload {
     std::vector<uint8_t> pixels;
 };
 
-enum class GlyphUploadFormat {
-    R8,
-    Rgba8
-};
-
 struct FontFaceAccess {
     void* ft_face = nullptr;
     void* hb_font = nullptr;
@@ -164,8 +159,8 @@ private:
 [[nodiscard]] std::optional<size_t> unibreak_marker_index_for_boundary(std::string_view value,
                                                                        size_t offset);
 [[nodiscard]] bool is_utf8_boundary(std::string_view value, size_t offset);
-[[nodiscard]] GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap, uint16_t padding,
-                                                        GlyphUploadFormat format);
+[[nodiscard]] GlyphAtlasUpload make_padded_glyph_upload(const GlyphBitmap& bitmap,
+                                                        uint16_t padding);
 
 struct AtlasRect {
     uint16_t page = 0;
@@ -216,7 +211,6 @@ public:
         bool recycled = false;
     };
 
-    explicit GlyphAtlasPool(size_t bytes_per_texel = 1);
     [[nodiscard]] Allocation allocate(uint32_t width, uint32_t height, GlyphRasterMode tier);
     void pin(uint16_t page);
     [[nodiscard]] std::vector<uint16_t> begin_frame();
@@ -235,7 +229,7 @@ private:
     [[nodiscard]] std::optional<AtlasRect> place(uint16_t index, uint16_t width, uint16_t height);
     [[nodiscard]] std::optional<uint16_t>
     eviction_candidate(std::optional<GlyphRasterMode> replacing) const;
-    size_t m_page_bytes;
+    static constexpr size_t m_page_bytes = static_cast<size_t>(page_extent) * page_extent;
     uint64_t m_clock = 0;
     std::vector<Page> m_pages;
 };
