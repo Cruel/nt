@@ -1,4 +1,5 @@
 #include "noveltea/presentation/room_presentation.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
@@ -182,6 +183,29 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         definition.exits.push_back({exit.id, condition_token(exit.condition), exit.direction,
                                     text_token(exit.label.source), exit.target});
 
+    if (const auto* spatial = project.spatial()) {
+        const auto mounts = spatial->room_mounts.find(visit.room);
+        if (mounts != spatial->room_mounts.end()) {
+            for (const auto& mount : mounts->second) {
+                const auto stage = spatial->stages.find(mount.stage);
+                if (stage == spatial->stages.end())
+                    return Result<RoomPresentationResolution, Diagnostics>::failure(
+                        error("room_resolution.missing_stage", "Mounted Stage is missing"));
+                RoomStageResolveDraft stage_draft{mount.stage, mount.slot, {}};
+                const auto collect = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                         StageNodePath parent) -> void {
+                    for (const auto& node : nodes) {
+                        auto path = parent;
+                        path.push_back(node.id);
+                        stage_draft.nodes.emplace(path, StageNodeResolveFields{});
+                        self(self, node.children, std::move(path));
+                    }
+                };
+                collect(collect, stage->second.nodes, {});
+                definition.stage_drafts.push_back(std::move(stage_draft));
+            }
+        }
+    }
     RoomPresentationStateView state_view;
     for (const auto& character : state.character_world()) {
         const auto* location = std::get_if<compiled::RoomLocation>(&character.location);
@@ -237,7 +261,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                           "Room text token is outside the definition view"));
             return resolve_text(*texts[token]);
         },
-        mode == RoomPresentationResolveMode::StagedScene ? nullptr : composition);
+        composition);
     if (!resolved)
         return resolved;
 
@@ -485,7 +509,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
                                 .interactables = {},
                                 .props = {},
                                 .environments = {},
-                                .overlays = {}};
+                                .overlays = {},
+                                .stage_drafts = room.stage_drafts};
     for (const auto& overlay : room.overlays) {
         auto enabled = evaluate(overlay.condition);
         if (!enabled)
@@ -617,6 +642,11 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
                  environment.scroll_per_second, environment.opacity, environment.visible});
     }
     if (composition != nullptr) {
+        for (const auto& stage : draft.stage_drafts) {
+            auto resolved = composition->resolve_stage(visit, stage, draft);
+            if (!resolved)
+                return Result<RoomPresentationResolution, Diagnostics>::failure(resolved.error());
+        }
         auto composed = composition->compose(visit, draft);
         if (!composed)
             return Result<RoomPresentationResolution, Diagnostics>::failure(composed.error());
@@ -744,7 +774,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
                                           std::move(draft.props),
                                           std::move(draft.environments),
                                           std::move(draft.overlays),
-                                          {}};
+                                          {},
+                                          std::move(draft.stage_drafts)};
     return Result<RoomPresentationResolution, Diagnostics>::success(
         {std::move(presentation), std::move(view), std::move(subjects)});
 }

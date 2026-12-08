@@ -439,7 +439,8 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
                                                                      const nlohmann::json& value,
                                                                      std::string_view pointer)
 {
-    if (!decoder.object(value, pointer, {"color", "durationMs", "kind", "skippable"}))
+    if (!decoder.object(value, pointer,
+                        {"color", "durationMs", "kind", "skippable", "resetContinuous"}))
         return std::nullopt;
     const auto* kind_value = decoder.member(value, "kind", pointer);
     const auto* duration_value = decoder.member(value, "durationMs", pointer);
@@ -472,7 +473,14 @@ std::optional<RoomNavigationTransition> decode_navigation_transition(Decoder& de
                       std::string(pointer));
         return std::nullopt;
     }
-    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
+    bool reset = false;
+    if (const auto it = value.find("resetContinuous"); it != value.end()) {
+        const auto parsed = decoder.boolean(*it, pointer_child(pointer, "resetContinuous"));
+        if (!parsed)
+            return std::nullopt;
+        reset = *parsed;
+    }
+    return RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, reset};
 }
 } // namespace
 

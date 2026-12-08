@@ -2493,9 +2493,18 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
 
 TEST_CASE("GameHost preserves committed UI when deferred publication is canceled or fails")
 {
-    bool reject_font = false;
+    bool reject_texture = false;
+    bool cut = false;
     SECTION("backend reset cancels a pending publication") {}
-    SECTION("late ActiveText regular face failure rejects the candidate") { reject_font = true; }
+    SECTION("late destination texture failure rejects the timed candidate")
+    {
+        reject_texture = true;
+    }
+    SECTION("Cut mandatory asset failure rolls back before hooks")
+    {
+        reject_texture = true;
+        cut = true;
+    }
     jobs::InlineJobExecutor executor;
     struct ExecutorShutdown {
         jobs::InlineJobExecutor& exec;
@@ -2514,33 +2523,101 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     text::TextEngine text_engine(assets);
     text::TextFontAssetLoader fonts(assets, text_engine);
     assets.bind_font_loader(&fonts);
+    class FailingTextureTask final : public assets::AssetPreparationTask<assets::TextureAsset> {
+    public:
+        assets::ResidencyCost estimated_cost_on_owner() const noexcept override
+        {
+            return {.prepared_cpu_bytes = 1};
+        }
+        jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
+        {
+            return {.status = jobs::JobStepStatus::Failed,
+                    .diagnostics = {{.code = "test.destination_texture_failed",
+                                     .message = "Destination texture failed preparation"}}};
+        }
+        core::Result<assets::PreparedAsset<assets::TextureAsset>, core::Diagnostics>
+        finalize_on_owner() noexcept override
+        {
+            return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                core::Diagnostics>::failure({{.code =
+                                                                  "test.destination_texture_failed",
+                                                              .message = "Texture unavailable"}});
+        }
+    };
+    class FailingTextureLoader final : public assets::TextureAssetLoader {
+    public:
+        std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+        create_texture_preparation_task(const assets::TextureAssetRequest&) override
+        {
+            return std::make_unique<FailingTextureTask>();
+        }
+    } textures;
+    assets.bind_texture_loader(&textures);
 
     auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
     REQUIRE_FALSE(project.is_discarded());
     project["definitions"]["rooms"][0]["exits"][0]["transition"] = {
-        {"color", "#000000"}, {"durationMs", 250}, {"kind", "fade"}, {"skippable", true}};
-    if (reject_font) {
-        project["resources"]["assets"].push_back({{"id", "late-font"},
-                                                  {"kind", "font"},
-                                                  {"path", "assets/fonts/late.ttf"},
+        {"color", cut ? nlohmann::json(nullptr) : nlohmann::json("#000000")},
+        {"durationMs", cut ? 0 : 250},
+        {"kind", cut ? "cut" : "fade"},
+        {"skippable", true}};
+    project["properties"].push_back({{"id", "hook-count"},
+                                     {"label", "Hook Count"},
+                                     {"description", ""},
+                                     {"type", "integer"},
+                                     {"nullable", false},
+                                     {"defaultValue", 0},
+                                     {"enumValues", nlohmann::json::array()},
+                                     {"scope", "global"}});
+    project["resources"]["scripts"].push_back(
+        {{"id", "navigation-hooks"},
+         {"source",
+          {{"kind", "inline-lua"},
+           {"source",
+            "return { before_enter = function() "
+            "assert(Game.set_prop('hook-count', 1)); "
+            "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
+            "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}}}});
+    project["definitions"]["rooms"][1]["scriptHooks"] =
+        nlohmann::json::array({{{"hook", "before-enter"},
+                                {"handler",
+                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
+                                  {"export", "before_enter"}}}},
+                               {{"hook", "after-enter"},
+                                {"handler",
+                                 {{"module", {{"kind", "script"}, {"id", "navigation-hooks"}}},
+                                  {"export", "after_enter"}}}}});
+    project["stages"] = nlohmann::json::parse(R"([
+      {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node"}]}
+    ])");
+    project["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+    })");
+    if (reject_texture) {
+        project["resources"]["assets"].push_back({{"id", "late-image"},
+                                                  {"kind", "image"},
+                                                  {"path", "assets/images/late.png"},
+                                                  {"sampling", "nearest"},
+                                                  {"width", 16},
+                                                  {"height", 16},
                                                   {"aliases", nlohmann::json::array()}});
-        project["typography"]["fontFamilies"]["late-font"] = {
-            {"regular", {{"kind", "asset"}, {"id", "late-font"}}}, {"syntheticStyles", true}};
-        if (!project["typography"].contains("fallbackFontStack"))
-            project["typography"]["fallbackFontStack"] = nlohmann::json::array();
-        if (!project["typography"].contains("styles"))
-            project["typography"]["styles"] = nlohmann::json::object();
-        project["definitions"]["rooms"][1]["description"] = {
-            {"markup", "active-text"},
-            {"source", {{"kind", "inline"}, {"text", "[font=late-font]Hall room.[/font]"}}}};
+        project["stages"].push_back(nlohmann::json::parse(R"({
+          "id":"destination","space":"canvas-2d","nodes":[
+            {"id":"camera","camera":{"projection":"canvas-2d"}},
+            {"id":"sprite","visual":{"kind":"image","image":{"kind":"asset","id":"late-image"}}}
+          ]})"));
+        project["roomStageMounts"]["hall"].push_back(
+            {{"slotId", "destination"}, {"stage", {{"kind", "stage"}, {"id", "destination"}}}});
     }
     const auto fixture = project.dump();
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
     project_assets->add("navigable.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-reset-pending-test");
-    if (reject_font)
-        project_assets->add("assets/fonts/late.ttf", assets::AssetBytes{1, 2, 3, 4},
-                            "game-host-invalid-font");
+    if (reject_texture)
+        project_assets->add("assets/images/late.png", assets::AssetBytes{1, 2, 3, 4},
+                            "game-host-invalid-texture");
     assets.mount("project", project_assets);
 
     FakeScriptInvocationPort scripts;
@@ -2618,11 +2695,16 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         host.runtime_presentation().bind_mandatory_asset_gate(&gate);
         return core::Result<void, core::Diagnostics>::success();
     };
-    REQUIRE(host.load_compiled_project({.logical_path = "project:/navigable.json",
-                                        .runtime_locale = "en",
-                                        .load_title_screen = false,
-                                        .stop_runtime_after_load = false},
-                                       hooks));
+    auto loaded = host.load_compiled_project({.logical_path = "project:/navigable.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false},
+                                             hooks);
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
+                                          << diagnostic.source_path);
+    REQUIRE(loaded);
     for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
         (void)executor.dispatch_owner_completions(1024);
         if (!executor.advance_one_step())
@@ -2633,6 +2715,16 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     REQUIRE(host.runtime_publication());
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
     CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
+    const auto hook_count = core::PropertyId::create("hook-count").value();
+    REQUIRE(host.running_game());
+    auto& session = host.running_game()->session();
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{0}});
+    REQUIRE(host.runtime_publication()->presentation.stages);
+    const auto source_stages = host.runtime_publication()->presentation.stages;
+    REQUIRE(source_stages->stages.size() == 1);
+    CHECK(source_stages->stages.front().key ==
+          core::continuous_stage_mount_key(core::StageId::create("shared").value()));
     const auto initial_revision = host.runtime_publication()->revision;
     REQUIRE(runtime_ui.gameplay_values);
     const auto committed_ui = *runtime_ui.gameplay_values;
@@ -2649,10 +2741,17 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     (void)host.advance({.frame_clock = *frame.value_if(),
                         .effective_gameplay_pause = {},
                         .runtime_input_admitted = true});
+    for (const auto& diagnostic : host.runtime_diagnostics())
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(host.runtime_presentation().mandatory_assets_pending());
     CHECK(host.runtime_publication()->revision == initial_revision);
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{1}});
+    CHECK_FALSE(session.presentation_state().background_overrides().empty());
+    if (cut)
+        CHECK_FALSE(session.presentation_state().blocker());
 
-    if (reject_font) {
+    if (reject_texture) {
         for (std::size_t iteration = 0; iteration < 1024; ++iteration) {
             (void)executor.dispatch_owner_completions(1024);
             if (!executor.advance_one_step())
@@ -2665,6 +2764,14 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         CHECK_FALSE(host.runtime_presentation().mandatory_assets_pending());
         REQUIRE(host.runtime_publication());
         CHECK(host.runtime_publication()->revision == initial_revision);
+        CHECK(host.runtime_publication()->presentation.stages == source_stages);
+        CHECK(session.gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        CHECK(session.presentation_state().background_overrides().empty());
+        REQUIRE(std::holds_alternative<core::RoomMode>(session.presentation_state().mode()));
+        CHECK(std::get<core::RoomMode>(session.presentation_state().mode()).room.text() == "start");
+        CHECK_FALSE(session.presentation_state().blocker());
+        CHECK(session.presentation_state().room_visits(core::RoomId::create("hall").value()) == 0);
         REQUIRE(runtime_ui.gameplay_values);
         CHECK(runtime_ui.gameplay_values->revision == committed_ui.revision);
         REQUIRE(runtime_ui.gameplay_values->view.room);
@@ -2672,8 +2779,7 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         CHECK(runtime_ui.gameplay_values->view.room->description ==
               committed_ui.view.room->description);
         CHECK(assets.leased_font_on_owner(system_font));
-        CHECK_FALSE(
-            assets.leased_font_on_owner({.alias = "late-font", .source_path = std::nullopt}));
+        CHECK_FALSE(assets.leased_texture_on_owner({.path = "project:/assets/images/late.png"}));
         host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
         gate.clear_package_on_owner();
         return;
@@ -2690,6 +2796,9 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     CHECK(std::get<core::RoomMode>(host.running_game()->session().presentation_state().mode())
               .room.text() == "start");
     CHECK_FALSE(host.running_game()->session().presentation_state().blocker());
+    CHECK(session.gateway().global_property(hook_count).value() ==
+          core::RuntimeValue{std::int64_t{0}});
+    CHECK(session.presentation_state().background_overrides().empty());
     const auto slot = core::TypedSaveSlotId::manual(1);
     auto saved = host.submit_runtime_input(core::RuntimeInputMessage{core::SaveRuntimeInput{slot}});
     CHECK(saved.accepted());

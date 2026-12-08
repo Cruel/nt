@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 
 #include <functional>
@@ -48,6 +49,10 @@ struct RoomStageSource {
     bool output_visible = true;
     const RoomStageOrigins* origins = nullptr;
     const RoomStageGeometry* bounded_geometry = nullptr;
+    std::optional<RoomVisitInstanceId> continuous_reset = std::nullopt;
+    std::span<const RoomStageResolveDraft> stage_drafts = {};
+    const StageDesiredState* desired_transforms = nullptr;
+    std::span<const ScenePresentationOwner> inherited_overlays = {};
 };
 
 // The caller owns the occurrence lifetime. Failed resolution leaves the old stack intact.

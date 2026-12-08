@@ -60,9 +60,15 @@ struct ShellPresentationOwner {
     auto operator<=>(const ShellPresentationOwner&) const = default;
 };
 
+struct ContinuousStagePresentationOwner {
+    StageId stage;
+    auto operator<=>(const ContinuousStagePresentationOwner&) const = default;
+};
+
 using PresentationOwner =
     std::variant<ScenePresentationOwner, DialoguePresentationOwner, CurrentRoomPresentationOwner,
-                 RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner>;
+                 RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner,
+                 ContinuousStagePresentationOwner>;
 
 enum class PresentationAuthority : std::uint8_t {
     Gameplay,

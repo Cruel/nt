@@ -65,6 +65,7 @@ public:
 class MotionTestResources final : public WorldPresentationResourceResolver {
 public:
     bool fail_missing_asset = false;
+    unsigned retained_asset_resolves = 0;
     std::shared_ptr<CountingTextureLeaseControl> lease_control =
         std::make_shared<CountingTextureLeaseControl>();
 
@@ -82,6 +83,7 @@ public:
             result.texture = assets::TextureAsset{
                 .handle = 22, .path = "project:/blink-wide.png", .width = 80, .height = 48};
         } else if (asset && asset->text() == "retained-asset") {
+            ++retained_asset_resolves;
             result.logical_size = Size{64.0f, 64.0f};
             lease_control->retain_pin_on_owner();
             result.texture_lease =
@@ -496,6 +498,176 @@ TEST_CASE("Ambient Motion Track epochs retain phase across compatible republishe
     stages.realize(make_clock(1000, 1000, 0, 0));
     CHECK(command_origin(*find_node_command(*stages.frame(), actor_occ)).x ==
           Catch::Approx(0.0f).margin(0.05f));
+}
+
+TEST_CASE("Continuous Room Stage reconciliation retains texture residency and ambient phase",
+          "[spatial][stage-backend][room-continuity]")
+{
+    MotionTestResources resources;
+    StagePresentationBackend backend(resources);
+    const auto shared = id<StageId>("shared");
+    const auto local = id<StageId>("local");
+    const auto room_a = id<RoomId>("a");
+    const auto room_b = id<RoomId>("b");
+    const auto empty = id<RoomId>("empty");
+    const auto broken = id<RoomId>("broken");
+    const auto alias_a = id<StageMountSlotId>("first");
+    const auto alias_b = id<StageMountSlotId>("second");
+    const auto local_slot = id<StageMountSlotId>("local");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{400, 300}, 1, 100}});
+    StageNode actor{.id = id<StageNodeId>("actor")};
+    actor.attachments.emplace_back(
+        Visual{.source = compiled::ImageVisual{id<AssetId>("retained-asset")},
+               .color = Color{1, 1, 1, 1},
+               .bounds = Rect{0, 0, 40, 40}});
+    const auto track_id = id<MotionTrackId>("drift");
+    MotionTrack track{
+        .id = track_id,
+        .duration_ms = 1000,
+        .root = MotionSegment{1000, MotionKeyframes{{{}, MotionProperty::Position, {}},
+                                                    {{0, Vec3{0, 0, 0}}, {1000, Vec3{200, 0, 0}}}}},
+        .loop = MotionTrackLoop::Loop,
+        .blend = MotionBlend::Replace,
+        .playback_rate = 1,
+        .clock = LayoutClockDomain::Gameplay};
+    SpatialDefinitions defs;
+    defs.motion_tracks.emplace(track_id, track);
+    defs.stages.emplace(shared, Stage{shared,
+                                      StageSpace::Canvas2D,
+                                      {camera, actor},
+                                      {{{{}, {camera.id}}, ViewportOutput{}}},
+                                      {},
+                                      StageContinuity::Continuous});
+    defs.stages.emplace(
+        local,
+        Stage{local, StageSpace::Canvas2D, {camera}, {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const auto bad_stage = id<StageId>("bad");
+    auto bad_actor = actor;
+    std::get<Visual>(bad_actor.attachments.front()).source =
+        compiled::ImageVisual{id<AssetId>("broken-asset")};
+    defs.stages.emplace(bad_stage, Stage{bad_stage,
+                                         StageSpace::Canvas2D,
+                                         {camera, bad_actor},
+                                         {{{{}, {camera.id}}, ViewportOutput{}}}});
+    defs.room_mounts.emplace(room_a,
+                             std::vector<RoomStageMount>{{alias_a, shared}, {local_slot, local}});
+    defs.room_mounts.emplace(room_b,
+                             std::vector<RoomStageMount>{{local_slot, local}, {alias_b, shared}});
+    defs.room_mounts.emplace(
+        broken, std::vector<RoomStageMount>{{alias_b, shared}, {local_slot, bad_stage}});
+    defs.room_mounts.emplace(empty, std::vector<RoomStageMount>{});
+
+    const StageNodeKey key{continuous_stage_mount_key(shared), {{}, {actor.id}}};
+    const StageMotionState motion{
+        {key, BoundStageNodeMotion{MotionTrackRef{MotionTrackRefKind::Record, track_id}, true, 1}}};
+    StageOccurrences occurrences;
+    const RoomStageCatalog catalog{{400, 300}, {}, {}, {}};
+    const RoomStageGeometry geometry{};
+    const PresentationLoweringDraft draft{};
+    auto candidate = [&](const RoomId& room, unsigned visit, bool reset = false,
+                         bool visible = true) {
+        const auto visit_id = RoomVisitInstanceId::from_number(visit);
+        const RoomStageSource source{CurrentRoomPresentationOwner{visit_id, room},
+                                     room,
+                                     nullptr,
+                                     draft,
+                                     {},
+                                     {},
+                                     visible,
+                                     nullptr,
+                                     &geometry,
+                                     reset ? std::optional{visit_id} : std::nullopt};
+        auto projected = RoomStageProjection::prepare(occurrences, catalog, {source}, defs);
+        REQUIRE(projected);
+        if (projected.value().resolve(key))
+            REQUIRE(projected.value().bind_desired_motion(motion));
+        return std::move(projected).value();
+    };
+    auto publish = [&](StageOccurrences next, unsigned revision) {
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(next.snapshot()),
+                                  PresentationSnapshotRevision::from_number(revision),
+                                  Size{400, 300}));
+        occurrences = std::move(next);
+        backend.retain_only({});
+    };
+    publish(candidate(room_a, 1), 1);
+    const auto occurrence = occurrences.resolve(key)->occurrence;
+    const auto local_a =
+        occurrences
+            .resolve({{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), room_a},
+                       local_slot},
+                      {{}, {camera.id}}})
+            ->occurrence;
+    backend.realize(make_clock(0, 0));
+    backend.realize(make_clock(250, 250, 250, 250));
+    REQUIRE(find_node_command(*backend.frame(), occurrence));
+    CHECK(command_origin(*find_node_command(*backend.frame(), occurrence)).x ==
+          Catch::Approx(50).margin(0.05));
+    const StageSpriteKey sprite_key{occurrence, 0};
+    REQUIRE(backend.frame()->sprites.at(sprite_key).displayed_lease);
+    const auto* asset = &**backend.frame()->sprites.at(sprite_key).displayed_lease;
+    const auto initial_resolves = resources.retained_asset_resolves;
+    const auto initial_pins = resources.lease_control->pin_count;
+    REQUIRE(initial_pins > 0);
+
+    // A failed destination must not replace the live frame, its residency, or its clock.
+    resources.fail_missing_asset = true;
+    auto rejected = candidate(broken, 2);
+    CHECK_FALSE(backend.reconcile(std::make_shared<const StageSnapshot>(rejected.snapshot()),
+                                  PresentationSnapshotRevision::from_number(2), Size{400, 300}));
+    CHECK(backend.revision() == PresentationSnapshotRevision::from_number(1));
+    CHECK(resources.lease_control->pin_count == initial_pins);
+    CHECK(&**backend.frame()->sprites.at(sprite_key).displayed_lease == asset);
+    resources.fail_missing_asset = false;
+
+    publish(candidate(room_b, 2), 3);
+    CHECK(occurrences.resolve(key)->occurrence == occurrence);
+    CHECK(occurrences
+              .resolve({{CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(2), room_b},
+                         local_slot},
+                        {{}, {camera.id}}})
+              ->occurrence != local_a);
+    CHECK(occurrences.snapshot().stages.back().key == key.mount);
+    REQUIRE(backend.frame()->sprites.at(sprite_key).displayed_lease);
+    CHECK(&**backend.frame()->sprites.at(sprite_key).displayed_lease == asset);
+    CHECK(asset->handle == 77);
+    CHECK(resources.retained_asset_resolves == initial_resolves);
+    CHECK(resources.lease_control->pin_count == initial_pins);
+    backend.realize(make_clock(350, 350, 100, 100));
+    REQUIRE(find_node_command(*backend.frame(), occurrence));
+    CHECK(command_origin(*find_node_command(*backend.frame(), occurrence)).x ==
+          Catch::Approx(70).margin(0.05));
+
+    publish(candidate(room_b, 2, false, false), 4);
+    CHECK(occurrences.resolve(key)->occurrence == occurrence);
+    CHECK_FALSE(find_node_command(*backend.frame(), occurrence));
+    CHECK(&**backend.frame()->sprites.at(sprite_key).displayed_lease == asset);
+    publish(candidate(room_b, 2), 5);
+    CHECK(resources.retained_asset_resolves == initial_resolves);
+    backend.realize(make_clock(350, 350));
+    REQUIRE(find_node_command(*backend.frame(), occurrence));
+    CHECK(command_origin(*find_node_command(*backend.frame(), occurrence)).x ==
+          Catch::Approx(70).margin(0.05));
+
+    publish(candidate(room_b, 3, true), 6);
+    const auto reset_occurrence = occurrences.resolve(key)->occurrence;
+    CHECK(reset_occurrence != occurrence);
+    backend.realize(make_clock(350, 350));
+    REQUIRE(find_node_command(*backend.frame(), reset_occurrence));
+    CHECK(command_origin(*find_node_command(*backend.frame(), reset_occurrence)).x ==
+          Catch::Approx(0).margin(0.05));
+    publish(candidate(empty, 4), 7);
+    CHECK_FALSE(occurrences.resolve(key));
+    CHECK(resources.lease_control->pin_count == 0);
+    backend.realize(make_clock(600, 600, 250, 250));
+    publish(candidate(room_a, 5), 8);
+    const auto remounted = occurrences.resolve(key)->occurrence;
+    CHECK(remounted != reset_occurrence);
+    backend.realize(make_clock(600, 600));
+    REQUIRE(find_node_command(*backend.frame(), remounted));
+    CHECK(command_origin(*find_node_command(*backend.frame(), remounted)).x ==
+          Catch::Approx(0).margin(0.05));
 }
 
 TEST_CASE("Additive ambient Motion Track composes exactly atop finite stage-motion and NodeBlend "

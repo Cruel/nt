@@ -1309,6 +1309,7 @@ const roomNavigationTransitionSchema = strict({
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
+  resetContinuous: z.boolean().optional(),
 });
 const roomExitSchema = strict({
   condition: compiledConditionSchema,
@@ -2838,6 +2839,7 @@ export const compiledProjectWireSchema = strict({
       strict({
         id,
         space: z.enum(['canvas-2d', 'world-3d']),
+        continuity: z.enum(['room-local', 'continuous']).optional(),
         nodes: z.array(stageNodeWireSchema),
         outputs: z.array(spatialOutputSchema).optional(),
         motionTracks: z.array(compiledMotionTrackSchema).optional(),
@@ -2863,6 +2865,7 @@ export const compiledProjectWireSchema = strict({
         strict({
           slotId: id,
           stage: typedReference('stage'),
+          camera: id.optional(),
           signalBindings: z
             .array(
               strict({

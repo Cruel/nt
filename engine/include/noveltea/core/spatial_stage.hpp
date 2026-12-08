@@ -15,7 +15,6 @@
 
 namespace noveltea::core {
 
-using StageId = StrongId<struct StageIdTag>;
 using InputRegionId = StrongId<struct InputRegionIdTag>;
 using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
 using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
@@ -23,6 +22,11 @@ using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
 enum class StageSpace {
     Canvas2D,
     World3D
+};
+
+enum class StageContinuity {
+    RoomLocal,
+    Continuous
 };
 
 struct AuthoredStageNodeId {
@@ -238,6 +242,7 @@ struct Stage {
     std::vector<StageNode> nodes;
     std::vector<StageOutput> outputs;
     std::vector<MotionTrack> motion_tracks = {};
+    StageContinuity continuity = StageContinuity::RoomLocal;
 };
 
 struct Composition {
@@ -250,6 +255,7 @@ struct Composition {
 struct StageMount {
     StageMountKey key;
     StageId stage;
+    std::optional<RoomVisitInstanceId> reset = std::nullopt;
 };
 
 struct RoomCompositionSignalBinding {
@@ -263,6 +269,8 @@ struct RoomStageMount {
     StageMountSlotId slot;
     StageId stage;
     std::vector<RoomCompositionSignalBinding> signal_bindings = {};
+    // An absent camera represents inherit, not an override of the authored output.
+    std::optional<StageNodeId> camera = std::nullopt;
 };
 
 // Derived provenance from the owning Composition contract, not serialized
@@ -308,6 +316,7 @@ struct MountedStage {
     std::vector<StageOutput> outputs;
     std::vector<MotionTrack> motion_tracks = {};
     std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
+    std::optional<RoomVisitInstanceId> reset = std::nullopt;
     bool operator==(const MountedStage&) const = default;
 };
 
@@ -600,6 +609,15 @@ struct SpatialDefinitions {
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
 };
+
+[[nodiscard]] const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,
+                                                               const RoomId& room,
+                                                               const StageId& stage);
+[[nodiscard]] StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
+                                                       const PresentationOwner& owner,
+                                                       const StageMountSlotId& slot);
+[[nodiscard]] bool valid_continuous_stage_node(const SpatialDefinitions& spatial,
+                                               const StageNodeKey& key);
 
 // Runtime overrides address public Stage mounts, not private Composition descendants.
 [[nodiscard]] const StageNode* find_public_composition_mount(const SpatialDefinitions& spatial,

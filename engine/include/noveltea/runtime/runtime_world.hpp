@@ -205,7 +205,8 @@ public:
     set_interactable_visible(const core::InteractableInstanceId& id, bool visible);
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
-    commit_room_navigation(const core::RoomPresentationResolution& target);
+    commit_room_navigation(const core::RoomPresentationResolution& target,
+                           bool reset_continuous = false);
 
 private:
     [[nodiscard]] core::Result<void, core::Diagnostics>

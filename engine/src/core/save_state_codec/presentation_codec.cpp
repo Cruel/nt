@@ -153,6 +153,8 @@ nlohmann::json encode_presentation_owner(const SavedPresentationOwner& owner)
                 return {{"kind", "current-room"}, {"room", value.room.text()}};
             else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>)
                 return {{"kind", "room"}, {"room", value.room.text()}};
+            else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>)
+                return {{"kind", "continuous-stage"}, {"stage", value.stage.text()}};
             else
                 return {{"kind", "session"}};
         },
@@ -210,6 +212,15 @@ decode_presentation_owner(Decoder& d, const nlohmann::json& value, std::string_v
         if (*kind == "current-room")
             return SavedCurrentRoomPresentationOwner{std::move(*room)};
         return SavedRoomPresentationOwner{std::move(*room)};
+    }
+    if (*kind == "continuous-stage") {
+        d.object(value, pointer, {"kind", "stage"});
+        const auto* stage_value = d.member(value, "stage", pointer);
+        auto stage =
+            stage_value ? d.id<StageId>(*stage_value, child(pointer, "stage")) : std::nullopt;
+        if (stage)
+            return SavedContinuousStagePresentationOwner{std::move(*stage)};
+        return std::nullopt;
     }
     if (*kind == "session") {
         d.object(value, pointer, {"kind"});

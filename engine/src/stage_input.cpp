@@ -37,8 +37,9 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
             continue;
         if (stage.space == core::StageSpace::Canvas2D) {
             const auto* owner = std::get_if<core::CurrentRoomPresentationOwner>(&stage.key.owner);
-            if (!snapshot || snapshot->mode != core::PresentationRuntimeMode::Room || !owner ||
-                owner->room != snapshot->current_room)
+            if (!snapshot || snapshot->mode != core::PresentationRuntimeMode::Room ||
+                (!std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner) &&
+                 (!owner || owner->room != snapshot->current_room)))
                 return std::nullopt;
         }
         for (const auto& attachment : node->attachments)

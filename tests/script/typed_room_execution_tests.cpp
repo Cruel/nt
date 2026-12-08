@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
@@ -112,6 +114,11 @@ void drive_to_room(TypedExecutionKernel& kernel, const core::RoomId& room,
 {
     for (std::size_t iteration = 0; iteration < 64; ++iteration) {
         auto outcome = kernel.run_until_blocked(1, locale);
+        if (std::holds_alternative<core::FlowPresentationBoundaryOutcome>(outcome)) {
+            REQUIRE(kernel.pending_presentation_operation());
+            kernel.commit_pending_presentation();
+            continue;
+        }
         if (const auto* blocked = std::get_if<core::FlowBlockedOutcome>(&outcome)) {
             if (const auto* script = std::get_if<core::ScriptFlowBlocker>(&blocked->blocker)) {
                 auto resumed = kernel.resume_script(script->owner, script->handle);
@@ -487,8 +494,10 @@ TEST_CASE("typed Room navigation preserves serialized atomic lifecycle order")
     REQUIRE(
         std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(1, "en")));
     CHECK(active_transition(*kernel).position.stage == core::RoomTransitionStage::CommitRoomSwitch);
-    REQUIRE(
-        std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(1, "en")));
+    REQUIRE(std::holds_alternative<core::FlowPresentationBoundaryOutcome>(
+        kernel->run_until_blocked(1, "en")));
+    REQUIRE(kernel->pending_presentation_operation());
+    kernel->commit_pending_presentation();
     CHECK(active_transition(*kernel).position.stage == core::RoomTransitionStage::AfterLeave);
     CHECK(kernel->state().room_visits(id<core::RoomId>("hall")) == 1);
     REQUIRE(
@@ -633,7 +642,7 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         CHECK(std::holds_alternative<core::EndedMode>(kernel->state().mode()));
     }
 
-    SECTION("hook failure retains the exact precommit cursor")
+    SECTION("hook failure rolls back the precommit state to the usable source")
     {
         RuntimeFixture fixture;
         install_room_scripts(fixture, true, false, true);
@@ -649,10 +658,9 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
             kernel->run_until_blocked(3, "en")));
         const auto failed = kernel->run_until_blocked(1, "en");
         REQUIRE(std::holds_alternative<core::FlowFaultOutcome>(failed));
-        CHECK(active_transition(*kernel).position.stage == core::RoomTransitionStage::BeforeLeave);
-        CHECK(active_transition(*kernel).position.next_effect == 0);
-        CHECK_FALSE(active_transition(*kernel).position.awaiting_completion);
-        REQUIRE(kernel->flow().discard_fault());
+        CHECK(kernel->state().flow_stack().empty());
+        CHECK_FALSE(kernel->state().execution_fault());
+        CHECK(kernel->state().room_visits(id<core::RoomId>("hall")) == 0);
         CHECK(std::get<core::RoomMode>(kernel->state().mode()).room == id<core::RoomId>("start"));
     }
 
@@ -678,6 +686,10 @@ TEST_CASE("typed Room lifecycle rejection and failures preserve the room-switch 
         auto kernel = std::move(created).value();
         drive_to_room(*kernel, id<core::RoomId>("start"));
         REQUIRE(kernel->navigate(id<core::RoomExitId>("north-exit")));
+        const auto candidate = kernel->run_until_blocked(32, "en");
+        REQUIRE(std::holds_alternative<core::FlowPresentationBoundaryOutcome>(candidate));
+        REQUIRE(kernel->pending_presentation_operation());
+        kernel->commit_pending_presentation();
         const auto failed = kernel->run_until_blocked(32, "en");
         REQUIRE(std::holds_alternative<core::FlowFaultOutcome>(failed));
         CHECK(active_transition(*kernel).position.stage == core::RoomTransitionStage::AfterEnter);
@@ -803,8 +815,8 @@ TEST_CASE("Room lifecycle Hook Registry handlers cannot yield")
         std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(3, "en")));
     const auto failed = kernel->run_until_blocked(1, "en");
     REQUIRE(std::holds_alternative<core::FlowFaultOutcome>(failed));
-    CHECK(active_transition(*kernel).position.stage == core::RoomTransitionStage::BeforeLeave);
-    REQUIRE(kernel->flow().discard_fault());
+    CHECK(kernel->state().flow_stack().empty());
+    CHECK_FALSE(kernel->state().execution_fault());
     CHECK(std::get<core::RoomMode>(kernel->state().mode()).room == id<core::RoomId>("start"));
 }
 
@@ -902,6 +914,274 @@ TEST_CASE("typed Room flow targets run lifecycle and Trait-backed Properties hav
     CHECK(kernel->state().room_visit()->entry_cause == core::RoomEntryCause::DirectedRoomChange);
     CHECK(kernel->state().room_visit()->source_room == id<core::RoomId>("start"));
     CHECK_FALSE(kernel->state().room_visit()->entry_exit);
+}
+
+TEST_CASE("Continuous Stage save restores durable overrides without running Room lifecycle",
+          "[spatial][save][room]")
+{
+    RuntimeFixture fixture;
+    install_room_scripts(fixture);
+    auto document = load_document("comprehensive.json");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}},
+        {"id":"alternate","camera":{"projection":"canvas-2d"}},
+        {"id":"object"}
+      ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
+                    "target":{"kind":"viewport"}}]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"},"camera":"alternate"}],
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+    })");
+    auto project = decode_document(std::move(document), "continuous-save");
+    auto created = test_support::create_execution_kernel(project, fixture.runtime);
+    REQUIRE(created);
+    auto kernel = std::move(created).value();
+    const auto start = id<core::RoomId>("start");
+    const auto hall = id<core::RoomId>("hall");
+    drive_to_room(*kernel, start);
+    const auto stage = id<core::StageId>("shared");
+    const core::StageNodeKey key{core::continuous_stage_mount_key(stage),
+                                 {{}, {id<core::StageNodeId>("object")}}};
+    const core::StageNodeKey camera{key.mount, {{}, {id<core::StageNodeId>("alternate")}}};
+    const core::TransformOverride transform{.position = Vec3{12, 34, 0}};
+    REQUIRE(kernel->state().set_stage_node_transform(project, key, transform));
+    REQUIRE(kernel->state().set_stage_node_motion(project, key, core::DisabledStageNodeMotion{}));
+    REQUIRE(kernel->state().set_stage_node_transform(project, camera, transform));
+    core::StageOccurrences live;
+    auto project_live = [&] {
+        core::StageProjectionTransaction transaction{live};
+        REQUIRE(kernel->refresh_room_presentation("en"));
+        REQUIRE(core::PresentationProjector::prepare(project, kernel->world(), kernel->state(),
+                                                     &kernel->room_presentation()->presentation,
+                                                     nullptr, &transaction));
+        REQUIRE(transaction.candidate);
+        live = std::move(*transaction.candidate);
+        REQUIRE(live.snapshot().outputs.size() == 1);
+        CHECK(live.snapshot().outputs.front().camera == live.resolve(camera)->occurrence);
+    };
+    project_live();
+    const auto retained = live.resolve(camera)->occurrence;
+    REQUIRE(kernel->navigate(id<core::RoomExitId>("north-exit")));
+    drive_to_room(*kernel, hall);
+    project_live();
+    CHECK(live.resolve(camera)->occurrence == retained);
+    REQUIRE(kernel->state().stage_desired_state().at(key) == transform);
+    const auto snapshot = core::make_save_state(project, kernel->state());
+    REQUIRE(snapshot);
+    const auto encoded = core::encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 2);
+    CHECK(rows[0]["owner"] == nlohmann::json{{"kind", "continuous-stage"}, {"stage", "shared"}});
+    CHECK(rows[0]["slot"] == "continuous");
+    CHECK(rows[1]["motion"]["mode"] == "disabled");
+    auto decoded = core::decode_save_state(project, encoded.value(), "continuous-save.json");
+    REQUIRE(decoded);
+    auto restored = core::FlowExecutor::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(std::holds_alternative<core::RoomMode>(restored.value().mode()));
+    CHECK(std::get<core::RoomMode>(restored.value().mode()).room == hall);
+    CHECK(restored.value().room_visit() == kernel->state().room_visit());
+    CHECK(restored.value().room_entry_sequence() == kernel->state().room_entry_sequence());
+    CHECK(restored.value().stage_desired_state().at(key) == transform);
+    CHECK(restored.value().stage_desired_state().at(camera) == transform);
+    CHECK(restored.value().stage_motion_state() == kernel->state().stage_motion_state());
+    core::StageOccurrences before;
+    REQUIRE(before.recompose(*project.spatial(), {{key.mount, stage}}));
+    core::StageOccurrences after;
+    REQUIRE(after.recompose(*project.spatial(), {{key.mount, stage}}));
+    CHECK(after.resolve(key)->occurrence != before.resolve(key)->occurrence);
+    auto room_draft = core::RoomLoweringDraftBuilder::prepare(
+        project, *kernel->room_presentation(),
+        core::build_room_presentation_visual_catalog(project, kernel->world(),
+                                                     *kernel->room_presentation()));
+    REQUIRE(room_draft);
+    const auto restored_owner = restored.value().current_room_presentation_owner();
+    REQUIRE(restored_owner);
+    const core::RoomStageSource source{*restored_owner,
+                                       hall,
+                                       kernel->world().resolved_configuration(hall),
+                                       room_draft.value(),
+                                       kernel->room_presentation()->presentation.overlays,
+                                       {},
+                                       true,
+                                       nullptr,
+                                       nullptr,
+                                       std::nullopt,
+                                       {},
+                                       &restored.value().stage_desired_state()};
+    auto restored_stages = core::RoomStageProjection::prepare(
+        core::StageOccurrences{}, project, kernel->world(), {source}, *project.spatial());
+    REQUIRE(restored_stages);
+    REQUIRE(restored_stages.value().snapshot().outputs.size() == 1);
+    CHECK(restored_stages.value().snapshot().outputs.front().camera ==
+          restored_stages.value().resolve(camera)->occurrence);
+    CHECK(restored_stages.value().resolve(camera)->occurrence != retained);
+
+    auto invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["slot"] = "second";
+    CHECK_FALSE(core::decode_save_state(project, invalid, "wrong-slot.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["owner"]["stage"] = "not-mounted";
+    CHECK_FALSE(core::decode_save_state(project, invalid, "wrong-owner.json"));
+    invalid = encoded.value();
+    invalid["presentation"]["stageNodes"][0]["address"]["terminal"] = {"missing"};
+    CHECK_FALSE(core::decode_save_state(project, invalid, "wrong-node.json"));
+}
+
+TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scenes",
+          "[spatial][room]")
+{
+    RuntimeFixture fixture;
+    install_room_scripts(fixture);
+    auto document = load_document("comprehensive.json");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}},
+        {"id":"object"}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+    })");
+    document["resources"]["scripts"].push_back(
+        {{"id", "stage-hooks"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+            hooks.register('stage', 'resolve', 'shared', 'stage-hooks', 'resolve')
+            hooks.register('room', 'compose', 'start', 'stage-hooks', 'compose')
+            return {
+                resolve = function(ctx, draft)
+                    local ok, err = Game.set_prop('count', 999)
+                    assert(not ok, 'Stage resolve must not write gameplay')
+                    assert(draft.set_node_position(ctx.slot, 'object', 10, 0, 0))
+                    assert(draft.set_node_visible(ctx.slot, 'object', false))
+                    assert(not draft.set_node_visible('not-admitted', 'object', true))
+                end,
+                compose = function(ctx, draft)
+                    assert(noveltea.stage_presentation.set_node_position('first', 'object', 20, 0, 0))
+                    assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
+                end
+            }
+        )lua"}}}});
+    document["bootstrapModule"] = {{"kind", "script"}, {"id", "stage-hooks"}};
+    for (auto& scene : document["definitions"]["scenes"])
+        if (scene["id"] == "opening")
+            scene["stage"] = {{"kind", "staged-room"},
+                              {"room", {{"kind", "room"}, {"id", "hall"}}}};
+    auto inherited = document["definitions"]["scenes"].front();
+    inherited["id"] = "inherited";
+    inherited["stage"] = {{"kind", "inherited"}};
+    auto intruder = inherited;
+    intruder["id"] = "intruder";
+    intruder["program"]["events"] = nlohmann::json::parse(R"([
+      {"id":"mutate","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+       "completionDependencies":[],"instruction":{"id":"mutate","kind":"stage-motion",
+       "mode":"ambient","action":"disable","enabled":false,"playbackRate":1,"track":null,
+       "owner":"active-room","target":{"slotId":"first",
+          "address":{"compositionInstances":[],"terminal":["object"]}}}}
+    ])");
+    document["definitions"]["scenes"].push_back(std::move(inherited));
+    document["definitions"]["scenes"].push_back(std::move(intruder));
+    auto project = decode_document(std::move(document), "stage-resolve");
+    auto created = test_support::create_execution_kernel(project, fixture.runtime);
+    REQUIRE(created);
+    auto kernel = std::move(created).value();
+    drive_to_room(*kernel, id<core::RoomId>("start"));
+    REQUIRE(kernel->refresh_room_presentation("en"));
+    const auto stage = id<core::StageId>("shared");
+    const auto address = core::StageNodeAddress{{}, {id<core::StageNodeId>("object")}};
+    const core::StageNodeKey key{core::continuous_stage_mount_key(stage), address};
+    core::StageOccurrences occurrences;
+    auto project_stages = [&] {
+        core::StageProjectionTransaction transaction{occurrences};
+        REQUIRE(kernel->room_presentation());
+        REQUIRE(kernel->refresh_scene_stage_presentations("en"));
+        auto projected = core::PresentationProjector::prepare(
+            project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation,
+            &kernel->scene_stage_presentations(), &transaction);
+        REQUIRE(projected);
+        REQUIRE(transaction.candidate);
+        occurrences = std::move(*transaction.candidate);
+    };
+    project_stages();
+    REQUIRE(occurrences.resolve(key));
+    const auto live = occurrences.resolve(key)->occurrence;
+    CHECK(occurrences.resolve(key)->authored_transform.position.x == 20);
+    CHECK(occurrences.resolve(key)->visible);
+    REQUIRE(kernel->state().set_stage_node_transform(project, key, {.position = Vec3{30, 0, 0}}));
+    project_stages();
+    CHECK(occurrences.resolve(key)->occurrence == live);
+    auto evaluated = core::evaluate_stage(occurrences.snapshot().stages.front(),
+                                          occurrences.snapshot().desired, {}, {});
+    REQUIRE(evaluated);
+    const auto node =
+        std::ranges::find(evaluated.value(), live, &core::EvaluatedStageNode::occurrence);
+    REQUIRE(node != evaluated.value().end());
+    CHECK(node->transform.local.position.x == 30);
+    CHECK(kernel->gateway().global_property(id<core::PropertyId>("count")).value() !=
+          core::RuntimeValue{std::int64_t{999}});
+
+    const auto visit = kernel->state().room_visit();
+    REQUIRE(kernel->start_transient(id<core::SceneId>("opening")));
+    REQUIRE(kernel->flow().mark_scene_stage_initialized(id<core::SceneId>("opening")));
+    const auto& scene = std::get<core::SceneFrame>(kernel->state().flow_stack().back());
+    const core::StageNodeKey staged_key{{core::ScenePresentationOwner{scene.frame_id, scene.scene},
+                                         id<core::StageMountSlotId>("second")},
+                                        address};
+    project_stages();
+    REQUIRE(occurrences.resolve(staged_key));
+    CHECK(occurrences.resolve(staged_key)->occurrence != live);
+    CHECK(occurrences.resolve(staged_key)->authored_transform.position.x == 10);
+    CHECK_FALSE(occurrences.resolve(staged_key)->visible);
+    CHECK(occurrences.resolve(key)->occurrence == live);
+    CHECK(kernel->state().room_visit() == visit);
+    CHECK(kernel->state().stage_desired_state().contains(key));
+    REQUIRE(kernel->flow().apply_target(core::FlowTarget{id<core::RoomId>("start")}));
+    project_stages();
+    CHECK_FALSE(occurrences.resolve(staged_key));
+    CHECK(occurrences.resolve(key)->occurrence == live);
+
+    REQUIRE(kernel->start_transient(id<core::SceneId>("inherited")));
+    REQUIRE(kernel->flow().mark_scene_stage_initialized(id<core::SceneId>("inherited")));
+    const auto& inherited_frame = std::get<core::SceneFrame>(kernel->state().flow_stack().back());
+    const core::StageNodeKey overlay_key{
+        {core::ScenePresentationOwner{inherited_frame.frame_id, inherited_frame.scene},
+         id<core::StageMountSlotId>("first")},
+        address};
+    REQUIRE(kernel->state().set_stage_node_transform(project, overlay_key,
+                                                     {.position = Vec3{40, 0, 0}}));
+    REQUIRE(kernel->state().set_stage_node_motion(project, overlay_key,
+                                                  core::DisabledStageNodeMotion{}));
+    project_stages();
+    CHECK(occurrences.resolve(key)->occurrence == live);
+    CHECK(occurrences.snapshot().operation_aliases.at(overlay_key) == key);
+    CHECK(occurrences.snapshot().desired.at(key).position == Vec3{40, 0, 0});
+    CHECK(occurrences.snapshot().desired_motion.contains(key));
+    CHECK(kernel->state().stage_desired_state().at(key).position == Vec3{30, 0, 0});
+    REQUIRE(kernel->flow().apply_target(core::FlowTarget{id<core::RoomId>("start")}));
+    project_stages();
+    CHECK_FALSE(kernel->state().stage_desired_state().contains(overlay_key));
+    CHECK_FALSE(kernel->state().stage_motion_state().contains(overlay_key));
+    CHECK_FALSE(occurrences.snapshot().operation_aliases.contains(overlay_key));
+    CHECK(occurrences.snapshot().desired.at(key).position == Vec3{30, 0, 0});
+    CHECK_FALSE(occurrences.snapshot().desired_motion.contains(key));
+    CHECK(occurrences.resolve(key)->occurrence == live);
+
+    // An inherited child of a staged Scene inherits that invocation, not the
+    // dormant gameplay Room, even when it explicitly names an active-room cue.
+    REQUIRE(kernel->start_transient(id<core::SceneId>("opening")));
+    REQUIRE(kernel->flow().mark_scene_stage_initialized(id<core::SceneId>("opening")));
+    auto caller_position = std::get<core::SceneFrame>(kernel->state().flow_stack().back()).position;
+    REQUIRE(kernel->flow().call_child(id<core::SceneId>("intruder"), caller_position));
+    const auto failed = kernel->run_until_blocked(16, "en");
+    const auto* fault = std::get_if<core::FlowFaultOutcome>(&failed);
+    REQUIRE(fault);
+    CHECK(std::ranges::any_of(fault->diagnostics, [](const auto& diagnostic) {
+        return diagnostic.code == "execution.scene_continuous_stage_isolated";
+    }));
+    CHECK_FALSE(kernel->state().stage_motion_state().contains(key));
 }
 
 } // namespace noveltea::script::test

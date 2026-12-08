@@ -51,13 +51,14 @@ RuntimePresentationModel::resolve_staged_room(const core::CompiledProject& proje
                                               const core::SessionState& state,
                                               const core::RoomId& room,
                                               core::RoomPresentationConditionEvaluator evaluate,
-                                              core::RoomPresentationTextResolver resolve_text) const
+                                              core::RoomPresentationTextResolver resolve_text,
+                                              core::RoomCompositionCallback* composition) const
 {
     core::RoomPresentationResolver resolver;
     const core::RoomVisitContext staged_visit{
         room, std::nullopt, std::nullopt, core::RoomEntryCause::DirectedRoomChange, 1, 1};
     return resolver.resolve(project, world, state, staged_visit, std::move(evaluate),
-                            std::move(resolve_text), nullptr,
+                            std::move(resolve_text), composition,
                             core::RoomPresentationResolveMode::StagedScene);
 }
 

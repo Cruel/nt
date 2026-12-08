@@ -129,6 +129,14 @@ save_presentation_owner(const SessionState& session, const SavedFrameMap& frame_
             } else if constexpr (std::is_same_v<T, RoomPresentationOwner>) {
                 return Result<std::optional<SavedPresentationOwner>, Diagnostics>::success(
                     SavedPresentationOwner{SavedRoomPresentationOwner{value.room}});
+            } else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>) {
+                if (!session.presentation_owner_is_active(value))
+                    return Result<std::optional<SavedPresentationOwner>, Diagnostics>::failure(
+                        Diagnostics{Diagnostic{
+                            .code = "save.invalid_presentation_owner",
+                            .message = "Continuous Stage presentation owner is not mounted"}});
+                return Result<std::optional<SavedPresentationOwner>, Diagnostics>::success(
+                    SavedPresentationOwner{SavedContinuousStagePresentationOwner{value.stage}});
             } else if constexpr (std::is_same_v<T, SessionPresentationOwner>) {
                 if (value.session != session.presentation_session_id())
                     return Result<std::optional<SavedPresentationOwner>, Diagnostics>::failure(
@@ -181,6 +189,12 @@ restore_presentation_owner(const SavedPresentationOwner& owner, const RestoredFr
             } else if constexpr (std::is_same_v<T, SavedRoomPresentationOwner>) {
                 return Result<PresentationOwner, Diagnostics>::success(
                     RoomPresentationOwner{value.room});
+            } else if constexpr (std::is_same_v<T, SavedContinuousStagePresentationOwner>) {
+                const ContinuousStagePresentationOwner restored{value.stage};
+                if (!state.presentation_owner_is_active(restored))
+                    return Result<PresentationOwner, Diagnostics>::failure(invalid_owner(
+                        "Saved continuous Stage is not mounted in the restored Room."));
+                return Result<PresentationOwner, Diagnostics>::success(restored);
             } else {
                 return Result<PresentationOwner, Diagnostics>::success(
                     state.session_presentation_owner());

@@ -237,6 +237,7 @@ runtime::RuntimeCapabilityProfile hook_capability_profile(runtime::ProjectHookKi
     case Hook::RoomCanLeave:
         return runtime::RuntimeCapabilityProfile::SynchronousExpression;
     case Hook::RoomCompose:
+    case Hook::StageResolve:
         return runtime::RuntimeCapabilityProfile::RoomComposition;
     case Hook::RoomRejectEnter:
     case Hook::RoomRejectLeave:
@@ -380,6 +381,8 @@ void push_project_hook_context(lua_State* state,
 {
     lua_createtable(state, 0, 8);
     set_lua_string_field(state, "target", request.target);
+    if (request.stage_slot)
+        set_lua_string_field(state, "slot", request.stage_slot->text());
     if (request.room_transition) {
         const auto& transition = *request.room_transition;
         if (transition.origin)
@@ -397,7 +400,8 @@ void push_project_hook_context(lua_State* state,
     }
     if (request.active_room_context) {
         const auto& active = *request.active_room_context;
-        if (request.hook == runtime::ProjectHookKind::RoomCompose) {
+        if (request.hook == runtime::ProjectHookKind::RoomCompose ||
+            request.hook == runtime::ProjectHookKind::StageResolve) {
             set_lua_string_field(state, "room", active.room.text());
             if (active.source_room)
                 set_lua_string_field(state, "source_room", active.source_room->text());
@@ -1074,14 +1078,18 @@ int ScriptRuntime::project_hook_register_callback(lua_State* state)
     const std::string_view module_id(module_text, module_size);
     const std::string_view export_name(export_text, export_size);
 
-    if (semantic != "room")
+    if (semantic != "room" && semantic != "stage")
         return luaL_error(state, "Hook semantic kind '%s' is unsupported", semantic_text);
     if (module_id.empty() || export_name.empty())
         return luaL_error(state, "Hook handler module and export names must be non-empty");
-    const auto hook = parse_project_hook_kind(hook_name);
+    const auto hook =
+        semantic == "stage"
+            ? (hook_name == "resolve" ? std::optional{runtime::ProjectHookKind::StageResolve}
+                                      : std::nullopt)
+            : parse_project_hook_kind(hook_name);
     if (!hook)
         return luaL_error(state, "Room hook kind '%s' is unsupported", hook_text);
-    const auto selector = parse_room_hook_selector(selector_name);
+    auto selector = parse_room_hook_selector(selector_name);
     if (!selector)
         return luaL_error(
             state,
@@ -1089,6 +1097,8 @@ int ScriptRuntime::project_hook_register_callback(lua_State* state)
             "chapter.*, or '*'",
             selector_text);
 
+    if (semantic == "stage")
+        selector->semantic_kind = runtime::ProjectHookSemanticKind::Stage;
     runtime->m_impl->project_hooks.push_back(runtime::ProjectHookRegistration{
         .hook = *hook,
         .selector = *selector,
@@ -1283,7 +1293,8 @@ core::Result<void, runtime::ScriptInvocationError> ScriptRuntime::freeze_project
 
     if (static_initialization_active())
         std::erase_if(m_impl->project_hooks, [](const auto& registration) {
-            return registration.hook != runtime::ProjectHookKind::RoomCompose;
+            return registration.hook != runtime::ProjectHookKind::RoomCompose &&
+                   registration.hook != runtime::ProjectHookKind::StageResolve;
         });
 
     for (std::size_t index = 0; index < m_impl->project_hooks.size(); ++index) {
@@ -1410,7 +1421,8 @@ ScriptRuntime::invoke_project_hook(const runtime::ProjectHookInvocationRequest& 
 
     push_project_hook_context(state, request);
     int argument_count = 1;
-    if (request.hook == runtime::ProjectHookKind::RoomCompose) {
+    if (request.hook == runtime::ProjectHookKind::RoomCompose ||
+        request.hook == runtime::ProjectHookKind::StageResolve) {
         lua_getglobal(state, "noveltea");
         if (!lua_istable(state, -1)) {
             lua_settop(state, stack_base);
@@ -1418,7 +1430,9 @@ ScriptRuntime::invoke_project_hook(const runtime::ProjectHookInvocationRequest& 
                                               "Room composition API is unavailable",
                                               winner->source_path));
         }
-        lua_getfield(state, -1, "room_presentation");
+        lua_getfield(state, -1,
+                     request.hook == runtime::ProjectHookKind::StageResolve ? "stage_presentation"
+                                                                            : "room_presentation");
         lua_remove(state, -2);
         ++argument_count;
     }

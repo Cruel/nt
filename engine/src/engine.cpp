@@ -160,6 +160,8 @@ std::string presentation_owner_key(const core::PresentationOwner& owner)
                 return std::string{"room/"} + value.room.text();
             else if constexpr (std::is_same_v<T, core::SessionPresentationOwner>)
                 return std::string{"session/"} + std::to_string(value.session.number());
+            else if constexpr (std::is_same_v<T, core::ContinuousStagePresentationOwner>)
+                return std::string{"continuous-stage/"} + value.stage.text();
             else
                 return std::string{"shell/"} + std::to_string(value.scope.number());
         },

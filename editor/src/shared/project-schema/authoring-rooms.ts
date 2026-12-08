@@ -110,6 +110,7 @@ export const roomNavigationTransitionSchema = strict({
   durationMs: z.number().int().nonnegative(),
   color: z.string().nullable(),
   skippable: z.boolean(),
+  resetContinuous: z.boolean().optional(),
 });
 export const roomOverlayDataSchema = strict({
   id: entityIdSchema,

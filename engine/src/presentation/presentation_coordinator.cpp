@@ -419,10 +419,18 @@ Result<void, Diagnostics> qualify_stage_target(FinitePresentationOperation& oper
                                                const RuntimePresentationSnapshot& snapshot)
 {
     auto* effect = std::get_if<StageNodeFiniteEffect>(&operation.effect);
-    if (!effect || effect->target.mount || !snapshot.stages ||
-        snapshot.revision != operation.common.revisions.target)
+    if (!effect || !snapshot.stages || snapshot.revision != operation.common.revisions.target)
         return Result<void, Diagnostics>::success();
     const auto& stages = *snapshot.stages;
+    if (effect->target.mount) {
+        const auto alias = stages.operation_aliases.find(
+            StageNodeKey{*effect->target.mount, effect->target.address});
+        if (alias != stages.operation_aliases.end()) {
+            effect->target.mount = alias->second.mount;
+            effect->target.address = alias->second.address;
+        }
+        return Result<void, Diagnostics>::success();
+    }
     std::set<StageMountKey> visible;
     for (const auto& output : stages.outputs)
         if (const auto* viewport = std::get_if<ViewportOutput>(&output.target);

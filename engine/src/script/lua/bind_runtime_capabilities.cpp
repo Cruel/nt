@@ -1296,6 +1296,45 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
         });
     noveltea["room_presentation"] = room_presentation;
 
+    sol::table stage_presentation = lua.create_table();
+    stage_presentation.set_function(
+        "set_node_visible",
+        [binding](std::string slot, std::string path, bool visible,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::StageMountSlotId>(std::move(slot));
+            if (!parsed)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          std::move(parsed).error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    auto* draft = caps.room_composition_draft();
+                    if (!draft)
+                        return core::Result<void, core::Diagnostics>::failure(
+                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                    return draft->set_stage_node_visible(*parsed.value_if(), path, visible);
+                }));
+        });
+    stage_presentation.set_function(
+        "set_node_position",
+        [binding](std::string slot, std::string path, float x, float y, float z,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            auto parsed = parse_id<core::StageMountSlotId>(std::move(slot));
+            if (!parsed)
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          std::move(parsed).error()));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    auto* draft = caps.room_composition_draft();
+                    if (!draft)
+                        return core::Result<void, core::Diagnostics>::failure(
+                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                    return draft->set_stage_node_position(*parsed.value_if(), path, {x, y, z});
+                }));
+        });
+    noveltea["stage_presentation"] = stage_presentation;
+
     sol::table instances = lua.create_table();
     instances.set_function(
         "create",

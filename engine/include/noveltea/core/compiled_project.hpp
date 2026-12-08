@@ -711,6 +711,7 @@ struct RoomNavigationTransition {
     std::uint64_t duration_ms;
     std::optional<std::string> color;
     bool skippable;
+    bool reset_continuous = false;
 };
 struct RuntimeSettings {
     DisplaySettings display;

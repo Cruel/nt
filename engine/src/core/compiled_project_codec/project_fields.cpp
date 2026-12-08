@@ -1196,7 +1196,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
     std::optional<RoomNavigationTransition> transition;
     if (transition_value &&
         decoder.object(*transition_value, pointer_child(pointer, "roomNavigationTransition"),
-                       {"color", "durationMs", "kind", "skippable"})) {
+                       {"color", "durationMs", "kind", "skippable", "resetContinuous"})) {
         const auto transition_pointer = pointer_child(pointer, "roomNavigationTransition");
         const auto* kind_value = decoder.member(*transition_value, "kind", transition_pointer);
         const auto* duration_value =
@@ -1224,10 +1224,15 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
             skippable_value
                 ? decoder.boolean(*skippable_value, pointer_child(transition_pointer, "skippable"))
                 : std::nullopt;
-        if (kind && duration && color_ok && skippable &&
+        std::optional<bool> reset = false;
+        if (const auto it = transition_value->find("resetContinuous");
+            it != transition_value->end())
+            reset = decoder.boolean(*it, pointer_child(transition_pointer, "resetContinuous"));
+        if (kind && duration && color_ok && skippable && reset &&
             ((*kind == TransitionKind::Cut) == (*duration == 0)) &&
             (*kind == TransitionKind::Fade || !color))
-            transition = RoomNavigationTransition{*kind, *duration, std::move(color), *skippable};
+            transition =
+                RoomNavigationTransition{*kind, *duration, std::move(color), *skippable, *reset};
     }
     if (!display || !accessibility || !cursors || !audio || !inventory || !interaction ||
         !layouts || !title || !transition)

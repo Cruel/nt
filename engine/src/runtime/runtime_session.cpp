@@ -248,6 +248,13 @@ bool pending_is_room_navigation(const PendingPresentationOperation& operation) n
     return std::holds_alternative<PendingRoomNavigationOperation>(operation);
 }
 
+bool pending_is_untimed_publication(const PendingPresentationOperation& operation) noexcept
+{
+    if (const auto* room = std::get_if<PendingRoomNavigationOperation>(&operation))
+        return room->kind == core::compiled::TransitionKind::Cut;
+    return std::holds_alternative<PendingCompositionInputOperation>(operation);
+}
+
 std::optional<core::PresentationOperation> materialize_operation(
     const PendingPresentationOperation& pending, core::PresentationOperationId operation,
     core::PresentationSnapshotRevision source, core::PresentationSnapshotRevision target)
@@ -266,10 +273,12 @@ std::optional<core::PresentationOperation> materialize_operation(
                     return core::SceneTransitionGroupOperation{common, value.kind, value.color,
                                                                value.completion};
                 } else if constexpr (std::is_same_v<T, PendingRoomNavigationOperation>) {
+                    if (value.kind == core::compiled::TransitionKind::Cut)
+                        return std::nullopt;
                     return core::RoomNavigationTransitionOperation{
                         common,
                         core::RoomNavigationOperationTarget{value.source_room, value.target_room},
-                        value.kind, value.color, value.completion};
+                        value.kind, value.color, *value.completion};
                 } else if constexpr (std::is_same_v<T, PendingBackgroundOperation>) {
                     return core::BackgroundPresentationOperation{
                         common, core::BackgroundOperationKind::CrossFade, value.completion};
@@ -530,7 +539,7 @@ core::Diagnostics RuntimeSession::settle_transaction()
         .script_input_queue_settled = m_script_inputs.empty(),
         .deferred_command_queue_settled = m_kernel->gateway().command_queue().empty(),
         .presentation_acknowledgements_settled =
-            !m_pending_operation_publication &&
+            !m_pending_operation_publication && !m_kernel->room_precommit_active() &&
             !m_presentation.composition_signal_deliveries_pending(),
         .immediate_script_invocation_active = false,
         .flow_blocker = m_kernel->state().blocker(),
@@ -604,7 +613,8 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
                                              std::vector<core::RuntimeObservation>& observations,
                                              bool fast_forward)
 {
-    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut)
+    if (m_pending_operation_publication && (m_pending_operation_publication->composition_cut ||
+                                            m_pending_operation_publication->room_navigation))
         return {};
     auto semantic_wait = m_kernel->resume_scene_semantic_wait_if_ready();
     if (!semantic_wait)
@@ -613,15 +623,16 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
         record_structural_mutation();
     auto diagnostics = run_kernel_once(events, observations, fast_forward);
     if (m_kernel->pending_presentation_operation() &&
-        std::holds_alternative<PendingCompositionInputOperation>(
-            *m_kernel->pending_presentation_operation()))
+        (pending_is_untimed_publication(*m_kernel->pending_presentation_operation()) ||
+         pending_is_room_navigation(*m_kernel->pending_presentation_operation())))
         return diagnostics;
     if (!has_blocking_diagnostic(diagnostics)) {
         drain_deferred_commands(events, observations, diagnostics);
     } else {
         m_kernel->gateway().command_queue().clear();
     }
-    if (!has_blocking_diagnostic(diagnostics) && !m_running_detached_flows)
+    if (!has_blocking_diagnostic(diagnostics) && !m_running_detached_flows &&
+        !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
         run_detached_flows(events, observations, diagnostics);
     if (m_kernel->state().flow_stack().empty()) {
         m_kernel->clear_trigger_context();
@@ -663,7 +674,10 @@ RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
     collect_runtime_actions(diagnostics);
     drain_pending_events(events);
 
-    drain_script_inputs(events, observations, diagnostics);
+    if (!m_kernel->room_precommit_active() &&
+        !(m_kernel->pending_presentation_operation() &&
+          pending_is_room_navigation(*m_kernel->pending_presentation_operation())))
+        drain_script_inputs(events, observations, diagnostics);
     if (!has_blocking_diagnostic(diagnostics) && execution_can_advance)
         record_structural_mutation();
     return diagnostics;
@@ -721,6 +735,13 @@ void RuntimeSession::drain_script_inputs(std::vector<runtime::RuntimeEvent>& eve
 
 void RuntimeSession::collect_runtime_actions(core::Diagnostics& diagnostics)
 {
+    // Before admission, gateway events and commands belong to the candidate.
+    // They must not escape into the host's committed presentation or audio.
+    if (m_kernel->room_precommit_active() ||
+        (m_kernel->pending_presentation_operation() &&
+         pending_is_room_navigation(*m_kernel->pending_presentation_operation())) ||
+        (m_pending_operation_publication && m_pending_operation_publication->room_navigation))
+        return;
     for (auto& pending : m_kernel->take_pending_audio_operations()) {
         core::AudioOperation operation{
             .id = core::AudioOperationId::from_number(m_next_audio_id++),
@@ -1132,7 +1153,10 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
                                              core::Diagnostics& diagnostics)
 {
     auto& commands = m_kernel->gateway().command_queue();
-    if (m_draining_deferred_commands || commands.empty())
+    if (m_draining_deferred_commands || commands.empty() ||
+        (m_kernel->pending_presentation_operation() &&
+         pending_is_room_navigation(*m_kernel->pending_presentation_operation())) ||
+        (m_pending_operation_publication && m_pending_operation_publication->room_navigation))
         return;
     m_draining_deferred_commands = true;
     std::size_t processed = 0;
@@ -1141,19 +1165,45 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
         if (!command)
             break;
         ++processed;
+        const bool precommit = m_kernel->room_precommit_active();
+        if (precommit && std::visit(
+                             [](const auto& payload) {
+                                 using T = std::decay_t<decltype(payload)>;
+                                 return std::is_same_v<T, NavigateRoomCommand> ||
+                                        std::is_same_v<T, StartTransientSceneCommand> ||
+                                        std::is_same_v<T, StartTransientDialogueCommand> ||
+                                        std::is_same_v<T, CallChildSceneCommand> ||
+                                        std::is_same_v<T, StartDetachedSceneCommand> ||
+                                        std::is_same_v<T, CallChildDialogueCommand> ||
+                                        std::is_same_v<T, TailReplaceFlowCommand> ||
+                                        std::is_same_v<T, RequestAutosaveCommand>;
+                             },
+                             command->payload)) {
+            diagnostics.push_back(
+                diagnostic("runtime.room_precommit_command_forbidden",
+                           "Precommit Room hooks may only queue rollback-safe state mutations"));
+            m_kernel->rollback_room_precommit();
+            break;
+        }
         auto executed = execute_deferred_command(*command);
         if (!executed.empty()) {
             core::append_diagnostics(diagnostics, std::move(executed));
+            if (precommit)
+                m_kernel->rollback_room_precommit();
             commands.clear();
             break;
         }
-        if (!std::holds_alternative<runtime::RequestAutosaveCommand>(command->payload)) {
+        if (!std::holds_alternative<runtime::RequestAutosaveCommand>(command->payload) &&
+            (!precommit || commands.empty())) {
             auto continued = run_kernel_once(events, observations);
             if (!continued.empty()) {
                 core::append_diagnostics(diagnostics, std::move(continued));
                 commands.clear();
                 break;
             }
+            if (m_kernel->pending_presentation_operation() &&
+                pending_is_room_navigation(*m_kernel->pending_presentation_operation()))
+                break;
         }
     }
     if (!commands.empty()) {
@@ -1164,12 +1214,18 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
             diagnostic("runtime.command_budget_exhausted",
                        "Deferred runtime commands exceeded the per-transaction command budget"));
         commands.clear();
+        m_kernel->rollback_room_precommit();
     }
     m_draining_deferred_commands = false;
 }
 
 void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispatchResult& result)
 {
+    // An instruction-budget yield inside precommit must not publish a partial
+    // destination or source visual state containing speculative writes.
+    if (m_kernel->room_precommit_active() ||
+        (m_pending_operation_publication && m_pending_operation_publication->room_navigation))
+        return;
     if (m_transaction_impacts.contains(runtime::MutationImpact::RoomPresentationInvalidated) ||
         m_transaction_impacts.contains(runtime::MutationImpact::StructuralStateChanged) ||
         m_transaction_impacts.contains(runtime::MutationImpact::TimeStateChanged))
@@ -1179,6 +1235,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         core::append_diagnostics(result.diagnostics,
                                  as_diagnostics(std::move(refreshed_room).error()));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (m_kernel->pending_presentation_operation())
+            m_kernel->rollback_pending_presentation();
         return;
     }
     auto refreshed_stages = m_kernel->refresh_scene_stage_presentations(m_runtime_locale);
@@ -1186,12 +1244,16 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         core::append_diagnostics(result.diagnostics,
                                  as_diagnostics(std::move(refreshed_stages).error()));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (m_kernel->pending_presentation_operation())
+            m_kernel->rollback_pending_presentation();
         return;
     }
     auto view = m_kernel->runtime_ui_view(m_runtime_locale);
     if (!view) {
         core::append_diagnostics(result.diagnostics, as_diagnostics(std::move(view).error()));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
+        if (m_kernel->pending_presentation_operation())
+            m_kernel->rollback_pending_presentation();
         return;
     }
     auto gameplay_ui = std::move(*view.value_if());
@@ -1199,6 +1261,13 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     auto room_diagnostics = m_kernel->take_room_presentation_diagnostics();
     const bool retain_previous_presentation = !room_diagnostics.empty();
     if (!room_diagnostics.empty()) {
+        const auto& pending = m_kernel->pending_presentation_operation();
+        if (pending && pending_is_room_navigation(*pending)) {
+            core::append_diagnostics(result.diagnostics, std::move(room_diagnostics));
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            m_kernel->rollback_pending_presentation();
+            return;
+        }
         if (!m_current_publication || !m_kernel->state().room_visit()) {
             core::append_diagnostics(result.diagnostics, std::move(room_diagnostics));
             result.disposition = runtime::RuntimeInputDisposition::Failed;
@@ -1333,7 +1402,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     auto presentation_value = std::move(*presentation.value_if());
     const auto& pending = m_kernel->pending_presentation_operation();
     std::optional<core::RuntimePresentationSnapshot> source_snapshot;
-    if (pending) {
+    const bool cold_cut = pending && !m_current_publication &&
+                          pending_is_room_navigation(*pending) &&
+                          pending_is_untimed_publication(*pending);
+    if (pending && !cold_cut) {
         if (m_current_publication) {
             source_snapshot = m_current_publication->presentation;
         } else {
@@ -1398,12 +1470,15 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                     std::move(destination_stages.missing_desired_motion);
             }
             source_snapshot->revision = core::PresentationSnapshotRevision::from_number(1);
-            auto reconciled_source = m_presentation.reconcile_snapshot(*source_snapshot);
-            if (!reconciled_source) {
-                core::append_diagnostics(result.diagnostics, std::move(reconciled_source).error());
-                result.disposition = runtime::RuntimeInputDisposition::Failed;
-                m_kernel->rollback_pending_presentation();
-                return;
+            if (!pending_is_untimed_publication(*pending)) {
+                auto reconciled_source = m_presentation.reconcile_snapshot(*source_snapshot);
+                if (!reconciled_source) {
+                    core::append_diagnostics(result.diagnostics,
+                                             std::move(reconciled_source).error());
+                    result.disposition = runtime::RuntimeInputDisposition::Failed;
+                    m_kernel->rollback_pending_presentation();
+                    return;
+                }
             }
         }
     }
@@ -1449,6 +1524,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
 
     if (pending && !std::holds_alternative<PendingMotionOperation>(*pending) &&
         !std::holds_alternative<PendingStageMotionOperation>(*pending) && source_snapshot &&
+        !pending_is_room_navigation(*pending) &&
         same_snapshot_value(presentation_value, *source_snapshot)) {
         const auto completion = pending_completion(*pending);
         if (completion) {
@@ -1483,7 +1559,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     if (!changed)
         return;
 
-    if (pending) {
+    if (pending && !cold_cut) {
         if (!source_snapshot ||
             source_snapshot->revision.number() == std::numeric_limits<std::uint64_t>::max()) {
             result.diagnostics.push_back(
@@ -1532,10 +1608,14 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
+    bool continue_cut_navigation = false;
     if (pending) {
         ++m_next_presentation_id;
-        auto operation = materialize_operation(*pending, operation_id, source_snapshot->revision,
-                                               presentation_value.revision);
+        auto operation = materialize_operation(
+            *pending, operation_id,
+            source_snapshot ? source_snapshot->revision
+                            : core::PresentationSnapshotRevision::from_number(0),
+            presentation_value.revision);
         if (operation) {
             auto accepted = accept_presentation(*operation);
             if (!accepted) {
@@ -1549,14 +1629,17 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             }
         }
         const bool awaiting_admission = m_presentation.operation_publication_pending(operation_id);
+        continue_cut_navigation = !awaiting_admission && pending_is_room_navigation(*pending) &&
+                                  pending_is_untimed_publication(*pending);
         if (awaiting_admission) {
-            m_pending_operation_publication = PendingOperationPublication{
-                operation_id,
-                std::move(m_current_publication),
-                std::nullopt,
-                m_pending_presentation,
-                m_last_checkpoint_observation,
-                std::holds_alternative<PendingCompositionInputOperation>(*pending)};
+            m_pending_operation_publication =
+                PendingOperationPublication{operation_id,
+                                            std::move(m_current_publication),
+                                            std::nullopt,
+                                            m_pending_presentation,
+                                            m_last_checkpoint_observation,
+                                            pending_is_untimed_publication(*pending),
+                                            pending_is_room_navigation(*pending)};
         }
         if (const auto completion = pending_completion(*pending)) {
             m_pending_presentation =
@@ -1569,7 +1652,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         }
         // The host may have rebound or reset its realization backend since this source revision was
         // published. Re-prime the exact predecessor before every finite operation.
-        result.presentation_predecessor = *source_snapshot;
+        if (operation)
+            result.presentation_predecessor = *source_snapshot;
         m_kernel->commit_pending_presentation(awaiting_admission);
     }
 
@@ -1865,6 +1949,16 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_current_publication = publication;
     result.publication = std::move(publication);
     m_force_publication = false;
+    if (continue_cut_navigation) {
+        auto continued = run_kernel(work.events, work.observations);
+        if (has_blocking_diagnostic(continued)) {
+            core::append_diagnostics(result.diagnostics, std::move(continued));
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            return;
+        }
+        core::append_diagnostics(result.diagnostics, std::move(continued));
+        project_publication(work, result);
+    }
 }
 
 bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
@@ -1927,7 +2021,9 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
         return result;
     }
-    if (m_pending_operation_publication && m_pending_operation_publication->composition_cut &&
+    if (m_pending_operation_publication &&
+        (m_pending_operation_publication->composition_cut ||
+         m_pending_operation_publication->room_navigation) &&
         (is_gameplay_advancement(input) ||
          std::holds_alternative<core::CompositionSignalInput>(input))) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;

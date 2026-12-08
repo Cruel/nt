@@ -1283,8 +1283,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
         auto stages = decoder.array<Stage>(
             *values, "/stages",
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
-                if (!decoder.object(value, path,
-                                    {"id", "space", "nodes", "outputs", "motionTracks"}))
+                if (!decoder.object(
+                        value, path,
+                        {"id", "space", "nodes", "outputs", "motionTracks", "continuity"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -1304,6 +1305,15 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
                 stage.motion_tracks = motion_tracks(decoder, value, path);
+                if (const auto* continuity = field(value, "continuity")) {
+                    const auto decoded = decoder.enumeration<StageContinuity>(
+                        *continuity, pointer_child(path, "continuity"),
+                        {{"room-local", StageContinuity::RoomLocal},
+                         {"continuous", StageContinuity::Continuous}});
+                    if (!decoded)
+                        return std::nullopt;
+                    stage.continuity = *decoded;
+                }
                 if (const auto* outputs = field(value, "outputs")) {
                     auto decoded =
                         decoder.array<StageOutput>(*outputs, pointer_child(path, "outputs"),
@@ -1369,7 +1379,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 auto mounts = decoder.array<RoomStageMount>(
                     value, path,
                     [&](const Json& item, const std::string& p) -> std::optional<RoomStageMount> {
-                        if (!decoder.object(item, p, {"slotId", "stage", "signalBindings"}))
+                        if (!decoder.object(item, p,
+                                            {"slotId", "stage", "signalBindings", "camera"}))
                             return std::nullopt;
                         const auto* slot_value = decoder.member(item, "slotId", p);
                         auto slot = slot_value ? decoder.id<StageMountSlotId>(
@@ -1390,7 +1401,16 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                 return std::nullopt;
                             bindings = std::move(*decoded);
                         }
-                        return RoomStageMount{*slot, *stage, std::move(bindings)};
+                        std::optional<StageNodeId> camera;
+                        if (const auto* camera_value = field(item, "camera")) {
+                            if (*camera_value != "inherit") {
+                                camera = decoder.id<StageNodeId>(*camera_value,
+                                                                 pointer_child(p, "camera"));
+                                if (!camera)
+                                    return std::nullopt;
+                            }
+                        }
+                        return RoomStageMount{*slot, *stage, std::move(bindings), camera};
                     });
                 if (room && mounts)
                     definitions->room_mounts.emplace(*room, std::move(*mounts));

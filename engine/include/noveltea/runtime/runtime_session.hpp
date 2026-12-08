@@ -127,6 +127,7 @@ private:
         std::optional<PendingPresentationCompletion> previous_completion;
         std::optional<core::CheckpointRuntimeObservation> previous_checkpoint_observation;
         bool composition_cut = false;
+        bool room_navigation = false;
     };
 
     struct SceneEventPresentationOperation {

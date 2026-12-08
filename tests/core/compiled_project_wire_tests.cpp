@@ -195,6 +195,63 @@ TEST_CASE("compiled spatial wire preserves mounts and derives optional features"
     CHECK(has_code(project.error(), "spatial.duplicate_mount"));
 }
 
+TEST_CASE("Compiled Stage continuity and Room camera selection are validated", "[spatial]")
+{
+    auto document = fixture("minimal");
+    document["stages"] = nlohmann::json::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d","fovDeg":50}},
+        {"id":"box","mesh":{"primitive":"box"}}
+      ]}
+    ])");
+    document["roomStageMounts"] = nlohmann::json::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })");
+    const auto stage_id = StageId::create("world").value();
+    const auto room_id = RoomId::create("start").value();
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().spatial()->stages.at(stage_id).continuity == StageContinuity::RoomLocal);
+    CHECK_FALSE(project.value().spatial()->room_mounts.at(room_id).front().camera);
+    document["stages"][0]["continuity"] = "continuous";
+    document["roomStageMounts"]["start"][0]["camera"] = "cam";
+    project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().spatial()->stages.at(stage_id).continuity == StageContinuity::Continuous);
+    CHECK(project.value().spatial()->room_mounts.at(room_id).front().camera ==
+          StageNodeId::create("cam").value());
+    SECTION("inherit")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "inherit";
+        project = decode_compiled_project(document);
+        REQUIRE(project);
+        CHECK_FALSE(project.value().spatial()->room_mounts.at(room_id).front().camera);
+    }
+    SECTION("a distinct alias cannot duplicate a continuous Stage")
+    {
+        auto mount = document["roomStageMounts"]["start"][0];
+        mount["slotId"] = "second";
+        document["roomStageMounts"]["start"].push_back(mount);
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.duplicate_continuous_mount"));
+        document["stages"][0]["continuity"] = "room-local";
+        CHECK(decode_compiled_project(document));
+    }
+    SECTION("a non-Camera target fails closed")
+    {
+        document["roomStageMounts"]["start"][0]["camera"] = "box";
+        project = decode_compiled_project(document);
+        REQUIRE_FALSE(project);
+        CHECK(has_code(project.error(), "spatial.invalid_mount_camera"));
+    }
+    SECTION("unknown continuity fails closed")
+    {
+        document["stages"][0]["continuity"] = "shared";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("Compiled Composition contracts decode and reject private overrides", "[spatial]")
 {
     auto document = fixture("minimal");

@@ -83,7 +83,7 @@ RoomCompositionDraftAccess::set_character_visible(const core::CharacterId& chara
         return core::Result<void, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "room_composition.draft_closed",
                               .message = "Room composition draft is no longer active"}});
-    if (m_restricted && !m_character_ids.contains(character.text()))
+    if (m_stage_slot || (m_restricted && !m_character_ids.contains(character.text())))
         return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
             .code = "room_composition.character_unadmitted",
             .message = "Character is not admitted for Room composition mutation"}});
@@ -106,7 +106,7 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_interactab
         return core::Result<void, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "room_composition.draft_closed",
                               .message = "Room composition draft is no longer active"}});
-    if (m_restricted && !m_interactable_ids.contains(interactable.text()))
+    if (m_stage_slot || (m_restricted && !m_interactable_ids.contains(interactable.text())))
         return core::Result<void, core::Diagnostics>::failure({core::Diagnostic{
             .code = "room_composition.interactable_unadmitted",
             .message = "Interactable is not admitted for Room composition mutation"}});
@@ -119,6 +119,66 @@ core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_interactab
             .code = "room_composition.unknown_interactable",
             .message = "Interactable is not present in the Room composition draft"}});
     found->visible = visible;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+namespace {
+core::StageNodeResolveFields* resolve_draft_node(core::RoomPresentationDraft* draft,
+                                                 const core::StageMountSlotId& slot,
+                                                 std::string_view path)
+{
+    if (!draft || path.empty())
+        return nullptr;
+    core::StageNodePath parsed;
+    while (!path.empty()) {
+        const auto slash = path.find('/');
+        auto id = core::StageNodeId::create(std::string(path.substr(0, slash)));
+        if (!id)
+            return nullptr;
+        parsed.push_back(std::move(id).value());
+        if (slash == std::string_view::npos)
+            break;
+        path.remove_prefix(slash + 1);
+        if (path.empty())
+            return nullptr;
+    }
+    const auto stage =
+        std::ranges::find(draft->stage_drafts, slot, &core::RoomStageResolveDraft::slot);
+    if (stage == draft->stage_drafts.end())
+        return nullptr;
+    const auto node = stage->nodes.find(parsed);
+    return node == stage->nodes.end() ? nullptr : &node->second;
+}
+} // namespace
+
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_visible(const core::StageMountSlotId& slot,
+                                                   std::string_view path, bool visible)
+{
+    auto* node = m_active && (!m_stage_slot || *m_stage_slot == slot)
+                     ? resolve_draft_node(m_draft, slot, path)
+                     : nullptr;
+    if (!node)
+        return core::Result<void, core::Diagnostics>::failure(gateway_error(
+            "stage_resolve.invalid_target", "Stage resolve requires an admitted public node path"));
+    node->visible = visible;
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_position(const core::StageMountSlotId& slot,
+                                                    std::string_view path, Vec3 position)
+{
+    auto* node = m_active && (!m_stage_slot || *m_stage_slot == slot)
+                     ? resolve_draft_node(m_draft, slot, path)
+                     : nullptr;
+    core::TransformOverride transform{};
+    transform.position = position;
+    if (!node || !core::valid_stage_transform_override(transform))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("stage_resolve.invalid_target",
+                          "Stage resolve requires a public node and finite position"));
+    node->position = position;
     return core::Result<void, core::Diagnostics>::success();
 }
 

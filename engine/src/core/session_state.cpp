@@ -1150,6 +1150,8 @@ bool SessionState::presentation_owner_is_active(const PresentationOwner& owner) 
                 return m_room_visit && m_room_visit->room == value.room;
             } else if constexpr (std::is_same_v<T, SessionPresentationOwner>) {
                 return value.session == m_presentation_session;
+            } else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>) {
+                return m_continuous_stages.contains(value.stage);
             } else {
                 return value.scope == m_shell_presentation_scope;
             }
@@ -1203,6 +1205,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_motion_selections,
                   [&owner](const auto& value) { return value.owner == owner; });
+    std::erase_if(m_material_selections,
+                  [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_stage_features,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_material_parameters,
@@ -1235,6 +1239,23 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
     std::erase_if(m_desired_audio, [&owner](const auto& value) { return value.owner == owner; });
 }
 
+void SessionState::reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,
+                                               bool reset)
+{
+    std::set<StageId> next;
+    if (const auto* spatial = project.spatial()) {
+        if (const auto mounts = spatial->room_mounts.find(room);
+            mounts != spatial->room_mounts.end())
+            for (const auto& mount : mounts->second)
+                if (find_continuous_room_mount(*spatial, room, mount.stage))
+                    next.insert(mount.stage);
+    }
+    for (const auto& stage : m_continuous_stages)
+        if (reset || !next.contains(stage))
+            remove_presentation_owned_by(ContinuousStagePresentationOwner{stage});
+    m_continuous_stages = std::move(next);
+}
+
 Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledProject& project,
                                                                  StageNodeKey key,
                                                                  TransformOverride value)
@@ -1242,7 +1263,8 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
         return owner;
-    if (!valid_stage_node_address(key.address) || !valid_stage_transform_override(value))
+    if (!valid_stage_node_address(key.address) || !valid_stage_transform_override(value) ||
+        (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
         return Result<void, Diagnostics>::failure(feature_error(
             "spatial.invalid_desired_transform", "Invalid Stage Node address or transform"));
     if (value == TransformOverride{})
@@ -1259,7 +1281,8 @@ SessionState::set_stage_node_motion(const CompiledProject& project, StageNodeKey
     auto owner = validate_presentation_owner(project, key.mount.owner);
     if (!owner)
         return owner;
-    if (!valid_stage_node_address(key.address))
+    if (!valid_stage_node_address(key.address) ||
+        (project.spatial() && !valid_continuous_stage_node(*project.spatial(), key)))
         return Result<void, Diagnostics>::failure(
             feature_error("spatial.invalid_desired_motion", "Invalid Stage Node address"));
     if (!value) {
@@ -1294,6 +1317,8 @@ Result<void, Diagnostics> SessionState::set_stage_composition_inputs(const Compi
             if constexpr (std::is_same_v<T, CurrentRoomPresentationOwner> ||
                           std::is_same_v<T, RoomPresentationOwner>)
                 return value.room;
+            else if constexpr (std::is_same_v<T, ContinuousStagePresentationOwner>)
+                return m_room_visit ? std::optional{m_room_visit->room} : std::nullopt;
             else if constexpr (std::is_same_v<T, ScenePresentationOwner>) {
                 if (const auto* scene = project.find_scene(value.scene))
                     if (const auto* staged =
@@ -1306,8 +1331,17 @@ Result<void, Diagnostics> SessionState::set_stage_composition_inputs(const Compi
     if (!room)
         return Result<void, Diagnostics>::failure(feature_error(
             "composition.invalid_desired_target", "Composition inputs require a Room Stage owner"));
-    auto checked =
-        validate_composition_mount_inputs(project, *room, key.mount.slot, key.address, inputs);
+    auto slot = key.mount.slot;
+    if (const auto* continuous = std::get_if<ContinuousStagePresentationOwner>(&key.mount.owner)) {
+        const auto* spatial = project.spatial();
+        const auto* mount =
+            spatial ? find_continuous_room_mount(*spatial, *room, continuous->stage) : nullptr;
+        if (!mount || !valid_continuous_stage_node(*spatial, key))
+            return Result<void, Diagnostics>::failure(feature_error(
+                "composition.invalid_desired_target", "Invalid continuous Stage node"));
+        slot = mount->slot;
+    }
+    auto checked = validate_composition_mount_inputs(project, *room, slot, key.address, inputs);
     if (!checked)
         return checked;
     if (inputs.empty())
@@ -2289,7 +2323,8 @@ Result<void, Diagnostics> SessionState::record_room_visit(const CompiledProject&
 
 Result<void, Diagnostics>
 SessionState::commit_room_entry(const CompiledProject& project, const RoomId& room,
-                                std::optional<compiled::RoomExitRef> entry_exit)
+                                std::optional<compiled::RoomExitRef> entry_exit,
+                                bool reset_continuous)
 {
     const auto* definition = runtime_room(*this, room);
     if (definition == nullptr)
@@ -2370,6 +2405,9 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
         ++candidate_visit->second;
     if (const auto current_owner = candidate.current_room_presentation_owner())
         candidate.remove_presentation_owned_by(*current_owner);
+    candidate.reconcile_continuous_stages(project, room, reset_continuous);
+    if (reset_continuous)
+        candidate.m_continuous_reset = *visit_instance.value_if();
     ++candidate.m_room_entry_sequence;
     candidate.m_room_visit = RoomVisitContext{room,
                                               source_room,
@@ -2384,9 +2422,8 @@ SessionState::commit_room_entry(const CompiledProject& project, const RoomId& ro
     return Result<void, Diagnostics>::success();
 }
 
-Result<void, Diagnostics>
-SessionState::commit_room_navigation(const CompiledProject& project,
-                                     const RoomPresentationResolution& target)
+Result<void, Diagnostics> SessionState::commit_room_navigation(
+    const CompiledProject& project, const RoomPresentationResolution& target, bool reset_continuous)
 {
     const auto& target_visit = target.presentation.visit;
     const auto* definition = runtime_room(*this, target_visit.room);
@@ -2435,6 +2472,9 @@ SessionState::commit_room_navigation(const CompiledProject& project,
         visit->second = target_visit.visit_index;
     if (const auto current_owner = candidate.current_room_presentation_owner())
         candidate.remove_presentation_owned_by(*current_owner);
+    candidate.reconcile_continuous_stages(project, target_visit.room, reset_continuous);
+    if (reset_continuous)
+        candidate.m_continuous_reset = *visit_instance.value_if();
 
     for (const auto& overlay : target.presentation.overlays) {
         const auto authored = std::find_if(

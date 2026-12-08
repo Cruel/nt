@@ -85,7 +85,8 @@ public:
                         const noveltea::runtime::RuntimeWorld&, const noveltea::core::SessionState&,
                         const noveltea::core::RoomId&,
                         noveltea::core::RoomPresentationConditionEvaluator,
-                        noveltea::core::RoomPresentationTextResolver) const override
+                        noveltea::core::RoomPresentationTextResolver,
+                        noveltea::core::RoomCompositionCallback*) const override
     {
         return noveltea::core::Result<noveltea::core::RoomPresentationResolution,
                                       Diagnostics>::failure({});
