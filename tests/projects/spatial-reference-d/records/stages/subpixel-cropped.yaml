@@ -1,0 +1,25 @@
+id: subpixel-cropped
+label: Cropped target density witness
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: flat
+      flatten: true
+      transform: {position: [300, 300, 0]}
+      children:
+        # The producer covers 768x100 reference units but allocates 1280x720.
+        # Body text must therefore use SDF, exactly like the explicit Material
+        # reference, even though its final composited size is below 32px.
+        - id: automatic
+          text:
+            style: body
+            bounds: {x: 0, "y": 0, width: 384, height: 100}
+            content: {markup: plain, source: {kind: inline, text: "AVAV"}}
+        - id: explicit
+          transform: {position: [384, 0, 0]}
+          text:
+            style: body
+            bounds: {x: 0, "y": 0, width: 384, height: 100}
+            content: {markup: active-text, source: {kind: inline, text: "[fx=phase-sdf]AVAV[/fx]"}}

@@ -1,0 +1,6 @@
+id: phase-sdf
+label: Canonical ActiveText SDF reference
+data:
+  base: {kind: preset, preset: active-text}
+  parameters: {}
+  textures: {}

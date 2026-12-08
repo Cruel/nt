@@ -221,8 +221,9 @@ Renderer::Renderer()
           *m_render_host, *m_geometry, m_initialized, m_presentation, m_shader_materials,
           m_shader_standard_inputs))
 {
-    m_geometry->set_stage_text_preparer([this](const StageTextPaint& paint, bool direct) {
-        return prepare_stage_text_draw(paint, false, direct);
+    m_geometry->set_stage_text_preparer([this](const StageTextPaint& paint, bool direct,
+                                               std::optional<StageTextRasterTarget> target) {
+        return prepare_stage_text_draw(paint, false, direct, target);
     });
 }
 Renderer::~Renderer() { shutdown(); }

@@ -203,15 +203,66 @@ Exact tested binary SHA-256 values:
 - Engine worker: `d8f6c2a816254fbb4a7d5b9a89fb654052dbf8f1de2d36194a5e60d548d6ae5a`.
 - Player: `e15603067769f702a5813846f76e368f21c5d19f5f3366470e1035e95a4753ae`.
 
+## #741 replay, scrub and physical-target witness pass
+
+The cropped Canvas producer exposed a raster-density error: Stage Text used
+the world raster even when a retained offscreen surface covered a smaller
+logical viewport. The renderer now receives the actual producer viewport
+and extent and derives its glyph tier and physical X phase from that target.
+Direct Canvas and World callers retain their existing projection rules.
+
+Focused Linux Debug results:
+
+- RuntimeSession typed-input replay into a fresh session: 135 assertions,
+  covering page identity, committed reveal progress, and exactly-once history.
+  This is a resolved semantic-input sequence, not certification of a serialized
+  user-facing recording format.
+- Text Log filtering: 50 assertions, including italic/underline retention and
+  removal of object, pacing, interaction and shader metadata.
+- Interactive Stage and Typography scrub: 247 and 73 assertions respectively,
+  with exact native CLI/scrub pixel equality at 500 ms. The retained binding
+  lookup now includes sampler overrides. These scrub tests ran before the
+  subsequent cropped-target renderer correction.
+- Actual Stage quarter-pixel phases: four distinct coverage crops, identical
+  corresponding direct and flattened crops (maximum channel error zero).
+  Cropped automatic tier versus canonical SDF: 197 bright pixels in each
+  crop and normalized coverage error 0.0033364 (limit 0.02).
+- UI-target phase capture and shadow isolation: both capture/readback tests
+  passed. The atlas pinning, overflow and LRU unit witness passed 77 assertions.
+- The complete Fixture D native CLI witness suite passed all 22 captures
+  against the corrected raster-target renderer.
+
+Together with the preceding native portrait/NVL player captures, the focused
+evidence covers save/load, rollback, preview scrub, semantic skip, typed
+semantic replay, and owning-clock pacing. These witnesses do not replace
+full current-revision platform and release performance qualification.
+
+Reports: `build/reports/issue-741-native-scrub.log`,
+`issue-741-raster-cli/report.json`, `issue-741-ui-phase.log`, and
+`issue-741-subpixel/matched.json` (under `build/reports`).
+Native CLI/worker binaries used for the new raster captures:
+`b988ec37383c5a7b34a04ace2b3a00e0749154d17c3ea85c2dcd32eabfae3ec4` /
+`f6016097ecb015cc4afad50326a17a0fce6ecc4b7eca832317fd87a9c5830cb7`.
+
+The new `tests/native_cli/spatial_reference_d_wasm.py` harness prepares the
+actual gallery, sampler, World and two phase Stages, captures the Web editor
+preview and compares region-specific foreground masks (two-pixel displacement,
+at most five percent unmatched foreground, coverage ratio 0.85–1.15). It
+records renderer metadata, resource revisions and exact binary hashes.
+All five ESSL-300 preparations and synthetic mask comparator checks passed;
+the browser comparison itself has not run against a rebuilt Web binary.
+The Web editor-preview build was intentionally interrupted with reusable
+incremental objects; this is not a compilation failure or Web acceptance.
+
 ## Outstanding acceptance gates — #741
 
 The remaining qualification is tracked in #741, under parent #718. Closing
 #725 does not waive these requirements or accept ADR 0007.
 
-- Complete dedicated history-format filtering, semantic replay and preview-scrub
-  witnesses and explicit physical-target subpixel phase, atlas
-  eviction/overflow and zero-neighbor-shadow-bleed assertions where the
-  current unit/focused evidence does not cover the fixture requirement.
+- Complete any remaining end-to-end recording/preview parity and verify the
+  focused native witnesses at the final accepted revision. The dedicated
+  native typed replay, history, physical-phase, atlas and shadow witnesses
+  above are passing, but are not cross-platform acceptance.
 - Rebuild current Web player and editor preview, run Web C++ policy and
   record native/WASM comparisons with explicit cross-backend tolerance and
   exact revisions. Earlier WASM results are not current qualification.

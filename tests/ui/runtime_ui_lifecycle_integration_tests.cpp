@@ -3089,7 +3089,8 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
                                      .text = "[b]First <unsafe>[/b] [obj=key][font=sys][size=42]"
                                              "[fx=shake][s][color=#abcdef]linked[/color][/s]"
                                              "[/fx][/size][/font][/obj][pause 1s lock][wait]"
-                                             "[page][fast][nw]",
+                                             "[page][fast] [i]italic[/i] [u]underline[/u]"
+                                             " [page 600ms][speed 2]timed[/speed][nw]",
                                      .markup = noveltea::core::TextMarkup::ActiveText},
         noveltea::core::TextLogEntry{.kind = noveltea::core::TextLogEntryKind::Choice,
                                      .origin = noveltea::core::SystemTextLogOrigin{},
@@ -3150,11 +3151,18 @@ TEST_CASE("RuntimeUI renders Text Log entries declaratively from the NovelTea da
     const auto first_body = bodies.front()->GetInnerRML();
     CHECK(first_body.find("nt-active-text__run--bold") != std::string::npos);
     CHECK(first_body.find("nt-active-text__run--strike") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--italic") != std::string::npos);
+    CHECK(first_body.find("nt-active-text__run--underlined") != std::string::npos);
     CHECK(first_body.find("abcdef") != std::string::npos);
     CHECK(first_body.find("nt-active-text__run--object") == std::string::npos);
     CHECK(first_body.find("shake") == std::string::npos);
     CHECK(first_body.find("font-size") == std::string::npos);
     CHECK(first_body.find("[pause") == std::string::npos);
+    for (const auto* tag : {"[wait]", "[page", "[fast]", "[nw]", "[speed", "[/speed]", "[font",
+                            "[size", "[fx", "[obj"})
+        CHECK(first_body.find(tag) == std::string::npos);
+    CHECK(first_body.find("font-family") == std::string::npos);
+    CHECK(first_body.find("data-alpha") == std::string::npos);
     Rml::ElementList unsafe_elements;
     bodies.front()->GetElementsByTagName(unsafe_elements, "unsafe");
     CHECK(unsafe_elements.empty());

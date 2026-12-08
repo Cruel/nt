@@ -31,6 +31,46 @@ def blue(r, g, b):
     return b > 120 and b > 1.5 * max(r, g)
 
 
+def verify_subpixel_witness(frame):
+    width, height, pixels = frame
+    require((width, height) == (1280, 720), "Wrong phase witness dimensions")
+    def crop(x, y):
+        return b"".join(pixels[4 * (r * width + x):4 * (r * width + x + 120)]
+                        for r in range(y, y + 60))
+    rows = [[crop(x - 8, y - 5) for x in (128, 384, 640, 896)] for y in (120, 240)]
+    counts = [[sum(p[i] > 180 for i in range(0, len(p), 4)) for p in row] for row in rows]
+    for row, coverage in zip(rows, counts):
+        require(min(coverage) > 100, f"Missing phase glyphs: {coverage}")
+        require(len(set(row)) == 4, "Quarter-pixel phases collapsed in actual text rendering")
+    # The opaque glyph interiors and fractional edge coverage should match
+    # under the same viewport projection, allowing only quantization noise
+    # from the extra premultiplied-alpha surface composition.
+    errors = [max(abs(a[i] - b[i]) for i in range(0, len(a), 4))
+              for a, b in zip(*rows)]
+    require(max(errors) <= 3, f"Matched direct/flatten phase coverage differs: {errors}")
+    return {"whitePixels": counts, "maxChannelError": errors,
+            "phaseHashes": [[hashlib.sha256(p).hexdigest() for p in row] for row in rows]}
+
+
+def verify_cropped_text_target(frame):
+    width, height, pixels = frame
+    require((width, height) == (1280, 720), "Wrong cropped target dimensions")
+    def coverage(x):
+        return [pixels[4 * (y * width + column)] for y in range(195, 255)
+                for column in range(x, x + 120)]
+    automatic, explicit = coverage(192), coverage(448)
+    # The actual producer is dense enough to require SDF. Compare against
+    # the explicit canonical SDF Material, not a second automatic-tier draw.
+    # Allow edge AA/compositing noise, normalized to foreground coverage so
+    # the surrounding empty space cannot hide a wrong raster tier.
+    counts = [sum(v > 180 for v in sample) for sample in (automatic, explicit)]
+    require(min(counts) > 100, f"Missing cropped text: {counts}")
+    error = sum(abs(a - b) for a, b in zip(automatic, explicit)) / sum(
+        max(a, b) for a, b in zip(automatic, explicit))
+    require(error <= 0.02, f"Cropped target did not select canonical SDF: {error}")
+    return {"whitePixels": counts, "normalizedCoverageError": error}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", type=Path, required=True)
@@ -126,6 +166,9 @@ def main():
         metrics["textureStagePixels"] = [count(texture_stage, (0, 0, 1280, 720), p) for p in
                                           (red, lambda r, g, b: g > 120 and g > 1.5 * max(r, b))]
         require(min(metrics["textureStagePixels"]) > 100, "Stage sampler override did not bind its image")
+        metrics["subpixel"] = verify_subpixel_witness(render("subpixel", "stage", "subpixel-witness"))
+        metrics["croppedTextTarget"] = verify_cropped_text_target(
+            render("subpixel-cropped", "stage", "subpixel-cropped"))
         render("layout", "layout", "nvl")
         # Regression: escapes and plain Stage Text must not introduce false Material edges.
         stage = root / "records/stages/gallery.yaml"

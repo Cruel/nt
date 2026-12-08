@@ -306,13 +306,15 @@ bool GeometrySubmission::world_mesh_ready() const noexcept
 template<class GetView>
 bool GeometrySubmission::submit_ordered(const QuadBatch& batch, float opacity, GetView get_view,
                                         std::optional<RasterScissor> clip, bool require_complete,
-                                        bool explicit_clip)
+                                        bool explicit_clip,
+                                        std::optional<StageTextRasterTarget> target)
 {
     return submit_ordered_quads(
         *m_render_host, batch, opacity, get_view,
-        [this, opacity, clip, require_complete, explicit_clip](const QuadCommand& command,
-                                                               bgfx::ViewId view) {
-            return submit_quad(command, view, opacity, clip, require_complete, explicit_clip);
+        [this, opacity, clip, require_complete, explicit_clip, target](const QuadCommand& command,
+                                                                       bgfx::ViewId view) {
+            return submit_quad(command, view, opacity, clip, require_complete, explicit_clip,
+                               target);
         },
         [this](bgfx::ViewId view, std::uint32_t merged) {
             m_render_host->record_view(view);
@@ -337,10 +339,12 @@ void GeometrySubmission::submit_ui_batch(const QuadBatch& batch, std::uint16_t v
 }
 
 bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view, float opacity,
-                                      std::optional<RasterScissor> clip, bool require_complete)
+                                      std::optional<RasterScissor> clip, bool require_complete,
+                                      std::optional<StageTextRasterTarget> target)
 {
     return submit_ordered(
-        batch, opacity, [view](const QuadCommand&) { return view; }, clip, require_complete, true);
+        batch, opacity, [view](const QuadCommand&) { return view; }, clip, require_complete, true,
+        target);
 }
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command)
@@ -348,7 +352,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= command.color.a;
-        auto prepared = m_prepare_text ? m_prepare_text(paint, false) : std::nullopt;
+        auto prepared = m_prepare_text ? m_prepare_text(paint, false, std::nullopt) : std::nullopt;
         if (!prepared)
             return false;
         (*prepared)(view, std::nullopt);
@@ -674,7 +678,7 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
             if (draw.text) {
                 auto paint = *commands[draw.first].text;
                 paint.opacity *= commands[draw.first].color.a;
-                auto prepared = m_prepare_text(paint, true);
+                auto prepared = m_prepare_text(paint, true, std::nullopt);
                 if (!prepared)
                     return reject("stage.text_submission_failed",
                                   "Stage Text geometry or Material binding unavailable");
@@ -951,12 +955,13 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
 
 bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
                                      std::optional<RasterScissor> raster_clip,
-                                     bool require_complete, bool explicit_clip)
+                                     bool require_complete, bool explicit_clip,
+                                     std::optional<StageTextRasterTarget> target)
 {
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= opacity * command.color.a;
-        auto prepared = m_prepare_text ? m_prepare_text(paint, false) : std::nullopt;
+        auto prepared = m_prepare_text ? m_prepare_text(paint, false, target) : std::nullopt;
         if (!prepared)
             return false;
         (*prepared)(view, raster_clip);

@@ -21,6 +21,7 @@ assert.ok(fs.existsSync(path.join(root, 'index.html')), `Preview index.html miss
 const fixtureRoot = positional[1] ? path.resolve(positional[1]) : null;
 const outlineMode = process.argv.includes('--outline-pixels');
 const stageTextParity = process.argv.includes('--stage-text-parity');
+const fixtureDParity = process.argv.includes('--fixture-d-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -364,8 +365,8 @@ async function main() {
     return;
   }
   const win = new BrowserWindow({
-    width: stageTextParity ? 1280 : 960,
-    height: stageTextParity ? 720 : 540,
+    width: stageTextParity || fixtureDParity ? 1280 : 960,
+    height: stageTextParity || fixtureDParity ? 720 : 540,
     useContentSize: true,
     webPreferences: { backgroundThrottling: false },
   });
@@ -449,6 +450,86 @@ async function main() {
     });
     assert.equal(ack.disposition, 'applied');
     assert.equal(ack.projectInstanceId, document.projectInstanceId);
+    if (fixtureDParity) {
+      const gallery = document.recordId === 'gallery';
+      const times = gallery ? [0, 1000, 500, 1000, 500] : [1000, 0, 1000];
+      const samples = new Map();
+      const generation = sequence;
+      const foreground = (bitmap) => {
+        let count = 0;
+        const box = gallery ? [50, 20, 1100, 90] : [0, 0, 1280, 720];
+        for (let y = box[1]; y < box[3]; ++y) {
+          for (let x = box[0]; x < box[2]; ++x) {
+            const i = (y * 1280 + x) * 4;
+            const [b, g, r] = [bitmap[i], bitmap[i + 1], bitmap[i + 2]];
+            if (gallery ? Math.min(r, g, b) > 180 : Math.max(r, g, b) > 180) ++count;
+          }
+        }
+        return count;
+      };
+      let fullCount = 0;
+      for (const [index, time] of times.entries()) {
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: index + 1,
+          sampleTimeMs: time,
+        });
+        let previous = null;
+        let stable = 0;
+        let bitmap;
+        for (let attempt = 0; attempt < 240; ++attempt) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          const image = await win.webContents.capturePage();
+          assert.deepEqual(image.getSize(), { width: 1280, height: 720 });
+          bitmap = image.toBitmap();
+          stable = previous?.equals(bitmap) ? stable + 1 : 0;
+          previous = bitmap;
+          const count = foreground(bitmap);
+          const ready = gallery
+            ? time === 0
+              ? count === 0
+              : time === 1000
+                ? count > 100
+                : count > 100 && count < fullCount
+            : count > 100;
+          if (attempt >= 5 && stable >= 3 && ready) break;
+          if (attempt === 239)
+            throw new Error(
+              `Fixture D ${document.recordId}: unstable ${time} ms sample (${count})`,
+            );
+        }
+        if (gallery && time === 1000) fullCount = foreground(bitmap);
+        if (samples.has(time)) {
+          assert.ok(
+            samples.get(time).equals(bitmap),
+            `Fixture D repeated ${time} ms sample changed`,
+          );
+        } else {
+          samples.set(time, bitmap);
+          fs.writeFileSync(path.join(fixtureRoot, `wasm-${time}.bgra`), bitmap);
+        }
+      }
+      const gpu = await app.getGPUInfo('complete');
+      fs.writeFileSync(
+        path.join(fixtureRoot, 'wasm-renderer.json'),
+        JSON.stringify(
+          {
+            backend: 'WebGL2',
+            requestedAngleBackend: 'swiftshader',
+            gpu,
+            documentRevision: document.revision,
+            resourceRevision: document.resourceRevision,
+            electron: process.versions.electron,
+            chrome: process.versions.chrome,
+          },
+          null,
+          2,
+        ),
+      );
+      win.destroy();
+      return;
+    }
     if (stageTextParity) {
       // Capture the actual widget at the same logical dimensions and time
       // as the native witness. Do not use the delta fixture's transforms.
