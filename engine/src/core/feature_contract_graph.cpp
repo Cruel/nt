@@ -166,6 +166,27 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, StageText>) {
                     if (feature.style)
                         entry.edges.insert(*feature.style);
+                } else if constexpr (std::is_same_v<T, DropSurface>) {
+                    std::visit(
+                        [&](const auto& geometry) {
+                            using G = std::decay_t<decltype(geometry)>;
+                            if constexpr (std::is_same_v<G, CanvasDropRegion> ||
+                                          std::is_same_v<G, WorldDropPlane>) {
+                                if (geometry.region.mask) {
+                                    entry.edges.insert(*geometry.region.mask);
+                                    entry.explicit_region_masks.insert(*geometry.region.mask);
+                                }
+                            }
+                            if constexpr (std::is_same_v<G, CanvasDropRegion>) {
+                                if (geometry.depth) {
+                                    entry.edges.insert(geometry.depth->image);
+                                    entry.explicit_region_masks.insert(geometry.depth->image);
+                                }
+                            } else {
+                                entry.requires_spatial_3d = true;
+                            }
+                        },
+                        feature.geometry);
                 } else if constexpr (std::is_same_v<T, LayoutSurface>) {
                     entry.edges.insert(feature.layout);
                     material_edges(feature.material);
@@ -573,6 +594,57 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                         "Room mount Camera must identify a unique authored Camera in Stage: " +
                             mount.stage.text());
             }
+        }
+    }
+
+    for (const auto& [room, claims] : definitions.room_drop_surfaces) {
+        const auto mounts = definitions.room_mounts.find(room);
+        std::set<std::pair<StageMountSlotId, StageNodeAddress>> seen;
+        for (const auto& claim : claims) {
+            if (mounts == definitions.room_mounts.end() ||
+                !seen.emplace(claim.mount, claim.node).second)
+                return graph_error<FeatureContractGraph>(
+                    "spatial.invalid_drop_claim", "Missing mount or duplicate Drop Surface claim");
+            const auto mount = std::ranges::find(mounts->second, claim.mount, &RoomStageMount::slot);
+            if (mount == mounts->second.end())
+                return graph_error<FeatureContractGraph>(
+                    "spatial.invalid_drop_claim", "Drop Surface claim references an unknown mount");
+            const auto stage = definitions.stages.find(mount->stage);
+            if (stage == definitions.stages.end())
+                return graph_error<FeatureContractGraph>(
+                    "spatial.invalid_drop_claim", "Drop Surface claim references an unknown Stage");
+            const auto find_node = [&](const StageNodeAddress& address) -> const StageNode* {
+                if (!valid_stage_node_address(address))
+                    return nullptr;
+                const auto* nodes = &stage->second.nodes;
+                for (const auto& path : address.composition_instances) {
+                    const auto* instance = local_target(*nodes, path);
+                    if (!instance || !instance->composition)
+                        return nullptr;
+                    const auto composition = definitions.compositions.find(*instance->composition);
+                    if (composition == definitions.compositions.end())
+                        return nullptr;
+                    nodes = &composition->second.nodes;
+                }
+                return local_target(*nodes, address.terminal);
+            };
+            const auto* node = find_node(claim.node);
+            if (!node)
+                return graph_error<FeatureContractGraph>(
+                    "spatial.invalid_drop_claim", "Drop Surface claim references an unknown node");
+            const auto attachment = std::ranges::find_if(node->attachments, [](const auto& value) {
+                return std::holds_alternative<DropSurface>(value);
+            });
+            if (attachment == node->attachments.end() ||
+                !valid_drop_surface(std::get<DropSurface>(*attachment), stage->second.space))
+                return graph_error<FeatureContractGraph>(
+                    "spatial.invalid_drop_claim", "Claimed node has no compatible Drop Surface");
+            if (const auto* pool =
+                    std::get_if<WorldDropSlots>(&std::get<DropSurface>(*attachment).geometry))
+                for (const auto& slot : pool->slots)
+                    if (!find_node(slot.anchor))
+                        return graph_error<FeatureContractGraph>(
+                            "spatial.invalid_drop_slot", "Drop Slot anchor is unresolved");
         }
     }
 

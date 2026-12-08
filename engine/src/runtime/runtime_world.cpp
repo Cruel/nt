@@ -1924,12 +1924,16 @@ RuntimeWorld::resolve_interactable_room_placement(const core::InteractableInstan
     if (state == nullptr || configuration == nullptr)
         return std::nullopt;
 
-    if (state->dynamic_room_occurrence && state->dynamic_room_occurrence->room == room &&
-        has_room_placement(
-            core::compiled::RoomPlacementRef{room, state->dynamic_room_occurrence->placement}))
-        return ResolvedInteractableRoomPlacement{state->dynamic_room_occurrence->placement,
-                                                 InteractableRoomPlacementSource::Dynamic,
-                                                 std::nullopt};
+    if (state->dynamic_room_occurrence && state->dynamic_room_occurrence->room == room) {
+        const auto* placement =
+            std::get_if<core::RoomPlacementId>(&state->dynamic_room_occurrence->placement);
+        if (placement && has_room_placement(core::compiled::RoomPlacementRef{room, *placement}))
+            return ResolvedInteractableRoomPlacement{*placement,
+                                                     InteractableRoomPlacementSource::Dynamic,
+                                                     std::nullopt};
+        if (!placement)
+            return std::nullopt;
+    }
 
     const core::compiled::RoomInteractableEntry* authored = nullptr;
     for (const auto& occurrence : configuration->interactables) {
@@ -2589,6 +2593,90 @@ RuntimeWorld::set_character_visible(const core::CharacterId& id, bool visible)
             world_error("runtime.unknown_character", "Character Gameplay Instance is not live"));
     found->visible = visible;
     return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
+                                const core::compiled::RoomLocation& location,
+                                const DropMoveRequest& drop)
+{
+    auto found = std::ranges::find(m_state.m_interactables, id,
+                                   &core::InteractableState::interactable);
+    const auto reject = [](std::string message) {
+        return core::Result<void, core::Diagnostics>::failure(
+            world_error("runtime.drop_rejected", std::move(message)));
+    };
+    if (found == m_state.m_interactables.end() || !resolved_configuration(location.room))
+        return reject("Drop requires a live Interactable and destination Room");
+    const auto* spatial = m_project.spatial();
+    if (!spatial || !drop.evaluated_matrix)
+        return reject("Drop requires evaluated Stage data");
+    const auto claims = spatial->room_drop_surfaces.find(location.room);
+    const auto mounts = spatial->room_mounts.find(location.room);
+    if (claims == spatial->room_drop_surfaces.end() || claims->second.empty() ||
+        mounts == spatial->room_mounts.end())
+        return reject("Destination Room has no claimed Drop Surface");
+    if ((drop.target && !drop.claim_index) ||
+        (drop.claim_index && *drop.claim_index >= claims->second.size()))
+        return reject("Explicit Drop must identify a claimed surface");
+
+    // Every candidate starts from the same session state. Only the selected
+    // candidate's final RNG state is committed, together with the Location.
+    for (std::size_t i = 0; i < claims->second.size(); ++i) {
+        if (drop.claim_index && *drop.claim_index != i)
+            continue;
+        const auto& claim = claims->second[i];
+        const auto mount = std::ranges::find(mounts->second, claim.mount, &core::RoomStageMount::slot);
+        if (mount == mounts->second.end())
+            continue;
+        const auto durable_key = core::normalize_room_stage_mount(
+            *spatial, core::RoomPresentationOwner{location.room}, claim.mount);
+        const auto stage = std::ranges::find_if(drop.stages.stages, [&](const auto& candidate) {
+            if (candidate.stage != mount->stage)
+                return false;
+            if (candidate.key == durable_key)
+                return true;
+            const auto* owner = std::get_if<core::CurrentRoomPresentationOwner>(&candidate.key.owner);
+            return owner && owner->room == location.room && candidate.key.slot == claim.mount &&
+                   std::holds_alternative<core::RoomPresentationOwner>(durable_key.owner);
+        });
+        if (stage == drop.stages.stages.end())
+            continue;
+        const auto node = std::ranges::find_if(stage->nodes, [&](const auto& candidate) {
+            return candidate.key.address == claim.node;
+        });
+        if (node == stage->nodes.end() || !core::stage_node_visible(*stage, *node))
+            continue;
+        const auto surface = std::ranges::find_if(node->attachments, [](const auto& attachment) {
+            return std::holds_alternative<core::DropSurface>(attachment);
+        });
+        if (surface == node->attachments.end())
+            continue;
+        const auto matrix = drop.evaluated_matrix(node->occurrence);
+        if (!matrix)
+            continue;
+        const auto anchor = [&](const core::StageNodeAddress& address) -> std::optional<core::Mat4> {
+            const auto target = std::ranges::find_if(stage->nodes, [&](const auto& candidate) {
+                return candidate.key.address == address;
+            });
+            if (target == stage->nodes.end())
+                return std::nullopt;
+            return drop.evaluated_matrix(target->occurrence);
+        };
+        const auto sampled = core::sample_drop_surface(
+            std::get<core::DropSurface>(*surface), *matrix, node->canvas, m_state.random_state(),
+            drop.masks, anchor, drop.target);
+        if (!sampled)
+            continue;
+        const auto& value = sampled.value();
+        found->location = location;
+        found->dynamic_room_occurrence = core::InteractableState::DynamicRoomOccurrence{
+            location.room, core::StageRootDropPlacement{durable_key, value.position,
+                value.rotation, value.scale, value.painter_order, value.zpos}};
+        m_state.seed_random(value.random_state);
+        return core::Result<void, core::Diagnostics>::success();
+    }
+    return reject("No claimed Drop Surface admitted the requested placement");
 }
 
 core::Result<void, core::Diagnostics>

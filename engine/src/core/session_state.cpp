@@ -1,4 +1,5 @@
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/session_random.hpp"
 #include "noveltea/core/layout_policies.hpp"
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -948,19 +949,12 @@ Result<RoomVisitInstanceId, Diagnostics> SessionState::allocate_room_visit_insta
 
 std::uint64_t SessionState::next_random_u64() noexcept
 {
-    // SplitMix64 is fully specified in terms of unsigned 64-bit arithmetic and therefore produces
-    // the same stream on every supported target.
-    m_random_state += 0x9e3779b97f4a7c15ULL;
-    std::uint64_t value = m_random_state;
-    value = (value ^ (value >> 30U)) * 0xbf58476d1ce4e5b9ULL;
-    value = (value ^ (value >> 27U)) * 0x94d049bb133111ebULL;
-    return value ^ (value >> 31U);
+    return advance_session_random(m_random_state);
 }
 
 double SessionState::next_random_unit() noexcept
 {
-    constexpr double denominator = 9007199254740992.0; // 2^53
-    return static_cast<double>(next_random_u64() >> 11U) / denominator;
+    return advance_session_random_unit(m_random_state);
 }
 
 Result<std::int64_t, Diagnostics> SessionState::next_random_integer(std::int64_t minimum,

@@ -1205,6 +1205,20 @@ private:
                                       "Room.",
                                       target_path + "/exit");
                         }
+                    } else if (const auto* drop = std::get_if<DropSurface>(&attachment)) {
+                        std::visit(
+                            [&](const auto& geometry) {
+                                using G = std::decay_t<decltype(geometry)>;
+                                if constexpr (std::is_same_v<G, CanvasDropRegion> ||
+                                              std::is_same_v<G, WorldDropPlane>)
+                                    if (geometry.region.mask)
+                                        image(*geometry.region.mask, location + "/dropSurface/mask");
+                                if constexpr (std::is_same_v<G, CanvasDropRegion>)
+                                    if (geometry.depth)
+                                        image(geometry.depth->image,
+                                              location + "/dropSurface/depthMask/image");
+                            },
+                            drop->geometry);
                     } else if (const auto* text = std::get_if<StageText>(&attachment)) {
                         if (text->style && !m_input.typography.styles.contains(*text->style))
                             error("typography.unknown_style", "Unknown Stage Text Style.",

@@ -1866,10 +1866,33 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 room_location->room != item.dynamic_room_occurrence->room) {
                 error("save_codec.invalid_interactable_occurrence",
                       "Dynamic Interactable occurrence must belong to the semantic Room Location.");
+            } else if (const auto* drop = std::get_if<StageRootDropPlacement>(
+                           &item.dynamic_room_occurrence->placement)) {
+                const auto* spatial = project.spatial();
+                bool valid_mount = false;
+                if (spatial) {
+                    const auto mounts = spatial->room_mounts.find(room_location->room);
+                    if (mounts != spatial->room_mounts.end())
+                        valid_mount = std::ranges::any_of(mounts->second, [&](const auto& mount) {
+                            return normalize_room_stage_mount(
+                                       *spatial, RoomPresentationOwner{room_location->room},
+                                       mount.slot) == drop->mount_key;
+                        });
+                }
+                const auto& p = drop->stage_position;
+                const auto& q = drop->stage_rotation;
+                const double norm = double{q.x} * q.x + double{q.y} * q.y +
+                                    double{q.z} * q.z + double{q.w} * q.w;
+                if (!valid_mount || !std::isfinite(p.x) || !std::isfinite(p.y) ||
+                    !std::isfinite(p.z) || !std::isfinite(norm) || std::abs(norm - 1) > 1e-4 ||
+                    !std::isfinite(drop->scale) || drop->scale <= 0 || !std::isfinite(drop->zpos))
+                    error("save_codec.invalid_interactable_occurrence",
+                          "Invalid committed Stage-root Drop placement.");
             } else {
                 auto room = resolved_room(project, save, item.dynamic_room_occurrence->room);
                 if (!room || std::ranges::none_of(room->placements, [&](const auto& placement) {
-                        return placement.id == item.dynamic_room_occurrence->placement;
+                        return placement.id ==
+                               std::get<RoomPlacementId>(item.dynamic_room_occurrence->placement);
                     }))
                     error("save_codec.invalid_interactable_occurrence",
                           "Dynamic Interactable occurrence references a missing Room placement.");

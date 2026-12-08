@@ -599,7 +599,7 @@ TEST_CASE(
     REQUIRE(in_hall != nullptr);
     REQUIRE(in_hall->dynamic_room_occurrence);
     CHECK(in_hall->dynamic_room_occurrence->room == hall);
-    CHECK(in_hall->dynamic_room_occurrence->placement ==
+    CHECK(std::get<core::RoomPlacementId>(in_hall->dynamic_room_occurrence->placement) ==
           id<core::RoomPlacementId>("coin-placement"));
 
     auto saved = core::make_save_state(project, state);
@@ -628,6 +628,96 @@ TEST_CASE(
     REQUIRE(semantic_only != nullptr);
     CHECK(std::get<core::compiled::RoomLocation>(semantic_only->location).room == tower);
     CHECK_FALSE(semantic_only->dynamic_room_occurrence);
+}
+
+TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[drop]")
+{
+    auto document = load_fixture_document("comprehensive.json");
+    document["stages"] = nlohmann::json::parse(R"json([
+        {"id":"drop-canvas","space":"canvas-2d","nodes":[
+            {"id":"parent","transform":{"position":[100,200,0]},"children":[
+                {"id":"surface","transform":{"position":[10,20,0]},"dropSurface":{
+                    "kind":"canvas-region","bounds":{"x":0,"y":0,"width":40,"height":20},
+                    "mask":{"kind":"asset","id":"image-main"},
+                    "depthMask":{"image":{"kind":"asset","id":"image-main"},
+                        "minScale":1,"maxScale":3,"painterOrder":[0,10],"zpos":[0,100]}}}
+            ]},{"id":"camera","camera":{"projection":"canvas-2d"}}
+        ]}
+    ])json");
+    document["roomStageMounts"] = nlohmann::json::parse(R"json(
+        {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]}
+    )json");
+    document["roomDropSurfaces"] = nlohmann::json::parse(R"json(
+        {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}]}
+    )json");
+    const auto project = decode_fixture(std::move(document), "drop-world.json");
+    REQUIRE(project.spatial());
+    auto state_result = core::SessionState::create(project);
+    REQUIRE(state_result);
+    auto state = std::move(state_result).value();
+    RuntimeWorld world(project, state);
+    const auto key = id<core::InteractableInstanceId>("key");
+    const auto hall = id<core::RoomId>("hall");
+    const auto inventory = core::compiled::InventoryLocation{
+        {core::compiled::ProjectInventoryOwner{}, id<core::InventoryId>("player")}};
+    REQUIRE(world.move_interactable(key, inventory));
+    const auto original = *world.interactable_state(key);
+    const auto rng_before = state.random_state();
+    const core::StageMountKey mount{core::RoomPresentationOwner{hall},
+                                   id<core::StageMountSlotId>("main")};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(*project.spatial(), {{mount, id<core::StageId>("drop-canvas")}}));
+    const auto& snapshot = occurrences.snapshot();
+    auto evaluated = core::evaluate_stage(snapshot.stages.front(), {}, {}, {});
+    REQUIRE(evaluated);
+    const auto matrix = [&](core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
+        const auto entry = std::ranges::find(evaluated.value(), occurrence,
+                                             &core::EvaluatedStageNode::occurrence);
+        return entry == evaluated.value().end() ? std::nullopt
+                                                 : std::optional{entry->transform.world};
+    };
+    const std::array<std::uint8_t, 2> coverage{0, 255};
+    const std::array<std::uint8_t, 2> depth{0, 255};
+    const core::DropMaskLookup masks = [&](const core::AssetId&, bool luminance) {
+        return std::optional{core::DropMaskView{2, 1, luminance ? std::span{depth} : std::span{coverage}}};
+    };
+    DropMoveRequest request{snapshot, matrix, masks, 0, Vec2{.25f, .5f}};
+    REQUIRE_FALSE(world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
+    CHECK(world.interactable_state(key)->location == original.location);
+    CHECK(world.interactable_state(key)->quantity == original.quantity);
+    CHECK(world.interactable_state(key)->dynamic_room_occurrence == original.dynamic_room_occurrence);
+    CHECK(state.random_state() == rng_before);
+
+    request.target = Vec2{.75f, .5f};
+    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
+    const auto& committed = *world.interactable_state(key)->dynamic_room_occurrence;
+    const auto& placement = std::get<core::StageRootDropPlacement>(committed.placement);
+    CHECK(placement.mount_key == mount);
+    CHECK(placement.stage_position.x == 140);
+    CHECK(placement.stage_position.y == 230);
+    CHECK(placement.scale == 3);
+    CHECK(placement.painter_order == 10);
+    CHECK(placement.zpos == 100);
+    CHECK(state.random_state() == rng_before);
+    auto saved = core::make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = core::encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    auto decoded = core::decode_save_state(project, encoded.value(), "drop-world-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    RuntimeWorld restored_world(project, restored.value());
+    CHECK(restored_world.interactable_state(key)->dynamic_room_occurrence ==
+          world.interactable_state(key)->dynamic_room_occurrence);
+    CHECK(restored.value().random_state() == state.random_state());
+    request.target = std::nullopt;
+    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
+    REQUIRE(restored_world.move_interactable(key, core::compiled::RoomLocation{hall}, request));
+    CHECK(restored_world.interactable_state(key)->dynamic_room_occurrence ==
+          world.interactable_state(key)->dynamic_room_occurrence);
+    CHECK(restored.value().random_state() == state.random_state());
+    CHECK(state.random_state() != rng_before);
 }
 
 TEST_CASE("splitting stackable Interactable in a Room inherits resolved presentation placement")

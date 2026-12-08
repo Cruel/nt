@@ -222,7 +222,9 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             if (location != nullptr && location->room == visit.room &&
                 interactable.dynamic_room_occurrence &&
                 interactable.dynamic_room_occurrence->room == visit.room)
-                dynamic_placement = interactable.dynamic_room_occurrence->placement;
+                if (const auto* legacy = std::get_if<RoomPlacementId>(
+                        &interactable.dynamic_room_occurrence->placement))
+                    dynamic_placement = *legacy;
             state_view.interactables.push_back({interactable.interactable, interactable.enabled,
                                                 interactable.visible,
                                                 location != nullptr && location->room == visit.room,

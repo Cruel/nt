@@ -421,7 +421,10 @@ export function lowerCompositionValue(value: AuthoredCompositionValue): Compiled
 }
 export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
-): Pick<CompiledProjectWire, 'stages' | 'compositions' | 'roomStageMounts' | 'motionTracks'> {
+): Pick<
+  CompiledProjectWire,
+  'stages' | 'compositions' | 'roomStageMounts' | 'roomDropSurfaces' | 'motionTracks'
+> {
   type AuthoredSignal = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
   const lowerSignal = (signal: AuthoredSignal) => ({
     name: signal.name,
@@ -493,6 +496,7 @@ export function lowerSpatialAuthoringProject(
       inputRegion,
       inputRegions,
       layoutSurface,
+      dropSurface,
       text,
       composition,
       inputs,
@@ -549,6 +553,25 @@ export function lowerSpatialAuthoringProject(
         : {}),
       ...(inputRegion ? { inputRegion: lowerRegion(inputRegion) } : {}),
       ...(inputRegions ? { inputRegions: inputRegions.map(lowerRegion) } : {}),
+      ...(dropSurface
+        ? {
+            dropSurface: (() => {
+              if (dropSurface.kind === 'world-slots') return dropSurface;
+              if (dropSurface.kind === 'world-plane') {
+                const { mask, ...geometry } = dropSurface;
+                return { ...geometry, ...(mask ? { mask: assetRef(mask)! } : {}) };
+              }
+              const { mask, depthMask, ...geometry } = dropSurface;
+              return {
+                ...geometry,
+                ...(mask ? { mask: assetRef(mask)! } : {}),
+                ...(depthMask
+                  ? { depthMask: { ...depthMask, image: assetRef(depthMask.image)! } }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
       ...(layoutSurface
         ? {
             layoutSurface: (() => {
@@ -596,8 +619,10 @@ export function lowerSpatialAuthoringProject(
     return { id, ...lowerTrack(track) };
   });
   const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
+  const roomDropSurfaces: NonNullable<CompiledProjectWire['roomDropSurfaces']> = {};
   for (const [id, record] of sortedEntries(project.rooms)) {
     const data = parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
+    if (data?.dropSurfaces !== undefined) roomDropSurfaces[id] = data.dropSurfaces;
     if (data?.stages !== undefined)
       roomStageMounts[id] = data.stages.map((mount) => ({
         slotId: mount.slotId,
@@ -611,6 +636,7 @@ export function lowerSpatialAuthoringProject(
     ...(compositions.length ? { compositions } : {}),
     ...(motionTracks.length ? { motionTracks } : {}),
     ...(Object.keys(roomStageMounts).length ? { roomStageMounts } : {}),
+    ...(Object.keys(roomDropSurfaces).length ? { roomDropSurfaces } : {}),
   };
 }
 

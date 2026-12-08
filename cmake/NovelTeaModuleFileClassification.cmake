@@ -52,6 +52,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/runtime_value.hpp
     engine/include/noveltea/core/save_state.hpp
     engine/include/noveltea/core/session_operation_id.hpp
+    engine/include/noveltea/core/session_random.hpp
     engine/include/noveltea/core/session_state.hpp
     engine/include/noveltea/core/spatial_math.hpp
     engine/include/noveltea/core/spatial_region_coverage.hpp

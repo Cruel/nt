@@ -212,7 +212,95 @@ struct StageText {
     bool operator==(const StageText&) const = default;
 };
 
-using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText>;
+struct DropRegion {
+    // Local XY envelope; polygon vertices and masks use normalized top-left UVs.
+    Rect bounds{0, 0, 1, 1};
+    std::vector<Vec2> polygon;
+    std::optional<AssetId> mask;
+    bool operator==(const DropRegion&) const = default;
+};
+
+struct DropDepthMask {
+    AssetId image;
+    float min_scale = 1;
+    float max_scale = 1;
+    std::optional<std::array<std::int32_t, 2>> painter_order = std::nullopt;
+    std::optional<std::array<float, 2>> zpos = std::nullopt;
+    bool operator==(const DropDepthMask&) const = default;
+};
+
+struct CanvasDropRegion {
+    DropRegion region;
+    std::optional<DropDepthMask> depth;
+    bool operator==(const CanvasDropRegion&) const = default;
+};
+
+struct WorldDropPlane {
+    DropRegion region;
+    bool operator==(const WorldDropPlane&) const = default;
+};
+
+struct DropSlot {
+    StageNodeAddress anchor;
+    float radius = 0;
+    bool operator==(const DropSlot&) const = default;
+};
+
+struct WorldDropSlots {
+    std::vector<DropSlot> slots;
+    bool operator==(const WorldDropSlots&) const = default;
+};
+
+struct DropSurface {
+    std::variant<CanvasDropRegion, WorldDropPlane, WorldDropSlots> geometry;
+    bool operator==(const DropSurface&) const = default;
+};
+
+using StageAttachment =
+    std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface>;
+
+struct DropSurfaceClaim {
+    StageMountSlotId mount;
+    StageNodeAddress node;
+    bool operator==(const DropSurfaceClaim&) const = default;
+};
+
+struct DropSlotTarget {
+    std::size_t index = 0;
+    Vec2 offset{};
+};
+using DropTarget = std::variant<Vec2, DropSlotTarget>;
+
+// Borrowed CPU texels. Region masks use coverage, depth masks use luminance.
+struct DropMaskView {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::span<const std::uint8_t> texels;
+};
+using DropMaskLookup = std::function<std::optional<DropMaskView>(const AssetId&, bool luminance)>;
+using DropAnchorLookup = std::function<std::optional<Mat4>(const StageNodeAddress&)>;
+
+struct SampledDropPlacement {
+    Vec3 position;
+    Quaternion rotation;
+    float scale = 1;
+    std::int32_t painter_order = 0;
+    float zpos = 0;
+    std::optional<Vec3> normal;
+    std::uint64_t random_state = 0;
+};
+
+inline constexpr std::size_t max_drop_attempts = 64;
+
+[[nodiscard]] bool valid_drop_surface(const DropSurface& surface,
+                                      std::optional<StageSpace> space = std::nullopt);
+// The supplied RNG state is never mutated. The caller commits the returned state
+// only together with the successful world move.
+[[nodiscard]] Result<SampledDropPlacement, Diagnostics>
+sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
+                    const CanvasPlacement& canvas, std::uint64_t random_state,
+                    const DropMaskLookup& masks, const DropAnchorLookup& anchors,
+                    std::optional<DropTarget> target = std::nullopt);
 
 // The caller resolving the live instance's condition and target availability
 // may admit input. Validation and dependency traversal use inert regions.
@@ -660,6 +748,7 @@ struct SpatialDefinitions {
     // explicitly empty and must not synthesize a legacy Canvas.
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
+    std::map<RoomId, std::vector<DropSurfaceClaim>> room_drop_surfaces = {};
 };
 
 [[nodiscard]] const RoomStageMount* find_continuous_room_mount(const SpatialDefinitions& spatial,

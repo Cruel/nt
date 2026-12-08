@@ -231,6 +231,36 @@ downward. Only opaque draws contribute occlusion; transparent and billboard draw
 are sorted back-to-front. Visible Region hits use descending input priority, then
 distance and stable authored order. Missing alpha samples fail closed.
 
+## Drop Surface domain contract (#730)
+
+A Stage Node may declare one Drop Surface compatible with its Stage space.
+Canvas regions describe local XY bounds with an optional normalized polygon or
+coverage Image Asset. A separate luminance Image Asset can interpolate scale
+and optional painter-order and zpos ranges. World planes use local XY and
+top-left UV coordinates; World slot pools name ordered node addresses with
+optional disk jitter. Rooms claim surfaces through an ordered list of mount
+slots and node addresses; the Stage does not name its claiming Rooms.
+
+The sampling seam accepts the evaluated Stage-root matrix, borrowed CPU mask
+bytes and a copy of the session random state. A rejected candidate does not
+consume the authoritative random stream. Explicit UV/slot targets consume no
+random draws. A successful RuntimeWorld drop commits the semantic Room Location,
+durable mount key, Stage-root position and rotation, resting scale, painter
+order, zpos and updated RNG together. The resulting occurrence has no parent
+relationship to the surface. Room-local keys use the durable Room owner;
+continuous Stage keys use the normalized Stage owner and slot.
+
+The current V1 save-state occurrence is discriminated by `kind`:
+`stage-root` contains the committed placement, and `room-placement` describes
+the still-supported authored Room-placement fallback pending #735. The old
+undiscriminated wire shape is not admitted. Restore validates the mount and
+finite transform without reading or sampling the mask.
+
+The initial implementation exposes this transaction through a typed
+`RuntimeWorld::move_interactable` overload; production command/Lua integration,
+CPU mask realization, mask-content Save Contract hashing and rendered-placement
+certification are outstanding within #730.
+
 ## Shared Feature Contract graph
 
 `FeatureContractGraph::compile` builds one typed dependency graph of Stage, Composition,

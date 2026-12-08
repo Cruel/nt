@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/session_state.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 namespace noveltea::runtime {
 
@@ -66,6 +67,16 @@ struct InteractableQuantityMutation {
 enum class InteractableRoomPresentationPolicy : std::uint8_t {
     Resolve,
     None
+};
+
+// Read-only sampling inputs from the current evaluated presentation. The caller
+// retains the snapshot and CPU mask bytes throughout this synchronous operation.
+struct DropMoveRequest {
+    const core::StageSnapshot& stages;
+    std::function<std::optional<core::Mat4>(core::StageOccurrenceId)> evaluated_matrix;
+    core::DropMaskLookup masks;
+    std::optional<std::size_t> claim_index = std::nullopt;
+    std::optional<core::DropTarget> target = std::nullopt;
 };
 
 enum class InteractableRoomPlacementSource : std::uint8_t {
@@ -199,6 +210,10 @@ public:
                       core::compiled::InteractableLocation location,
                       InteractableRoomPresentationPolicy presentation =
                           InteractableRoomPresentationPolicy::Resolve);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    move_interactable(const core::InteractableInstanceId& id,
+                      const core::compiled::RoomLocation& location,
+                      const DropMoveRequest& drop);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_interactable_enabled(const core::InteractableInstanceId& id, bool enabled);
     [[nodiscard]] core::Result<void, core::Diagnostics>

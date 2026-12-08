@@ -115,7 +115,7 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
                     {"properties", compiled_project.at("properties")},
                     {"resources", resource_contract(compiled_project)},
                     {"traits", compiled_project.at("traits")}};
-    for (const auto* field : {"stages", "compositions", "roomStageMounts"})
+    for (const auto* field : {"stages", "compositions", "roomStageMounts", "roomDropSurfaces"})
         if (compiled_project.contains(field))
             projection[field] = compiled_project.at(field);
     if (compiled_project.contains("motionTracks") && !compiled_project.at("motionTracks").empty())

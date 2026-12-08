@@ -944,7 +944,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                          "schema",         "schemaVersion",   "settings",
                          "traits",         "typography",      "undefinedInteractionProgram",
                          "stages",         "compositions",    "motionTracks",
-                         "roomStageMounts"}))
+                         "roomStageMounts",
+                         "roomDropSurfaces"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");

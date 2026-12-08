@@ -890,6 +890,10 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
         });
     if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty() ||
         has_interactable_regions) {
+        for (const auto& [room, claims] : spatial.room_drop_surfaces)
+            if (!rooms_index.contains(room))
+                return Result<CompiledProject, Diagnostics>::failure(
+                    invalid_model("Unknown Drop Surface claim Room: " + room.text()));
         for (const auto& [room, mounts] : spatial.room_mounts) {
             const auto room_index = rooms_index.find(room);
             if (room_index == rooms_index.end())

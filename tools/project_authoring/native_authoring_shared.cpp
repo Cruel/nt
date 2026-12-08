@@ -1818,6 +1818,14 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             surface["layout"] = reference(surface.at("layout"), "layout");
             lower_application(surface);
         }
+        if (node.contains("dropSurface")) {
+            auto& surface = node["dropSurface"];
+            if (surface.contains("mask"))
+                surface["mask"] = reference(surface.at("mask"), "asset");
+            if (surface.contains("depthMask"))
+                surface["depthMask"]["image"] =
+                    reference(surface["depthMask"].at("image"), "asset");
+        }
         const auto lower_region = [&](Json& region) {
             if (region.contains("alphaMask"))
                 region["alphaMask"] = reference(region.at("alphaMask"), "asset");
@@ -1883,6 +1891,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
     for (const auto& [id, record] : object(project, "rooms").items()) {
         (void)record;
         const auto data = effective_room_authoring_data(project, id, false);
+        if (data.contains("dropSurfaces"))
+            result["roomDropSurfaces"][id] = data.at("dropSurfaces");
         if (!data.contains("stages"))
             continue;
         auto mounts = data.at("stages");

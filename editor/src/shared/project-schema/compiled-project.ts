@@ -16,6 +16,8 @@ import { motionPlaybackPolicySchema, animationMarkerSchema } from './authoring-a
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
 import {
   spatialCameraSchema,
+  dropSurfaceSchemaFor,
+  roomDropSurfaceClaimSchema,
   reactiveDriverSchema,
   spatialGridMeshSchema,
   spatialOutputSchema,
@@ -2852,6 +2854,7 @@ const stageNodeWireFields = strict({
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
+  dropSurface: dropSurfaceSchemaFor(assetReferenceSchema).optional(),
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,
@@ -2943,6 +2946,7 @@ export const compiledProjectWireSchema = strict({
       ),
     )
     .optional(),
+  roomDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
     characters: z.array(characterDefinitionSchema),
@@ -3263,6 +3267,9 @@ export function computeCompiledProjectSaveContract(project: CompiledProjectWire)
       : {}),
     ...(project.roomStageMounts !== undefined
       ? { roomStageMounts: project.roomStageMounts as CanonicalJson }
+      : {}),
+    ...(project.roomDropSurfaces !== undefined
+      ? { roomDropSurfaces: project.roomDropSurfaces as CanonicalJson }
       : {}),
   };
   const canonical = JSON.stringify(canonicalizeJson(projection));

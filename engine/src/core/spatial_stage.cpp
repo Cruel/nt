@@ -1,4 +1,5 @@
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -1008,6 +1009,185 @@ input_region_highlight_owner(const InputRegion& region,
     return region.sample_visual_alpha && raster_owners != 1 ? std::nullopt : result;
 }
 
+bool valid_drop_surface(const DropSurface& surface, std::optional<StageSpace> space)
+{
+    const auto valid_drop_region = [](const DropRegion& region) {
+        return valid_rectangle(region.bounds) && valid_polygon(region.polygon) &&
+               (!region.mask || region.polygon.empty());
+    };
+    if (const auto* canvas = std::get_if<CanvasDropRegion>(&surface.geometry)) {
+        if (space == StageSpace::World3D || !valid_drop_region(canvas->region))
+            return false;
+        if (const auto& depth = canvas->depth) {
+            return std::isfinite(depth->min_scale) && std::isfinite(depth->max_scale) &&
+                   depth->min_scale > 0 && depth->max_scale >= depth->min_scale &&
+                   (!depth->painter_order ||
+                    (*depth->painter_order)[0] <= (*depth->painter_order)[1]) &&
+                   (!depth->zpos || (std::isfinite((*depth->zpos)[0]) &&
+                                    std::isfinite((*depth->zpos)[1]) &&
+                                    (*depth->zpos)[0] <= (*depth->zpos)[1]));
+        }
+        return true;
+    }
+    if (space == StageSpace::Canvas2D)
+        return false;
+    if (const auto* plane = std::get_if<WorldDropPlane>(&surface.geometry))
+        return valid_drop_region(plane->region) && plane->region.polygon.empty();
+    const auto& slots = std::get<WorldDropSlots>(surface.geometry).slots;
+    std::set<StageNodeAddress> seen;
+    return !slots.empty() && std::ranges::all_of(slots, [&](const DropSlot& slot) {
+        return !slot.anchor.terminal.empty() && std::isfinite(slot.radius) &&
+               slot.radius >= 0 && seen.insert(slot.anchor).second;
+    });
+}
+
+Result<SampledDropPlacement, Diagnostics>
+sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
+                    const CanvasPlacement& canvas, std::uint64_t random_state,
+                    const DropMaskLookup& masks, const DropAnchorLookup& anchors,
+                    std::optional<DropTarget> target)
+{
+    const auto reject = [](const char* message) {
+        return fail<SampledDropPlacement>("spatial.drop_rejected", message);
+    };
+    if (!valid_drop_surface(surface))
+        return reject("Invalid Drop Surface geometry");
+    const auto draw = [&] { return advance_session_random_unit(random_state); };
+    const auto valid_mask = [](const DropMaskView& mask) {
+        return mask.width && mask.height &&
+               std::uint64_t{mask.width} * mask.height == mask.texels.size();
+    };
+    const auto texel = [](const DropMaskView& mask, Vec2 uv) {
+        const auto x = static_cast<std::size_t>(
+            std::min<double>(mask.width - 1, double{uv.x} * mask.width));
+        const auto y = static_cast<std::size_t>(
+            std::min<double>(mask.height - 1, double{uv.y} * mask.height));
+        return mask.texels[y * mask.width + x];
+    };
+    const auto unit_uv = [](Vec2 uv) {
+        return uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+    };
+    SampledDropPlacement placement{};
+    placement.painter_order = canvas.painter_order;
+    placement.zpos = canvas.zpos;
+    Mat4 matrix = stage_from_node;
+    Vec3 local{};
+    const auto* canvas_region = std::get_if<CanvasDropRegion>(&surface.geometry);
+    if (const auto* pool = std::get_if<WorldDropSlots>(&surface.geometry)) {
+        std::size_t index;
+        Vec2 offset{};
+        if (target) {
+            const auto* slot = std::get_if<DropSlotTarget>(&*target);
+            if (!slot || slot->index >= pool->slots.size())
+                return reject("Explicit target is not a Drop Slot");
+            index = slot->index;
+            offset = slot->offset;
+        } else {
+            index = static_cast<std::size_t>(draw() * pool->slots.size());
+            const auto radius = pool->slots[index].radius;
+            if (radius > 0) {
+                const auto distance = radius * std::sqrt(draw());
+                const auto angle = 6.28318530717958647692 * draw();
+                offset = {static_cast<float>(distance * std::cos(angle)),
+                          static_cast<float>(distance * std::sin(angle))};
+            }
+        }
+        const auto& slot = pool->slots[index];
+        if (!(std::hypot(offset.x, offset.y) <= slot.radius))
+            return reject("Explicit target exceeds Drop Slot radius");
+        const auto anchor = anchors ? anchors(slot.anchor) : std::nullopt;
+        if (!anchor)
+            return reject("Drop Slot anchor is unresolved");
+        matrix = *anchor;
+        local = {offset.x, offset.y, 0};
+    } else {
+        const auto& region = canvas_region ? canvas_region->region
+                                           : std::get<WorldDropPlane>(surface.geometry).region;
+        std::optional<DropMaskView> coverage;
+        std::optional<DropMaskView> depth;
+        if (region.mask) {
+            coverage = masks ? masks(*region.mask, false) : std::nullopt;
+            if (!coverage || !valid_mask(*coverage) ||
+                std::ranges::none_of(coverage->texels, [](auto value) { return value > 0; }))
+                return reject("Drop mask is missing, malformed, or has no valid coverage");
+        }
+        if (canvas_region && canvas_region->depth) {
+            depth = masks ? masks(canvas_region->depth->image, true) : std::nullopt;
+            if (!depth || !valid_mask(*depth))
+                return reject("Drop depth mask is missing or malformed");
+        }
+        const auto admits = [&](Vec2 uv) {
+            return unit_uv(uv) && polygon_contains(region.polygon, uv) &&
+                   (!coverage || texel(*coverage, uv) > 0);
+        };
+        std::optional<Vec2> point;
+        if (target) {
+            const auto* uv = std::get_if<Vec2>(&*target);
+            if (uv && admits(*uv))
+                point = *uv;
+        } else {
+            for (std::size_t i = 0; i < max_drop_attempts; ++i) {
+                const Vec2 uv{static_cast<float>(draw()), static_cast<float>(draw())};
+                if (admits(uv)) {
+                    point = uv;
+                    break;
+                }
+            }
+        }
+        if (!point)
+            return reject("Drop target lies outside coverage or sampling attempts exhausted");
+        local = {region.bounds.x + region.bounds.width * point->x,
+                 region.bounds.y + region.bounds.height *
+                                       (canvas_region ? point->y : 1 - point->y),
+                 0};
+        if (depth) {
+            const auto& policy = *canvas_region->depth;
+            const auto luma = texel(*depth, *point) / 255.0;
+            placement.scale = static_cast<float>(
+                std::lerp(double{policy.min_scale}, double{policy.max_scale}, luma));
+            if (policy.painter_order)
+                placement.painter_order = static_cast<std::int32_t>(std::round(
+                    std::lerp(static_cast<double>((*policy.painter_order)[0]),
+                              static_cast<double>((*policy.painter_order)[1]), luma)));
+            if (policy.zpos)
+                placement.zpos = static_cast<float>(
+                    std::lerp(double{(*policy.zpos)[0]}, double{(*policy.zpos)[1]}, luma));
+        }
+    }
+    const auto inverse = inverse_affine(matrix);
+    if (!inverse)
+        return reject("Drop transform is singular");
+    placement.position = transform_point(matrix, local);
+    if (!std::isfinite(placement.position.x) || !std::isfinite(placement.position.y) ||
+        !std::isfinite(placement.position.z))
+        return reject("Drop position is not finite");
+    if (canvas_region) {
+        if (!invertible_canvas_projection(matrix))
+            return reject("Drop transform has no Canvas projection");
+        const auto half_angle = std::atan2(matrix[1], matrix[0]) / 2;
+        placement.rotation = {0, 0, std::sin(half_angle), std::cos(half_angle)};
+    } else {
+        // The inverse transpose keeps the normal perpendicular even under parent shear.
+        Vec3 normal{(*inverse)[2], (*inverse)[6], (*inverse)[10]};
+        const auto length = std::hypot(normal.x, normal.y, normal.z);
+        if (!(length > 0 && std::isfinite(length)))
+            return reject("Drop plane normal is invalid");
+        normal = {normal.x / length, normal.y / length, normal.z / length};
+        placement.normal = normal;
+        const auto tangent_length = std::hypot(normal.x, normal.y);
+        if (tangent_length > 0) {
+            const auto half_angle = std::atan2(tangent_length, normal.z) / 2;
+            const auto sine = std::sin(half_angle);
+            placement.rotation = {-normal.y / tangent_length * sine,
+                                  normal.x / tangent_length * sine, 0, std::cos(half_angle)};
+        } else if (normal.z < 0) {
+            placement.rotation = {1, 0, 0, 0};
+        }
+    }
+    placement.random_state = random_state;
+    return Result<SampledDropPlacement, Diagnostics>::success(placement);
+}
+
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
@@ -1040,6 +1220,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     std::size_t mesh_count = 0;
     std::size_t layout_count = 0;
     bool text_seen = false;
+    bool drop_surface_seen = false;
     bool rectangular_regions = true;
     std::set<InputRegionId> regions;
     std::set<std::pair<AssetId, std::uint8_t>> indexed_regions;
@@ -1095,6 +1276,12 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 text->alignment > StageTextAlignment::End || text->wrap > StageTextWrap::Character)
                 return fail<void>("spatial.invalid_text", "Duplicate or invalid Stage Text");
             text_seen = true;
+        } else if (const auto* surface = std::get_if<DropSurface>(&attachment)) {
+            if (drop_surface_seen || !valid_drop_surface(*surface, space) ||
+                node.transform.billboard != Billboard::None)
+                return fail<void>("spatial.invalid_drop_surface",
+                                  "Duplicate, invalid, or cross-space Drop Surface");
+            drop_surface_seen = true;
         } else if (std::holds_alternative<LayoutSurface>(attachment)) {
             ++layout_count;
         }
@@ -1364,12 +1551,15 @@ StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
                                          const PresentationOwner& owner,
                                          const StageMountSlotId& slot)
 {
-    if (const auto* current = std::get_if<CurrentRoomPresentationOwner>(&owner)) {
-        const auto mounts = spatial.room_mounts.find(current->room);
+    const auto* current = std::get_if<CurrentRoomPresentationOwner>(&owner);
+    const auto* durable = std::get_if<RoomPresentationOwner>(&owner);
+    if (current || durable) {
+        const auto& room = current ? current->room : durable->room;
+        const auto mounts = spatial.room_mounts.find(room);
         if (mounts != spatial.room_mounts.end()) {
             const auto mount = std::ranges::find(mounts->second, slot, &RoomStageMount::slot);
             if (mount != mounts->second.end() &&
-                find_continuous_room_mount(spatial, current->room, mount->stage))
+                find_continuous_room_mount(spatial, room, mount->stage))
                 return continuous_stage_mount_key(mount->stage);
         }
     }
