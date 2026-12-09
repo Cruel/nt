@@ -49,6 +49,37 @@ auto invoke_checked(core::Result<Ptr, core::Diagnostics> target, Fn&& fn)
 
 } // namespace
 
+core::Result<void, core::Diagnostics>
+ControllerCommandBatch::append(core::ControllerCommand command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_input)
+        return Result::failure(stale());
+    if (m_input->commands.size() >= RuntimeBudgetConfiguration{}.command_limit)
+        return Result::failure(
+            {core::Diagnostic{.code = "runtime.command_budget_exhausted",
+                              .message = "Controller callback command budget exhausted"}});
+    m_input->commands.push_back(std::move(command));
+    return Result::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_property(core::ControllerPropertyCommand command) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(RuntimeCapabilityGroup::Properties))
+        return Result::failure(denied("Controller Property write"));
+    auto gateway = require_query(RuntimeCapabilityGroup::Properties, "Controller Property write");
+    if (!gateway)
+        return Result::failure(std::move(gateway).error());
+    auto checked = gateway.value()->validate_controller_property(command);
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(std::move(command));
+}
+
 core::Result<const RuntimeQueryProvider*, core::Diagnostics>
 RuntimeCapabilitySet::require_provider(RuntimeCapabilityGroup group,
                                        std::string_view operation) const
@@ -79,6 +110,9 @@ RuntimeCapabilitySet::require_command(RuntimeCapabilityGroup group,
                                       std::string_view operation) const
 {
     using Result = core::Result<RuntimeCommandGateway*, core::Diagnostics>;
+    // Ambient writes must never fall through to the immediate gateway.
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return Result::failure(denied(operation));
     auto* gateway = command_gateway(group);
     if (gateway == nullptr)
         return Result::failure(denied(operation));
@@ -150,6 +184,8 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_global_property(const core::PropertyId& id,
                                           core::RuntimeValue value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({std::nullopt, id, std::move(value)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "Global Property write"),
         [&](RuntimeCommandGateway* gateway) {
@@ -160,6 +196,8 @@ RuntimeCapabilitySet::set_global_property(const core::PropertyId& id,
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::unset_global_property(const core::PropertyId& id) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({std::nullopt, id, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "Global Property unset"),
         [&](RuntimeCommandGateway* gateway) { return gateway->unset_global_property(id); });
@@ -178,6 +216,9 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_property(core::PropertyOwnerRef owner, core::PropertyId property,
                                    core::RuntimeValue value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property(
+            {std::move(owner), std::move(property), std::move(value)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Properties, "property write"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->set_property(std::move(owner), std::move(property),
@@ -189,6 +230,8 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::unset_property(const core::PropertyOwnerRef& owner,
                                      const core::PropertyId& property) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_property({owner, property, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Properties, "property unset"),
         [&](RuntimeCommandGateway* gateway) { return gateway->unset_property(owner, property); });

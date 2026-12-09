@@ -286,6 +286,14 @@ RuntimeCommandGateway::global_property_lookup(const core::PropertyId& id) const
     return resolver.get_global(id);
 }
 
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_property(
+    const core::ControllerPropertyCommand& command) const
+{
+    core::PropertyResolver resolver(m_project, m_state);
+    return command.owner ? resolver.validate_write(*command.owner, command.property, command.value)
+                         : resolver.validate_global_write(command.property, command.value);
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::set_global_property(const core::PropertyId& id, core::RuntimeValue value)
 {

@@ -151,6 +151,27 @@ struct SetPropertyDebugInput {
     RuntimeValue value;
     bool operator==(const SetPropertyDebugInput&) const = default;
 };
+// A controller callback's gameplay writes cross the runtime boundary together.
+// A missing owner denotes a Global Property; a missing value denotes unset.
+struct ControllerPropertyCommand {
+    std::optional<PropertyOwnerRef> owner;
+    PropertyId property;
+    std::optional<RuntimeValue> value;
+    bool operator==(const ControllerPropertyCommand&) const = default;
+};
+struct ControllerTransformCommand {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    TransformOverride transform;
+    bool operator==(const ControllerTransformCommand&) const = default;
+};
+using ControllerCommand = std::variant<ControllerPropertyCommand, ControllerTransformCommand>;
+struct ControllerCommandBatchInput {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    std::vector<ControllerCommand> commands;
+    bool operator==(const ControllerCommandBatchInput&) const = default;
+};
 struct LayoutSignalInput {
     PresentationOwner owner;
     MountedLayoutPresentationKey key;
@@ -250,7 +271,7 @@ using RuntimeInputMessage = std::variant<
     ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
-    CancelAudioInput, AcknowledgeAudioTerminationInput>;
+    CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

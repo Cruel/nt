@@ -1490,6 +1490,80 @@ TEST_CASE("Lua Stage probe: disposable evaluation, children, hits and pause cloc
     CHECK(probe.frame(stage).nodes.size() == stage.nodes.size());
 }
 
+TEST_CASE("Stage Controller callback property and transform batches commit atomically")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        for (auto& stage : document["stages"])
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto count = make_id<core::PropertyIdTag>("count");
+    auto& gateway = fixture.session->gateway();
+    const auto before = gateway.global_property(count);
+    REQUIRE(before);
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto occurrence = controllers.create_controller_environment();
+    REQUIRE(occurrence);
+    const auto batch = [&] {
+        return core::ControllerCommandBatchInput{camera.occurrence, camera.key, {}};
+    };
+    const auto invoke = [&](std::string source,
+                            std::optional<core::ControllerCommandBatchInput> commands) {
+        return controllers.invoke_controller_callback(
+            occurrence.value(), {.source = std::move(source), .chunk_name = "controller-test"},
+            issuer, std::move(commands));
+    };
+    CHECK_FALSE(issuer.issue(runtime::RuntimeCapabilityProfile::StageControllerAmbient));
+    auto read_only =
+        invoke("local before = Game.prop('count'); local ok, err = Game.set_prop('count', 7); "
+               "assert(not ok and err and Game.prop('count') == before)",
+               std::nullopt);
+    REQUIRE(read_only);
+    CHECK_FALSE(read_only.value().batch);
+    auto clean = invoke("local before = Game.prop('count'); assert(Game.set_prop('count', 7)); "
+                        "assert(Game.prop('count') == before)",
+                        batch());
+    REQUIRE(clean);
+    REQUIRE(clean.value().batch);
+    REQUIRE(clean.value().batch->commands.size() == 1);
+    CHECK(gateway.global_property(count).value() == before.value());
+
+    auto invalid = *clean.value().batch;
+    core::TransformOverride transform{};
+    transform.position = Vec3{3, 4, 0};
+    invalid.commands.emplace_back(core::ControllerTransformCommand{
+        core::StageOccurrenceId::from_number(camera.occurrence.number() + 10000), camera.key,
+        transform});
+    auto rejected = fixture.session->dispatch(invalid);
+    CHECK(rejected.disposition == runtime::RuntimeInputDisposition::Failed);
+    CHECK(gateway.global_property(count).value() == before.value());
+    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(camera.key));
+
+    auto valid = *clean.value().batch;
+    valid.commands.emplace_back(
+        core::ControllerTransformCommand{camera.occurrence, camera.key, transform});
+    auto accepted = fixture.session->dispatch(valid);
+    REQUIRE(accepted.diagnostics.empty());
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
+    CHECK(fixture.session->presentation_state().stage_desired_state().at(camera.key) == transform);
+
+    auto fault = invoke("assert(Game.set_prop('count', 99)); error('fault')", batch());
+    REQUIRE_FALSE(fault);
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
+    CHECK_FALSE(invoke("return", batch()));
+}
+
 TEST_CASE("Lua Stage probe: owner unmount invalidates handles and callbacks",
           "[spatial][stage-lua-probe]")
 {

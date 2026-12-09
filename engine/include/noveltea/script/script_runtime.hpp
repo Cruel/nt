@@ -29,6 +29,11 @@ struct ScriptEnvironmentHandle {
     auto operator<=>(const ScriptEnvironmentHandle&) const = default;
 };
 
+struct ControllerCallbackResult {
+    runtime::ScriptInvocationOutcome outcome;
+    std::optional<core::ControllerCommandBatchInput> batch;
+};
+
 struct DataAssetBinding {
     core::AssetId id;
     std::string logical_path;
@@ -168,6 +173,12 @@ public:
     invoke_in_environment(ScriptEnvironmentHandle environment,
                           const runtime::ScriptInvocationRequest& request,
                           const runtime::RuntimeCapabilitySet& capabilities);
+    // Only clean callback completion publishes the buffered commands to the host.
+    [[nodiscard]] core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>
+    invoke_controller_callback(ScriptEnvironmentHandle environment,
+                               const runtime::ScriptInvocationRequest& request,
+                               const runtime::RuntimeCapabilityIssuer& issuer,
+                               std::optional<core::ControllerCommandBatchInput> ambient_batch);
     [[nodiscard]] core::Result<std::string, runtime::ScriptSourceError>
     read_script_source(std::string_view logical_path) const;
 

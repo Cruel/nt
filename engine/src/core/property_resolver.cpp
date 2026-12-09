@@ -293,26 +293,46 @@ PropertyResolver::get_global(const PropertyId& property) const
     return Result<PropertyLookupResult, Diagnostics>::success(*declaration->default_value());
 }
 
+Result<PropertyOverride, Diagnostics>
+PropertyResolver::prepare_global_override(const PropertyId& property, RuntimeValue value) const
+{
+    using Result = core::Result<PropertyOverride, Diagnostics>;
+    const auto validated = validate_global(property);
+    if (!validated)
+        return Result::failure(validated.error());
+    const auto* declaration = validated.value_if();
+    if (declaration == nullptr)
+        return Result::failure(property_error("runtime.invalid_property_state",
+                                              PropertyTargetRef{GlobalPropertyTarget{}}, property,
+                                              "lost its validated declaration"));
+    return *declaration != nullptr
+               ? make_property_override(PropertyTargetRef{GlobalPropertyTarget{}}, **declaration,
+                                        std::move(value))
+               : make_dynamic_property_override(PropertyTargetRef{GlobalPropertyTarget{}}, property,
+                                                std::move(value));
+}
+
 Result<void, Diagnostics> PropertyResolver::set_global(const PropertyId& property,
                                                        RuntimeValue value)
 {
-    const auto validated = validate_global(property);
-    if (!validated)
-        return Result<void, Diagnostics>::failure(validated.error());
-    const auto* declaration = validated.value_if();
-    if (declaration == nullptr)
-        return Result<void, Diagnostics>::failure(property_error(
-            "runtime.invalid_property_state", PropertyTargetRef{GlobalPropertyTarget{}}, property,
-            "lost its validated declaration"));
-    auto override = *declaration != nullptr
-                        ? make_property_override(PropertyTargetRef{GlobalPropertyTarget{}},
-                                                 **declaration, std::move(value))
-                        : make_dynamic_property_override(PropertyTargetRef{GlobalPropertyTarget{}},
-                                                         property, std::move(value));
+    auto override = prepare_global_override(property, std::move(value));
     if (!override)
         return Result<void, Diagnostics>::failure(override.error());
     m_state.store_property_override(std::move(*override.value_if()));
     return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+PropertyResolver::validate_global_write(const PropertyId& property,
+                                        const std::optional<RuntimeValue>& value) const
+{
+    using Result = core::Result<void, Diagnostics>;
+    if (value) {
+        auto prepared = prepare_global_override(property, *value);
+        return prepared ? Result::success() : Result::failure(std::move(prepared).error());
+    }
+    auto checked = validate_global(property);
+    return checked ? Result::success() : Result::failure(std::move(checked).error());
 }
 
 Result<void, Diagnostics> PropertyResolver::unset_global(const PropertyId& property)
@@ -371,20 +391,28 @@ Result<PropertyLookupResult, Diagnostics> PropertyResolver::get(const PropertyOw
         owner);
 }
 
+Result<PropertyOverride, Diagnostics>
+PropertyResolver::prepare_override(const PropertyOwnerRef& owner, const PropertyId& property,
+                                   RuntimeValue value) const
+{
+    using Result = core::Result<PropertyOverride, Diagnostics>;
+    const auto validated = validate_identity(owner, property);
+    if (!validated)
+        return Result::failure(validated.error());
+    const auto* declaration_value = validated.value_if();
+    if (declaration_value == nullptr)
+        return Result::failure(property_error("runtime.invalid_property_state", owner, property,
+                                              "lost its validated declaration"));
+    return *declaration_value
+               ? make_property_override(property_target(owner), **declaration_value,
+                                        std::move(value))
+               : make_dynamic_property_override(property_target(owner), property, std::move(value));
+}
+
 Result<void, Diagnostics> PropertyResolver::set(PropertyOwnerRef owner, const PropertyId& property,
                                                 RuntimeValue value)
 {
-    const auto validated = validate_identity(owner, property);
-    if (!validated)
-        return Result<void, Diagnostics>::failure(validated.error());
-    const auto* declaration_value = validated.value_if();
-    if (declaration_value == nullptr)
-        return Result<void, Diagnostics>::failure(property_error(
-            "runtime.invalid_property_state", owner, property, "lost its validated declaration"));
-    auto override =
-        *declaration_value
-            ? make_property_override(property_target(owner), **declaration_value, std::move(value))
-            : make_dynamic_property_override(property_target(owner), property, std::move(value));
+    auto override = prepare_override(owner, property, std::move(value));
     if (!override)
         return Result<void, Diagnostics>::failure(override.error());
     auto* override_value = override.value_if();
@@ -394,6 +422,19 @@ Result<void, Diagnostics> PropertyResolver::set(PropertyOwnerRef owner, const Pr
                        .message = "A validated property override did not publish a value"}});
     m_state.store_property_override(std::move(*override_value));
     return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+PropertyResolver::validate_write(const PropertyOwnerRef& owner, const PropertyId& property,
+                                 const std::optional<RuntimeValue>& value) const
+{
+    using Result = core::Result<void, Diagnostics>;
+    if (value) {
+        auto prepared = prepare_override(owner, property, *value);
+        return prepared ? Result::success() : Result::failure(std::move(prepared).error());
+    }
+    auto checked = validate_identity(owner, property);
+    return checked ? Result::success() : Result::failure(std::move(checked).error());
 }
 
 Result<void, Diagnostics> PropertyResolver::unset(const PropertyOwnerRef& owner,

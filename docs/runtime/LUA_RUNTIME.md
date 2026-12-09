@@ -23,6 +23,15 @@ An uncaught execution error or exhausted budget invalidates only the faulting en
 other occurrences remain live. Controller environments cannot be installed as the VM-global
 environment through the unguarded layout activation API.
 
+The controller callback boundary issues `StageControllerActivity` for read-only gameplay queries
+or a `StageControllerAmbient` capability set bound to a callback-local command buffer. The
+property-write and authored-transform transaction path validates the buffered writes against a
+candidate `SessionState` and the live Stage occurrence registry before publishing the candidate;
+an invalid second command cannot commit an earlier Property write. Lua gameplay reads use the
+committed state throughout the callback. Callback failure discards the buffer rather than
+submitting it. The remaining gameplay command families are not admitted by this partial
+transaction path until their atomic dispatch contracts are implemented.
+
 ## Canonical visibility and off-screen relocation
 
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and

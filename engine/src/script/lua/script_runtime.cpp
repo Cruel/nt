@@ -2121,6 +2121,14 @@ ScriptRuntime::invoke_in_environment(ScriptEnvironmentHandle environment,
     if (!is_initialized())
         return Result::failure(make_error(ScriptErrorCode::NotInitialized,
                                           "ScriptRuntime is not initialized", request.chunk_name));
+    const bool controller = m_impl->controller_environments.contains(environment.value);
+    const bool controller_profile =
+        capabilities.profile() == runtime::RuntimeCapabilityProfile::StageControllerAmbient ||
+        capabilities.profile() == runtime::RuntimeCapabilityProfile::StageControllerActivity;
+    if (controller != controller_profile)
+        return Result::failure(make_error(ScriptErrorCode::RuntimeFailed,
+                                          "Controller capability/environment mismatch",
+                                          request.chunk_name));
     if (request.owner || request.invocation)
         return Result::failure(make_error(ScriptErrorCode::YieldForbidden,
                                           "focused Lua invocation cannot yield",
@@ -2173,6 +2181,29 @@ ScriptRuntime::invoke_in_environment(ScriptEnvironmentHandle environment,
     auto executed = execute_in_environment(environment, source, chunk_name);
     return executed ? Result::success(runtime::ScriptInvocationCompleted{})
                     : Result::failure(std::move(executed).error());
+}
+
+core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>
+ScriptRuntime::invoke_controller_callback(
+    ScriptEnvironmentHandle environment, const runtime::ScriptInvocationRequest& request,
+    const runtime::RuntimeCapabilityIssuer& issuer,
+    std::optional<core::ControllerCommandBatchInput> ambient_batch)
+{
+    using Result = core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>;
+    auto batch = ambient_batch
+                     ? std::make_shared<runtime::ControllerCommandBatch>(std::move(*ambient_batch))
+                     : nullptr;
+    auto capabilities =
+        batch ? issuer.issue_controller_ambient(batch)
+              : *issuer.issue(runtime::RuntimeCapabilityProfile::StageControllerActivity);
+    auto invoked = invoke_in_environment(environment, request, capabilities);
+    if (!invoked) {
+        if (batch)
+            batch->discard();
+        destroy_environment(environment);
+        return Result::failure(std::move(invoked).error());
+    }
+    return Result::success({std::move(invoked).value(), batch ? batch->finish() : std::nullopt});
 }
 
 core::Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>

@@ -70,6 +70,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_stage_node_transform(core::StageOccurrenceId occurrence, core::StageNodeKey key,
                                  core::TransformOverride transform);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_property(const core::ControllerPropertyCommand& command) const;
 
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;

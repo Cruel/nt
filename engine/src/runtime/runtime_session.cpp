@@ -2163,6 +2163,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         (m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation) &&
         (is_gameplay_advancement(input) ||
+         std::holds_alternative<core::ControllerCommandBatchInput>(input) ||
          std::holds_alternative<core::CompositionSignalInput>(input))) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
@@ -2174,6 +2175,13 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     auto work = apply_input(input);
     result.disposition = work.disposition;
     core::append_diagnostics(result.diagnostics, std::move(work.diagnostics));
+    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+        has_blocking_diagnostic(result.diagnostics)) {
+        // A rejected batch must not drain unrelated work, publish state, or
+        // advance the playback observation counter.
+        m_dispatch_active = false;
+        return result;
+    }
     project_publication(work, result);
     core::append_diagnostics(result.diagnostics, settle_transaction());
     result.events = std::move(work.events);
@@ -2879,6 +2887,78 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_kernel->gateway().set_property(value.owner, value.property, value.value);
                     if (!changed)
                         result.diagnostics = std::move(changed).error();
+                } else if constexpr (std::is_same_v<T, core::ControllerCommandBatchInput>) {
+                    const auto* controller = m_stage_occurrences.resolve(value.occurrence);
+                    if (!m_running || m_pending_operation_publication ||
+                        m_kernel->pending_presentation_operation() || !controller ||
+                        controller->key != value.key ||
+                        !std::ranges::any_of(controller->attachments, [](const auto& attachment) {
+                            return std::holds_alternative<core::StageControllerAttachment>(
+                                attachment);
+                        })) {
+                        result.diagnostics = {
+                            diagnostic("runtime.stale_controller",
+                                       "Controller batch requires a live, settled occurrence")};
+                        return;
+                    }
+                    if (value.commands.size() > m_runtime_budget.command_limit) {
+                        result.diagnostics = {
+                            diagnostic("runtime.command_budget_exhausted",
+                                       "Controller batch exceeds command budget")};
+                        return;
+                    }
+                    if (value.commands.empty())
+                        return;
+                    // Only rollback-safe state writes are admitted by this batch vocabulary.
+                    // Validate in order without touching live state or any external service.
+                    auto candidate = m_kernel->state();
+                    core::PropertyResolver resolver(m_project, candidate);
+                    for (const auto& command : value.commands) {
+                        auto changed = std::visit(
+                            [&](const auto& item) -> core::Result<void, core::Diagnostics> {
+                                using Command = std::decay_t<decltype(item)>;
+                                if constexpr (std::is_same_v<Command,
+                                                             core::ControllerPropertyCommand>) {
+                                    if (item.owner)
+                                        return item.value
+                                                   ? resolver.set(*item.owner, item.property,
+                                                                  *item.value)
+                                                   : resolver.unset(*item.owner, item.property);
+                                    return item.value
+                                               ? resolver.set_global(item.property, *item.value)
+                                               : resolver.unset_global(item.property);
+                                } else {
+                                    const auto* node = m_stage_occurrences.resolve(item.occurrence);
+                                    if (!node || node->key != item.key ||
+                                        node->key.mount != value.key.mount ||
+                                        !node->key.address.composition_instances.empty())
+                                        return core::Result<void, core::Diagnostics>::failure(
+                                            {diagnostic("runtime.stale_stage_node",
+                                                        "Controller transform requires a live, "
+                                                        "writable authored node")});
+                                    const auto* ancestor = node;
+                                    while (ancestor && ancestor->occurrence != value.occurrence)
+                                        ancestor =
+                                            ancestor->parent
+                                                ? m_stage_occurrences.resolve(*ancestor->parent)
+                                                : nullptr;
+                                    if (!ancestor)
+                                        return core::Result<void, core::Diagnostics>::failure(
+                                            {diagnostic("runtime.controller_subtree",
+                                                        "Controller transform target is outside "
+                                                        "its subtree")});
+                                    return candidate.set_stage_node_transform(m_project, item.key,
+                                                                              item.transform);
+                                }
+                            },
+                            command);
+                        if (!changed) {
+                            result.diagnostics = std::move(changed).error();
+                            return;
+                        }
+                    }
+                    m_kernel->state() = std::move(candidate);
+                    record_structural_mutation();
                 } else if constexpr (std::is_same_v<T, core::CompositionSignalInput>) {
                     if ((value.operation || value.marker_index) &&
                         !m_presentation.consume_composition_marker(value)) {
@@ -3073,6 +3153,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
             },
             input);
 
+    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+        has_blocking_diagnostic(result.diagnostics)) {
+        result.disposition = runtime::RuntimeInputDisposition::Failed;
+        return result;
+    }
     drain_script_inputs(result.events, result.observations, result.diagnostics);
     collect_runtime_actions(result.diagnostics);
     drain_pending_events(result.events);
