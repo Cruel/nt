@@ -255,8 +255,6 @@ def author_stagger_workload(source):
     (records / "rooms").mkdir()
     (records / "rooms/hall.yaml").write_text(
         'id: hall\nlabel: Stagger workload\ndata:\n  displayName: Stagger workload\n'
-        '  presentationSpace:\n    size: {width: 1920, height: 1080}\n'
-        '    defaultView: {center: {x: 960, "y": 540}}\n'
         '  stages: [{slotId: foreground, stage: foreground}]\n')
     node_ids = [f"marker-{index}" for index in range(64)]
     nodes = "".join(
