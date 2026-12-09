@@ -562,6 +562,10 @@ void test_expectation_edges(const Json& value, const std::string& path, const Js
         if (const auto* data = field("entityState"))
             if (member_string(*data, "entityKind") == "character")
                 add("characters", member_string(*data, "entityId"), "/entityState/entityId");
+    } else if (type == "spatial-clickable") {
+        if (const auto* data = field("spatialClickable"))
+            if (member_string(*data, "targetKind") != "interactable")
+                add("rooms", member_string(*data, "roomId"), "/spatialClickable/roomId");
     } else if (type == "layout") {
         if (const auto* data = field("layout"))
             add("layouts", member_string(*data, "layoutId"), "/layout/layoutId");

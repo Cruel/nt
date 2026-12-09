@@ -100,6 +100,8 @@ void expectation_local(ValidationResult& out, const Json& value, const std::stri
     }
     if (type == "entity-state" && !is_equality(op))
         error("Entity-state expectations require eq or ne.");
+    if (type == "spatial-clickable" && op != "present")
+        error("Spatial clickability expectations require present.");
     if (type == "ui-element") {
         address(out, ui, path + "/uiElement", "UI element expectation");
         if (member(ui, "field", "present") && !is_presence(op))
@@ -212,6 +214,30 @@ struct References {
 
     void expectation(const Json& value, const std::string& path)
     {
+        if (str(&value, "type") == "spatial-clickable") {
+            const auto* spatial = field(&value, "spatialClickable");
+            const auto kind = str(spatial, "targetKind");
+            const auto id = str(spatial, "targetId");
+            const auto room = str(spatial, "roomId");
+            if (kind == "interactable") {
+                record("interactableInstances", id, path + "/spatialClickable/targetId",
+                       "Interactable Instance");
+            } else if (const auto source = resolve("rooms", room)) {
+                const auto normalized = Json::parse(*source);
+                const auto* items = field(field(&normalized, "data"),
+                                          kind == "room-feature" ? "features" : "exits");
+                bool found = false;
+                if (items && items->is_array())
+                    for (const auto& item : items->array_range())
+                        found |= str(&item, "id") == id;
+                if (!found)
+                    issue(out, path + "/spatialClickable/targetId",
+                          "authoring.test.reference-missing",
+                          "Missing Room spatial target '" + id + "'.");
+            } else {
+                record("rooms", room, path + "/spatialClickable/roomId", "Room");
+            }
+        }
         const auto type = str(&value, "type");
         const auto op = str(&value, "operator");
         if (type == "current-room" && is_equality(op)) {
@@ -332,6 +358,11 @@ ValidationResult validate_test_local(std::string_view record_json)
             if (step.at("enabled") == false)
                 continue;
             const auto input = str(&step, "input");
+            if (const auto* verify = field(&step, "verifyClickable"); verify && *verify == true &&
+                                                                      input != "primary-activate" &&
+                                                                      input != "open-verb-menu")
+                issue(out, path + "/verifyClickable", "authoring.test.verify-clickable",
+                      "verifyClickable requires primary-activate or open-verb-menu.");
             if ((input == "primary-activate" || input == "open-verb-menu") &&
                 step.at("subjectAction").at("subject").is_null())
                 issue(out, path + "/subjectAction/subject", "authoring.test.subject-required",

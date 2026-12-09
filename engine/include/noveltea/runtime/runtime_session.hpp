@@ -93,10 +93,14 @@ public:
     [[nodiscard]] RuntimeCommandGateway& gateway() noexcept;
     [[nodiscard]] const RuntimeCommandGateway& gateway() const noexcept;
 
+    [[nodiscard]] core::SpatialClickability
+    spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const;
+
     [[nodiscard]] bool explicit_gameplay_paused() const noexcept;
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:
+    [[nodiscard]] bool logical_stage_sample_settled() const;
     struct PredictionRequirementsCache {
         FlowPredictionContext discovery_context;
         std::optional<ActiveScenePredictionRoot> active_scene;

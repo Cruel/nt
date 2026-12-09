@@ -8401,6 +8401,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/finalExpectations/*/property/value',
   '/tests/*/data/finalExpectations/*/quantity/interactableId',
   '/tests/*/data/finalExpectations/*/quantity/value',
+  '/tests/*/data/finalExpectations/*/spatialClickable/allowInconclusive',
+  '/tests/*/data/finalExpectations/*/spatialClickable/roomId',
+  '/tests/*/data/finalExpectations/*/spatialClickable/targetId',
+  '/tests/*/data/finalExpectations/*/spatialClickable/targetKind',
   '/tests/*/data/finalExpectations/*/trait/ownerId',
   '/tests/*/data/finalExpectations/*/trait/ownerKind',
   '/tests/*/data/finalExpectations/*/trait/traitId',
@@ -8445,6 +8449,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/steps/*/expectations/*/property/value',
   '/tests/*/data/steps/*/expectations/*/quantity/interactableId',
   '/tests/*/data/steps/*/expectations/*/quantity/value',
+  '/tests/*/data/steps/*/expectations/*/spatialClickable/allowInconclusive',
+  '/tests/*/data/steps/*/expectations/*/spatialClickable/roomId',
+  '/tests/*/data/steps/*/expectations/*/spatialClickable/targetId',
+  '/tests/*/data/steps/*/expectations/*/spatialClickable/targetKind',
   '/tests/*/data/steps/*/expectations/*/trait/ownerId',
   '/tests/*/data/steps/*/expectations/*/trait/ownerKind',
   '/tests/*/data/steps/*/expectations/*/trait/traitId',
@@ -8500,6 +8508,7 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/tests/*/data/steps/*/uiClick/documentId',
   '/tests/*/data/steps/*/uiClick/mountInstanceId',
   '/tests/*/data/steps/*/uiClick/selector',
+  '/tests/*/data/steps/*/verifyClickable',
   '/tests/*/description',
   '/tests/*/id',
   '/tests/*/label',
@@ -9550,15 +9559,16 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnyonnooooooooooooooooo' +
+  'nnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnoooooooooonooonnooooooooonoooooooooooonnnnnyonnoooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssss' +
-  'ssovsnnssssssssnoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonoooooooooooonooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonoooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooo' +
-  'oooooonoooooooooooooooooooooooooooooooooooooooooooooooooooonnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'oooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyo' +
+  'nnsssssssssovsnnssssssssnoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonoooooooooooonoooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooo' +
+  'oooonoooooooooooooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnoooooooooooo' +
+  'ooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooonnnnoooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -9587,7 +9597,7 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   sessionStages: '664fb502',
   settings: '2f074f5f',
   stages: '7b96d6a7',
-  tests: '2e161d16',
+  tests: '2562a2ef',
   traits: '371bbceb',
   typography: '7fd73b83',
   undefinedInteractionProgram: 'e3b26e9c',
@@ -9622,7 +9632,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   sessionStages: '664fb502',
   settings: '2f074f5f',
   stages: '7b96d6a7',
-  tests: '2e161d16',
+  tests: '2562a2ef',
   traits: '371bbceb',
   typography: '7fd73b83',
   undefinedInteractionProgram: 'e3b26e9c',

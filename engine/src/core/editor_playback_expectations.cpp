@@ -255,6 +255,16 @@ bool location_is_present(const CharacterWorldLocation& actual)
 
 } // namespace
 
+std::optional<SpatialClickability> verify_playback_action(const RuntimeInputMessage& input,
+                                                          const runtime::RuntimeSession& session)
+{
+    if (const auto* activation = std::get_if<PrimaryActivateInput>(&input))
+        return session.spatial_clickability(activation->subject);
+    if (const auto* menu = std::get_if<OpenVerbMenuInput>(&input))
+        return session.spatial_clickability(menu->subject);
+    return std::nullopt;
+}
+
 TypedPlaybackExpectationReport evaluate_playback_expectation(
     const TypedPlaybackExpectation& expectation, const runtime::RuntimeSession& session,
     const runtime::RuntimePublication& publication,
@@ -274,6 +284,41 @@ TypedPlaybackExpectationReport evaluate_playback_expectation(
     const auto& gateway = session.gateway();
 
     switch (expectation.kind) {
+    case TypedPlaybackExpectationKind::SpatialClickable: {
+        const auto kind = json_access::value_or(fields, "targetKind", std::string{});
+        const auto id = json_access::value_or(fields, "targetId", std::string{});
+        const auto room = RoomId::create(json_access::value_or(fields, "roomId", std::string{}));
+        std::optional<compiled::ResolvedHotspotTarget> target;
+        if (kind == "interactable") {
+            if (auto instance = InteractableInstanceId::create(id))
+                target = compiled::InteractionSubject{
+                    compiled::InteractableInteractionSubject{*instance.value_if()}};
+        } else if (kind == "room-feature" && room) {
+            if (auto feature = FeatureId::create(id))
+                target = compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+                    RoomFeatureRef{*room.value_if(), *feature.value_if()}}};
+        } else if (kind == "exit" && room) {
+            if (auto exit = RoomExitId::create(id))
+                target = compiled::RoomExitRef{*room.value_if(), *exit.value_if()};
+        }
+        if (!target)
+            return fail("Spatial clickability requires a valid target identity.");
+        report.spatial = session.spatial_clickability(*target);
+        switch (report.spatial->verdict) {
+        case SpatialClickabilityVerdict::Verified:
+            return pass();
+        case SpatialClickabilityVerdict::ProvenUnreachable:
+            return fail("Spatial target is proven unreachable.");
+        case SpatialClickabilityVerdict::Inconclusive:
+            if (json_access::value_or(fields, "allowInconclusive", false)) {
+                report.passed = true;
+                report.message = "Spatial clickability inconclusive (allowed).";
+                return report;
+            }
+            return fail("Spatial clickability inconclusive.");
+        }
+        return fail("Unknown spatial clickability verdict.");
+    }
     case TypedPlaybackExpectationKind::Property: {
         auto property =
             PropertyId::create(json_access::value_or(fields, "propertyId", std::string{}));

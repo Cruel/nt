@@ -1015,7 +1015,14 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         ui_sink.clear_step_outputs();
         rmlui_diagnostics.clear();
         const auto* semantic_input = std::get_if<RuntimeInputMessage>(&step.input);
-        if (semantic_input && std::holds_alternative<LoadRuntimeInput>(*semantic_input)) {
+        if (semantic_input &&
+            (step.verify_clickable || json_access::value_or(request, "verifySpatial", false)))
+            report.pre_action_spatial =
+                verify_playback_action(*semantic_input, running_game_instance->session());
+        if (report.pre_action_spatial &&
+            report.pre_action_spatial->verdict == SpatialClickabilityVerdict::ProvenUnreachable) {
+            passed = false;
+        } else if (semantic_input && std::holds_alternative<LoadRuntimeInput>(*semantic_input)) {
             report.handled = ui_sink.submit_gameplay_input(*semantic_input);
             report.events.assign(ui_sink.events().begin(), ui_sink.events().end());
             report.diagnostics.assign(ui_sink.diagnostics().begin(), ui_sink.diagnostics().end());

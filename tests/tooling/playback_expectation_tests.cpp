@@ -149,6 +149,87 @@ TEST_CASE("native semantic playback reports failed step and final expectations d
     CHECK(report["finalExpectations"][0]["passed"] == false);
 }
 
+TEST_CASE("native spatial playback checks settled geometry and pre-action warning policy",
+          "[spatial][clickability]")
+{
+    ProjectRootFixture root;
+    auto project = load_minimal_compiled_project();
+    auto& room = project["definitions"]["rooms"][0];
+    room["features"].push_back(nlohmann::json::parse(R"({
+        "id":"door","label":"Door","inventories":[],"properties":[],
+        "propertyAssignments":[],"traits":[]
+    })"));
+    project["stages"][0]["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"door",
+        "inputRegions":[{"id":"door","shape":"rect",
+            "rect":{"x":1922,"y":500,"width":20,"height":50},"hitTolerance":5}]
+    })"));
+    project["roomStageMounts"]["start"][0]["regionBindings"] = nlohmann::json::parse(R"([
+        {"node":{"compositionInstances":[],"terminal":["door"]},
+         "regionId":"door","target":{"kind":"owner-feature","featureId":"door"}}
+    ])");
+    const auto expectation = nlohmann::json::parse(R"({
+        "id":"door-clickable","type":"spatial-clickable","operator":"present",
+        "targetKind":"room-feature","targetId":"door","roomId":"start"
+    })");
+    auto spec = nlohmann::json::parse(R"({
+        "schema":"noveltea.editor.playback","version":1,"id":"spatial",
+        "steps":[{"index":0,"input":{"type":"advance-time","microseconds":0},
+                  "expectations":[]},
+                 {"index":1,"input":{"type":"open-verb-menu",
+                    "subject":{"kind":"feature","ownerKind":"room","ownerId":"start","featureId":"door"}},
+                  "verifyClickable":true,"expectations":[]}],
+        "finalExpectations":[]
+    })");
+    spec["steps"][0]["expectations"].push_back(expectation);
+    const auto run = [&](bool sweep = false) {
+        const nlohmann::json request{{"project", project},
+                                     {"projectRoot", root.root().string()},
+                                     {"spec", spec},
+                                     {"verifySpatial", sweep}};
+        const auto result = noveltea::tooling::run_headless_test(request.dump());
+        INFO(result.response_json);
+        REQUIRE(result.exit_code == 0);
+        const auto response = nlohmann::json::parse(result.response_json);
+        REQUIRE(response["ok"] == true);
+        return response["report"];
+    };
+    auto report = run();
+    CHECK(report["steps"][0]["expectations"][0]["spatial"]["verdict"] == "verified");
+    CHECK(report["steps"][1]["preActionSpatial"]["verdict"] == "verified");
+    CHECK(report["steps"][1]["handled"] == true);
+    CHECK(report["passed"] == true);
+
+    auto& target = project["stages"][0]["nodes"][1];
+    target["inputRegions"][0]["rect"]["x"] = 1926;
+    spec["steps"][1].erase("verifyClickable");
+    report = run(true);
+    CHECK(report["steps"][0]["expectations"][0]["spatial"]["verdict"] == "proven-unreachable");
+    CHECK(report["steps"][1]["preActionSpatial"]["verdict"] == "proven-unreachable");
+    CHECK(report["steps"][1]["handled"] == false);
+    CHECK(report["passed"] == false);
+
+    // A neutral region hidden beneath a Controller may be enabled or
+    // re-created live. The semantic activation must still execute.
+    target["controller"] = {{"script", {{"kind", "script"}, {"id", "bootstrap"}}}};
+    target["visible"] = false;
+    report = run(true);
+    CHECK(report["steps"][0]["expectations"][0]["spatial"]["verdict"] == "inconclusive");
+    CHECK(report["steps"][0]["expectations"][0]["passed"] == false);
+    CHECK(report["steps"][1]["preActionSpatial"]["warning"]["code"] == "test.spatial.inconclusive");
+    CHECK(report["steps"][1]["handled"] == true);
+    CHECK(report["steps"][1]["diagnostics"].empty());
+    CHECK(report["passed"] == false);
+    spec["steps"][0]["expectations"][0]["allowInconclusive"] = true;
+    spec["finalExpectations"].push_back(spec["steps"][0]["expectations"][0]);
+    report = run(true);
+    CHECK(report["steps"][0]["expectations"][0]["passed"] == true);
+    CHECK(report["finalExpectations"][0]["spatial"]["warning"]["code"] ==
+          "test.spatial.inconclusive");
+    CHECK(report["finalExpectations"][0]["passed"] == true);
+    CHECK(report["passed"] == true);
+}
+
 TEST_CASE(
     "native test suite orders entries, continues after failures and errors, and preserves reports")
 {

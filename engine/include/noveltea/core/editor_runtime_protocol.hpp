@@ -3,6 +3,7 @@
 #include "noveltea/core/editor_protocol.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 
 #include <cstddef>
@@ -27,6 +28,7 @@ enum class TypedPlaybackExpectationKind : std::uint8_t {
     UiElement,
     Event,
     Diagnostic,
+    SpatialClickable,
 };
 
 enum class TypedPlaybackExpectationOperator : std::uint8_t {
@@ -58,6 +60,7 @@ struct TypedPlaybackStep {
     std::uint64_t index = 0;
     TypedPlaybackInput input;
     std::vector<TypedPlaybackExpectation> expectations;
+    bool verify_clickable = false;
 };
 
 struct TypedPlaybackSpec {
@@ -70,6 +73,7 @@ struct TypedPlaybackExpectationReport {
     std::string id;
     bool passed = false;
     std::string message;
+    std::optional<SpatialClickability> spatial = std::nullopt;
 };
 
 struct TypedPlaybackStepReport {
@@ -78,6 +82,7 @@ struct TypedPlaybackStepReport {
     std::vector<runtime::RuntimeEvent> events;
     Diagnostics diagnostics;
     std::vector<TypedPlaybackExpectationReport> expectations;
+    std::optional<SpatialClickability> pre_action_spatial = std::nullopt;
 };
 
 [[nodiscard]] Result<RuntimeInputMessage, Diagnostics>

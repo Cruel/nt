@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <tuple>
 #include <type_traits>
 
@@ -1066,6 +1067,682 @@ std::optional<SpatialHitResult> pick_world_output(const WorldStageOutputFrame& o
             candidates.push_back(
                 {hit, *hit->ray_distance, false, cross_owner_priority(target.region)});
     return pick_world_hit(candidates);
+}
+
+bool stage_output_miss_passes(const StageSnapshot& snapshot, const StageMountKey& stage)
+{
+    return std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        return output.stage == stage && viewport && viewport->miss_pass_through;
+    });
+}
+
+std::optional<StageStackHit>
+pick_admitting_stage_stack(const StageSnapshot* snapshot, std::size_t output_count, Vec2 pointer,
+                           const std::function<StageStackInputOutput(std::size_t)>& describe,
+                           const std::function<std::optional<SpatialHitResult>(std::size_t)>& pick)
+{
+    for (std::size_t i = output_count; i > 0; --i) {
+        const auto output = describe(i - 1);
+        if (!output.admits_input || !output.viewport.contains(pointer))
+            continue;
+        if (auto hit = pick(i - 1))
+            return StageStackHit{i - 1, std::move(*hit)};
+        if (!snapshot || !stage_output_miss_passes(*snapshot, output.stage))
+            break;
+    }
+    return std::nullopt;
+}
+
+namespace {
+
+struct CoverageBounds {
+    float left, top, right, bottom;
+
+    bool empty() const { return left > right || top > bottom; }
+    Vec2 center() const { return {std::midpoint(left, right), std::midpoint(top, bottom)}; }
+    void include(Vec2 p)
+    {
+        left = std::min(left, p.x);
+        top = std::min(top, p.y);
+        right = std::max(right, p.x);
+        bottom = std::max(bottom, p.y);
+    }
+};
+
+CoverageBounds bounds(Rect rect)
+{
+    return {rect.x, rect.y, rect.x + rect.width, rect.y + rect.height};
+}
+
+CoverageBounds intersect(CoverageBounds a, CoverageBounds b)
+{
+    return {std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right),
+            std::min(a.bottom, b.bottom)};
+}
+
+bool strictly_contains(CoverageBounds a, CoverageBounds b)
+{
+    // Strict containment also accounts for half-open region edges and avoids
+    // claiming a proof when two float-projected boundaries merely coincide.
+    return a.left < b.left && a.top < b.top && a.right > b.right && a.bottom > b.bottom;
+}
+
+// Exhaust an axis-aligned covering arrangement, not a finite pointer sample.
+// At every vertical boundary and in each open slab the active rectangles are
+// constant. Strict blocker interiors deliberately leave boundary cases unproved.
+bool rectangles_cover(CoverageBounds target, const std::vector<CoverageBounds>& blockers)
+{
+    if (target.empty())
+        return true;
+    if (std::ranges::any_of(blockers, [&](auto b) { return strictly_contains(b, target); }))
+        return true;
+    if (blockers.size() > 256)
+        return false;
+    std::vector<float> xs{target.left, target.right};
+    for (const auto b : blockers)
+        for (const auto x : {b.left, b.right})
+            if (x > target.left && x < target.right)
+                xs.push_back(x);
+    std::ranges::sort(xs);
+    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+    const auto vertical_cover = [&](double x) {
+        std::vector<std::pair<float, float>> ys;
+        for (const auto b : blockers)
+            if (b.left < x && x < b.right)
+                ys.emplace_back(b.top, b.bottom);
+        std::ranges::sort(ys);
+        float reached = target.top;
+        for (const auto& [lo, hi] : ys) {
+            if (lo >= reached)
+                break;
+            reached = std::max(reached, hi);
+            if (reached > target.bottom)
+                return true;
+        }
+        return false;
+    };
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (!vertical_cover(xs[i]))
+            return false;
+        if (i && !vertical_cover(std::midpoint(double{xs[i - 1]}, double{xs[i]})))
+            return false;
+    }
+    return true;
+}
+
+bool masked(const InputRegion& region) { return region.alpha_mask || region.sample_visual_alpha; }
+
+bool matches(const InputRegion& region, const compiled::ResolvedHotspotTarget& target)
+{
+    return region.target && *region.target == target;
+}
+
+CoverageBounds canvas_bounds(const CanvasInputTarget& target, bool tolerance)
+{
+    const auto* rect = std::get_if<Rect>(&target.region.shape);
+    if (!rect)
+        return {1, 1, 0, 0};
+    const auto matrix = multiply(target.view, target.world);
+    CoverageBounds result{INFINITY, INFINITY, -INFINITY, -INFINITY};
+    for (float x : {rect->x, rect->x + rect->width})
+        for (float y : {rect->y, rect->y + rect->height}) {
+            const auto p = transform_point(matrix, {x, y, 0});
+            result.include({p.x, p.y});
+        }
+    const auto t = tolerance ? target.region.hit_tolerance_px : 0.f;
+    return {result.left - t, result.top - t, result.right + t, result.bottom + t};
+}
+
+std::vector<Vec2> canvas_region_candidates(const CanvasInputTarget& entry)
+{
+    const auto* rect = std::get_if<Rect>(&entry.region.shape);
+    const auto triangles = input_region_highlight_triangles(entry.region);
+    if (!rect || !triangles)
+        return {};
+    const auto matrix = multiply(entry.view, entry.world);
+    std::vector<Vec2> points;
+    for (const auto& triangle : *triangles) {
+        std::array<Vec2, 3> screen;
+        for (std::size_t i = 0; i < screen.size(); ++i) {
+            const auto p = transform_point(matrix, {rect->x + triangle[i].x * rect->width,
+                                                    rect->y + triangle[i].y * rect->height, 0});
+            screen[i] = {p.x, p.y};
+        }
+        const Vec2 center{(screen[0].x + screen[1].x + screen[2].x) / 3,
+                          (screen[0].y + screen[1].y + screen[2].y) / 3};
+        points.push_back(center);
+        for (std::size_t i = 0; i < screen.size(); ++i) {
+            const auto a = screen[i], b = screen[(i + 1) % screen.size()];
+            const Vec2 edge{std::midpoint(a.x, b.x), std::midpoint(a.y, b.y)};
+            points.push_back(a);
+            points.push_back(edge);
+            points.push_back({std::lerp(a.x, center.x, .01f), std::lerp(a.y, center.y, .01f)});
+            points.push_back(
+                {std::lerp(edge.x, center.x, .01f), std::lerp(edge.y, center.y, .01f)});
+        }
+    }
+    return points;
+}
+
+InputBox enclosing_box(const std::variant<Rect, InputBox>& shape)
+{
+    if (const auto* rect = std::get_if<Rect>(&shape))
+        return {{rect->x, rect->y, 0}, {rect->x + rect->width, rect->y + rect->height, 0}};
+    return std::get<InputBox>(shape);
+}
+
+struct WorldCoverage {
+    CoverageBounds projected;
+    std::vector<Vec2> corners;
+    float min_depth = INFINITY;
+    float max_depth = -INFINITY;
+    bool entirely_in_depth = true;
+};
+
+WorldCoverage world_coverage(const WorldStageOutputFrame& frame, const Mat4& world,
+                             const std::variant<Rect, InputBox>& shape, float tolerance)
+{
+    const auto box = enclosing_box(shape);
+    const auto view = multiply(frame.matrices.view, world);
+    const auto clip = multiply(frame.matrices.projection, view);
+    WorldCoverage result{{INFINITY, INFINITY, -INFINITY, -INFINITY}, {}};
+    std::array<bool, 6> outside{true, true, true, true, true, true};
+    for (float x : {box.minimum.x, box.maximum.x})
+        for (float y : {box.minimum.y, box.maximum.y})
+            for (float z : {box.minimum.z, box.maximum.z}) {
+                const auto p = transform_point(clip, {x, y, z});
+                const auto w = clip[3] * x + clip[7] * y + clip[11] * z + clip[15];
+                const auto depth = -transform_point(view, {x, y, z}).z;
+                result.min_depth = std::min(result.min_depth, depth);
+                result.max_depth = std::max(result.max_depth, depth);
+                // World tolerance is measured in pixels as well; expand the
+                // side planes before attempting a conservative frustum proof.
+                const auto margin_x = 2 * tolerance / frame.viewport.width;
+                const auto margin_y = 2 * tolerance / frame.viewport.height;
+                outside[0] &= p.x < -w * (1 + margin_x);
+                outside[1] &= p.x > w * (1 + margin_x);
+                outside[2] &= p.y < -w * (1 + margin_y);
+                outside[3] &= p.y > w * (1 + margin_y);
+                outside[4] &= p.z < -w;
+                outside[5] &= p.z > w;
+                if (w <= 0 || p.z <= -w || p.z >= w) {
+                    result.entirely_in_depth = false;
+                    continue;
+                }
+                const Vec2 screen{frame.viewport.x + (p.x / w + 1) * frame.viewport.width / 2,
+                                  frame.viewport.y + (1 - p.y / w) * frame.viewport.height / 2};
+                result.corners.push_back(screen);
+                result.projected.include(screen);
+            }
+    if (std::ranges::any_of(outside, [](bool b) { return b; })) {
+        result.projected = {1, 1, 0, 0};
+        return result;
+    }
+    // A bound crossing the near plane may cover the whole viewport.
+    if (!result.entirely_in_depth) {
+        result.projected = bounds(frame.viewport);
+        return result;
+    }
+    result.projected.left -= tolerance;
+    result.projected.top -= tolerance;
+    result.projected.right += tolerance;
+    result.projected.bottom += tolerance;
+    result.projected = intersect(result.projected, bounds(frame.viewport));
+    return result;
+}
+
+std::vector<Vec2> convex_hull(std::vector<Vec2> points)
+{
+    std::ranges::sort(points,
+                      [](Vec2 a, Vec2 b) { return std::tie(a.x, a.y) < std::tie(b.x, b.y); });
+    points.erase(std::unique(points.begin(), points.end()), points.end());
+    if (points.size() < 3)
+        return {};
+    std::vector<Vec2> hull;
+    for (const auto p : points) {
+        while (hull.size() >= 2 && orientation(hull[hull.size() - 2], hull.back(), p) <= 0)
+            hull.pop_back();
+        hull.push_back(p);
+    }
+    const auto lower = hull.size();
+    for (auto it = points.rbegin() + 1; it != points.rend(); ++it) {
+        while (hull.size() > lower && orientation(hull[hull.size() - 2], hull.back(), *it) <= 0)
+            hull.pop_back();
+        hull.push_back(*it);
+    }
+    hull.pop_back();
+    return hull;
+}
+
+bool solid_world_cover(const WorldStageOutputFrame& frame, const WorldCoverage& target)
+{
+    if (!target.entirely_in_depth)
+        return false;
+    for (const auto& draw : frame.draws) {
+        if (draw.transparent || draw.layout_surface || !inverse_affine(draw.world) ||
+            std::holds_alternative<StageText>(draw.attachment))
+            continue;
+        // A custom Material or a raster Visual need not be geometrically solid.
+        if (const auto* visual = std::get_if<Visual>(&draw.attachment);
+            visual && (visual->material || visual->source))
+            continue;
+        if (const auto* mesh = std::get_if<Mesh>(&draw.attachment);
+            mesh && (mesh->material || mesh->texture))
+            continue;
+        const auto blocker = world_coverage(frame, draw.world, draw.shape, 0);
+        if (!blocker.entirely_in_depth ||
+            blocker.max_depth + 1e-4f * std::max(1.f, target.min_depth) >= target.min_depth)
+            continue;
+        const auto hull = convex_hull(blocker.corners);
+        if (hull.size() < 3)
+            continue;
+        bool covers = true;
+        for (float x : {target.projected.left, target.projected.right})
+            for (float y : {target.projected.top, target.projected.bottom})
+                for (std::size_t i = 0; i < hull.size(); ++i)
+                    covers &= orientation(hull[i], hull[(i + 1) % hull.size()], {x, y}) > 0;
+        if (covers)
+            return true;
+    }
+    return false;
+}
+
+std::optional<CoverageBounds> solid_canvas_bounds(const CanvasInputTarget& blocker)
+{
+    if (!blocker.region.admits_input || masked(blocker.region) || !valid_region(blocker.region) ||
+        !blocker.region.polygon.empty())
+        return std::nullopt;
+    // Do not derive a solid interior from an axis-aligned bounding box of a
+    // rotated/sheared shape, or from a cancelling pair of such transforms.
+    if (blocker.view[1] != 0 || blocker.view[4] != 0 || blocker.world[1] != 0 ||
+        blocker.world[4] != 0 || !inverse_affine(blocker.view) || !inverse_affine(blocker.world) ||
+        !invertible_canvas_projection(blocker.world))
+        return std::nullopt;
+    const auto b = canvas_bounds(blocker, false);
+    const auto margin =
+        16 * std::numeric_limits<float>::epsilon() *
+        std::max({1.f, std::abs(b.left), std::abs(b.right), std::abs(b.top), std::abs(b.bottom),
+                  std::abs(blocker.view[12]), std::abs(blocker.view[13])});
+    const CoverageBounds interior{b.left + margin, b.top + margin, b.right - margin,
+                                  b.bottom - margin};
+    return interior.empty() ? std::nullopt : std::optional{interior};
+}
+
+bool solid_canvas_cover(const CanvasStageOutputFrame& frame, const CanvasInputTarget& target,
+                        CoverageBounds effective, const std::vector<CoverageBounds>& overlays)
+{
+    auto ranked = overlays;
+    auto exact_hits = overlays;
+    for (const auto& blocker : frame.regions) {
+        if (&blocker == &target || blocker.region.target == target.region.target)
+            continue;
+        const auto solid = solid_canvas_bounds(blocker);
+        if (!solid)
+            continue;
+        exact_hits.push_back(*solid);
+        const auto priority = cross_owner_priority(blocker.region);
+        const auto target_priority = cross_owner_priority(target.region);
+        if (priority > target_priority || (priority == target_priority && &blocker < &target))
+            ranked.push_back(*solid);
+    }
+    if (rectangles_cover(effective, ranked))
+        return true;
+    if (target.region.hit_tolerance_px == 0)
+        return false;
+    // Any exact hit outranks tolerance-only admission, independently of rank.
+    // Use the target's entire exact envelope for the ranked proof; only its
+    // complement may use lower-priority exact blockers.
+    const auto exact = intersect(effective, canvas_bounds(target, false));
+    if (exact.empty())
+        return rectangles_cover(effective, exact_hits);
+    if (!rectangles_cover(exact, ranked))
+        return false;
+    const std::array<CoverageBounds, 4> strips{
+        {{effective.left, effective.top, exact.left, effective.bottom},
+         {exact.right, effective.top, effective.right, effective.bottom},
+         {exact.left, effective.top, exact.right, exact.top},
+         {exact.left, exact.bottom, exact.right, effective.bottom}}};
+    return std::ranges::all_of(strips,
+                               [&](auto strip) { return rectangles_cover(strip, exact_hits); });
+}
+
+// Use the real picker, with only unavailable raster masks replaced by their
+// analytic envelope. A winning mask witness is explicitly provisional.
+void geometric_fallback(InputRegion& region)
+{
+    region.alpha_mask.reset();
+    region.sample_visual_alpha = false;
+    region.mask_mode = InputMaskMode::Alpha;
+    region.mask_index.reset();
+    region.highlight = compiled::NoHotspotHighlight{};
+}
+
+} // namespace
+
+SpatialClickability evaluate_spatial_clickability(const StageSnapshot& snapshot,
+                                                  std::span<const SpatialClickabilityFrame> frames,
+                                                  const compiled::ResolvedHotspotTarget& target,
+                                                  bool controller_dependent,
+                                                  std::size_t candidate_budget)
+{
+    std::vector<SpatialClickabilityFrame> geometric(frames.begin(), frames.end());
+    for (auto& frame : geometric)
+        std::visit(
+            [](auto& output) {
+                for (auto& region : output.regions)
+                    geometric_fallback(region.region);
+            },
+            frame);
+
+    const auto witness = [&](Vec2 point) -> std::optional<SpatialClickability> {
+        const auto result = pick_admitting_stage_stack(
+            &snapshot, geometric.size(), point,
+            [&](std::size_t index) {
+                return std::visit(
+                    [](const auto& output) {
+                        return StageStackInputOutput{output.stage, output.viewport,
+                                                     output.admits_input};
+                    },
+                    geometric[index]);
+            },
+            [&](std::size_t index) {
+                return std::visit(
+                    [&](const auto& output) {
+                        if constexpr (std::is_same_v<std::decay_t<decltype(output)>,
+                                                     CanvasStageOutputFrame>)
+                            return pick_canvas_output(output, point);
+                        else
+                            return pick_world_output(output, point);
+                    },
+                    geometric[index]);
+            });
+        if (!result)
+            return std::nullopt;
+        return std::visit(
+            [&](const auto& output) -> std::optional<SpatialClickability> {
+                for (const auto& entry : output.regions)
+                    if (entry.node == result->hit.node && entry.region.id == result->hit.region &&
+                        matches(entry.region, target)) {
+                        bool provisional = masked(entry.region);
+                        if constexpr (std::is_same_v<std::decay_t<decltype(output)>,
+                                                     CanvasStageOutputFrame>) {
+                            for (const auto& sprite : output.sprites)
+                                provisional |=
+                                    sprite.node == entry.node && sprite.visual.material.has_value();
+                        } else {
+                            for (const auto& draw : output.draws)
+                                if (draw.node == entry.node)
+                                    provisional |= std::visit(
+                                        [](const auto& a) {
+                                            if constexpr (requires { a.material; })
+                                                return a.material.has_value();
+                                            return false;
+                                        },
+                                        draw.attachment);
+                        }
+                        return SpatialClickability{SpatialClickabilityVerdict::Verified, point,
+                                                   provisional};
+                    }
+                return std::nullopt;
+            },
+            frames[result->output_index]);
+    };
+
+    std::vector<CoverageBounds> bands;
+    for (const auto& frame : frames)
+        std::visit(
+            [&](const auto& output) {
+                if (!output.admits_input)
+                    return;
+                bands.push_back(bounds(output.viewport));
+                for (const auto& entry : output.regions) {
+                    if constexpr (std::is_same_v<std::decay_t<decltype(output)>,
+                                                 CanvasStageOutputFrame>)
+                        bands.push_back(canvas_bounds(entry, true));
+                    else
+                        bands.push_back(world_coverage(output, entry.world, entry.region.shape,
+                                                       entry.region.hit_tolerance_px)
+                                            .projected);
+                }
+            },
+            frame);
+
+    bool unproven = false;
+    bool has_eligible_target = false;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        auto found = std::visit(
+            [&](const auto& output) -> std::optional<SpatialClickability> {
+                if (!output.admits_input)
+                    return std::nullopt;
+                for (const auto& entry : output.regions) {
+                    if (!entry.region.admits_input || !matches(entry.region, target))
+                        continue;
+                    has_eligible_target = true;
+                    CoverageBounds effective;
+                    bool covered = false;
+                    std::vector<CoverageBounds> overlays;
+                    for (std::size_t j = i + 1; j < frames.size(); ++j)
+                        std::visit(
+                            [&](const auto& higher) {
+                                if (!higher.admits_input)
+                                    return;
+                                if (!stage_output_miss_passes(snapshot, higher.stage)) {
+                                    overlays.push_back(bounds(higher.viewport));
+                                } else if constexpr (std::is_same_v<std::decay_t<decltype(higher)>,
+                                                                    CanvasStageOutputFrame>) {
+                                    // An exact solid overlay hit consumes the lower output,
+                                    // even for a Session overlay that otherwise passes misses.
+                                    for (const auto& blocker : higher.regions)
+                                        if (auto solid = solid_canvas_bounds(blocker))
+                                            overlays.push_back(
+                                                intersect(*solid, bounds(higher.viewport)));
+                                }
+                            },
+                            frames[j]);
+                    if constexpr (std::is_same_v<std::decay_t<decltype(output)>,
+                                                 CanvasStageOutputFrame>) {
+                        effective = intersect(canvas_bounds(entry, true), bounds(output.viewport));
+                        covered = solid_canvas_cover(output, entry, effective, overlays);
+                    } else {
+                        const auto coverage = world_coverage(
+                            output, entry.world, entry.region.shape, entry.region.hit_tolerance_px);
+                        effective = coverage.projected;
+                        // At a tolerance-only pointer a slanted plane's depth can
+                        // extend outside the region's corner depth range.
+                        covered = entry.region.hit_tolerance_px == 0 &&
+                                  solid_world_cover(output, coverage);
+                        covered |= rectangles_cover(effective, overlays);
+                    }
+                    if (effective.empty() || covered)
+                        continue;
+                    // A non-pass-through higher output excludes all lower input,
+                    // independently of whether that output returns a hit.
+                    for (std::size_t j = i + 1; j < frames.size(); ++j)
+                        covered |= std::visit(
+                            [&](const auto& higher) {
+                                const auto b = bounds(higher.viewport);
+                                return higher.admits_input &&
+                                       !stage_output_miss_passes(snapshot, higher.stage) &&
+                                       b.left <= effective.left && b.top <= effective.top &&
+                                       b.right >= effective.right && b.bottom >= effective.bottom;
+                            },
+                            frames[j]);
+                    if (covered)
+                        continue;
+
+                    unproven = true;
+                    std::size_t remaining = candidate_budget;
+                    const auto try_point = [&](Vec2 p) -> std::optional<SpatialClickability> {
+                        if (remaining == 0)
+                            return std::nullopt;
+                        --remaining;
+                        return witness(p);
+                    };
+                    if (auto hit = try_point(effective.center()))
+                        return hit;
+                    const auto try_clipped = [&](Vec2 p) {
+                        return try_point({std::clamp(p.x, effective.left, effective.right),
+                                          std::clamp(p.y, effective.top, effective.bottom)});
+                    };
+                    if constexpr (std::is_same_v<std::decay_t<decltype(output)>,
+                                                 CanvasStageOutputFrame>) {
+                        // Keep a share of the budget for sub-band and grid discovery.
+                        const auto limit = candidate_budget / 4;
+                        for (const auto p : canvas_region_candidates(entry)) {
+                            if (candidate_budget - remaining >= limit)
+                                break;
+                            if (auto hit = try_clipped(p))
+                                return hit;
+                        }
+                    } else {
+                        const auto coverage = world_coverage(
+                            output, entry.world, entry.region.shape, entry.region.hit_tolerance_px);
+                        const auto hull = convex_hull(coverage.corners);
+                        if (!hull.empty()) {
+                            Vec2 center{};
+                            for (auto p : hull) {
+                                center.x += p.x / hull.size();
+                                center.y += p.y / hull.size();
+                            }
+                            if (auto hit = try_clipped(center))
+                                return hit;
+                            for (std::size_t k = 0; k < hull.size() && remaining; ++k) {
+                                const auto a = hull[k], b = hull[(k + 1) % hull.size()];
+                                if (auto hit = try_clipped({std::lerp(a.x, center.x, .01f),
+                                                            std::lerp(a.y, center.y, .01f)}))
+                                    return hit;
+                                if (auto hit = try_clipped(
+                                        {std::lerp(std::midpoint(a.x, b.x), center.x, .01f),
+                                         std::lerp(std::midpoint(a.y, b.y), center.y, .01f)}))
+                                    return hit;
+                            }
+                        }
+                    }
+                    // Test boundary, eroded corners and edge midpoints (including
+                    // the in-viewport reach of a region outside the viewport).
+                    for (float x : {effective.left, effective.center().x, effective.right})
+                        for (float y : {effective.top, effective.center().y, effective.bottom})
+                            if (auto hit = try_point({x, y}))
+                                return hit;
+                    std::vector<float> xs{effective.left, effective.right};
+                    std::vector<float> ys{effective.top, effective.bottom};
+                    for (const auto& band : bands) {
+                        if (intersect(band, effective).empty())
+                            continue;
+                        for (float x : {band.left, band.right})
+                            if (x > effective.left && x < effective.right)
+                                xs.push_back(x);
+                        for (float y : {band.top, band.bottom})
+                            if (y > effective.top && y < effective.bottom)
+                                ys.push_back(y);
+                    }
+                    std::ranges::sort(xs);
+                    xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
+                    std::ranges::sort(ys);
+                    ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
+                    for (std::size_t x = 1; x < xs.size() && remaining; ++x)
+                        for (std::size_t y = 1; y < ys.size() && remaining; ++y)
+                            if (auto hit = try_point({std::midpoint(xs[x - 1], xs[x]),
+                                                      std::midpoint(ys[y - 1], ys[y])}))
+                                return hit;
+                    for (int y = 0; y < 15 && remaining; ++y)
+                        for (int x = 0; x < 15 && remaining; ++x)
+                            if (auto hit = try_point(
+                                    {std::lerp(effective.left, effective.right, (x + .5f) / 15),
+                                     std::lerp(effective.top, effective.bottom, (y + .5f) / 15)}))
+                                return hit;
+                }
+                return std::nullopt;
+            },
+            frames[i]);
+        if (found)
+            return *found;
+    }
+    return {unproven || (!has_eligible_target && controller_dependent)
+                ? SpatialClickabilityVerdict::Inconclusive
+                : SpatialClickabilityVerdict::ProvenUnreachable,
+            std::nullopt, false};
+}
+
+Result<SpatialClickability, Diagnostics>
+canonical_spatial_clickability(const StageSnapshot& snapshot,
+                               const compiled::ResolvedHotspotTarget& target, Size reference,
+                               const StageEvaluationSamples& samples)
+{
+    const Rect viewport{0, 0, reference.width, reference.height};
+    if (!valid_rectangle(viewport))
+        return Result<SpatialClickability, Diagnostics>::failure(
+            {Diagnostic{.code = "spatial.invalid_reference",
+                        .message = "Invalid canonical reference resolution"}});
+    auto neutral = samples;
+    neutral.controllers.clear();
+    std::vector<SpatialClickabilityFrame> frames;
+    bool controller_dependent = false;
+    for (const auto& output : snapshot.outputs) {
+        const auto* view = std::get_if<ViewportOutput>(&output.target);
+        if (!view || !view->visible || !view->admits_input)
+            continue;
+        const auto stage = std::ranges::find(snapshot.stages, output.stage, &MountedStage::key);
+        if (stage == snapshot.stages.end())
+            continue;
+        // Controller uncertainty is scoped to the target's owning subtree or
+        // its admitting camera, not unrelated Controllers elsewhere in the stack.
+        std::set<StageOccurrenceId> controlled;
+        std::set<StageOccurrenceId> target_nodes;
+        for (const auto& node : stage->nodes) {
+            if ((node.parent && controlled.contains(*node.parent)) ||
+                std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<StageControllerAttachment>(attachment);
+                }))
+                controlled.insert(node.occurrence);
+            bool owns_target = (node.parent && target_nodes.contains(*node.parent)) ||
+                               std::ranges::any_of(node.attachments, [&](const auto& attachment) {
+                                   const auto* region = std::get_if<InputRegion>(&attachment);
+                                   return region && matches(*region, target);
+                               });
+            if (const auto binding = snapshot.semantic_bindings.find(node.key);
+                binding != snapshot.semantic_bindings.end()) {
+                if (const auto* subject = std::get_if<compiled::InteractionSubject>(&target)) {
+                    if (const auto* instance =
+                            std::get_if<StageInteractableBinding>(&binding->second)) {
+                        if (const auto* interactable =
+                                std::get_if<compiled::InteractableInteractionSubject>(subject))
+                            owns_target |= interactable->interactable == instance->interactable;
+                        if (const auto* feature =
+                                std::get_if<compiled::FeatureInteractionSubject>(subject))
+                            if (const auto* owner =
+                                    std::get_if<InteractableFeatureRef>(&feature->feature))
+                                owns_target |= owner->interactable == instance->interactable;
+                    } else if (const auto* actor =
+                                   std::get_if<StageCharacterBinding>(&binding->second)) {
+                        if (const auto* character =
+                                std::get_if<compiled::CharacterInteractionSubject>(subject))
+                            owns_target |= character->character == actor->character;
+                    }
+                }
+            }
+            if (owns_target) {
+                target_nodes.insert(node.occurrence);
+                controller_dependent |= controlled.contains(node.occurrence);
+            }
+        }
+        controller_dependent |= !target_nodes.empty() && controlled.contains(output.camera);
+        if (stage->space == StageSpace::Canvas2D) {
+            auto frame =
+                evaluate_canvas_output(*stage, output, viewport, snapshot.desired, neutral);
+            if (!frame)
+                return Result<SpatialClickability, Diagnostics>::failure(std::move(frame.error()));
+            frames.emplace_back(std::move(frame).value());
+        } else {
+            auto frame = evaluate_world_output(*stage, output, viewport, snapshot.desired, neutral);
+            if (!frame)
+                return Result<SpatialClickability, Diagnostics>::failure(std::move(frame.error()));
+            frames.emplace_back(std::move(frame).value());
+        }
+    }
+    return Result<SpatialClickability, Diagnostics>::success(
+        evaluate_spatial_clickability(snapshot, frames, target, controller_dependent));
 }
 
 } // namespace noveltea::core
