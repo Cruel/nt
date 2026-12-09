@@ -2031,6 +2031,8 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     auto& nodes = project["stages"][0]["nodes"];
     nodes[0]["controller"] = controller;
     nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
+    nodes[0]["children"][0]["inputRegion"] = {
+        {"shape", "rect"}, {"rect", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
     nodes.push_back(
         {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
     auto& modules = project["resources"]["scripts"];
@@ -2055,6 +2057,21 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(root:set_position(helper.next(), 0, 0))
             end,
             on_update = function(ctx, dt) assert(dt <= 0.05) end,
+            on_pointer_down = function(ctx, event)
+                assert(event.region == 'child' and event.primary and event.x == 10)
+                assert(root:set_pivot(1, 0, 0))
+                return true
+            end,
+            on_pointer_move = function(ctx, event)
+                assert(event.region == 'child' and event.x == 200)
+                assert(root:set_pivot(2, 0, 0))
+                return false
+            end,
+            on_pointer_up = function(ctx, event)
+                assert(event.region == 'child')
+                assert(root:set_pivot(3, 0, 0))
+                return false
+            end,
             on_key_down = function(ctx, key)
                 assert(key == 'right' and ctx.input:is_down('right'))
                 assert(ctx.input:axis('left', 'right') == 1)
@@ -2142,6 +2159,34 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     REQUIRE(samples.contains(child.occurrence));
     CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
     CHECK(samples.at(child.occurrence).transform.position == Vec3{3, 0, 0});
+    const core::SpatialHitResult hit{child.occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10, 20},
+                              .primary = true,
+                              .admitted = true};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
+    CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    pointer.reference_position = {200, 300};
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{2, 0, 0});
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{3, 0, 0});
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {10, 20};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    host.clear_stage_controller_input();
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
     CHECK(samples.at(child.occurrence).visible == false);
     CHECK_FALSE(samples.at(camera.occurrence).visible);

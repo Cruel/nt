@@ -67,6 +67,14 @@ controller precedence on overlapping fields. Input polling uses `ctx.input:is_do
 `ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
 These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
 
+Pointer events call `on_pointer_down(ctx, event)`, `on_pointer_move(ctx, event)`, and
+`on_pointer_up(ctx, event)` after UI and Layout Surface admission. `event` contains reference
+pixel `x` and `y`, the hit `region` ID, and boolean `primary`, `secondary`, and `touch` fields.
+The innermost controller containing the hit Region receives first refusal. Returning `true`
+on pointer down captures that pointer until release; captured movement and release keep the
+original Region identity even outside its bounds. UI consumption, focus loss, gameplay pause
+for gameplay-clock owners, unmount, and faults release capture.
+
 ## Canonical visibility and off-screen relocation
 
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and

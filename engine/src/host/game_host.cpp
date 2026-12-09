@@ -1454,6 +1454,30 @@ void GameHost::update_stage_controller_pointer(std::optional<Vec2> pointer, bool
                                             gameplay_paused);
 }
 
+bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
+                                              const std::optional<core::SpatialHitResult>& hit,
+                                              bool gameplay_paused,
+                                              const core::StageEvaluationSamples* samples)
+{
+    if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
+        !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
+        mandatory_assets_pending() || m_dependencies.host_values.host_suspended ||
+        m_backend_reset_active) {
+        clear_stage_controller_input();
+        return false;
+    }
+    auto& gateway = m_running_game->session().gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    const core::StageEvaluationSamples empty;
+    auto result =
+        m_stage_controllers->route_pointer(*m_runtime_publication->stages, event, hit,
+                                           gameplay_paused, issuer, samples ? *samples : empty);
+    report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
+    for (auto& batch : result.batches)
+        enqueue_runtime_input(std::move(batch));
+    return result.consumed;
+}
+
 bool GameHost::dispatch_pending_runtime_inputs()
 {
     if (!m_running_game)

@@ -3,6 +3,8 @@
 #include "noveltea/core/runtime_diagnostic_context.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <set>
 
 namespace noveltea::host {
@@ -49,6 +51,13 @@ bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage&
     });
 }
 
+std::string lua_number(float value)
+{
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
+    return result.ec == std::errc{} && std::isfinite(value) ? std::string(buffer, result.ptr) : "0";
+}
+
 } // namespace
 
 core::Result<void, script::ScriptError>
@@ -69,6 +78,7 @@ StageControllerHost::initialize(const core::CompiledProject& project,
 
 void StageControllerHost::reset() noexcept
 {
+    m_capture.reset();
     for (auto& [_, occurrence] : m_occurrences)
         occurrence.context->retire();
     m_occurrences.clear();
@@ -115,6 +125,8 @@ std::optional<bool> StageControllerHost::invoke(
         occurrence.context, &snapshot, &samples);
     if (!invoked) {
         occurrence.faulted = true;
+        if (m_capture && m_capture->owner == node.occurrence)
+            m_capture.reset();
         occurrence.context->retire();
         result.diagnostics.push_back(controller_diagnostic(
             node, attachment, "stage.controller_fault", invoked.error().message));
@@ -160,11 +172,26 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         if (live.contains(item.first))
             return false;
         item.second.context->retire();
+        if (m_capture && m_capture->owner == item.first)
+            m_capture.reset();
         m_scripts.destroy_environment(item.second.environment);
         return true;
     });
     std::stable_sort(entries.begin(), entries.end(),
                      [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
+    if (m_capture) {
+        const auto owner = m_occurrences.find(m_capture->owner);
+        const bool target_live = std::ranges::any_of(snapshot.stages, [&](const auto& stage) {
+            return admits_input(snapshot, stage) &&
+                   std::ranges::any_of(stage.nodes, [&](const auto& node) {
+                       return node.occurrence == m_capture->target;
+                   });
+        });
+        if (!target_live || owner == m_occurrences.end() || owner->second.faulted ||
+            (clock.gameplay_paused &&
+             owner->second.attachment.clock == core::LayoutClockDomain::Gameplay))
+            m_capture.reset();
+    }
     auto samples = base;
     samples.controllers.clear();
     for (const auto& entry : entries) {
@@ -227,6 +254,12 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
 
 void StageControllerHost::clear_input(bool gameplay_only) noexcept
 {
+    if (m_capture) {
+        const auto owner = m_occurrences.find(m_capture->owner);
+        if (!gameplay_only || owner == m_occurrences.end() ||
+            owner->second.attachment.clock == core::LayoutClockDomain::Gameplay)
+            m_capture.reset();
+    }
     for (auto& [_, occurrence] : m_occurrences)
         if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
@@ -311,6 +344,120 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
             result.consumed = true;
             break;
         }
+    }
+    return result;
+}
+
+StageControllerFrameResult StageControllerHost::route_pointer(
+    const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+    const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
+    const runtime::RuntimeCapabilityIssuer& issuer, const core::StageEvaluationSamples& base,
+    bool read_only)
+{
+    StageControllerFrameResult result;
+    if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
+        clear_input();
+        return result;
+    }
+    const bool touch = event.kind == WorldPointerEventKind::TouchDown ||
+                       event.kind == WorldPointerEventKind::TouchMove ||
+                       event.kind == WorldPointerEventKind::TouchUp;
+    const bool down = event.kind == WorldPointerEventKind::MouseDown ||
+                      event.kind == WorldPointerEventKind::TouchDown;
+    const bool up = event.kind == WorldPointerEventKind::MouseUp ||
+                    event.kind == WorldPointerEventKind::TouchUp;
+    if ((down || up) && !event.primary && !event.secondary)
+        return result;
+    const auto callback = down ? "on_pointer_down" : up ? "on_pointer_up" : "on_pointer_move";
+    const auto eligible = [&](const Occurrence& occurrence) {
+        return occurrence.mounted && !occurrence.faulted &&
+               (!gameplay_paused ||
+                occurrence.attachment.clock != core::LayoutClockDomain::Gameplay);
+    };
+    const auto args = [&](const core::InputRegionId& region) {
+        return "{x=" + lua_number(event.reference_position.x) +
+               ",y=" + lua_number(event.reference_position.y) +
+               ",region=" + lua_literal(region.text()) +
+               ",primary=" + (event.primary ? "true" : "false") +
+               ",secondary=" + (event.secondary ? "true" : "false") +
+               ",touch=" + (touch ? "true" : "false") + "}";
+    };
+    auto samples = base;
+    samples.controllers = m_samples;
+    if (m_capture) {
+        if (m_capture->pointer_id != event.pointer_id || m_capture->touch != touch) {
+            result.consumed = true;
+            return result;
+        }
+        const auto capture = *m_capture;
+        if (up && !touch && capture.primary != event.primary) {
+            result.consumed = true;
+            return result;
+        }
+        for (const auto& stage : snapshot.stages) {
+            if (!admits_input(snapshot, stage))
+                continue;
+            const auto target = std::ranges::find_if(
+                stage.nodes, [&](const auto& node) { return node.occurrence == capture.target; });
+            const auto node = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.occurrence == capture.owner; });
+            const auto found = m_occurrences.find(capture.owner);
+            if (target == stage.nodes.end() || node == stage.nodes.end() ||
+                found == m_occurrences.end() || !eligible(found->second))
+                continue;
+            if (!down)
+                (void)invoke(found->second, *node, snapshot, samples, issuer, read_only, callback,
+                             args(capture.region), result);
+            if (up)
+                m_capture.reset();
+            result.consumed = true;
+            rebuild_samples(snapshot);
+            return result;
+        }
+        // A vanished or paused owner must not deliver the end of its press to Exploration.
+        m_capture.reset();
+        result.consumed = true;
+        return result;
+    }
+    if (!hit)
+        return result;
+    for (const auto& stage : snapshot.stages) {
+        if (!admits_input(snapshot, stage))
+            continue;
+        auto target = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.occurrence == hit->node; });
+        if (target == stage.nodes.end())
+            continue;
+        const auto region = std::ranges::find_if(target->attachments, [&](const auto& attachment) {
+            const auto* input = std::get_if<core::InputRegion>(&attachment);
+            return input && input->id == hit->region;
+        });
+        if (region == target->attachments.end())
+            break;
+        // Walk from the hit region's node toward the Stage root, not unrelated siblings.
+        const auto* node = &*target;
+        while (node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found != m_occurrences.end() && eligible(found->second)) {
+                auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                                       callback, args(hit->region), result);
+                rebuild_samples(snapshot);
+                samples.controllers = m_samples;
+                if (consumed.value_or(false)) {
+                    if (down)
+                        m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
+                                                   event.pointer_id, touch,     event.primary};
+                    result.consumed = true;
+                    return result;
+                }
+            }
+            if (!node->parent)
+                break;
+            const auto parent = std::ranges::find_if(
+                stage.nodes, [&](const auto& item) { return item.occurrence == *node->parent; });
+            node = parent == stage.nodes.end() ? nullptr : &*parent;
+        }
+        break;
     }
     return result;
 }

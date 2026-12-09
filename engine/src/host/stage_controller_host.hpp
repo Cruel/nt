@@ -4,6 +4,7 @@
 
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
+#include "noveltea/world_presentation.hpp"
 
 namespace noveltea::host {
 
@@ -33,6 +34,11 @@ public:
               const core::StageEvaluationSamples& base, bool read_only = false);
     void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
                         bool gameplay_paused);
+    [[nodiscard]] StageControllerFrameResult
+    route_pointer(const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+                  const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
+                  const runtime::RuntimeCapabilityIssuer& issuer,
+                  const core::StageEvaluationSamples& base, bool read_only = false);
     void clear_input(bool gameplay_only = false) noexcept;
     void set_locale(std::string_view locale);
 
@@ -53,6 +59,15 @@ private:
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
            std::string_view callback, std::string_view args, StageControllerFrameResult& result);
     void rebuild_samples(const core::StageSnapshot& snapshot);
+    struct PointerCapture {
+        core::StageOccurrenceId owner;
+        core::StageOccurrenceId target;
+        core::InputRegionId region;
+        std::uint64_t pointer_id;
+        bool touch;
+        bool primary;
+    };
+    std::optional<PointerCapture> m_capture;
     script::ScriptRuntime m_scripts;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;

@@ -30,6 +30,7 @@
 #include <vector>
 
 namespace noveltea {
+struct WorldPointerEvent;
 
 class PresentationTransitionBackend;
 
@@ -155,6 +156,9 @@ public:
                                                   bool gameplay_paused,
                                                   const core::StageEvaluationSamples* samples);
     void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
+    [[nodiscard]] bool route_stage_controller_pointer(
+        const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit,
+        bool gameplay_paused, const core::StageEvaluationSamples* samples);
     [[nodiscard]] bool dispatch_pending_runtime_inputs();
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept

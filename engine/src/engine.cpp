@@ -3201,15 +3201,20 @@ void Engine::Impl::handle_events()
                     .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT};
                 std::optional<std::string> panel_document;
                 std::optional<Vec2> panel_uv;
-                if (pointer_event.admitted && pointer_event.kind != WorldPointerEventKind::Cancel &&
-                    using_stage()) {
-                    const auto hit = active_stage().pick(reference);
+                std::optional<core::SpatialHitResult> stage_hit;
+                const bool controller_pointer_admitted =
+                    !focused_preview_active && routed.route_diagnostics.controller_input_admitted;
+                if ((pointer_event.admitted || controller_pointer_admitted) &&
+                    pointer_event.kind != WorldPointerEventKind::Cancel && using_stage()) {
+                    stage_hit = active_stage().pick(reference);
+                    const auto& hit = stage_hit;
 #if NOVELTEA_ENABLE_DEVTOOLS
                     spatial_trace.evaluated = true;
                     spatial_trace.hit = hit;
 #endif
                     const auto revision = active_stage().revision();
-                    if (!focused_room_preview && hit && hit->uv && revision) {
+                    if (pointer_event.admitted && !focused_room_preview && hit && hit->uv &&
+                        revision) {
                         panel_document =
                             focused_stage_preview
                                 ? m_layout_realizer.focused_surface_document(hit->node)
@@ -3228,12 +3233,23 @@ void Engine::Impl::handle_events()
                 for (auto& command : panel.shell_commands)
                     routed.tooling_actions.push_back(
                         host::RuntimeShellCommandToolingAction{std::move(command)});
-                auto world = panel.consumed ? WorldPointerEventResult{}
-                                            : active_stage_input().handle(pointer_event);
-                if (panel.consumed) {
+                bool controller_pointer_consumed = false;
+                if (!panel.consumed && !focused_preview_active) {
+                    auto controller_event = pointer_event;
+                    controller_event.admitted = controller_pointer_admitted;
+                    const auto* frame = m_stage_presentation.frame();
+                    controller_pointer_consumed = m_game_host.route_stage_controller_pointer(
+                        controller_event, stage_hit, controller_pause,
+                        frame ? &frame->ambient_samples.eval : nullptr);
+                }
+                auto world = panel.consumed || controller_pointer_consumed
+                                 ? WorldPointerEventResult{}
+                                 : active_stage_input().handle(pointer_event);
+                if (panel.consumed || controller_pointer_consumed) {
                     world.consumed = true;
                     active_stage_input().cancel();
-                    m_game_host.clear_stage_controller_input();
+                    if (panel.consumed)
+                        m_game_host.clear_stage_controller_input();
                 }
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
