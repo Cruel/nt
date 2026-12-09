@@ -116,8 +116,18 @@ D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures"
               "d-portrait-replay")
 E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
-              "e-click-replay", "e-hover", "e-leases")
+              "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
+    "e-wipe-pixels": [(5, "navigate:kitchen"), (15, "continue"), (25, "navigate:wipe"),
+                      (29, "observe-resources"), (47, "observe-resources"),
+                      (64, "observe-resources"), (95, "continue"), (99, "observe")],
+    "e-relocation-aspects": [(5, "navigate:kitchen"), (15, "continue"), (20, "save"),
+                             (25, "inspect-feature:kitchen:relocate"),
+                             (35, "inspect-feature:kitchen:verify-relocation"),
+                             (40, "save-slot:2"), (45, "load"), (55, "continue"),
+                             (60, "inspect-feature:kitchen:relocate"),
+                             (70, "inspect-feature:kitchen:verify-relocation"),
+                             (80, "save-slot:3")],
     "e-leases": [(5, "navigate:kitchen"), (15, "continue"), (20, "save"),
                  (22, "observe-resources"), (25, "navigate:wipe"),
                  (35, "observe-resources"), (45, "observe-resources"),
@@ -221,6 +231,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "e-wipe-pixels": (22, 30, 48, 65, 100),
     "e-leases": (190,),
     "e-click-replay": (79, 160),
     "e-picking": (150,),
@@ -537,6 +548,8 @@ def capture(output, player, variant):
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
+    if variant == "e-relocation-aspects":
+        capture_at(directory, player, variant, frames[0], False, viewport=(960, 960))
     if variant in ("d-dialogue", "d-portrait", "d-portrait-replay"):
         # Fresh data directory and identical scheduled input, not a second
         # read of the same capture. Keep the first run for comparison.
@@ -545,8 +558,10 @@ def capture(output, player, variant):
         capture_at(directory, player, variant, frames[0], False)
 
 
-def capture_at(directory, player, variant, frame_limit, multiple):
+def capture_at(directory, player, variant, frame_limit, multiple, viewport=None):
     suffix = f"-{frame_limit}" if multiple else ""
+    if viewport:
+        suffix += f"-{viewport[0]}x{viewport[1]}"
     screenshot = directory / f"frame{suffix}.ppm"
     screenshot.unlink(missing_ok=True)
     data_root = directory / f"data{suffix}"
@@ -556,6 +571,9 @@ def capture_at(directory, player, variant, frame_limit, multiple):
     env = {**os.environ, "XDG_DATA_HOME": str(data_root),
            "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
            "NOVELTEA_PLAYER_SMOKE_SCREENSHOT": str(screenshot)}
+    env.pop("NOVELTEA_PLAYER_SMOKE_VIEWPORT", None)
+    if viewport:
+        env["NOVELTEA_PLAYER_SMOKE_VIEWPORT"] = f"{viewport[0]}x{viewport[1]}"
     env.pop("NOVELTEA_PLAYER_SMOKE_POINTERS", None)
     if variant in POINTERS:
         schedule = directory / "pointer-events.txt"
@@ -949,6 +967,92 @@ def verify_portrait_semantic_replay(directory):
             "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
 
 
+def verify_e_wipe_pixels(directory):
+    """Inspect a fixed landmark from both live endpoint Cameras during the wipe."""
+    masks = {}
+    progress = {}
+    for frame in CAPTURE_FRAMES["e-wipe-pixels"]:
+        log = verify_actions(directory, "e-wipe-pixels", frame)
+        if "ERROR: [runtime:update-presentation]" in log:
+            raise RuntimeError(f"e-wipe-pixels: presentation failed at {frame}")
+        if frame in (30, 48, 65):
+            sample = re.search(rf"NOVELTEA_SMOKE_TRANSITION frame={frame-1} kind=2 "
+                               r"source=\d+ target=\d+ progress=(\S+)", log)
+            if not sample:
+                raise RuntimeError(f"e-wipe-pixels: no in-flight material sample at {frame}")
+            progress[frame] = float(sample[1])
+        width, pixels = read_ppm(directory / f"frame-{frame}.ppm")
+        masks[frame] = {i for i in range(260 * width, 455 * width)
+                        if pixels[3*i:3*i+3] == bytes((230, 138, 40))}
+    source, target = masks[22], masks[100]
+    source_only, target_only = source - target, target - source
+    if min(len(source_only), len(target_only)) < 1000:
+        raise RuntimeError("e-wipe-pixels: endpoint Camera landmarks not distinct")
+    # The authored rule is a left-to-right ramp. Well inside each region of
+    # the mask, the selected endpoint must be exact, not a cross-faded color.
+    source_right = {i for i in source_only if i % width > 0.45 * width}
+    target_left = {i for i in target_only if i % width < 0.30 * width}
+    if min(len(source_right), len(target_left)) < 100:
+        raise RuntimeError("e-wipe-pixels: insufficient endpoint-only probe pixels")
+    def coverage(mask, probes):
+        return len(mask & probes) / len(probes)
+    early, mid, late = (masks[f] for f in (30, 48, 65))
+    if not (0 < progress[30] < progress[48] < progress[65] < 1 and
+            coverage(early, source_right) > .9 and coverage(early, target_left) < .1 and
+            coverage(mid, source_right) > .9 and coverage(mid, target_left) > .9 and
+            coverage(late, source_right) < .1 and coverage(late, target_left) > .9):
+        raise RuntimeError(f"e-wipe-pixels: material did not sample both live Cameras: {progress}, "
+                           f"{[(f, coverage(masks[f], source_right), coverage(masks[f], target_left)) for f in (30,48,65)]}")
+    evidence = {"progress": progress,
+                "endpointPixels": {"source": len(source_right), "target": len(target_left)},
+                "samples": {f: {"source": coverage(masks[f], source_right),
+                                "target": coverage(masks[f], target_left)}
+                            for f in CAPTURE_FRAMES["e-wipe-pixels"]}}
+    (directory / "wipe-pixel-samples.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print("e-wipe-pixels: early, mixed and late rule-mask samples select exact live Camera pixels: pass")
+
+
+def verify_e_relocation_aspects(directory):
+    results = []
+    for suffix, extent in (("", (1280, 720)), ("-960x960", (960, 960))):
+        log = (directory / f"player-stderr{suffix}.log").read_text()
+        if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS['e-relocation-aspects'])}\n" not in log:
+            raise RuntimeError("e-relocation-aspects: incomplete action schedule")
+        for frame, action in ACTIONS["e-relocation-aspects"]:
+            if f"NOVELTEA_SMOKE_ACTION frame={frame} action={action} accepted=1\n" not in log:
+                raise RuntimeError(f"e-relocation-aspects: rejected action {frame}/{action}")
+        if "ERROR: [runtime:update-presentation]" in log:
+            raise RuntimeError("e-relocation-aspects: runtime presentation failed")
+        physical = f"host.framebuffer={extent[0]}x{extent[1]} "
+        if not any(physical in line for line in log.splitlines()
+                   if "[renderer] bgfx initialized:" in line):
+            raise RuntimeError("e-relocation-aspects: incorrect physical framebuffer")
+        # The screenshot contains the game viewport, not the letterbox bars.
+        game_extent = (extent[0], extent[0] * 9 // 16)
+        with (directory / f"frame{suffix}.ppm").open("rb") as image:
+            if image.readline() != b"P6\n" or tuple(map(int, image.readline().split())) != game_extent:
+                raise RuntimeError("e-relocation-aspects: incorrect game viewport")
+        states = [read_fixture_c_save(directory, f"slot-{i}.ntsav", f"data{suffix}")
+                  for i in range(1, 4)]
+        for index, state in enumerate(states):
+            crate = next(item for item in state["interactables"] if item["id"] == "hidden-crate")
+            expected = "dining" if index == 0 else "kitchen"
+            if crate["location"] != {"kind": "room", "room": expected}:
+                raise RuntimeError("e-relocation-aspects: incorrect relocation")
+            if index:
+                values = {row["property"]: row["value"] for row in state["propertyOverrides"]}
+                if values.get("interaction-result") != "verified":
+                    raise RuntimeError("e-relocation-aspects: canonical visibility assertion failed")
+        normalized = [{key: value for key, value in state.items() if key != "playTimeMs"}
+                      for state in states]
+        if normalized[1] != normalized[2]:
+            raise RuntimeError("e-relocation-aspects: checkpoint replay diverged")
+        results.append(normalized)
+    if results[0] != results[1]:
+        raise RuntimeError("e-relocation-aspects: physical aspect ratio changed canonical state")
+    print("e-relocation-aspects: same canonical visibility, relocation and replay at 16:9 and 1:1: pass")
+
+
 def verify_e_leases(directory, log):
     verify_actions(directory, "e-leases", 190)
     frames = {}
@@ -1337,6 +1441,12 @@ def verify_e_click_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant == "e-wipe-pixels":
+        verify_e_wipe_pixels(directory)
+        return
+    if variant == "e-relocation-aspects":
+        verify_e_relocation_aspects(directory)
+        return
     if variant == "e-click-replay":
         verify_e_click_replay(directory)
         return

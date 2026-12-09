@@ -18,7 +18,7 @@ The authored cases include:
 | Reachability and shared scenery | Kitchen/dining/landing, `scenery` and `hidden-crate` instances | Development: sibling Drop presence, distant Verb-filtered and approach Exit guard reject/pass, full and visual-only, revision-bound canonical visibility and atomic off-screen relocation/restore/replay passed in authored CLI route |
 | Stage then Room resolve | `resolve-hooks.lua` | Development: live visibility precedence passed |
 | Isolated Scene Stage modes | `inherited`, `staged-room`, `blank` | Development: `e-scenes` verifies invocation-local override, independent staged occurrence, hidden blank viewport, and restoration of the original continuous Stage |
-| Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Development: typed navigation, in-flight barriers and settled checkpoints after host Skip passed; live endpoint lease/ambient witnesses, cancellation and skip/natural completion state parity passed; mid-flight pixel comparison pending |
+| Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Development: typed navigation, in-flight barriers and settled checkpoints after host Skip passed; live endpoint lease/ambient witnesses, cancellation and skip/natural completion state parity passed; real-player early/mixed/late rule-mask pixel selection passed |
 | Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Development: semantic UV and slot Drops, real-player Box and InputBox feature dispatch, indexed UV-mask gap/hit and replayed Drop passed |
 
 Run the initial archive and pixel witnesses using exact-revision binaries:
@@ -63,8 +63,8 @@ This establishes authored runtime test parity, not visual parity or final exact-
 | Save/load | `e-continuity`, `e-drop`: durable continuous owner/transform, fresh occurrences, exact placement, RNG and Room visits restored | `e-leases` confirms no additional lifecycle calls on restore; exact-revision domain/player qualification |
 | Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Exact-revision runtime suite |
 | Preview scrub | `room_stage_scrub.py`: actual focused presenter and static CLI absolute-time landmark samples, repeat equality, neutral drivers, no gameplay events, exact standalone Stage pixel parity; Composition render | Exact-revision qualification |
-| Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | `e-leases` confirms endpoint leases/ambient continuity, cancellation and skip/natural saved-state parity; exact-revision and pixel comparison pending |
-| Deterministic replay | Authored `drop-route`, `reachability`, `e-rollback`, `e-picking`, `e-click-replay`: restored/replayed Drops, guarded distant command, relocation, and tolerant Exit hit against logical rather than displaced visual geometry | Exact-revision runtime qualification; explicit multi-aspect canonical visibility witness and distant-command replay |
+| Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | `e-leases` confirms endpoint leases/ambient continuity, cancellation and skip/natural saved-state parity; exact-revision qualification pending |
+| Deterministic replay | Authored `drop-route`, `reachability`, `e-rollback`, `e-picking`, `e-click-replay`: restored/replayed Drops, guarded distant command, relocation, and tolerant Exit hit against logical rather than displaced visual geometry | Multi-aspect canonical visibility and distant-command replay passed; exact-revision runtime qualification |
 | Pause clocks | `e-track-pause`: live CameraTrack freezes during Gameplay pause, Unscaled ambient motion advances, resume progresses without catch-up and settles | Exact-revision qualification |
 
 Development evidence is not final qualification. Static CLI rendering cannot
@@ -136,6 +136,33 @@ Dining entry and one mansion leave, no duplicated callbacks upon load, and
 identical skipped/natural wipe save state apart from elapsed play time.
 Report: `build/reports/spatial-736-leases-development/e-leases`.
 
+Two additional real-player variants complete the previously outstanding
+invariance witnesses. `e-wipe-pixels` captures frames 22, 30, 48, 65 and
+100. At progress 0.050, 0.350 and 0.617, the exact source-only orange
+landmark pixels (8,820 probes) and target-only pixels (22,956 probes)
+match the expected early (100%/0%), mixed (100%/100%) and late (0%/100%)
+rule-mask selection. The live-resource witness independently checks the
+ambient epoch and advancing positions at the two endpoints.
+
+`e-relocation-aspects` runs the same semantic action schedule against
+the same package in 1280x720 and 960x960 physical framebuffers. The
+second viewport is letterboxed to 960x540, while the authoritative
+reference remains 1920x1080. Lua asserts visible-object and stale-token
+rejection, accepts only the off-screen relocation, and confirms the
+relocated object is canonically visible. The three saved states
+(predecessor, relocation and restored/replayed relocation) agree across
+both physical aspects and the replayed result matches the original
+committed result, excluding elapsed play time. The authored reachability
+Test now also restores and replays the distant Verb command, and all four
+authored Fixture E Tests pass.
+
+Report: `build/reports/spatial-736-extra-witnesses`; native test report
+`build/issue-736-linux/extra-witness-tests.json`. These two new variants
+bring the Fixture E matrix to sixteen variants. Capture provenance
+records the actual player and package hashes and dirty source status
+(the smoke-only player viewport override and fixture/test changes were
+not yet committed; unrelated ADR 0010 work was also present).
+
 ## Qualification record
 
 Runner: dev-lawdeep, Debian 12 x86-64, GNU 12.2.0. The ordinary Debug build
@@ -146,7 +173,7 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | --- | --- |
 | `python3 scripts/test-spatial-2d-baseline.py` | Passed (8 tests; includes synthetic matched-report gate checks) |
 | `git diff --check` | Passed during development |
-| Repository C++ format check | Passed (831 files, after correcting cutover formatting; rerun at final revision) |
+| Repository C++ format check | Passed (834 files, after correcting cutover formatting; rerun at final revision) |
 | Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug build completed; native CTest qualification remains incomplete (see below); Release pending |
 | Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and `ldd` passed; Release viewport exclusion pending |
 | CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. Remaining targets and exact-revision verification pending |

@@ -877,6 +877,20 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "[player] smoke screenshot requires a nonzero frame limit\n");
         return 2;
     }
+    if (const char* viewport = std::getenv("NOVELTEA_PLAYER_SMOKE_VIEWPORT")) {
+        std::istringstream dimensions(viewport);
+        int width = 0, height = 0;
+        char separator = 0;
+        if (!smoke_screenshot || !*smoke_screenshot ||
+            !(dimensions >> width >> separator >> height) || separator != 'x' ||
+            dimensions.peek() != std::char_traits<char>::eof() || width < 320 || height < 320 ||
+            width > 1920 || height > 1920) {
+            std::fprintf(stderr, "[player] invalid smoke viewport\n");
+            return 2;
+        }
+        platform.width = width;
+        platform.height = height;
+    }
     if (smoke_screenshot && *smoke_screenshot) {
         std::error_code screenshot_error;
         if (std::filesystem::exists(smoke_screenshot, screenshot_error) || screenshot_error) {

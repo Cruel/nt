@@ -9,8 +9,27 @@ data:
       navigate: {exitId: kitchen}
       expectations:
         - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: save-distant-predecessor
+      label: Capture before distant command
+      input: save
+      saveSlot: {slotId: slot-2}
     - id: distant-verb
       label: "Inspect sibling scenery without changing Room"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: scenery}}
+        - {id: scenery, type: location, operator: eq, location: {entityKind: interactable, entityId: scenery, locationKind: room, roomId: dining}}
+    - id: restore-distant-predecessor
+      label: Roll back distant command
+      input: load
+      saveSlot: {slotId: slot-2}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - {id: scenery, type: location, operator: eq, location: {entityKind: interactable, entityId: scenery, locationKind: room, roomId: dining}}
+    - id: replay-distant-verb
+      label: Replay distant Verb without changing Room
       input: primary-activate
       subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
       expectations:
