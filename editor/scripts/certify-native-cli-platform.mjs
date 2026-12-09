@@ -339,7 +339,7 @@ try {
     const roomPath = path.join(project, 'records/rooms/foyer.yaml');
     const room = await readFile(roomPath, 'utf8');
     const withoutMaterial = room.replace(
-      /    materialApplication:\n      material: fixture-material\n      parameters: \{\}\n      textures: \{\}\n/u,
+      /^            materialApplication: \{material: fixture-material, parameters: \{\}, textures: \{\}\}\n/mu,
       '',
     );
     assert.notEqual(withoutMaterial, room, 'Canonical fixture Material application moved.');

@@ -692,13 +692,16 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         data: {
           stages: [
             expect.objectContaining({
-              inline: {
+              inline: expect.objectContaining({
                 nodes: expect.arrayContaining([
                   expect.objectContaining({
                     camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
                   }),
                 ]),
-              },
+                cast: expect.arrayContaining([
+                  expect.objectContaining({ id: 'guide', character: 'pilot-guide' }),
+                ]),
+              }),
             }),
           ],
         },
@@ -744,13 +747,16 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
         data: {
           stages: [
             expect.objectContaining({
-              inline: {
+              inline: expect.objectContaining({
                 nodes: expect.arrayContaining([
                   expect.objectContaining({
                     camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
                   }),
                 ]),
-              },
+                cast: expect.arrayContaining([
+                  expect.objectContaining({ id: 'guide', character: 'pilot-guide' }),
+                ]),
+              }),
             }),
           ],
         },
