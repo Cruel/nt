@@ -2,6 +2,9 @@ id: kitchen
 label: Kitchen
 data:
   displayName: Kitchen
+  scriptHooks:
+    - {hook: after-enter, handler: {module: resolve-hooks, export: kitchen_enter}}
+    - {hook: after-leave, handler: {module: resolve-hooks, export: leave}}
   description: {source: {kind: inline, text: "Kitchen camera, shared mansion stage."}}
   stages:
     - {slotId: world, stage: mansion-floor, camera: cam-kitchen}

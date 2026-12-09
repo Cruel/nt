@@ -93,15 +93,30 @@ opening an external Stage or Composition editor never issue a Room or Stage
 Project mutation. The Room native parity test covers this boundary and revocation
 on entering Preview.
 
+#735 removes the legacy Room composition, camera collections, visibility,
+material and geometry controls. Room Stage mount selection, Edit/Preview,
+inline Stage opening/closing, extraction dialog and pending choices are local
+(O); extraction is one acknowledged cross-record semantic command (S). Camera
+selection, slot claims and occupants, group IDs (blur), conditions, ordered
+reachability rules, Drop Surface claims and neutral Input Region bindings are
+Room-owned semantic edits (S), using native CommandBus mutations. The candidate
+node, instance, region and reachability selectors remain local (O) until the
+explicit add action. Stage attachment editing owns inline changes through the
+Room Save Unit, while external Stage navigation changes no Project data.
+Interactable legacy hotspot collection controls are retired; visual selection
+and the Visual Focus editor retain their existing local/semantic boundary.
+The Room editor mount, slot-claim, reachability and region-binding tests cover
+these commands and undo; the Stage editor tests cover inline owner routing.
+
 This is the closed-world inventory of the editor's visible control callbacks
 following the immediate-native-field migrations in #603–#606. Its machine-readable
 counterpart is `editor/scripts/editor-control-coverage.json`. Every `.tsx` module
 under `editor/src/renderer/editors/` is inventoried, including nested property,
 selection, list, preview and import controls, whether or not it contains a JSX
-callback. The inventory currently covers **64 modules and 1,370 JSX callback
+callback. The inventory currently covers **68 modules and 1,419 JSX callback
 sites** (`onChange`, `onBlur`, `onClick`, `onValueChange`, custom semantic callbacks,
 etc.). This count is a *source coverage* measure, not a claim that there are
-1,324 distinct native mutations. The Stage focused-document failure callback
+1,419 distinct native mutations. The Stage focused-document failure callback
 retires a released speculative sample; it issues no Project mutation.
 
 The Play runtime startup recovery adds one non-content (`O`) Retry Play preparation
@@ -192,7 +207,7 @@ callbacks. `record:<collection>:<id>` is the logical Save unit unless noted.
 | Platform export/workflow imports (`project/PlatformExportEditor`, `ComfyUiWorkflowImportDialog`) | Profiles, source files, validation and import options | F/S: locally staged settings until explicit Apply/import/export; export writes are not Project field keystrokes | F/O; `platform-export-contracts.test.ts`, `comfyui-workflow-import-service.test.ts` |
 | Animation (`animations/AnimationEditor`, `MotionPlaybackEditor`) | `/animations/<id>` canvas/track metadata, clip values, local playback | N for scalar fields, S for stable-ID track/clip edits, O for player controls | N/S/O; `animation-editor.test.tsx` (500/1,000-ms hold) |
 | Character (`characters/CharacterEditor`) | `/characters/<id>` scalar presentation, state, location, inventory, traits | N for scalar fields; S for coherent location/state and stable-ID inventory or reference transactions | N/S; `character-editor.test.tsx` |
-| Room and nested composition (`rooms/*`) | `/rooms/<id>` metadata, exits, overlays, camera/visibility/material/condition properties and Room Composition Pane; `/interactableInstances/<id>` exact occurrences | N for ordinary text/selection; S for placement, exit IDs, instance owner moves, collections and gesture commits. `RoomSemanticInputs` / `RoomCollection*` are nested presenters, not separate Save owners | N/S/O; `room-editor.test.tsx`, `interactable-property-editors.test.tsx` |
+| Room and Stage mounts (`rooms/*`) | `/rooms/<id>` metadata, exits, Stage mounts, claims, camera selection, reachability, region bindings, inline Stage extraction; `/interactableInstances/<id>` exact occurrences | N for ordinary text; O for selection/navigation and pending choices; S for Room-owned mount and policy edits, exact Instance moves and inline Stage extraction. Nested presenters are not separate Save owners. | N/S/O; `room-editor.test.tsx`, `interactable-property-editors.test.tsx`, `stage-editor.test.tsx` |
 | Interactable (`interactables/InteractableEditor`) | `/interactables/<id>` properties and traits; exact Instance fields with owner-resolved Save units | N for ordinary fields; S/F for Property Manager, nested definitions, exact Instance and graph-sensitive changes | N/S/F; `interactable-editor.test.tsx`, `interactable-property-editors.test.tsx` |
 | Scene and shared Scene/Dialogue (`scenes/SceneEditor`, `scene-dialogue-fields`) | `/scenes/<id>` display/stage; stable-ID Event/track/terminal configuration | N for scalar/independent members; S for stable Event IDs, ordered timeline operations and referenced outcomes; O for scrub/preview | N/S/O; `scene-editor.test.tsx` and #604 audit below |
 | Dialogue (`dialogues/DialogueEditor`, `DialogueGraph`) | `/dialogues/<id>` display and stage; stable-ID block, edge, media, cue and graph properties | N for independent fields; S for stable-ID membership, linked graph changes and semantic moves; O for graph viewport | N/S/O; `dialogue-editor.test.tsx`, #604 audit below |

@@ -77,12 +77,10 @@ export function replaceRoomDataPatches(
     };
   const roomMessageBase = `/rooms/${escapeSemanticPathToken(payload.roomId)}/data`;
   const identityMoves = previous
-    ? [
-        ...[...renamedSemanticIds(previous.exits, data.exits)].map(([fromId, toId]) => ({
-          fromPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(fromId)}`,
-          toPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(toId)}`,
-        })),
-      ]
+    ? [...renamedSemanticIds(previous.exits, data.exits)].map(([fromId, toId]) => ({
+        fromPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(fromId)}`,
+        toPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(toId)}`,
+      }))
     : [];
   const messageIdentity = preserveStructuredMessageIdentityPatches(document, identityMoves);
   if (messageIdentity.conflict)

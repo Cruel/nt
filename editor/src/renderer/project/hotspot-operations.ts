@@ -46,8 +46,13 @@ export function deleteInteractableHotspot(
 ): EntityOperationResult {
   return updateInteractableHotspots(document, interactableId, (data) =>
     data.presentation.inputRegions.some((item) => item.id === hotspotId)
-      ? { ...data, presentation: { ...data.presentation, inputRegions:
-          data.presentation.inputRegions.filter((item) => item.id !== hotspotId) } }
+      ? {
+          ...data,
+          presentation: {
+            ...data.presentation,
+            inputRegions: data.presentation.inputRegions.filter((item) => item.id !== hotspotId),
+          },
+        }
       : null,
   );
 }
@@ -72,8 +77,15 @@ export function renameHotspot(
       return { patches: [], diagnostics: [error('Hotspot ID is invalid or already exists.')] };
     const replacement = replaceInteractableDataPatches(document, {
       interactableId: ownerId,
-      data: { ...data, presentation: { ...data.presentation, inputRegions: items.map((item) =>
-        item.id === hotspotId ? { ...item, id: nextId } : item) } },
+      data: {
+        ...data,
+        presentation: {
+          ...data.presentation,
+          inputRegions: items.map((item) =>
+            item.id === hotspotId ? { ...item, id: nextId } : item,
+          ),
+        },
+      },
     });
     if (replacement.diagnostics?.some((item) => item.severity === 'error')) return replacement;
     patches.push(...replacement.patches);

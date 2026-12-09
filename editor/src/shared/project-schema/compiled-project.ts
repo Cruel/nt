@@ -1287,36 +1287,10 @@ const characterDefinitionSchema = strict({
   }),
 });
 
-const roomPlacementSchema = strict({
-  bounds: normalizedRectSchema,
-  id,
-  presentation: strict({
-    label: compiledTextSchema.nullable(),
-    layout: layoutReferenceSchema.nullable(),
-    layoutOrder: z.number().int().min(-2147483648).max(2147483647).nullable(),
-  }),
-});
-const worldRectSchema = strict({
-  x: finiteNumber,
-  y: finiteNumber,
-  width: positiveFiniteNumber,
-  height: positiveFiniteNumber,
-});
 export const compiledCameraViewSchema = strict({
   center: vector2Schema,
   zoom: positiveFiniteNumber,
   rotationDegrees: finiteNumber,
-});
-const roomPresentationSpaceSchema = strict({
-  size: strict({ width: positiveFiniteNumber, height: positiveFiniteNumber }),
-  bounds: worldRectSchema.nullable(),
-  edgePolicy: z.enum(['contain', 'overscan']),
-  defaultView: compiledCameraViewSchema,
-  views: z.array(strict({ id, view: compiledCameraViewSchema })),
-});
-const roomAnchorSchema = strict({
-  id,
-  bounds: normalizedRectSchema,
 });
 const roomNavigationTransitionSchema = strict({
   kind: z.enum(['cut', 'fade', 'dissolve', 'material', 'camera-blend', 'camera-track']),

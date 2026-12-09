@@ -2970,12 +2970,14 @@ void Engine::Impl::handle_events()
         auto routed = m_input_router.route(
             normalized,
             {
-                .presentation = &m_presentation, .layout_admission = layout_input,
+                .presentation = &m_presentation,
+                .layout_admission = layout_input,
                 .effective_pause = current_effective_gameplay_pause(),
                 .escape_dismissal = m_game_host.runtime_layouts().escape_dismissal_target(),
                 .mode =
                     m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-                .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
+                .preview_visible = m_preview_running,
+                .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
                 .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
@@ -4153,13 +4155,14 @@ void Engine::Impl::settle_layout_surface_pointer()
     motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = m_panel_host_pointer->x;
     motion.motion.y = m_panel_host_pointer->y;
-    const auto context = host::HostInputRoutingContext
-    {
+    const auto context = host::HostInputRoutingContext{
         .presentation = &m_presentation,
         .layout_admission = m_game_host.runtime_layouts().evaluate_input_policy(),
-        .effective_pause = current_effective_gameplay_pause(), .escape_dismissal = std::nullopt,
+        .effective_pause = current_effective_gameplay_pause(),
+        .escape_dismissal = std::nullopt,
         .mode = m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-        .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
+        .preview_visible = m_preview_running,
+        .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
         .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
@@ -5064,6 +5067,83 @@ bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
 {
     auto* running = engine.m_impl->m_game_host.running_game();
     return running && static_cast<bool>(running->session().gateway().set_gameplay_paused(paused));
+}
+
+bool EngineTooling::observe_smoke_stage_resources(
+    const Engine& engine, std::uint32_t tick,
+    std::vector<core::PresentationSnapshotRevision>& observed)
+{
+    const auto& impl = *engine.m_impl;
+    const auto current = impl.m_stage_presentation.revision();
+    if (!current)
+        return false;
+    const auto active = impl.m_stage_transitions.active_revisions();
+    const auto remember = [&](auto revision) {
+        if (std::ranges::find(observed, revision) == observed.end())
+            observed.push_back(revision);
+    };
+    remember(*current);
+    for (auto revision : active)
+        remember(revision);
+    const auto& transition = impl.m_stage_transitions.render_state();
+    if (transition)
+        std::fprintf(stderr,
+                     "NOVELTEA_SMOKE_TRANSITION frame=%u kind=%u source=%llu target=%llu "
+                     "progress=%.9g\n",
+                     tick, static_cast<unsigned>(transition->kind),
+                     static_cast<unsigned long long>(transition->source.number()),
+                     static_cast<unsigned long long>(transition->target.number()),
+                     transition->progress);
+    for (auto revision : observed) {
+        const auto* frame = impl.m_stage_presentation.frame(revision);
+        const auto number = static_cast<unsigned long long>(revision.number());
+        std::fprintf(stderr,
+                     "NOVELTEA_SMOKE_RESOURCE_FRAME frame=%u revision=%llu current=%d active=%d "
+                     "retained=%d\n",
+                     tick, number, revision == *current ? 1 : 0,
+                     std::ranges::find(active, revision) != active.end() ? 1 : 0, frame ? 1 : 0);
+        if (!frame || !frame->snapshot)
+            continue;
+        for (const auto& stage : frame->snapshot->stages) {
+            for (const auto& node : stage.nodes) {
+                if (node.parent || node.key.address.terminal.size() != 1)
+                    continue;
+                const auto& id = node.key.address.terminal.front().text();
+                for (const auto& [key, sprite] : frame->sprites) {
+                    if (key.node != node.occurrence || !sprite.resource.texture_lease ||
+                        !*sprite.resource.texture_lease)
+                        continue;
+                    const auto& lease = *sprite.resource.texture_lease;
+                    std::fprintf(
+                        stderr,
+                        "NOVELTEA_SMOKE_LEASE frame=%u revision=%llu stage=%s node=%s "
+                        "occurrence=%llu attachment=%zu handle=%u source=%llu object=%p\n",
+                        tick, number, stage.stage.text().c_str(), id.c_str(),
+                        static_cast<unsigned long long>(node.occurrence.number()), key.attachment,
+                        static_cast<unsigned>(lease.asset().handle),
+                        static_cast<unsigned long long>(lease.cache_key().source_generation.value),
+                        static_cast<const void*>(&lease.asset()));
+                }
+                const auto motion = frame->ambient_motions.find(node.occurrence);
+                if (motion == frame->ambient_motions.end() || !motion->second.started_at)
+                    continue;
+                const auto sample =
+                    frame->ambient_samples.eval.motion_replace.find(node.occurrence);
+                if (sample != frame->ambient_samples.eval.motion_replace.end() &&
+                    sample->second.position) {
+                    const auto position = *sample->second.position;
+                    std::fprintf(stderr,
+                                 "NOVELTEA_SMOKE_AMBIENT frame=%u revision=%llu stage=%s node=%s "
+                                 "occurrence=%llu epoch=%lld position=%.9g,%.9g,%.9g\n",
+                                 tick, number, stage.stage.text().c_str(), id.c_str(),
+                                 static_cast<unsigned long long>(node.occurrence.number()),
+                                 static_cast<long long>(motion->second.started_at->count()),
+                                 position.x, position.y, position.z);
+                }
+            }
+        }
+    }
+    return true;
 }
 
 void EngineTooling::arm_smoke_dialogue_advance_capture(Engine& engine)

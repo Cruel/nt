@@ -163,12 +163,12 @@ function projectWithCursorReferences() {
   const interactable = defaultInteractableData('Key');
   interactable.presentation.cursor = { kind: 'named', id: 'inspect' };
   interactable.presentation.inputRegions = [
-      {
-        ...defaultHotspotBehavior('Inspect key'),
-        cursor: { kind: 'named', id: 'inspect' },
-        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-      },
-    ];
+    {
+      ...defaultHotspotBehavior('Inspect key'),
+      cursor: { kind: 'named', id: 'inspect' },
+      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+    },
+  ];
   project.interactables.key = { id: 'key', label: 'Key', data: interactable };
 
   const layout = defaultLayoutData('HUD');

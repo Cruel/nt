@@ -407,24 +407,30 @@ describe('PackageExportDialog', () => {
   it('localizes inert Hotspot diagnostics in the runtime diagnostic preview', async () => {
     const project = exportableProject(false);
     const room = project.rooms.foyer!.data as ReturnType<typeof defaultRoomData>;
-    room.stages = [{
-      inline: {
-        id: 'default',
-        space: 'canvas-2d',
-        nodes: [{
-          id: 'background',
-          visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'icon' } } },
-          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
-          inputRegions: [{ id: 'draft-region', shape: 'bounds', highlight: { kind: 'none' } }],
-        }],
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            {
+              id: 'background',
+              visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'icon' } } },
+              bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+              inputRegions: [{ id: 'draft-region', shape: 'bounds', highlight: { kind: 'none' } }],
+            },
+          ],
+        },
       },
-    }];
-    room.regionBindings = [{
-      slotId: 'default',
-      node: { compositionInstances: [], terminal: ['background'] },
-      regionId: 'draft-region',
-      target: { kind: 'none' },
-    }];
+    ];
+    room.regionBindings = [
+      {
+        slotId: 'default',
+        node: { compositionInstances: [], terminal: ['background'] },
+        regionId: 'draft-region',
+        target: { kind: 'none' },
+      },
+    ];
     await editorI18n.changeLanguage('pt-BR');
 
     // The native preflight is authoritative; it sends the diagnostic code

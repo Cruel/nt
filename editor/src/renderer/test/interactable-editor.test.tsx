@@ -456,18 +456,20 @@ describe('InteractableEditor', () => {
       playback: null,
     };
     data.presentation.inputRegions = [
-        {
-          ...defaultHotspotBehavior('Moving'),
-          id: 'moving',
-          shape: {
-            kind: 'rect',
-            bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
-          },
+      {
+        ...defaultHotspotBehavior('Moving'),
+        id: 'moving',
+        shape: {
+          kind: 'rect',
+          bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
         },
-      ];
+      },
+    ];
     project.interactables.door = { id: 'door', label: 'Door', traits: [], data };
     admitNativeRendererCommandFixture(project, '11111111-1111-4111-8111-111111111111');
-    expect(useHotspotFocusStore.getState().startInteractableVisual(tab.id, 'door', 'moving')).toBe(true);
+    expect(useHotspotFocusStore.getState().startInteractableVisual(tab.id, 'door', 'moving')).toBe(
+      true,
+    );
 
     renderEditor();
 
@@ -545,7 +547,13 @@ describe('InteractableEditor', () => {
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'sprite' } },
     };
-    data.presentation.inputRegions = [{ ...defaultHotspotBehavior('Door'), shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } }, sampleVisualAlpha: true }];
+    data.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('Door'),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
+      },
+    ];
     project.interactables.door = {
       id: 'door',
       label: 'Door',
@@ -580,9 +588,12 @@ describe('InteractableEditor', () => {
       expect(useHotspotFocusStore.getState().sessionsByTabId[tab.id]?.selectedHotspotId).toBe(
         'primary',
       );
-      await waitFor(() => expect(window.noveltea.readProjectMaskRaster).toHaveBeenCalledWith(
-        '11111111-1111-4111-8111-111111111111', 'sprite',
-      ));
+      await waitFor(() =>
+        expect(window.noveltea.readProjectMaskRaster).toHaveBeenCalledWith(
+          '11111111-1111-4111-8111-111111111111',
+          'sprite',
+        ),
+      );
     } finally {
       getContext.mockRestore();
       Object.defineProperty(window, 'Image', { configurable: true, value: originalImage });
@@ -874,16 +885,16 @@ describe('InteractableEditor', () => {
     const project = createAuthoringProject();
     const data = defaultInteractableData('Door');
     data.presentation.inputRegions = [
-        {
-          id: 'handle',
-          label: 'Handle',
-          condition: { kind: 'always' },
-          inputOrder: 0,
-          highlight: { kind: 'none' },
-          target: { kind: 'owner' },
-          shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
-        },
-      ];
+      {
+        id: 'handle',
+        label: 'Handle',
+        condition: { kind: 'always' },
+        inputOrder: 0,
+        highlight: { kind: 'none' },
+        target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
+      },
+    ];
     project.interactables.door = {
       id: 'door',
       label: 'Door',

@@ -11,7 +11,6 @@ import { defaultInteractionData } from '../../shared/project-schema/authoring-in
 import { defaultInteractionProgram } from '../../shared/project-schema/authoring-interaction-programs';
 import { defaultRoomData, roomRoomRef } from '../../shared/project-schema/authoring-rooms';
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
-import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
 import { structuredMessageId } from '../../shared/authoring-structured-messages';
 import { testTranslation } from './fixtures/localization-workflow';
 

@@ -1088,7 +1088,13 @@ describe('FullGamePreviewEditor', () => {
 
     const blocked = cloneProject(project);
     const interactable = defaultInteractableData('New Interactable');
-    interactable.presentation.inputRegions = [{ ...defaultHotspotBehavior('New Interactable'), shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } }, sampleVisualAlpha: true }];
+    interactable.presentation.inputRegions = [
+      {
+        ...defaultHotspotBehavior('New Interactable'),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
+      },
+    ];
     blocked.interactables['new-interactable'] = {
       id: 'new-interactable',
       label: 'New Interactable',

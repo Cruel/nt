@@ -89,8 +89,9 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
             action.action != "skip" && action.action != "observe" &&
-            action.action != "observe-stages" && action.action != "capture-signal" &&
-            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
+            action.action != "observe-stages" && action.action != "observe-resources" &&
+            action.action != "capture-signal" && action.action != "replay-signal" &&
+            action.action != "capture-dialogue-advance" &&
             action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:"))
@@ -208,7 +209,10 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         EngineTooling::arm_smoke_dialogue_advance_capture(engine);
     else if (action.action == "replay-dialogue-advance")
         ok = EngineTooling::replay_smoke_dialogue_advance(engine);
-    else if (action.action == "observe-stages") {
+    else if (action.action == "observe-resources") {
+        static std::vector<core::PresentationSnapshotRevision> revisions;
+        ok = EngineTooling::observe_smoke_stage_resources(engine, action.frame, revisions);
+    } else if (action.action == "observe-stages") {
         const auto& publication = preview.publication();
         if (!publication || !publication->stages)
             return false;

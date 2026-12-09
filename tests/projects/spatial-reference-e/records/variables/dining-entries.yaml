@@ -1,0 +1,3 @@
+id: dining-entries
+label: Dining lifecycle entries
+data: {type: integer, value: 0}

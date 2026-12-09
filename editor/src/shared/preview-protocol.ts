@@ -3241,7 +3241,7 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
                 /^room:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(
                   mount.stageId,
                 ) &&
-                mount.stageId.endsWith(`:${mount.slotId}`))) &&
+                mount.stageId.endsWith(`:${String(mount.slotId)}`))) &&
             (mount.compositionId === undefined || id(mount.compositionId)))
       );
     }

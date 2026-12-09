@@ -420,7 +420,16 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
       mode: 'regions',
       items: inputRegionItems,
     });
-  }, [data.presentation.visual, hotspotFocusSession, inputRegionItems, interactableId, project, record, restoreHotspotFocus, tab.id]);
+  }, [
+    data.presentation.visual,
+    hotspotFocusSession,
+    inputRegionItems,
+    interactableId,
+    project,
+    record,
+    restoreHotspotFocus,
+    tab.id,
+  ]);
   useWorkbenchEditorTabState<InteractableEditorTabState>(
     tab.id,
     useMemo(

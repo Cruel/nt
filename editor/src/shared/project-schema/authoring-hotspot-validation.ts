@@ -249,10 +249,7 @@ export function validateInteractableHotspotAuthoringSemantics(
   const diagnostics: HotspotAuthoringDiagnostic[] = [];
   const regions = interactable.presentation.inputRegions ?? [];
   const mesh = interactable.presentation.mesh;
-  if (
-    mesh &&
-    (interactable.presentation.visual || interactable.presentation.materialApplication)
-  )
+  if (mesh && (interactable.presentation.visual || interactable.presentation.materialApplication))
     diagnostics.push(
       diagnostic(
         'Interactables',

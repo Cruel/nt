@@ -24,7 +24,10 @@ import {
   parseInteractableData,
 } from '../../shared/project-schema/authoring-interactables';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
-import { captureStageVisualFocus, type StageVisualRegion } from '@/components/hotspots/stage-visual-focus-session';
+import {
+  captureStageVisualFocus,
+  type StageVisualRegion,
+} from '@/components/hotspots/stage-visual-focus-session';
 import { stageFocusItem } from '@/components/hotspots/stage-visual-focus-items';
 import { editorI18n } from '@/i18n';
 import { defaultArchetypeData } from '../../shared/project-schema/authoring-archetypes';
@@ -300,7 +303,9 @@ describe('Hotspot Focus session', () => {
     useDraftDirtyStore.getState().restoreSerializedDrafts({
       [key]: { ...entry, payload: { ...(entry.payload as object), currentItems: [null] } },
     });
-    expect(useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId)).toBe(false);
+    expect(
+      useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId),
+    ).toBe(false);
     expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toBeUndefined();
     expect(useDraftDirtyStore.getState().entriesByKey[key]).toBeUndefined();
   });
@@ -502,9 +507,7 @@ describe('Hotspot Focus session', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
 
     const current = useProjectStore.getState().document as typeof project;
-    expect(inlineRegions(current)?.[0]?.rect).toEqual(
-      originalBounds,
-    );
+    expect(inlineRegions(current)?.[0]?.rect).toEqual(originalBounds);
   });
 
   it('does not grant Inline Stage editing authority over an archetyped Room', () => {
@@ -631,9 +634,7 @@ describe('Hotspot Focus session', () => {
     );
 
     expect(await store.commit('room-tab')).toBe(true);
-    expect(useCommandStore.getState().history.entries[0]?.label).toBe(
-      '⟦Hotspot geometry⟧',
-    );
+    expect(useCommandStore.getState().history.entries[0]?.label).toBe('⟦Hotspot geometry⟧');
   });
 
   it('cancels the Focus draft without project mutation or command history', () => {
@@ -646,9 +647,7 @@ describe('Hotspot Focus session', () => {
     expect(store.discard('room-tab')).toBe(true);
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
     const current = useProjectStore.getState().document as typeof project;
-    expect(inlineRegions(current)?.[0]?.rect).toEqual(
-      originalBounds,
-    );
+    expect(inlineRegions(current)?.[0]?.rect).toEqual(originalBounds);
   });
 
   it('drops Focus sessions and draft-close state when the active Project instance changes', () => {

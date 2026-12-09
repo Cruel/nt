@@ -248,7 +248,7 @@
       "onAtomicRename": 1,
       "onBlur": 1,
       "onChange": 7,
-      "onClick": 5,
+      "onClick": 2,
       "onDelete": 1,
       "onEditGeometry": 1,
       "onOpenChange": 1,
@@ -384,89 +384,53 @@
       "onValueChange": 1
     },
     "raw-json/RawJsonEditor.tsx": {},
-    "rooms/RoomCameraCollections.tsx": {
-      "onChange": 4,
-      "onCommit": 2,
-      "onDeleteItem": 2,
-      "onSelectedKeyChange": 2
-    },
-    "rooms/RoomCollectionCondition.tsx": {
-      "onChange": 1
-    },
-    "rooms/RoomCollectionMaterial.tsx": {
-      "onChange": 1
-    },
-    "rooms/RoomCollectionVisibility.tsx": {
-      "onBlur": 1,
-      "onChange": 1
-    },
-    "rooms/RoomCompositionPane.tsx": {
-      "onClick": 14,
-      "onToggle": 1
-    },
     "rooms/RoomEditor.tsx": {
-      "onAddProjectedPoint": 1,
-      "onAddToPlacement": 1,
-      "onAtomicRename": 1,
-      "onBeginAdd": 1,
-      "onBlur": 3,
-      "onBulkStackingAction": 1,
       "onCategoryChange": 1,
-      "onChange": 35,
-      "onClick": 34,
+      "onChange": 13,
+      "onClick": 8,
+      "onCloseInline": 1,
       "onCommit": 1,
-      "onDelete": 2,
-      "onDeleteItem": 4,
-      "onDeleteSelection": 1,
-      "onDone": 1,
-      "onDropRecord": 1,
-      "onEditGeometry": 2,
-      "onEditHotspots": 1,
-      "onExpandedSelectionKeysChange": 1,
-      "onImagePresentationChange": 1,
-      "onImageUrlChange": 1,
-      "onKeyDown": 1,
+      "onEditInline": 1,
       "onMount": 1,
-      "onOpenChange": 5,
-      "onPendingAddCancel": 1,
+      "onOpenChange": 1,
       "onPreviewCollapsedChange": 1,
-      "onRename": 2,
-      "onRequestClose": 1,
-      "onSelect": 4,
+      "onSelect": 1,
       "onSelectSlot": 1,
-      "onSelectedIdChange": 2,
-      "onSelectedKeyChange": 4,
-      "onSelectionChange": 1,
-      "onSemanticSelection": 1,
       "onShowUsages": 1,
       "onTraitStateChange": 1,
-      "onUpdate": 2,
-      "onValueChange": 18,
-      "onViewChange": 2,
-      "onZoomChange": 1
+      "onValueChange": 5
     },
     "rooms/RoomExitDirectionSelector.tsx": {
       "onClick": 1
     },
     "rooms/RoomExitsField.tsx": {},
     "rooms/RoomNativeViewport.tsx": {
-      "onContextMenu": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
-      "onLease": 1,
-      "onPointerDown": 1
+      "onLease": 1
     },
     "rooms/RoomNavigationPolicyFields.tsx": {
       "onValueChange": 4
     },
     "rooms/RoomSemanticInputs.tsx": {
-      "onBlur": 2,
-      "onChange": 2,
+      "onBlur": 1,
+      "onChange": 1,
       "onKeyDown": 1
     },
+    "rooms/RoomSlotClaims.tsx": {
+      "onBlur": 1,
+      "onChange": 5,
+      "onClick": 4
+    },
+    "rooms/RoomSpatialPolicies.tsx": {
+      "onChange": 8,
+      "onClick": 10
+    },
     "rooms/RoomStageMounts.tsx": {
-      "onClick": 7,
+      "onChange": 1,
+      "onClick": 10,
       "onDoubleClick": 1,
+      "onOpenChange": 1,
       "onValueChange": 1
     },
     "scene-dialogue-fields.tsx": {
@@ -546,7 +510,7 @@
     },
     "stages/StageEditor.tsx": {
       "onChange": 6,
-      "onClick": 12,
+      "onClick": 14,
       "onError": 4,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,

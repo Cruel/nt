@@ -405,11 +405,11 @@ describe('ProjectExplorer', () => {
             image: { $ref: { collection: 'assets', id: 'template-sprite' } },
           },
           '/data/presentation/inputRegions': [
-              {
-                ...defaultHotspotBehavior('Template Hotspot'),
-                id: 'template-hotspot',
-                shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-              },
+            {
+              ...defaultHotspotBehavior('Template Hotspot'),
+              id: 'template-hotspot',
+              shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+            },
           ],
         },
       },

@@ -225,17 +225,6 @@ const focusedCharacterVisualSchema = strict({
     .nullable(),
 });
 
-const focusedCameraViewSchema = strict({
-  center: vector2,
-  zoom: z.number().finite().positive(),
-  rotationDegrees: z.number().finite(),
-});
-const focusedWorldRectSchema = strict({
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite().positive(),
-  height: z.number().finite().positive(),
-});
 const focusedHotspotTargetSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('none') }),
   strict({ kind: z.literal('character'), characterId: z.string().min(1) }),
@@ -251,10 +240,6 @@ const focusedHotspotTargetSchema = z.discriminatedUnion('kind', [
     featureId: z.string().min(1),
   }),
   strict({ kind: z.literal('exit'), roomId: z.string().min(1), exitId: z.string().min(1) }),
-]);
-const focusedHotspotShapeSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('alpha') }),
-  strict({ kind: z.literal('rect'), bounds: normalizedRect }),
 ]);
 const focusedAnimationResourceSchema = strict({
   id: z.string().min(1),

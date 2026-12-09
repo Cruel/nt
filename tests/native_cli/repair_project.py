@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-repair-cli-') as temporary:
         path = root / 'records' / collection / f'{ident}.yaml'
         path.parent.mkdir(parents=True, exist_ok=True)
         shapes = {
-            'rooms': '  presentationSpace:\n    size:\n      width: 1920\n      height: 1080\n',
+            'rooms': '  displayName: Room\n  stages: []\n',
             'characters': '  profiles: []\n',
         }
         path.write_text(f'id: {ident}\nlabel: {ident}\ndata:\n{shapes[collection]}')

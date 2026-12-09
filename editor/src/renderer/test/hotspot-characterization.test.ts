@@ -58,18 +58,24 @@ describe('hotspot current contracts', () => {
     expect(
       interactableDataSchema.safeParse({
         ...item,
-        presentation: { ...item.presentation, inputRegions: [
-          {
-            ...item.presentation.inputRegions[0],
-            shape: { kind: 'rect', bounds: { x: 0.75, y: 0, width: 0.5, height: 1 } },
-          },
-        ] },
+        presentation: {
+          ...item.presentation,
+          inputRegions: [
+            {
+              ...item.presentation.inputRegions[0],
+              shape: { kind: 'rect', bounds: { x: 0.75, y: 0, width: 0.5, height: 1 } },
+            },
+          ],
+        },
       }).success,
     ).toBe(false);
     expect(
       interactableDataSchema.safeParse({
         ...item,
-        presentation: { ...item.presentation, inputRegions: [{ ...item.presentation.inputRegions[0], label: '   ' }] },
+        presentation: {
+          ...item.presentation,
+          inputRegions: [{ ...item.presentation.inputRegions[0], label: '   ' }],
+        },
       }).success,
     ).toBe(false);
   });

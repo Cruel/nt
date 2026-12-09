@@ -231,6 +231,11 @@ public:
     [[nodiscard]] static bool queue_smoke_stage_position(Engine& engine, std::string_view stage,
                                                          std::string_view root_node, Vec3 position);
     [[nodiscard]] static bool set_smoke_gameplay_paused(Engine& engine, bool paused);
+    // Read-only witness of actual retained frame leases and ambient epochs.
+    // The caller remembers revision numbers, never renderer-owned pointers.
+    static bool
+    observe_smoke_stage_resources(const Engine& engine, std::uint32_t frame,
+                                  std::vector<core::PresentationSnapshotRevision>& observed);
     static void arm_smoke_composition_signal_capture(Engine& engine);
     [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
     static void arm_smoke_dialogue_advance_capture(Engine& engine);

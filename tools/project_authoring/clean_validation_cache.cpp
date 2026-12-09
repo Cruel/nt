@@ -423,7 +423,8 @@ read_clean_cache(const fs::path& root, const std::map<std::string, std::string>&
             for (const auto& entry : spatial.at("owners").object_range()) {
                 const auto owner = std::string(entry.key());
                 if (!(owner.starts_with("rooms/") || owner.starts_with("maps/") ||
-                      owner.starts_with("interactables/")) ||
+                      owner.starts_with("interactables/") || owner.starts_with("stages/") ||
+                      owner.starts_with("compositions/")) ||
                     !resident.at("contributions").contains(owner) || !entry.value().is_object() ||
                     entry.value().size() != 2 || !entry.value().at("accepted").is_bool() ||
                     !valid_diagnostics(entry.value().at("diagnostics")))

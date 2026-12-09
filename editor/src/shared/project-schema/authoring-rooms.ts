@@ -19,8 +19,6 @@ import {
   textContentSchema,
   verbRefSchema,
 } from './authoring-flow';
-import { parseLayoutData } from './authoring-layouts';
-import { materialApplicationSchema } from './authoring-material-applications';
 import { resolveMaterialData } from './authoring-materials';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';

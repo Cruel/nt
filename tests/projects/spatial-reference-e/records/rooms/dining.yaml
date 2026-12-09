@@ -19,6 +19,8 @@ data:
     - {slotId: world, stage: mansion-floor, camera: cam-dining}
   scriptHooks:
     - {hook: resolve, handler: {module: resolve-hooks, export: room}}
+    - {hook: after-enter, handler: {module: resolve-hooks, export: dining_enter}}
+    - {hook: after-leave, handler: {module: resolve-hooks, export: leave}}
   reachability:
     - {match: {room: kitchen}, mode: full}
   dropSurfaces:

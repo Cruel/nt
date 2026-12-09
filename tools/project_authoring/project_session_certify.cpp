@@ -394,13 +394,15 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
     require(reopened->inspect_record(inventory_owner).accepted,
             "Sparse Inventory Room is admitted for native Project Patch");
     const auto inventory_baseline = reopened->record_snapshots().at(inventory_owner);
-    const auto original_items =
-        Json::parse(inventory_baseline.normalized_json).at("data").at("stages").at(0).at("slotClaims");
+    const auto original_items = Json::parse(inventory_baseline.normalized_json)
+                                    .at("data")
+                                    .at("stages")
+                                    .at(0)
+                                    .at("slotClaims");
     const std::string claim_path = "/rooms/inventory-workbench/data/stages/0/slotClaims";
     const auto revision = reopened->working_revision();
     const auto no_op = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, claim_path,
-                    original_items.to_string()}});
+        revision, {{RoomPatch::Operation::Replace, claim_path, original_items.to_string()}});
     require(no_op.accepted && no_op.affected_records.empty() &&
                 no_op.snapshot.working_revision == revision &&
                 !reopened->record_snapshots().at(inventory_owner).dirty &&
@@ -409,8 +411,7 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
     auto edited_items = original_items;
     edited_items[0]["occupants"][0]["visible"] = false;
     const auto changed = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, claim_path,
-                    edited_items.to_string()}});
+        revision, {{RoomPatch::Operation::Replace, claim_path, edited_items.to_string()}});
     const auto working = reopened->record_snapshots().at(inventory_owner);
     require(changed.accepted, "Slot claim patch accepted: " + changed.error);
     require(changed.affected_records == std::vector<std::string>{inventory_owner},
@@ -423,11 +424,15 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
     expected_source["data"]["stages"][0]["slotClaims"][0]["occupants"][0]["visible"] = false;
     require(Json::parse(working.source_json) == expected_source,
             "Slot claim patch changes only the selected occupant's visibility");
-    require(
-                !Json::parse(working.source_json)
-                     .at("data")
-                     .at("stages").at(0).at("slotClaims").at(1).at("occupants").at(0)
-                     .contains("visible"),
+    require(!Json::parse(working.source_json)
+                 .at("data")
+                 .at("stages")
+                 .at(0)
+                 .at("slotClaims")
+                 .at(1)
+                 .at("occupants")
+                 .at(0)
+                 .contains("visible"),
             "Slot claim patch retains omission of an untouched occupant's visibility");
     require(read(inventory_path) == inventory_bytes && read(room_path) == unrelated_bytes,
             "Native Project Patch does not write physical source before Save");
@@ -443,7 +448,12 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
     require(cold && cold->inspect_record(inventory_owner).accepted &&
                 Json::parse(cold->record_snapshots().at(inventory_owner).normalized_json)
                         .at("data")
-                        .at("stages").at(0).at("slotClaims").at(0).at("occupants").at(0)
+                        .at("stages")
+                        .at(0)
+                        .at("slotClaims")
+                        .at(0)
+                        .at("occupants")
+                        .at(0)
                         .at("visible") == false &&
                 read(inventory_path) == saved_bytes,
             "Reopening scoped Save retains the exact sparse authored Room");
@@ -4212,9 +4222,10 @@ void clean_cache_correctness_roundtrip(const std::filesystem::path& fixture)
     const auto room_path = temp.root / "records/rooms/dependent.yaml";
     const auto original = read(room_path);
     auto invalid = original;
-    const auto marker = invalid.find("width: 1920");
+    const auto marker = invalid.find("referenceSize: [1920, 1080]");
     require(marker != std::string::npos, "Fixture Room has a positive presentation width");
-    invalid.replace(marker, std::string("width: 1920").size(), "width: -1");
+    invalid.replace(marker, std::string("referenceSize: [1920, 1080]").size(),
+                    "referenceSize: [-1, 1080]");
     write(room_path, invalid);
     const auto first = project->validate_clean_project();
     const auto has_width_error = [](const RoomSessionSnapshot& snapshot) {
@@ -4415,12 +4426,13 @@ void clean_cache_offline_roundtrip(const std::filesystem::path& fixture)
     // An invalid result may have no safely restorable contributor bundle.
     // Its deterministic diagnostics are reusable only while *all* source
     // identities are unchanged; an unrelated offline edit must revalidate.
-    const auto invalid_path = temp.root / "records/rooms/hall.yaml";
+    const auto invalid_path = temp.root / "records/stages/layered.yaml";
     const auto original = read(invalid_path);
     auto invalid_bytes = original;
-    const auto width = invalid_bytes.find("width: 1920");
+    const auto width = invalid_bytes.find("referenceSize: [1920, 1080]");
     require(width != std::string::npos, "Offline invalid fixture has presentation width");
-    invalid_bytes.replace(width, std::string("width: 1920").size(), "width: -1");
+    invalid_bytes.replace(width, std::string("referenceSize: [1920, 1080]").size(),
+                          "referenceSize: [-1, 1080]");
     write(invalid_path, invalid_bytes);
     auto invalid = ProjectSession::open(temp.root, error);
     require(invalid != nullptr, "Invalid schema can be admitted for validation");

@@ -22,6 +22,7 @@ COLORS = {
 }
 
 POINTERS = {
+    "e-leases": [(50, "down", 80, 500), (51, "up", 80, 500)],
     "e-click-replay": [(45, "move", 1270, 360), (81, "down", 931, 300),
                        (82, "up", 931, 300), (115, "move", 0, 360)],
     "e-hover": [(80, "move", 480, 200)],
@@ -115,8 +116,17 @@ D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures"
               "d-portrait-replay")
 E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
-              "e-click-replay", "e-hover")
+              "e-click-replay", "e-hover", "e-leases")
 ACTIONS = {
+    "e-leases": [(5, "navigate:kitchen"), (15, "continue"), (20, "save"),
+                 (22, "observe-resources"), (25, "navigate:wipe"),
+                 (35, "observe-resources"), (45, "observe-resources"),
+                 (60, "continue"), (65, "observe-resources"), (68, "save-slot:2"),
+                 (70, "navigate:kitchen"), (75, "observe-resources"),
+                 (80, "load"), (90, "continue"), (95, "observe-resources"),
+                 (100, "save-slot:3"), (105, "navigate:wipe"),
+                 (115, "observe-resources"), (150, "observe-resources"),
+                 (175, "continue"), (180, "observe-resources"), (185, "save-slot:4")],
     "e-click-replay": [(70, "save"), (95, "continue"), (100, "save-slot:2"),
                        (105, "load"), (110, "continue"), (120, "navigate:kitchen"),
                        (135, "continue"), (145, "save-slot:3")],
@@ -211,6 +221,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "e-leases": (190,),
     "e-click-replay": (79, 160),
     "e-picking": (150,),
     "e-cast": (55, 95, 125),
@@ -940,6 +951,78 @@ def verify_portrait_semantic_replay(directory):
             "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
 
 
+def verify_e_leases(directory, log):
+    verify_actions(directory, "e-leases", 190)
+    frames = {}
+    for tick, rev, current, active, retained in re.findall(
+            r"NOVELTEA_SMOKE_RESOURCE_FRAME frame=(\d+) revision=(\d+) current=([01]) active=([01]) retained=([01])", log):
+        frames.setdefault(int(tick), {})[int(rev)] = tuple(map(int, (current, active, retained)))
+    transitions = {int(tick): (int(kind), int(source), int(target), float(progress))
+                   for tick, kind, source, target, progress in re.findall(
+                       r"NOVELTEA_SMOKE_TRANSITION frame=(\d+) kind=(\d+) source=(\d+) target=(\d+) progress=(\S+)", log)}
+    leases = {(int(tick), int(rev), node): (occ, attachment, handle, source, obj)
+              for tick, rev, node, occ, attachment, handle, source, obj in re.findall(
+                  r"NOVELTEA_SMOKE_LEASE frame=(\d+) revision=(\d+) stage=mansion-floor node=(\S+) occurrence=(\d+) attachment=(\d+) handle=(\d+) source=(\d+) object=(\S+)", log)}
+    ambient = {(int(tick), int(rev)): (occ, epoch, tuple(map(float, position.split(","))))
+               for tick, rev, occ, epoch, position in re.findall(
+                   r"NOVELTEA_SMOKE_AMBIENT frame=(\d+) revision=(\d+) stage=mansion-floor node=moving-marker occurrence=(\d+) epoch=(\d+) position=(\S+)", log)}
+
+    def settled(tick):
+        current, = [rev for rev, flags in frames[tick].items() if flags[0]]
+        if frames[tick][current] != (1, 0, 1) or any(
+                flags[1:] != (0, 0) for rev, flags in frames[tick].items() if rev != current):
+            raise RuntimeError(f"e-leases: stale frame or transition at {tick}")
+        if f"NOVELTEA_SMOKE_CHECKPOINT frame={tick} ready=1 distance=0\n" not in log:
+            raise RuntimeError(f"e-leases: checkpoint not settled at {tick}")
+        return current
+
+    def wipe(before, early, late, after):
+        source = settled(before)
+        kind, src, target, progress = transitions[early]
+        end = transitions[late]
+        if kind != 2 or src != source or source == target or end[:3] != (kind, source, target) or not 0 < progress < end[3] < 1:
+            raise RuntimeError("e-leases: missing advancing material transition")
+        for tick in (early, late):
+            if frames[tick][source] != (0, 1, 1) or frames[tick][target] != (1, 1, 1):
+                raise RuntimeError(f"e-leases: missing live endpoint frames at {tick}")
+            for node in ("kitchen-box", "dining-plane"):
+                if not leases[before, source, node] == leases[tick, source, node] == leases[tick, target, node]:
+                    raise RuntimeError(f"e-leases: texture lease or occurrence churn at {tick}")
+            if (tick, source, "resolve-marker") in leases or (tick, target, "resolve-marker") not in leases:
+                raise RuntimeError(f"e-leases: endpoint-specific resolve override lost at {tick}")
+            if ambient[tick, source] != ambient[tick, target]:
+                raise RuntimeError(f"e-leases: ambient endpoint phase diverged at {tick}")
+        if ambient[early, source][2] == ambient[late, source][2]:
+            raise RuntimeError("e-leases: ambient motion frozen during transition")
+        current = settled(after)
+        for node in ("kitchen-box", "dining-plane"):
+            if leases[after, current, node] != leases[before, source, node]:
+                raise RuntimeError("e-leases: settled lease changed")
+        if ambient[after, current][:2] != ambient[before, source][:2]:
+            raise RuntimeError("e-leases: ambient epoch reset")
+        return current
+
+    first = wipe(22, 35, 45, 65)
+    track, = [rev for rev, flags in frames[75].items() if flags == (1, 1, 1)]
+    if leases[75, track, "kitchen-box"] != leases[65, first, "kitchen-box"]:
+        raise RuntimeError("e-leases: camera track changed retained texture lease")
+    restored = settled(95)
+    if leases[95, restored, "kitchen-box"][0] == leases[75, track, "kitchen-box"][0]:
+        raise RuntimeError("e-leases: load did not replace runtime occurrence")
+    if "NOVELTEA_SMOKE_SAVE frame=80 status=1 autosave=0\n" not in log:
+        raise RuntimeError("e-leases: load did not cancel active camera track")
+    wipe(95, 115, 150, 180)
+    states = [read_fixture_c_save(directory, f"slot-{i}.ntsav") for i in range(1, 5)]
+    expected = [{"kitchen-entries": 1}, {"kitchen-entries": 1, "dining-entries": 1, "mansion-leaves": 1}]
+    for i, state in enumerate(states):
+        counters = {row["property"]: row["value"] for row in state["propertyOverrides"]}
+        if counters != expected[i % 2]:
+            raise RuntimeError(f"e-leases: repeated or missing lifecycle callback in save {i+1}")
+    if states[0] != states[2] or any(states[1][key] != states[3][key] for key in states[1] if key != "playTimeMs"):
+        raise RuntimeError("e-leases: cancellation restore or skip/natural completion state differs")
+    print("e-leases: live dual endpoints, stable leases and ambient phase, cancellation, lifecycle, skip/natural state: pass")
+
+
 def verify_e_continuity(directory, log):
     # Read committed runtime publications, not an independently re-lowered
     # Stage or the ephemeral renderer representation.
@@ -1269,6 +1352,9 @@ def verify(output, variant):
         log = (directory / "player-stderr.log").read_text()
         if "ERROR: [runtime:update-presentation]" in log:
             raise RuntimeError(f"{variant}: runtime presentation failed; see player-stderr.log")
+        if variant == "e-leases":
+            verify_e_leases(directory, log)
+            return
         if variant == "e-continuity":
             verify_e_continuity(directory, log)
             return
