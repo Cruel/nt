@@ -658,7 +658,8 @@ with tempfile.TemporaryDirectory(
             assert published["stages"] is not None, (size, "Missing shutdown stage evidence")
             assert set(published["stages"]) == {
                 "projection", "portable", "notices", "materials", "assets", "materialSources",
-                "fonts", "shaders", "stageTextProjectionSources", "spatialCompiler"
+                "fonts", "shaders", "stageTextProjectionSources", "spatialCompiler",
+                "projectionSources"
             }, (size, published["stages"].keys())
             # Material/Asset YAML membership is an independent provenance key,
             # not an optional cache implementation detail. Missing or stale

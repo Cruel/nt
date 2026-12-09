@@ -61,7 +61,6 @@ struct NativeDownstreamValidationOptions {
     bool compiled_eligible = false;
     bool font_independent_source_change = false;
     bool readmitted = false;
-    bool semantic_cache_hit = false;
     std::string_view saved_stage_ledger;
     DownstreamProjectionWork semantic_work;
 };
@@ -150,6 +149,9 @@ struct NativeDownstreamValidationCache {
     // cannot change this YAML projection, but still recheck their own bytes.
     std::optional<Json> complete_project;
     std::map<std::string, std::string> complete_project_sources;
+    // Exact authored generation behind the external input projections.
+    // Independent of the complete Project object and compiler generation.
+    SourceRevisions external_projection_sources;
     DropMaskInspectionCache drop_mask_inspections;
     std::map<std::string, std::string> complete_project_compiler_sources;
     // The result, not the complete compiled Project, crosses the CLI boundary.
@@ -170,6 +172,7 @@ struct NativeDownstreamValidationCache {
     {
         complete_project.reset();
         complete_project_sources.clear();
+        external_projection_sources.clear();
         drop_mask_inspections.clear();
         complete_project_compiler_sources.clear();
         spatial_diagnostics.reset();

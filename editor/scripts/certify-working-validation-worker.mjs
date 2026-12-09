@@ -7,6 +7,12 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  fontTranslation,
+  fontTranslationPath,
+  missingGlyph,
+  prepareUnifiedValidationFixture,
+} from './unified-validation-fixture.ts';
+import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
   workingValidationAckSchema,
@@ -105,6 +111,8 @@ try {
   const warm = await send(workingValidationRequest('warm', initial, initial, true));
   assert.equal(warm.status, 'ok');
   assert.deepEqual(warm.diagnostics, cold.diagnostics);
+  if (process.env.NOVELTEA_REQUIRE_WORK_COUNTERS)
+    assert.ok(warm.work, 'Missing warm work counters');
   if (warm.work) {
     assert.equal(warm.work.spatialCompilerReuses, 1);
     assert.equal(warm.work.fontCoverageRuns, 0);
@@ -127,6 +135,8 @@ try {
   const label = await send(workingValidationRequest('label', dirty, initial, true));
   assert.equal(label.status, 'ok', JSON.stringify(label));
   assert.deepEqual(label.diagnostics, []);
+  if (process.env.NOVELTEA_REQUIRE_WORK_COUNTERS)
+    assert.ok(label.work, 'Missing label work counters');
   if (label.work) {
     assert.equal(label.work.spatialCompilerReuses, 1);
     assert.equal(label.work.fontCoverageRuns, 0);
@@ -267,7 +277,11 @@ if (spatialFixture) {
   const projectRoot = path.join(scratch, 'project');
   let spatialHandle;
   try {
-    await cp(spatialFixture, projectRoot, { recursive: true });
+    await cp(spatialFixture, projectRoot, {
+      recursive: true,
+      filter: (file) => !path.relative(spatialFixture, file).split(path.sep).includes('.noveltea'),
+    });
+    await prepareUnifiedValidationFixture(projectRoot);
     const saved = spawnSync(cli, ['--json', '--no-daemon', '--project', projectRoot, 'validate'], {
       encoding: 'utf8',
       timeout: 90000,
@@ -346,6 +360,42 @@ if (spatialFixture) {
     assert.equal(stagedShader.accepted, true, JSON.stringify(stagedShader));
     const missingInclude = project();
     assert.equal(missingInclude.semanticValid, true);
+    const repairedShader = JSON.parse(
+      native.stageShaderSource(spatialHandle, revision(), shaderPath, shaderSaved),
+    );
+    assert.equal(repairedShader.accepted, true, JSON.stringify(repairedShader));
+    const includeRepaired = project();
+    edit([{ operation: 'replace', path: fontTranslationPath, value: missingGlyph }]);
+    const fontInvalid = project();
+    assert.equal(fontInvalid.semanticValid, true);
+    edit([{ operation: 'replace', path: fontTranslationPath, value: fontTranslation }]);
+    const fontRepaired = project();
+    assert.equal(fontRepaired.semanticValid, true);
+    edit([
+      {
+        operation: 'add',
+        path: '/stages/layered/data/nodes/2',
+        value: {
+          id: 'drop',
+          dropSurface: {
+            kind: 'canvas-region',
+            bounds: { x: 0, y: 0, width: 100, height: 100 },
+            mask: { $ref: { collection: 'assets', id: 'black' } },
+          },
+        },
+      },
+    ]);
+    const maskInvalid = project();
+    assert.equal(maskInvalid.semanticValid, true);
+    edit([
+      {
+        operation: 'replace',
+        path: '/stages/layered/data/nodes/2/dropSurface/mask',
+        value: { $ref: { collection: 'assets', id: 'white' } },
+      },
+    ]);
+    const maskRepaired = project();
+    assert.equal(maskRepaired.semanticValid, true);
     const requests = [
       { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
       workingValidationRequest('partial', partial, null, true),
@@ -355,6 +405,13 @@ if (spatialFixture) {
       workingValidationRequest('repaired', repaired, later, true),
       workingValidationRequest('missing-include', missingInclude, repaired, true),
       workingValidationRequest('retain-missing-include', missingInclude, missingInclude, true),
+      workingValidationRequest('repair-include', includeRepaired, missingInclude, true),
+      workingValidationRequest('invalid-font', fontInvalid, includeRepaired, true),
+      workingValidationRequest('warm-invalid-font', fontInvalid, fontInvalid, true),
+      workingValidationRequest('repair-font', fontRepaired, fontInvalid, true),
+      workingValidationRequest('invalid-mask', maskInvalid, fontRepaired, true),
+      workingValidationRequest('warm-invalid-mask', maskInvalid, maskInvalid, true),
+      workingValidationRequest('repair-mask', maskRepaired, maskInvalid, true),
       { protocolVersion: 1, type: 'shutdown' },
     ];
     const run = spawnSync(cli, args, {
@@ -373,9 +430,24 @@ if (spatialFixture) {
       );
       offset += size + 4;
     }
-    assert.equal(acks.length, 7);
+    assert.equal(acks.length, 14);
     for (const reply of acks) assert.equal(reply.status, 'ok', JSON.stringify(reply));
-    const [, hydrated, invalid, retained, fixed, missing, retainedMissing] = acks;
+    const [
+      ,
+      hydrated,
+      invalid,
+      retained,
+      fixed,
+      missing,
+      retainedMissing,
+      fixedInclude,
+      badFont,
+      retainedFont,
+      fixedFont,
+      badMask,
+      retainedMask,
+      fixedMask,
+    ] = acks;
     assert.equal(
       hydrated.diagnostics.some(({ severity }) => severity === 'error'),
       false,
@@ -389,6 +461,8 @@ if (spatialFixture) {
       fixed.diagnostics.some(({ code }) => code === 'rich_text.invalid_tag'),
       false,
     );
+    if (process.env.NOVELTEA_REQUIRE_WORK_COUNTERS)
+      assert.ok(hydrated.work, 'Missing spatial work counters');
     if (hydrated.work) {
       assert.equal(
         hydrated.work.shaderCompileRuns,
@@ -406,6 +480,16 @@ if (spatialFixture) {
       assert.equal(missing.work.spatialCompilerReuses, 1);
       assert.equal(missing.work.fontCoverageRuns, 0);
       assert.equal(retainedMissing.work.shaderCompileRuns, 0);
+      assert.equal(badFont.work.fontCoverageRuns, 1);
+      assert.equal(badFont.work.fontCoverageReusedLocales, 1);
+      assert.equal(badFont.work.shaderCompileRuns, 0);
+      assert.equal(retainedFont.work.fontCoverageRuns, 0);
+      assert.equal(fixedFont.work.shaderCompileRuns, 0);
+      assert.equal(badMask.work.dropMaskInspections, 1);
+      assert.equal(badMask.work.spatialCompilerReuses, 0);
+      assert.equal(badMask.work.shaderCompileRuns, 0);
+      assert.equal(retainedMask.work.dropMaskInspections, 0);
+      assert.equal(fixedMask.work.dropMaskInspections, 1);
     }
     const includeFinding = missing.diagnostics.find(
       ({ code }) => code === 'native.shader.missing_source',
@@ -414,11 +498,36 @@ if (spatialFixture) {
     assert.equal(includeFinding.sourcePath, 'project:/shaders/tint.fs.sc');
     assert.equal(includeFinding.line, 3);
     assert.deepEqual(retainedMissing.diagnostics, missing.diagnostics);
+    assert.ok(
+      !fixedInclude.diagnostics.some(({ code }) => code === 'native.shader.missing_source'),
+    );
+    assert.ok(badFont.diagnostics.some(({ code }) => code === 'localization.font_coverage'));
+    assert.deepEqual(retainedFont.diagnostics, badFont.diagnostics);
+    assert.ok(!fixedFont.diagnostics.some(({ code }) => code === 'localization.font_coverage'));
+    assert.ok(badMask.diagnostics.some(({ code }) => code === 'spatial.drop_mask_invalid'));
+    assert.deepEqual(retainedMask.diagnostics, badMask.diagnostics);
+    assert.ok(!fixedMask.diagnostics.some(({ code }) => code === 'spatial.drop_mask_invalid'));
+    // Locating a diagnostic requires the latest admitted projection. Restore
+    // the exact shader failure after the other revision witnesses.
+    edit([{ operation: 'remove', path: '/stages/layered/data/nodes/2' }]);
+    const restaged = JSON.parse(
+      native.stageShaderSource(
+        spatialHandle,
+        revision(),
+        shaderPath,
+        shaderSaved.replace(
+          '#include "noveltea_shader.sc"',
+          '#include "missing-working-include.sc"',
+        ),
+      ),
+    );
+    assert.equal(restaged.accepted, true, JSON.stringify(restaged));
+    const locatedMissing = project();
     const [includeLocation] = JSON.parse(
       native.locateWorkingDiagnostics(
         spatialHandle,
-        missingInclude.workingRevision,
-        missingInclude.projectionId,
+        locatedMissing.workingRevision,
+        locatedMissing.projectionId,
         JSON.stringify([includeFinding]),
       ),
     );

@@ -719,7 +719,6 @@ Json validate(std::string_view request_text)
             result.at("compiledEligible").get<bool>(),
             font_independent_source_change,
             !readmission_reason.empty(),
-            validated.cache_hit,
             validated.stages_json,
             {semantic_work.rechecked_records, semantic_work.rechecked_contributions,
              semantic_work.reference_indexed_records, semantic_work.localization_rebuilds,

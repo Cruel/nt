@@ -1929,6 +1929,13 @@ int project_read(const Arguments& args, std::string action,
             for (auto item : response.at("downstreamDiagnostics")) {
                 if (item.value("code", std::string{}) == "source.portable")
                     item["code"] = "WORKSPACE_SOURCE_READ";
+                // A downstream compiler can already know the physical source
+                // location (e.g. a missing include in a shader). Preserve that
+                // authority instead of resolving its path as a YAML pointer.
+                if (item.contains("sourcePath")) {
+                    item["sourceUrl"] = item.at("sourcePath");
+                    item.erase("sourcePath");
+                }
                 diagnostics.push_back(std::move(item));
             }
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
@@ -1968,7 +1975,9 @@ int project_read(const Arguments& args, std::string action,
             Json paths = Json::array();
             std::vector<std::size_t> indices;
             for (std::size_t i = 0; i < diagnostics.size(); ++i) {
-                if (!diagnostics[i].contains("sourceUrl") || !diagnostics[i].contains("line")) {
+                const auto source_url = diagnostics[i].value("sourceUrl", std::string{});
+                if (source_url.empty() ||
+                    (!diagnostics[i].contains("line") && source_url.ends_with(".yaml"))) {
                     indices.push_back(i);
                     paths.push_back(diagnostics[i].at("path"));
                 }

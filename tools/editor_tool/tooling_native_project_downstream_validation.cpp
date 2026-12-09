@@ -208,6 +208,7 @@ Json stage_ledger(const NativeDownstreamValidationCache& state)
                        {"materialCompilerPrograms", state.material_programs},
                        {"materialEffectiveInputs", state.material_effective}};
     return {{"projection", projection},
+            {"projectionSources", state.external_projection_sources},
             {"portable",
              {{"inputs", state.portable_check->inputs},
               {"paths", state.portable_check->watched_paths},
@@ -309,13 +310,13 @@ bool restore_stages(NativeDownstreamValidationCache& state,
         result["work"]["retainedStageProjections"] = 1;
         // The independently certified stages also cover presentation-only edits.
         // Advance their generation now so a later exact cache hit can reuse them.
-        state.complete_project_sources = complete_project_source_revisions(current);
+        state.external_projection_sources = complete_project_source_revisions(current);
     } else {
         if (serialized.empty())
             return false;
         try {
             const auto ledger = Json::parse(serialized);
-            if (!ledger.is_object() || ledger.size() != 10 ||
+            if (!ledger.is_object() || ledger.size() != 11 ||
                 !ledger.at("projection").is_object() || ledger.at("projection").size() != 3 ||
                 !ledger.at("materials").is_object() || !ledger.at("assets").is_object() ||
                 !ledger.at("materialSources").is_object())
@@ -328,6 +329,9 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             const auto* revisions = source.revisions();
             if (!revisions)
                 throw std::runtime_error("No verified external validation source revision.");
+            const auto projection_sources = ledger.at("projectionSources").get<SourceRevisions>();
+            if (projection_sources != complete_project_source_revisions(revisions))
+                throw std::runtime_error("Stale external input projection generation.");
             // The saved Material program projection is valid only for the
             // exact physical set of Material and Asset YAML inputs it was
             // built against. Other external stages have independent keys.
@@ -409,7 +413,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             // A cold ledger hit can restore independent stage evidence without ever
             // constructing the complete Project. Pin that evidence to the entire
             // verified YAML/localization generation for later resident reuse.
-            state.complete_project_sources = complete_project_source_revisions(revisions);
+            state.external_projection_sources = projection_sources;
             result.update(projection);
         } catch (...) {
             // An optional, stale or malformed persisted stage cannot revoke
@@ -436,8 +440,8 @@ void restore_independent_stage_evidence(NativeDownstreamValidationCache& state,
     // Never import the old portable, notice or Material projection here.
     try {
         const auto ledger = Json::parse(serialized);
-        if (!ledger.is_object() ||
-            (ledger.size() != 8 && ledger.size() != 9 && ledger.size() != 10))
+        if (!ledger.is_object() || (ledger.size() != 8 && ledger.size() != 9 &&
+                                    ledger.size() != 10 && ledger.size() != 11))
             return;
         state.shader_cache.restore_ledger(root, ledger.at("shaders"));
         noveltea::tooling::restore_font_coverage_ledger(ledger.at("fonts").dump());
@@ -1120,32 +1124,41 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
             add("native.shader." + item.value("code", std::string("compile")),
                 item.value("path", item.value("sourcePath", std::string("/materials"))),
                 item.value("message", std::string{}), severity);
-            if (source.working_shaders) {
-                auto path = item.value("sourcePath", std::string{});
-                if (path.starts_with("project:/"))
-                    path.erase(0, 9);
-                else {
-                    const auto physical = std::filesystem::path(path);
-                    if (physical.is_absolute())
-                        path = physical.lexically_relative(source.root).generic_string();
+            // The saved compiler reports physical paths; the working compiler
+            // reports virtual identities. Both publish the same canonical
+            // Project source, retaining genuine compiler coordinates only.
+            auto path = item.value("sourcePath", std::string{});
+            if (path.starts_with("project:/"))
+                path.erase(0, 9);
+            else {
+                const auto physical =
+                    std::filesystem::path(std::u8string(path.begin(), path.end()));
+                if (physical.is_absolute()) {
+                    const auto relative =
+                        physical.lexically_relative(source.root).generic_u8string();
+                    path.assign(relative.begin(), relative.end());
                 }
-                auto& finding = diagnostics.back();
-                if (path.starts_with("shaders/")) {
-                    finding["sourcePath"] = "project:/" + path;
-                    finding["path"] = "/" + path;
-                    if (item.contains("line"))
-                        finding["line"] = item.at("line");
-                } else {
-                    finding["path"] = "/shaders";
-                }
-                auto message = finding.at("message").get<std::string>();
-                const auto root = source.root.generic_string() + "/";
-                for (std::size_t at = 0; (at = message.find(root, at)) != std::string::npos;) {
-                    message.replace(at, root.size(), "project:/");
-                    at += 9;
-                }
-                finding["message"] = std::move(message);
             }
+            auto& finding = diagnostics.back();
+            const auto relative = std::filesystem::path(std::u8string(path.begin(), path.end()));
+            if (path.starts_with("shaders/") && relative == relative.lexically_normal()) {
+                finding["sourcePath"] = "project:/" + path;
+                finding["path"] = "/" + path;
+                if (item.contains("line"))
+                    finding["line"] = item.at("line");
+                if (item.contains("column"))
+                    finding["column"] = item.at("column");
+            } else {
+                finding["path"] = "/shaders";
+            }
+            auto message = finding.at("message").get<std::string>();
+            const auto encoded_root = source.root.generic_u8string();
+            const auto root = std::string(encoded_root.begin(), encoded_root.end()) + "/";
+            for (std::size_t at = 0; (at = message.find(root, at)) != std::string::npos;) {
+                message.replace(at, root.size(), "project:/");
+                at += 9;
+            }
+            finding["message"] = std::move(message);
         }
         if ((!compiled.value("ok", false) || !compiled.value("success", false)) && !shader_error)
             add("native.shader.compile", "/shaders",
@@ -1179,17 +1192,35 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     const bool presentation_only =
         semantic_work.rechecked_records != 0 && semantic_work.global_stage_reuses == 1 &&
         semantic_work.global_stage_executions == 0 && semantic_work.localization_rebuilds == 0;
-    // Every host has either an authoritative watched source generation or
-    // an exact full observation. A semantic cache hit must not itself discard
-    // separately certified resident stage projections: Windows can reimport
-    // the clean ledger after a watcher recovery without changing any input.
-    // On a cache hit, require exact YAML/localization generation identity.
-    // Presentation-only saved edits can still retain the independent stages
-    // even though their unrelated Room YAML revision advanced.
+    // Idle saved validation can consume a mutation before the foreground
+    // semantic counters are measured. Prove the external projections against
+    // their own generation, not the most recently assembled Project.
+    const auto current_projection_sources = complete_project_source_revisions(source.revisions());
+    const bool exact_projection = state.external_projection_sources == current_projection_sources;
+    const bool label_projection = !exact_projection && [&] {
+        if (state.external_projection_sources.size() != current_projection_sources.size())
+            return false;
+        for (const auto& [path, revision] : current_projection_sources) {
+            const auto prior = state.external_projection_sources.find(path);
+            if (prior == state.external_projection_sources.end())
+                return false;
+            if (prior->second == revision)
+                continue;
+            const auto compiler_source = state.spatial_sources.find(path);
+            const auto proof = state.spatial_label_independent_records.find(path);
+            if (compiler_source == state.spatial_sources.end() ||
+                compiler_source->second != prior->second ||
+                proof == state.spatial_label_independent_records.end())
+                return false;
+            const auto current = source.label_independent_record(path, revision);
+            if (!current || *current != proof->second)
+                return false;
+        }
+        return true;
+    }();
+    const bool projection_current = exact_projection || label_projection;
     const bool retain_stage_projections =
-        (unchanged_semantics || presentation_only) && source.revisions() &&
-        (!options.semantic_cache_hit ||
-         state.complete_project_sources == complete_project_source_revisions(source.revisions())) &&
+        (unchanged_semantics || presentation_only) && source.revisions() && projection_current &&
         state.portable_check && state.notice_check && state.font_inputs && state.material_records &&
         state.material_assets;
     // A resident may have retained the certified external projections
@@ -1200,7 +1231,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
     // complete watched portable membership is known, and the notice,
     // font and Material projections remain independently certified.
     bool incremental_text_restored = false;
-    if (external_stages && !options.readmitted && !retain_stage_projections &&
+    if (external_stages && !options.readmitted && !retain_stage_projections && projection_current &&
         !state.complete_project && state.portable_check && state.notice_check &&
         state.font_inputs && state.material_records && state.material_assets &&
         semantic_work.rechecked_records == 0 && semantic_work.global_stage_executions == 0 &&
@@ -1245,6 +1276,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         // still checked below. In particular, a changed Lua/RML/RCSS file
         // must *not* inherit its previous portable source proof.
         const bool reuse_complete = state.complete_project &&
+                                    state.complete_project_sources == current_projection_sources &&
                                     semantic_work.rechecked_records == 0 &&
                                     semantic_work.localization_rebuilds == 0 && source.revisions();
         if (!reuse_complete) {
@@ -1361,7 +1393,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             // effective Message/translation source projection. Other changes
             // must rebuild it; font face bytes are proved separately below.
             const bool retain_inputs =
-                state.font_inputs && work.localization_rebuilds == 0 &&
+                state.font_inputs && work.localization_rebuilds == 0 && projection_current &&
                 (options.font_independent_source_change ||
                  (work.global_stage_executions == 0 &&
                   (work.global_stage_reuses == 1 ||
@@ -1491,6 +1523,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         state.material_effective = material_effective;
         result["materialCompilerPrograms"] = material_programs;
         result["materialEffectiveInputs"] = material_effective;
+        state.external_projection_sources = current_projection_sources;
     }
     if (external_stages) {
         {

@@ -33,28 +33,33 @@ session-owned persistent downstream validation worker. Automatic downstream pass
 250 ms and coalesce pending edits before constructing the full detached projection; explicit Validate skips that delay. No working Project
 copy or temporary Save is required. The source generation and Project identity are rechecked
 before publication. Pre-admission Project Candidate repair instead uses the saved CLI validation
-adapter. See `PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the validation boundary.
+adapter in `native-saved-cli-validation.ts`. Candidate Repair does not create a working-validation
+session before admission. See `PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the validation boundary.
 Native staged shader `.sc` files share the same recovery and exact-revision Save transport as
 Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes change.
 Editor Project sessions import the saved clean ledger read-only and never acquire its writer lease
 or run saved-cache maintenance, including on Save and shutdown. Public CLI validation and its
 resident daemon remain the saved-ledger publishers.
 
-The native working-validation seam (#744) provides a direct alternative to the disposable
-copy: `workingValidationProjection` on the authoring addon publishes an acknowledged,
+The native working-validation seam is the production validation route:
+`workingValidationProjection` on the authoring addon publishes an acknowledged,
 source-fenced projection with independently identified complete-Project, source-revision,
 overlay, and deletion domains. `noveltea __editor-native working-validation-worker` accepts
 those domains through protocol v1 (four-byte big-endian length plus UTF-8 JSON, 32 MiB request
 and 16 MiB response limits). Only an acknowledged projection can be the base of a delta;
-otherwise the caller must send a full projection. The worker never owns the saved validation
+otherwise the caller must send a full projection. The base is the last worker acknowledgment,
+not the previous editor mutation; this also handles coalescing and worker restart. The worker
+never owns the saved validation
 writer lock. It imports independent shader/font evidence read-only and writes shader misses
-only under `.noveltea/cache/editor-working-shaders/`. The isolated cache has a working-only
+only under `.noveltea/cache/editor-working-shaders/`, including clean misses, Material-only edits,
+and invalid saved binaries. Compiler cache manifests and staged include trees stay in that
+working root too; verified saved binaries can only be read. The isolated cache has a working-only
 writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
 compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
 working YAML, without inventing coordinates for missing sources. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal
-result; progressive renderer consumption is the #746 integration. Physical drift is reconciled
+result; the renderer consumes progressive findings for the active projection. Physical drift is reconciled
 through the revisioned native owner, retaining dirty fields and staged text conflicts. A changed
 renderer revision supersedes the older pass; unchanged revisions retry once and fail closed on
 repeated drift. Native observations consumed by validation are retained for renderer reconciliation.
