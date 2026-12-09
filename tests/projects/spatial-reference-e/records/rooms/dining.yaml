@@ -1,0 +1,31 @@
+id: dining
+label: Dining
+data:
+  displayName: Dining
+  description: {source: {kind: inline, text: "Dining camera, reordered retained stack."}}
+  stages:
+    - slotId: overlay
+      stage: mansion-overlay
+      slotClaims:
+        - node: [scenery]
+          placementId: scenery
+          group: props
+          occupants:
+            - {id: scenery, interactable: {$ref: {registry: interactableInstances, id: scenery}}, condition: always}
+    - {slotId: world, stage: mansion-floor, camera: cam-dining}
+  scriptHooks:
+    - {hook: resolve, handler: {module: resolve-hooks, export: room}}
+  reachability:
+    - {match: {room: kitchen}, mode: full}
+  dropSurfaces:
+    - {slotId: world, node: {compositionInstances: [], terminal: [dining-plane]}}
+    - {slotId: world, node: {compositionInstances: [], terminal: [slot-pool]}}
+  regionBindings:
+    - {slotId: world, node: {compositionInstances: [], terminal: [dining-plane]}, regionId: inspect, target: {kind: owner-feature, featureId: table}}
+  features:
+    - {id: table, label: Dining table, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: kitchen, label: Track back to kitchen, direction: west, target: kitchen, transition: {kind: camera-track, durationMs: 1000, color: null, skippable: true, stage: mansion-floor, track: camera-track}}
+    - {id: garden, label: Fade to garden, direction: north, target: garden, transition: {kind: fade, durationMs: 500, color: "#000000", skippable: true}}
+    - {id: inherit, label: Keep current camera, direction: south, target: landing}
+    - {id: reenter, label: Retain same Room, direction: east, target: dining}

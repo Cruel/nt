@@ -1,0 +1,16 @@
+id: staged-room
+label: staged-room scene
+data:
+  displayName: staged-room scene
+  stage:
+    kind: staged-room
+    room: dining
+  events:
+    - id: hold
+      label: Hold scene
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: wait
+      waitKind: duration
+      durationMs: 3000
+      skippable: true
+  terminal: {kind: return, outcome: null}

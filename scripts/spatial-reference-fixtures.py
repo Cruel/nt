@@ -22,6 +22,10 @@ COLORS = {
 }
 
 POINTERS = {
+    "e-navigate": [(80, "move", 700, 200), (81, "down", 700, 200),
+                   (82, "up", 700, 200)],
+    "e-mask-gap": [(80, "move", 590, 200), (81, "down", 590, 200),
+                   (82, "up", 590, 200)],
     "d-dialogue": [(10, "move", 320, 662), (11, "down", 320, 662),
                    (12, "up", 320, 662), (16, "down", 320, 662), (17, "up", 320, 662)],
     "d-portrait": [(20, "move", 380, 662), (21, "down", 380, 662), (22, "up", 380, 662),
@@ -81,6 +85,7 @@ C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move"
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures",
               "d-portrait-replay")
+E_VARIANTS = ("e", "e-navigate", "e-mask-gap")
 ACTIONS = {
     "d-dialogue": [(9, "observe"), (13, "observe"), (18, "observe"),
                    (20, "pause"), (21, "observe"), (59, "observe"), (60, "resume"),
@@ -328,6 +333,17 @@ def readback(output, variant):
             raise RuntimeError(f"{variant}: unexpected feature requirements: {manifest}")
         if not game["saveContract"].startswith("sc2:"):
             raise RuntimeError(f"{variant}: unexpected Save Contract")
+        if family == "e":
+            for room, expected_stages in (("kitchen", ["mansion-floor", "mansion-overlay"]),
+                                          ("dining", ["mansion-overlay", "mansion-floor"])):
+                mounts = game["roomStageMounts"][room]
+                if [mount["stage"]["id"] for mount in mounts] != expected_stages:
+                    raise RuntimeError(f"{variant}: {room} lost its authored stack order")
+            for name in ("panel", "guide", "crate", "mask", "coverage", "depth", "rule"):
+                if f"assets/images/{name}.png" not in archive.namelist():
+                    raise RuntimeError(f"{variant}: missing reachable asset {name}")
+            print(f"{variant}: archive hash, features, Save Contract, reordered mounts and assets: pass")
+            return
         if family == "d":
             typography = game["typography"]
             if not {"body", "heading", "effects", "alternate"} <= typography["styles"].keys():
@@ -430,7 +446,7 @@ def capture_at(directory, player, variant, frame_limit, multiple):
     screenshot.unlink(missing_ok=True)
     data_root = directory / f"data{suffix}"
     # Save/replay witnesses must never accidentally load an earlier run.
-    if (variant.startswith("c-") or variant in D_VARIANTS) and data_root.exists():
+    if (variant.startswith("c-") or variant in D_VARIANTS + E_VARIANTS) and data_root.exists():
         shutil.rmtree(data_root)
     env = {**os.environ, "XDG_DATA_HOME": str(data_root),
            "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
@@ -830,6 +846,19 @@ def verify_portrait_semantic_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant in E_VARIANTS:
+        log = (directory / "player-stderr.log").read_text()
+        if "ERROR: [runtime:update-presentation]" in log:
+            raise RuntimeError(f"{variant}: runtime presentation failed; see player-stderr.log")
+        if variant == "e-navigate":
+            verify_regions(directory / "frame.ppm", [("retained mansion overlay", 160, 20, (67, 108, 157))])
+        else:
+            verify_regions(directory / "frame.ppm", [
+                ("inline background", 150, 200, (38, 53, 72)),
+                ("indexed panel", 550, 200, (202, 83, 104)),
+                ("door", 1000, 300, (88, 168, 90)),
+            ])
+        return
     if variant in D_VARIANTS:
         log = (directory / "player-stderr.log").read_text()
         if any(error in log for error in ("ERROR: [runtime:update-presentation]",
@@ -1086,7 +1115,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, "both", "all", "c", "typography", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)
@@ -1105,7 +1134,8 @@ def main():
     variants = (PHASE1_VARIANTS if args.fixture == "both" else
                 VARIANTS if args.fixture == "all" else
                 C_VARIANTS if args.fixture == "c" else
-                D_VARIANTS if args.fixture == "typography" else (args.fixture,))
+                D_VARIANTS if args.fixture == "typography" else
+                E_VARIANTS if args.fixture == "room-stage" else (args.fixture,))
     for variant in variants:
         if args.phase == "package":
             package(args.output.resolve(), args.cli.resolve(strict=True), variant)

@@ -1,0 +1,50 @@
+id: mansion-floor
+label: Continuous mansion floor
+data:
+  space: world-3d
+  continuity: continuous
+  nodes:
+    - id: cam-kitchen
+      transform: {position: [-1, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: cam-dining
+      transform: {position: [1, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: kitchen-box
+      transform: {position: [-1.5, 0, 0]}
+      mesh: {primitive: box, size: [1, 1, 1], texture: crate}
+      inputRegions:
+        - {id: inspect, shape: box, minimum: [-0.5, -0.5, -0.5], maximum: [0.5, 0.5, 0.5]}
+    - id: dining-plane
+      transform: {position: [1.5, 0, 0]}
+      mesh: {primitive: plane, size: [1.5, 1.5, 1], texture: panel}
+      inputRegions:
+        - {id: inspect, shape: rect, rect: {x: -0.75, "y": -0.75, width: 1.5, height: 1.5}, alphaMask: mask, maskMode: indexed, maskIndex: 80}
+      dropSurface:
+        kind: world-plane
+        bounds: {x: -0.75, "y": -0.75, width: 1.5, height: 1.5}
+        mask: coverage
+    - id: input-box
+      transform: {position: [0, 0, 0]}
+      inputRegions:
+        - {id: inspect, shape: box, minimum: [-0.2, -0.2, -0.2], maximum: [0.2, 0.2, 0.2]}
+    - id: resolve-marker
+      transform: {position: [0, -1.2, 0]}
+      mesh: {primitive: box, size: [0.2, 0.2, 0.2], texture: guide}
+    - id: slot-pool
+      dropSurface:
+        kind: world-slots
+        slots:
+          - {anchor: {compositionInstances: [], terminal: [slot-a]}}
+          - {anchor: {compositionInstances: [], terminal: [slot-b]}}
+    - id: slot-a
+      transform: {position: [0.5, -1.2, 0]}
+    - id: slot-b
+      transform: {position: [1.5, -1.2, 0]}
+    - id: moving-marker
+      transform: {position: [0, 1.2, 0]}
+      mesh: {primitive: box, size: [0.3, 0.3, 0.3]}
+      motion: {track: mansion-motion}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [cam-kitchen]}
+      target: {kind: viewport}

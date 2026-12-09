@@ -2,6 +2,9 @@
 """Verify the pinned archive preparation without a build or renderer."""
 
 import importlib.util
+import contextlib
+import io
+import json
 from pathlib import Path
 import subprocess
 import tarfile
@@ -61,6 +64,101 @@ class Preparation(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "precondition failed"):
             baseline.prepare_current_schema(self.source, baseline.PREPARATION_REVISION)
         self.assertEqual(self.hashes(), before)
+
+    def test_room_stage_preparation_is_exact_and_audited(self):
+        before = self.hashes()
+        report = baseline.prepare_current_schema(self.source, baseline.ROOM_STAGE_REVISION)
+        after = self.hashes()
+        self.assertEqual(report["mode"], "room-stage-v1")
+        self.assertEqual((report["modified_count"], report["added_count"]), (68, 8))
+        changes = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        self.assertEqual(changes, {entry["path"] for entry in report["files"]})
+        for entry in report["files"]:
+            self.assertEqual(entry["before_sha256"], before.get(entry["path"]))
+            self.assertEqual(entry["after_sha256"], after[entry["path"]])
+            if entry["path"].startswith("records/rooms/"):
+                self.assertEqual((self.source / entry["path"]).read_bytes(),
+                                 baseline.fixture_blob(baseline.ROOM_STAGE_REVISION, entry["path"]))
+        self.assertIn(b"inline:", (self.source / "records/rooms/dialogue-presentation-stage.yaml").read_bytes())
+        self.assertEqual(after["assets/images/bedroom.webp"],
+                         before["assets/images/bedroom.webp"])
+
+    def test_modified_room_archive_rejected_before_writing(self):
+        p = self.source / "records/rooms/dialogue-presentation-stage.yaml"
+        p.write_bytes(p.read_bytes() + b"\n")
+        before = self.hashes()
+        with self.assertRaisesRegex(RuntimeError, "Room/Stage preparation precondition failed"):
+            baseline.prepare_current_schema(self.source, baseline.ROOM_STAGE_REVISION)
+        self.assertEqual(self.hashes(), before)
+
+
+class MatchedParity(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def reports(self, name, historical, p50=10, merge=63):
+        directory = self.root / name
+        directory.mkdir()
+        revision = baseline.FIXTURE_REVISION if historical else baseline.ROOM_STAGE_REVISION
+        manifest = {key: "same" for key in ("host", "fixture_revision", "fixture_tree",
+                    "viewport", "clock", "vsync", "warmup_seconds", "preparation_frames",
+                    "sample_frames", "repeats", "static_dialogue_sha256",
+                    "active_dialogue_sha256", "scene_sha256")}
+        manifest.update(revision=revision, packages={},
+                        schema_preparation={"mode": "historical" if historical else "room-stage-v1"})
+        for workload in ("static", "active") if historical else ("static", "active", "motion"):
+            package = directory / f"{workload}.ntpkg"
+            package.write_bytes(f"{name}-{workload}".encode())
+            manifest["packages"][workload] = {"path": package.name,
+                                             "sha256": baseline.digest(package.read_bytes())}
+            for profile in ("clean", "diagnostic"):
+                counters = {key: {"min": value, "max": value, "snapshots": 300}
+                            for key, value in (("spatial_depth_allocations", 0),
+                                               ("spatial_color_allocations", 1),
+                                               ("spatial_passes", 4),
+                                               ("unchanged_structure_rebuilds", 0),
+                                               ("unchanged_batch_rebuilds", 0),
+                                               ("spatial_merged_quads", merge))}
+                trial = {"outcome": "complete", "measured_frames": 300, "raw_samples": [0] * 300,
+                         "frame_wall_ms": {"p50_ms": p50, "p95_ms": 20}, "diagnostic": counters}
+                report = {"outcome": "complete",
+                          "build": {"revision": revision, "tracked_source_dirty": False,
+                                    "type": "Debug", "compiler": "GNU 12.2.0", "devtools": False},
+                          "graphics": {"renderer": "OpenGL 4.3"},
+                          "configuration": {"clock_policy": "fixed-step",
+                              "settings": {"width": 1280, "height": 720, "vsync": False,
+                                           "measurement_frames": 300, "repeats": 3,
+                                           "warmup_seconds": 0, "raw_samples": True,
+                                           "profile": profile, "no_ui": True}},
+                          "scenarios": [{"trials": [trial] * 3}]}
+                (directory / f"{workload}-{profile}.json").write_text(json.dumps(report))
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+        return directory, manifest
+
+    def test_fresh_matched_reports_pass(self):
+        old, _ = self.reports("old", True)
+        new, manifest = self.reports("new", False, p50=10.5)
+        with contextlib.redirect_stdout(io.StringIO()):
+            baseline.check_matched_baseline(new, manifest, old)
+        self.assertTrue(json.loads((new / "room-stage-gates.json").read_text())["passed"])
+
+    def test_timing_and_merge_regression_fail(self):
+        old, _ = self.reports("old", True)
+        new, manifest = self.reports("new", False, p50=10.6, merge=62)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "gate failed"):
+            baseline.check_matched_baseline(new, manifest, old)
+        failures = json.loads((new / "room-stage-gates.json").read_text())["failures"]
+        self.assertIn("static: p50_ms outside tolerance", failures)
+        self.assertIn("motion: 64 compatible quads no longer merge", failures)
+
+    def test_different_host_fails_closed(self):
+        old, _ = self.reports("old", True)
+        new, manifest = self.reports("new", False)
+        manifest["host"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "Unmatched baseline provenance: host"):
+            baseline.check_matched_baseline(new, manifest, old)
 
 
 if __name__ == "__main__":

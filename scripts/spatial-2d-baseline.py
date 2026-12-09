@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import shutil
 import statistics
 import subprocess
@@ -18,6 +19,7 @@ FIXTURE_PATH = "tests/projects/feature-lab"
 # Pin the three atomic authoring migrations, not the evolving Feature Lab tree.
 TYPOGRAPHY_REVISION = "d3b027336697e3541ecfededf1953e3ae649b1d9"
 PREPARATION_REVISION = "8b56e5107d7ef8db510d324576a605e87a58cac1"
+ROOM_STAGE_REVISION = "06bdc3eb2f76bdf946318af1e1e27000ee8d2324"
 PREPARATION_PATHS = (
     "project.yaml", "typography.yaml",
     "records/dialogues/active-text.yaml", "records/dialogues/stress-text.yaml",
@@ -98,7 +100,7 @@ def digest(data):
 
 
 def prepare_current_schema(source, revision):
-    """Apply only the pinned typography cutover to an exact historical archive.
+    """Apply pinned authoring cutovers to an exact historical archive.
 
     The migrated blobs are the reviewed #720–722 conversion, including the
     retired effects' Material equivalents and custom R8 shader ABI. No current
@@ -114,6 +116,10 @@ def prepare_current_schema(source, revision):
     if migrated.returncode == 1:
         raise RuntimeError("Intermediate typography revision is not a supported benchmark candidate")
     migrated.check_returncode()
+    room_stage = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ROOM_STAGE_REVISION, revision], cwd=ROOT)
+    if room_stage.returncode not in (0, 1):
+        room_stage.check_returncode()
     paths = PREPARATION_PATHS + tuple(
         f"records/materials/lab-{name}.yaml" for name in PRESET_MATERIALS)
     changes = []
@@ -126,12 +132,28 @@ def prepare_current_schema(source, revision):
         if actual != before or before == after:
             raise RuntimeError(f"Pinned schema preparation precondition failed: {path}")
         changes.append((target, before, after))
+    if room_stage.returncode == 0:
+        # The atomic Room/Hotspot cutover modifies existing records and one
+        # script; no other evolving Feature Lab content enters the benchmark.
+        cutover_paths = subprocess.check_output(
+            ["git", "diff", "--name-only", "--no-renames", "-z",
+             PREPARATION_REVISION, ROOM_STAGE_REVISION, "--", FIXTURE_PATH], cwd=ROOT
+        ).decode().rstrip("\0").split("\0")
+        for full_path in cutover_paths:
+            path = Path(full_path).relative_to(FIXTURE_PATH)
+            target = source / path
+            before = fixture_blob(PREPARATION_REVISION, path)
+            after = fixture_blob(ROOM_STAGE_REVISION, path)
+            if (not target.is_file() or target.read_bytes() != before or
+                    before == after or any(target == t for t, _, _ in changes)):
+                raise RuntimeError(f"Pinned Room/Stage preparation precondition failed: {path}")
+            changes.append((target, before, after))
     # Check every precondition before making any change.
     for target, before, after in changes:
         target.write_bytes(after)
     return {
-        "mode": "typography-bbcode-v1",
-        "revision": PREPARATION_REVISION,
+        "mode": "room-stage-v1" if room_stage.returncode == 0 else "typography-bbcode-v1",
+        "revision": ROOM_STAGE_REVISION if room_stage.returncode == 0 else PREPARATION_REVISION,
         "files": [{"path": str(target.relative_to(source)),
                    "before_sha256": digest(before) if before is not None else None,
                    "after_sha256": digest(after)} for target, before, after in changes],
@@ -175,6 +197,8 @@ def main():
                         help="Enforce #653 timing/counter thresholds on the matched host")
     parser.add_argument("--check-phase3-gates", action="store_true",
                         help="Require Phase 3 spatial parity and text frame budget")
+    parser.add_argument("--matched-baseline", type=Path,
+                        help="Fresh historical #653 report directory for Room–Stage parity")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if not args.prepare_only and args.benchmark is None:
@@ -189,6 +213,9 @@ def main():
                                    args.frames != 300 or args.repeats != 3 or
                                    not args.require_clean):
         parser.error("Phase 3 gates require --workload phase3 --frames 300 --repeats 3 --require-clean")
+    if args.matched_baseline and (args.prepare_only or args.workload != "all" or
+                                  args.frames != 300 or args.repeats != 3 or not args.require_clean):
+        parser.error("Matched parity requires --workload all --frames 300 --repeats 3 --require-clean")
     cli = args.cli.resolve(strict=True)
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -203,6 +230,9 @@ def main():
                 "viewport": [1280, 720], "clock": "fixed-step (1/60 s)",
                 "vsync": False, "warmup_seconds": 0, "preparation_frames": 4,
                 "sample_frames": args.frames, "repeats": args.repeats,
+                "host": {"node": platform.node(), "system": platform.system(),
+                         "release": platform.release(), "machine": platform.machine(),
+                         "processor": platform.processor()},
                 "packages": {}, "reports": {}}
     if args.workload in ("baseline", "all", "phase3"):
         with tempfile.TemporaryDirectory(prefix="noveltea-spatial-baseline-") as tmp:
@@ -279,6 +309,85 @@ def main():
         check_phase2_gates(output, manifest)
     if args.check_phase3_gates:
         check_phase3_gates(output, manifest)
+    if args.matched_baseline:
+        check_matched_baseline(output, manifest, args.matched_baseline.resolve(strict=True))
+
+
+def check_matched_baseline(output, candidate, baseline_dir):
+    """Compare fresh clean timings; require candidate counters and the merge workload."""
+    historical = json.loads((baseline_dir / "manifest.json").read_text())
+    if historical["revision"] != FIXTURE_REVISION or historical["schema_preparation"]["mode"] != "historical":
+        raise RuntimeError("Matched baseline must be the unconverted historical revision")
+    if candidate["schema_preparation"]["mode"] != "room-stage-v1":
+        raise RuntimeError("Matched candidate must contain the Room–Stage conversion")
+    for key in ("host", "fixture_revision", "fixture_tree", "viewport", "clock", "vsync",
+                "warmup_seconds", "preparation_frames", "sample_frames", "repeats",
+                "static_dialogue_sha256", "active_dialogue_sha256", "scene_sha256"):
+        if candidate[key] != historical[key]:
+            raise RuntimeError(f"Unmatched baseline provenance: {key}")
+    failures = []
+    metrics = {}
+
+    def read_trials(directory, manifest, name, profile):
+        package = manifest["packages"][name]
+        if digest((directory / package["path"]).read_bytes()) != package["sha256"]:
+            raise RuntimeError(f"{name}: package hash mismatch")
+        report = json.loads((directory / f"{name}-{profile}.json").read_text())
+        build = report["build"]
+        settings = report["configuration"]["settings"]
+        if (report["outcome"] != "complete" or build["revision"] != manifest["revision"] or
+                build["tracked_source_dirty"] is not False or build["type"] != "Debug" or
+                report["configuration"]["clock_policy"] != "fixed-step" or
+                any(settings[k] != v for k, v in {"width": 1280, "height": 720, "vsync": False,
+                    "measurement_frames": 300, "repeats": 3, "warmup_seconds": 0,
+                    "raw_samples": True, "profile": profile, "no_ui": True}.items())):
+            raise RuntimeError(f"{name}/{profile}: incomplete or incompatible report")
+        trials = report["scenarios"][0]["trials"]
+        if len(trials) != 3 or any(t["outcome"] != "complete" or t["measured_frames"] != 300 or
+                                   len(t["raw_samples"]) != 300 for t in trials):
+            raise RuntimeError(f"{name}/{profile}: incomplete trials")
+        return report, trials
+
+    for name in ("static", "active", "motion"):
+        metrics[name] = {}
+        for profile in ("clean", "diagnostic"):
+            report, trials = read_trials(output, candidate, name, profile)
+            if name != "motion":
+                old_report, old_trials = read_trials(baseline_dir, historical, name, profile)
+                if (report["graphics"] != old_report["graphics"] or
+                        any(report["build"][k] != old_report["build"][k] for k in ("compiler", "devtools"))):
+                    raise RuntimeError(f"{name}/{profile}: graphics or compiler mismatch")
+                if profile == "clean":
+                    for field, ratio in (("p50_ms", 1.05), ("p95_ms", 1.10)):
+                        old = statistics.median(t["frame_wall_ms"][field] for t in old_trials)
+                        new = statistics.median(t["frame_wall_ms"][field] for t in trials)
+                        metrics[name][field] = {"baseline": old, "candidate": new, "limit": old * ratio}
+                        if old <= 0 or new > old * ratio:
+                            failures.append(f"{name}: {field} outside tolerance")
+            if profile == "diagnostic":
+                # Historical instrumented #653 limits (the original clean build
+                # does not expose these counters). The merge workload is separate.
+                limits = {"spatial_depth_allocations": 0, "spatial_color_allocations": 1,
+                          "spatial_passes": 14}
+                if name == "static":
+                    limits.update(unchanged_structure_rebuilds=0, unchanged_batch_rebuilds=0)
+                for key, limit in limits.items():
+                    values = [t["diagnostic"][key] for t in trials]
+                    metrics[name][key] = max(v["max"] for v in values)
+                    if any(v["snapshots"] != 300 or v["max"] > limit for v in values):
+                        failures.append(f"{name}: {key} exceeds {limit} or lacks samples")
+                if name == "motion":
+                    merges = [t["diagnostic"]["spatial_merged_quads"] for t in trials]
+                    metrics[name]["spatial_merged_quads_min"] = min(v["min"] for v in merges)
+                    if any(v["snapshots"] != 300 or v["min"] < 63 for v in merges):
+                        failures.append("motion: 64 compatible quads no longer merge")
+    evidence = {"baseline_revision": historical["revision"], "candidate_revision": candidate["revision"],
+                "baseline_packages": historical["packages"], "candidate_packages": candidate["packages"],
+                "workloads": metrics, "failures": failures, "passed": not failures}
+    (output / "room-stage-gates.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    print(json.dumps(evidence, indent=2))
+    if failures:
+        raise RuntimeError("Room–Stage performance gate failed")
 
 
 def check_phase2_gates(output, manifest):

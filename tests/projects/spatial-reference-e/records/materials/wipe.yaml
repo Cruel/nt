@@ -1,0 +1,8 @@
+id: wipe
+label: Rule-mask wipe
+data:
+  displayName: Rule-mask wipe
+  base: {kind: preset, preset: transition-rule-mask}
+  parameters: {}
+  textures:
+    s_rule: {source: rule}

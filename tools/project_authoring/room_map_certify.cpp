@@ -101,6 +101,24 @@ int main(int argc, char** argv)
         }
         if (mode == "--map-roundtrip" || mode == "--self-test") {
             if (mode == "--self-test") {
+                auto camera_project = Json::parse(R"({
+                    "stages":{"shared":{"data":{"space":"world-3d","continuity":"continuous",
+                        "nodes":[{"id":"primary","camera":{"projection":"perspective-3d"}}]}}},
+                    "rooms":{"entry":{"data":{"stages":[{"slotId":"main",
+                        "stage":{"$ref":{"collection":"stages","id":"shared"}},"camera":"inherit"}]}}}
+                })");
+                const auto inherit =
+                    noveltea::authoring::validate_normalized_room_map_project(camera_project);
+                require(inherit.accepted, "Reserved inherit Camera policy must be accepted");
+                camera_project["rooms"]["entry"]["data"]["stages"][0]["camera"] = "missing";
+                const auto missing_camera =
+                    noveltea::authoring::validate_normalized_room_map_project(camera_project);
+                require(std::any_of(missing_camera.diagnostics.begin(),
+                                    missing_camera.diagnostics.end(),
+                                    [](const auto& diagnostic) {
+                                        return diagnostic.code == "spatial.invalid_mount_camera";
+                                    }),
+                        "Unknown named Camera must still be rejected");
                 Json project = Json::parse(
                     R"({"rooms":{"entry":{"data":{"presentationSpace":{"size":{"width":800,"height":600}},"exits":[{"id":"east","direction":"east","target":{"$ref":{"id":"destination"}}}]}},"destination":{"data":{"presentationSpace":{"size":{"width":800,"height":600}},"exits":[{"id":"west","direction":"west","target":{"$ref":{"id":"entry"}}}]} }},"maps":{"world":{"data":{"locations":[{"id":"entry","room":{"$ref":{"id":"entry"}}},{"id":"destination","room":{"$ref":{"id":"destination"}}}],"connections":[{"id":"link","exits":[{"room":"entry","exit":"east"},{"room":"destination","exit":"west"}]}]}}}})");
                 std::map<std::string, std::string> records;

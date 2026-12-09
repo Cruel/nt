@@ -835,7 +835,7 @@ private:
                 } else
                     stage = data("stages", reference(field(mount, "stage")));
                 const auto camera = attribute(mount, "camera");
-                if (stage && !camera.empty()) {
+                if (stage && !camera.empty() && camera != "inherit") {
                     const auto count_cameras = [&](const auto& self, const Json* nodes) -> size_t {
                         size_t count = 0;
                         if (nodes && nodes->is_array())

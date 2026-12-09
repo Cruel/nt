@@ -1,0 +1,46 @@
+id: room-route
+label: Continuous mansion navigation
+data:
+  displayName: Continuous mansion navigation
+  steps:
+    - id: start
+      label: Enter the inline VN
+      input: tick
+      expectations:
+        - {id: vn, type: current-room, operator: eq, currentRoom: {roomId: vn}}
+    - id: enter
+      label: Mount the mansion stack
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: inherit
+      label: Enter the inherited-camera Room
+      input: navigate
+      navigate: {exitId: inherit}
+      expectations:
+        - {id: landing, type: current-room, operator: eq, currentRoom: {roomId: landing}}
+    - id: return
+      label: Return to the named Camera
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: reset
+      label: Reset the continuous stack
+      input: navigate
+      navigate: {exitId: reset}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: unmount
+      label: Leave the shared Stage
+      input: navigate
+      navigate: {exitId: garden}
+      expectations:
+        - {id: garden, type: current-room, operator: eq, currentRoom: {roomId: garden}}
+    - id: remount
+      label: Remount the shared Stage
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: kitchen, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}

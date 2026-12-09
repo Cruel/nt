@@ -66,6 +66,32 @@ rebuilds, and a median trial p95 text frame time of at most 16.67 ms.
 See the [Phase 3 ledger](spatial-phase3-certification.md) for qualification
 status. The historical Phase 2 gate and evidence are unchanged.
 
+## Room–Stage candidate preparation (#736)
+
+For descendants of the atomic Room/Hotspot cutover
+`06bdc3eb2f76bdf946318af1e1e27000ee8d2324`, the script additionally applies
+the exact 63 changed Feature Lab file blobs from that cutover to the pinned
+archive. All preimages must match before any file is written. Together with
+the typography preparation, this produces 68 modified and eight added files;
+the manifest records each preimage and result hash. The historical revision
+and its toolchain are not modified. The benchmark-specific entrypoint, held
+dialogue and shake cue are generated identically for both legs.
+
+For a fresh matched comparison, run the historical leg with the default
+baseline workload and `--require-clean`, then run the current candidate with
+`--workload all --require-clean --matched-baseline <historical-report-directory>`.
+The latter includes the 64-quad merge witness and writes
+`room-stage-gates.json` with separate package hashes, median timing limits,
+and counter results. Host, workload and graphics metadata must match;
+historical instrumented counter limits are used because the original
+historical executable lacks reliable spatial allocation counters.
+
+The conversion and comparator are tested by
+`python3 scripts/test-spatial-2d-baseline.py`.
+Passing those tests establishes preparation and gate logic, not performance parity.
+See [Room–Stage certification](room-stage-certification.md) for the status
+of the matched-host runs.
+
 ## Original measurements
 
 Debug, GNU 12.2.0, Linux, OpenGL 4.3, SDL X11 under Xvfb. bgfx reports zero

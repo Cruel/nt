@@ -562,7 +562,7 @@ export function validateRoomData(
       }
     } else stage = project.stages[mount.stage.$ref.id]?.data;
     if (stage) mountedStages.set(slot, stage);
-    if (stage && mount.camera) {
+    if (stage && mount.camera && mount.camera !== 'inherit') {
       const countCameras = (nodes: readonly StageNodeData[]): number =>
         nodes.reduce(
           (count, node) =>

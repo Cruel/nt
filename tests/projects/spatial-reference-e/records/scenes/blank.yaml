@@ -1,0 +1,17 @@
+id: blank
+label: blank scene
+data:
+  displayName: blank scene
+  stage:
+    kind: blank
+    background: {asset: null, materialApplication: null, color: "#173c68", fit: cover}
+    layout: null
+  events:
+    - id: hold
+      label: Hold scene
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: wait
+      waitKind: duration
+      durationMs: 3000
+      skippable: true
+  terminal: {kind: return, outcome: null}

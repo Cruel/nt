@@ -1,0 +1,31 @@
+id: kitchen
+label: Kitchen
+data:
+  displayName: Kitchen
+  description: {source: {kind: inline, text: "Kitchen camera, shared mansion stage."}}
+  stages:
+    - {slotId: world, stage: mansion-floor, camera: cam-kitchen}
+    - {slotId: overlay, stage: mansion-overlay}
+  reachability:
+    - {match: {slotGroup: props}, mode: distant, verbs: [inspect]}
+    - {match: {room: dining}, mode: distant, approachExit: dining}
+  regionBindings:
+    - {slotId: world, node: {compositionInstances: [], terminal: [kitchen-box]}, regionId: inspect, target: {kind: owner-feature, featureId: stove}}
+    - {slotId: world, node: {compositionInstances: [], terminal: [input-box]}, regionId: inspect, target: {kind: owner-feature, featureId: stove}}
+  features:
+    - {id: stove, label: Stove, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - id: dining
+      label: Blend to dining
+      direction: east
+      target: dining
+      condition: {kind: variable-comparison, variable: door-open, operator: truthy}
+      transition: {kind: camera-blend, durationMs: 1000, color: null, skippable: true, stage: mansion-floor}
+    - {id: wipe, label: Rule-mask wipe, direction: northeast, target: dining, transition: {kind: material, durationMs: 1000, color: null, skippable: true, material: wipe}}
+    - {id: garden, label: Leave mansion, direction: north, target: garden}
+    - {id: inherit, label: Keep current camera, direction: south, target: landing}
+    - id: reset
+      label: Reset continuous state
+      direction: west
+      target: kitchen
+      transition: {kind: cut, durationMs: 0, color: null, skippable: true, resetContinuous: true}

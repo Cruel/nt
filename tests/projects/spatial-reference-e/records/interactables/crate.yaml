@@ -1,0 +1,17 @@
+id: crate
+label: Crate
+data:
+  displayName: Crate
+  stackable: false
+  stackLimit: null
+  presentation:
+    visual: {kind: image, image: crate}
+    cursor: null
+    inputRegions:
+      - id: crate
+        label: Crate
+        condition: always
+        inputOrder: 0
+        highlight: {kind: default}
+        target: {kind: owner}
+        shape: {kind: rect, bounds: {x: 0, "y": 0, width: 1, height: 1}}

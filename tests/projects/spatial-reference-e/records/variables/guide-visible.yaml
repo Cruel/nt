@@ -1,0 +1,3 @@
+id: guide-visible
+label: Guide visible
+data: {type: boolean, value: true}

@@ -1,0 +1,9 @@
+id: highlight
+label: Indexed region highlight
+data:
+  displayName: Indexed region highlight
+  base: {kind: preset, preset: hotspot-overlay-custom}
+  shader:
+    fragment: {kind: project, path: shaders/highlight.fs.sc}
+  parameters: {}
+  textures: {}
