@@ -74,6 +74,23 @@ export interface ValidationResponse {
   error?: string;
 }
 
+export type NativeValidationStatus =
+  | 'pending'
+  | 'skipped-stage1'
+  | 'complete'
+  | 'failed'
+  | 'superseded';
+
+export interface NativeProjectValidationResponse extends ValidationResponse {
+  projectSessionId: string;
+  workingRevision: number;
+  projectionRevision: number;
+  projectionId: string | null;
+  semanticValid: boolean;
+  compiledEligible: boolean;
+  validationStatus: NativeValidationStatus;
+}
+
 export interface PlaybackTestSummary {
   id: string;
   steps: number;
@@ -178,6 +195,7 @@ export interface ShaderCompileDiagnostic {
   outputPath?: string;
   commandLine?: string;
   exitCode?: number;
+  line?: number;
   message: string;
   path?: string;
 }
@@ -198,7 +216,7 @@ export interface ShaderCompileOutput {
   variant: string;
   sourceIdentity: string;
   dependencies: string[];
-  dependencyRevisions: Array<{ identity: string; contentHash: `sha256:${string}` }>;
+  dependencyRevisions: Array<{ identity: string; contentHash: `sha256:${string}` | 'absent' }>;
   outputPath: string;
   runtimePath: string;
   cacheKey: string;

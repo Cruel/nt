@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import {
   cp as copyDirectory,
   readFile,
@@ -598,7 +599,7 @@ describe('native admission at the editor main Project lifecycle', () => {
       accepted: true,
       affectedRecords: ['rooms/hall'],
     });
-    expect(test.reconcile).toHaveBeenCalledWith('rooms/hall');
+    expect(test.reconcile).toHaveBeenCalledWith('rooms/hall', 0);
     test.setActive('other');
     await expect(test.controller.reconcile('one', 0, 'rooms/hall')).rejects.toThrow('not admitted');
     test.controller.dispose();
@@ -1414,11 +1415,13 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
         'THIS IS NOT VALID SHADER CODE\n',
       );
       expect(staged.accepted, staged.error).toBe(true);
-      expect((await controller.validate(id, staged.snapshot.workingRevision)).success).toBe(true);
+      const automatic = await controller.validate(id, staged.snapshot.workingRevision);
+      expect(automatic.success).toBe(false);
       const invalid = await controller.validate(id, staged.snapshot.workingRevision, true);
       expect(invalid.success).toBe(false);
+      expect(automatic.diagnostics).toEqual(invalid.diagnostics);
       expect(
-        invalid.diagnostics.some((diagnostic) => diagnostic.code.startsWith('native.shader.')),
+        invalid.diagnostics.some((diagnostic) => diagnostic.code?.startsWith('native.shader.')),
       ).toBe(true);
       expect(invalid.diagnostics).toEqual(
         expect.arrayContaining([
@@ -1443,6 +1446,199 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect(savedText.accepted, savedText.error).toBe(true);
       expect(await readFile(shaderPath, 'utf8')).toBe('THIS IS NOT VALID SHADER CODE\n');
     } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('retries physical validation drift through native reconciliation without discarding dirty fields', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-validation-drift-'));
+    await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+      recursive: true,
+    });
+    const sessions = new ActiveProjectSessionService();
+    const bridge = new NativeAuthoringSessionBridge(sessions, {
+      addonPath: nativeAddon!,
+      workerScript: path.resolve(
+        process.cwd(),
+        'dist-electron/authoring-worker/native-authoring-worker.cjs',
+      ),
+      pollIntervalMs: 0,
+    });
+    const working = new NativeAuthoringWorkingProject(bridge);
+    const controller = new NativeEditorSessionController(sessions, bridge, working);
+    try {
+      const { id } = await admitNativeSession(sessions, controller, root);
+      const manifest = path.join(root, 'project.yaml');
+      const original = await readFile(manifest, 'utf8');
+      const local = await controller.applyRevisionedPatches(id, 0, [
+        { op: 'replace', path: '/project/name', value: 'Local name' },
+      ]);
+      expect(local.accepted).toBe(true);
+      const disjoint = original.replace(/^  version: .+$/m, '  version: 0.2.0');
+      let pending = 0;
+      const result = await controller.validate(
+        id,
+        local.workingRevision,
+        true,
+        local.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && ++pending === 1)
+            writeFileSync(manifest, disjoint);
+        },
+      );
+      expect(result.validationStatus, JSON.stringify(result.diagnostics)).toBe('complete');
+      expect(pending).toBe(2);
+      expect(result.workingRevision).toBeGreaterThan(local.workingRevision);
+      expect(working.snapshot()?.source).toMatchObject({
+        project: { name: 'Local name', version: '0.2.0' },
+      });
+      expect(working.dirtyCheckpoint().conflicts).toEqual({});
+      expect(await readFile(manifest, 'utf8')).toBe(disjoint);
+
+      const overlap = disjoint.replace(/^  name: .+$/m, '  name: External name');
+      pending = 0;
+      const conflicted = await controller.validate(
+        id,
+        result.workingRevision,
+        true,
+        result.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && ++pending === 1)
+            writeFileSync(manifest, overlap);
+        },
+      );
+      expect(conflicted.validationStatus, JSON.stringify(conflicted.diagnostics)).toBe('complete');
+      expect(pending).toBe(2);
+      expect(working.snapshot()?.source).toMatchObject({ project: { name: 'Local name' } });
+      expect(working.snapshot()?.baseline).toMatchObject({ project: { name: 'External name' } });
+      expect(working.dirtyCheckpoint().conflicts.project).toContain('/project/name');
+      expect(await readFile(manifest, 'utf8')).toBe(overlap);
+
+      // A fresh physical write on both attempts cannot publish either mixed
+      // generation, even though the retained working overlay masks the write.
+      pending = 0;
+      const repeated = await controller.validate(
+        id,
+        conflicted.workingRevision,
+        true,
+        conflicted.workingRevision,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId)
+            writeFileSync(
+              manifest,
+              overlap.replace(/^  version: .+$/m, `  version: 0.3.${++pending}`),
+            );
+        },
+      );
+      expect(pending).toBe(2);
+      expect(repeated.validationStatus).toBe('failed');
+      expect(repeated.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ code: 'editor.native-validation.source-conflict' }),
+        ]),
+      );
+    } finally {
+      await controller.disposeAndWait();
+      sessions.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('reconciles dirty shader drift on the renderer command lane and preserves the conflict', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'native-validation-text-drift-'));
+    await cp(path.resolve(process.cwd(), '../tests/projects/feature-lab'), root, {
+      recursive: true,
+    });
+    const sessions = new ActiveProjectSessionService();
+    const bridge = new NativeAuthoringSessionBridge(sessions, {
+      addonPath: nativeAddon!,
+      workerScript: path.resolve(
+        process.cwd(),
+        'dist-electron/authoring-worker/native-authoring-worker.cjs',
+      ),
+      pollIntervalMs: 0,
+    });
+    const working = new NativeAuthoringWorkingProject(bridge);
+    const controller = new NativeEditorSessionController(sessions, bridge, working, undefined, {
+      reconcileThroughRenderer: true,
+    });
+    const source = 'shaders/lab-invert.fs.sc';
+    let reconciliation: Promise<unknown> | undefined;
+    const unsubscribe = bridge.subscribe((delta) => {
+      if (delta.changedSourcePaths.includes(source)) {
+        reconciliation = controller.reconcile(
+          delta.sessionId,
+          controller.currentRevision(delta.sessionId),
+          `source:${source}`,
+        );
+      }
+    });
+    try {
+      const { id } = await admitNativeSession(sessions, controller, root);
+      const physical = path.join(root, source);
+      const original = await readFile(physical, 'utf8');
+      const oldRevision = bridge.sourceRevision(Buffer.from(original));
+      const local = 'THIS IS NOT VALID SHADER CODE\n';
+      const staged = await controller.stageText(id, 0, source, oldRevision, local);
+      expect(staged.accepted).toBe(true);
+      const external = original + '\n// external shader edit\n';
+      const diskRevision = bridge.sourceRevision(Buffer.from(external));
+      let wrote = false;
+      const stale = await controller.validate(
+        id,
+        staged.snapshot.workingRevision,
+        true,
+        40,
+        (reply) => {
+          if (reply.validationStatus === 'pending' && reply.projectionId && !wrote) {
+            wrote = true;
+            writeFileSync(physical, external);
+          }
+        },
+      );
+      expect(wrote).toBe(true);
+      expect(stale.validationStatus, JSON.stringify(stale.diagnostics)).toBe('superseded');
+      expect(await reconciliation).toMatchObject({ accepted: true });
+      const currentRevision = controller.currentRevision(id);
+      expect(currentRevision).toBeGreaterThan(staged.snapshot.workingRevision);
+      const current = await controller.validate(id, currentRevision, false, 41);
+      expect(current).toMatchObject({
+        validationStatus: 'complete',
+        projectSessionId: id,
+        workingRevision: currentRevision,
+        projectionRevision: 41,
+        success: false,
+      });
+      expect(current.diagnostics).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: expect.stringMatching(/^native\.shader\./u),
+            sourcePath: source,
+          }),
+        ]),
+      );
+      expect(working.dirtyCheckpoint().textSources[source]).toMatchObject({
+        text: local,
+        diskRevision,
+        conflictBaseRevision: oldRevision,
+      });
+      const blocked = await controller.saveText(id, currentRevision, source, diskRevision, local);
+      expect(blocked.accepted).toBe(false);
+      expect(await readFile(physical, 'utf8')).toBe(external);
+      const kept = await controller.saveText(
+        id,
+        controller.currentRevision(id),
+        source,
+        diskRevision,
+        local,
+        true,
+      );
+      expect(kept.accepted, kept.error).toBe(true);
+      expect(await readFile(physical, 'utf8')).toBe(local);
+    } finally {
+      unsubscribe();
       await controller.disposeAndWait();
       sessions.dispose();
       await rm(root, { recursive: true, force: true });

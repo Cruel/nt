@@ -90,9 +90,28 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
     return Promise.resolve();
   }
   pending = Promise.resolve()
-    .then(() => window.noveltea.nativeProjectValidate(current.session, current.revision, force))
+    .then(() =>
+      window.noveltea.nativeProjectValidate(
+        current.session,
+        current.revision,
+        force,
+        current.projection,
+      ),
+    )
     .then((reply) => {
       if (token !== generation || key !== JSON.stringify(identity())) return;
+      if (
+        reply.projectSessionId !== undefined &&
+        (reply.projectSessionId !== current.session ||
+          reply.workingRevision !== current.revision ||
+          reply.projectionRevision !== current.projection)
+      )
+        return;
+      if (reply.validationStatus === 'superseded') {
+        completed = false;
+        notify();
+        return;
+      }
       // These findings describe native acknowledged *working* authoring state.
       // They are not evidence that any particular unsaved edit caused the issue.
       diagnostics = reply.diagnostics.map((diagnostic) => ({
@@ -100,7 +119,7 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
         observedAgainst: 'working' as const,
       }));
       visibleSession = current.session;
-      completed = true;
+      completed = reply.validationStatus === undefined || reply.validationStatus === 'complete';
       notify();
     })
     .catch((error: unknown) => {
@@ -118,6 +137,14 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
       notify();
     });
   return pending;
+}
+
+/** Physical byte changes can invalidate downstream evidence without changing
+ * a structured working revision. Use the ordinary settle path, not explicit
+ * Validate's immediate scheduling. */
+export function invalidateNativeProjectDiagnostics(): Promise<void> {
+  requested = '';
+  return refreshNativeProjectDiagnostics();
 }
 
 let consumers = 0;

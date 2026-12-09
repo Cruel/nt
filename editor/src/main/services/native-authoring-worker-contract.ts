@@ -21,6 +21,14 @@ export const nativeAuthoringDiagnosticSchema = z
   })
   .strict();
 
+export const nativeWorkingDiagnosticLocationsSchema = z
+  .object({
+    workingRevision: z.number().int().nonnegative(),
+    projectionId: z.string().min(1),
+    diagnostics: z.array(nativeAuthoringDiagnosticSchema),
+  })
+  .strict();
+
 const workingSnapshotFields = {
   workingRevision: z.number().int().nonnegative(),
   diskSourceRevision: z.string(),
@@ -603,7 +611,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
         workingValidationProjectionSchema,
-        z.array(nativeAuthoringDiagnosticSchema),
+        nativeWorkingDiagnosticLocationsSchema,
         nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
         z.null(),
@@ -611,6 +619,14 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ ...base, type: z.literal('failure'), error: z.string() }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('requestFailure'),
+      requestId: z.number().int().positive(),
+      error: z.string(),
+    })
+    .strict(),
 ]);
 
 export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [

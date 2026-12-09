@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { promises as fs, constants as fsConstants } from 'node:fs';
 import path from 'node:path';
+import { proveProjectSourceAbsent } from './project-source-absence';
 import {
   isSafeProjectAssetPath,
   type AssetData,
@@ -528,6 +529,14 @@ export class ActiveProjectSessionService {
           hadUtf8Bom,
         });
       } catch (error) {
+        if (
+          (error as NodeJS.ErrnoException).code === 'ENOENT' &&
+          (await proveProjectSourceAbsent(active.root, entry.projectRelativePath))
+        ) {
+          if (this.active !== active) return staleSessionResponse(entries);
+          results.push(unavailable(entry, 'source-absent', 'Text source does not exist.'));
+          continue;
+        }
         const code =
           error instanceof TextSourceReadFailure
             ? error.code

@@ -137,7 +137,7 @@ export interface RuntimeArtifactPathAdapter {
     entries: readonly {
       assetId: string;
       projectRelativePath: string;
-      expectedContentHash: Sha256Digest | null;
+      expectedContentHash: Sha256Digest | 'absent' | null;
     }[],
   ): Promise<
     readonly (
@@ -150,6 +150,7 @@ export interface RuntimeArtifactPathAdapter {
           byteLength?: number;
         }
       | { status: 'unavailable'; assetId: string }
+      | { status: 'absent'; assetId: string }
     )[]
   >;
 }
@@ -909,9 +910,14 @@ async function validateShaderOutputs(
       request !== undefined &&
       variants.includes(output.variant) &&
       output.sourceIdentity === expectedSource &&
-      output.dependencyRevisions.length === output.dependencies.length &&
+      output.dependencyRevisions.filter((revision) => revision.contentHash !== 'absent').length ===
+        output.dependencies.length &&
+      output.dependencyRevisions
+        .filter((revision) => revision.contentHash !== 'absent')
+        .every((revision, index) => revision.identity === output.dependencies[index]) &&
       output.dependencyRevisions.every(
-        (revision, index) => revision.identity === output.dependencies[index],
+        (revision) =>
+          revision.contentHash !== 'absent' || revision.identity.startsWith('project:/shaders/'),
       ) &&
       output.runtimePath.startsWith(`project:/shaders/derived/${output.variant}/`) &&
       /^sha256:[0-9a-f]{64}$/.test(output.byteHash) &&
@@ -953,7 +959,7 @@ async function validateShaderOutputs(
     seen.add(key);
     accepted.push(output);
   }
-  const projectDependencies = new Map<string, Sha256Digest>();
+  const projectDependencies = new Map<string, Sha256Digest | 'absent'>();
   for (const output of accepted)
     for (const dependency of output.dependencyRevisions) {
       if (!dependency.identity.startsWith('project:/')) continue;
@@ -998,7 +1004,10 @@ async function validateShaderOutputs(
       const byId = new Map(observed.map((entry) => [entry.assetId, entry]));
       for (const entry of entries) {
         const result = byId.get(entry.assetId);
-        if (result?.status === 'ready' && result.contentHash === entry.expectedContentHash)
+        if (
+          (entry.expectedContentHash === 'absent' && result?.status === 'absent') ||
+          (result?.status === 'ready' && result.contentHash === entry.expectedContentHash)
+        )
           continue;
         diagnostics.push(
           createProjectValidationDiagnostic({

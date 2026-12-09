@@ -2208,7 +2208,18 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         validation_invalidated_owners_.insert("project");
     std::set<std::string> presentation_only_updates;
     std::string invalid_manifest;
-    if (validation_pending_source_revisions_.contains("project.yaml")) {
+    if (const auto pending = validation_pending_source_revisions_.find("project.yaml");
+        pending != validation_pending_source_revisions_.end() &&
+        pending->second != source_->snapshot().disk_source_revision) {
+        if (editor_source_observation_) {
+            auto result = source_->snapshot();
+            result.valid = false;
+            result.diagnostics = {{"/", "source.conflict",
+                                   "Project manifest changed on disk; reconcile before validation."}};
+            result.diagnostics.back().source_path = "project.yaml";
+            validation_snapshot_.reset();
+            return result;
+        }
         if (source_->snapshot().dirty) {
             invalid_manifest = "Project manifest changed on disk while local edits are pending.";
         } else {
@@ -4601,6 +4612,9 @@ void ProjectSession::reindex_asset_consumers(std::string_view asset_id)
 SourceObservation ProjectSession::observe_sources()
 {
     auto observed = source_authority_->observe();
+    if (editor_source_observation_)
+        for (const auto& [path, revision] : observed.delta_revisions)
+            pending_editor_source_revisions_.insert_or_assign(path, revision);
     // A clean-ledger hit intentionally defers materializing its contributor
     // graph while the sources are unchanged. On the first physical mutation,
     // however, the old YAML owners must be available *before* we decide
@@ -4794,6 +4808,34 @@ SourceObservation ProjectSession::observe_sources()
     return observed;
 }
 
+SourceObservation ProjectSession::observe_editor_sources()
+{
+    auto observed = observe_sources();
+    if (!observed.authoritative || !observed.scoped_authority)
+        return observed;
+    // Internal semantic/physical reads may have consumed these deltas.
+    // Publish each latest verified identity exactly once to the editor.
+    // Added/changed both trigger the same native owner reconciliation.
+    const auto* current = source_authority_->scoped_revisions_view();
+    if (!current)
+        return observed;
+    for (const auto& [path, revision] : pending_editor_source_revisions_) {
+        (void)revision;
+        if (observed.delta_revisions.contains(path))
+            continue;
+        const auto found = current->find(path);
+        const auto latest = found == current->end() ? "absent" : found->second;
+        observed.delta_revisions.emplace(path, latest);
+        if (latest == "absent")
+            observed.delta.removed.push_back(path);
+        else
+            observed.delta.changed.push_back(path);
+    }
+    pending_editor_source_revisions_.clear();
+    observed.unchanged = observed.delta_revisions.empty();
+    return observed;
+}
+
 bool ProjectSession::repairable_raw_record(std::string_view relative_path) const
 {
     const std::string path(relative_path);
@@ -4929,9 +4971,21 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
         // cannot silently overwrite another writer's changes.
         const bool latest_revision_authorized =
             !disk_precondition.empty() && disk_precondition == actual_revision;
+        // Observation removes a deleted source from the physical text index,
+        // but must not remove an acknowledged dirty overlay. Reconciliation
+        // can retain that overlay against the newly verified absent baseline.
+        if (latest_revision_authorized && text_source_overlays_.contains(path) &&
+            !text_disk_revisions_.contains(path)) {
+            text_source_paths_.insert(path);
+            text_disk_revisions_.emplace(path, actual_revision);
+        }
         const bool adopting_disk = latest_revision_authorized && source_text == disk;
+        const auto overlay_baseline = text_overlay_disk_revisions_.find(path);
         const bool rebasing_source =
-            latest_revision_authorized && actual_revision != text_disk_revisions_.at(path);
+            latest_revision_authorized &&
+            (actual_revision != text_disk_revisions_.at(path) ||
+             (overlay_baseline != text_overlay_disk_revisions_.end() &&
+              overlay_baseline->second != actual_revision));
         if (!disk_precondition.empty() && disk_precondition != text_disk_revisions_.at(path) &&
             !latest_revision_authorized)
             throw std::runtime_error("Native Project text-source recovery conflict for " + path);

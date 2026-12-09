@@ -508,6 +508,7 @@ napi_value call(napi_env env, napi_callback_info info)
             auto project = ProjectSession::open_editor(string_arg(env, argv[0]), error);
             if (!project)
                 throw std::runtime_error("Native Project open failed: " + error);
+            project->enable_editor_source_observation();
             auto handle = std::make_unique<Session>();
             handle->project = std::move(project);
             handle->root = std::filesystem::canonical(string_arg(env, argv[0]));
@@ -917,7 +918,7 @@ napi_value call(napi_env env, napi_callback_info info)
             if (argc != 1)
                 throw std::runtime_error("observe takes only the session handle.");
             return js_string(
-                env, observation_json(session, session.project->observe_sources()).to_string());
+                env, observation_json(session, session.project->observe_editor_sources()).to_string());
         }
         if (name == "coverageLost") {
             session.project->source_watch_coverage_lost();

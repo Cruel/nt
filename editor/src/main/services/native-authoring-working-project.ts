@@ -18,6 +18,10 @@ import type {
   NativeSemanticGraphReply,
 } from './native-authoring-worker-contract';
 import type { NativeAuthoringSessionBridge } from './native-authoring-session-bridge';
+import type {
+  WorkingValidationDiagnostic,
+  WorkingValidationProjection,
+} from '../../shared/working-validation-worker-contract';
 import type { z } from 'zod';
 import {
   nativeAuthoringResultSchema,
@@ -405,6 +409,44 @@ export class NativeAuthoringWorkingProject {
     });
   }
 
+  async workingValidationProjection() {
+    return this.serial(async () => {
+      if (!this.view) throw new Error('Native working Project has not opened.');
+      const expectedRevision = this.view.workingRevision;
+      return this.bridge.request({ operation: 'workingValidationProjection', expectedRevision });
+    });
+  }
+
+  async observeValidationSources() {
+    return this.serial(async () => {
+      const result = await this.bridge.request({ operation: 'observe' });
+      if (!result || !('authoritative' in result))
+        throw new Error('Native validation source observation is unavailable.');
+      return result;
+    });
+  }
+
+  hasStagedTextSource(path: string): boolean {
+    return this.retainedTextSources.has(path);
+  }
+
+  async locateWorkingDiagnostics(
+    projection: WorkingValidationProjection,
+    diagnostics: WorkingValidationDiagnostic[],
+  ) {
+    return this.serial(async () => {
+      if (this.view?.workingRevision !== projection.workingRevision)
+        throw new Error('Stale working diagnostic revision.');
+      const result = await this.bridge.request({
+        operation: 'locateWorkingDiagnostics',
+        expectedRevision: projection.workingRevision,
+        projectionId: projection.projectionId,
+        diagnostics,
+      });
+      return result.diagnostics;
+    });
+  }
+
   /** Native-owned, immutable-by-publication semantic graph for the active
    * working generation. No TypeScript authoring graph is consulted. */
   async semanticGraph(knownGraphGeneration?: undefined): Promise<NativeSemanticGraph>;
@@ -529,8 +571,14 @@ export class NativeAuthoringWorkingProject {
 
   /** Bring one verified external source into the dirty Project, without losing
    * local fields. Conflicts remain unresolved until Use Disk or Keep Mine. */
-  async reconcile(owner: string): Promise<PatchResult> {
+  async reconcile(owner: string, expectedWorkingRevision?: number): Promise<PatchResult> {
     return this.serial(async () => {
+      if (
+        expectedWorkingRevision !== undefined &&
+        this.view?.workingRevision !== expectedWorkingRevision
+      )
+        throw new Error('Stale native Project reconciliation revision.');
+      if (owner.startsWith('source:')) return this.reconcileTextBaseline(owner.slice(7));
       const result = await this.bridge.request({ operation: 'reconcile', owner });
       if (!result || !('accepted' in result))
         throw new Error('Native Project did not return a reconciliation result.');
@@ -552,6 +600,56 @@ export class NativeAuthoringWorkingProject {
       }
       return result;
     });
+  }
+
+  private async reconcileTextBaseline(path: string): Promise<PatchResult> {
+    if (!this.view) throw new Error('Native working Project has not opened.');
+    const retained = this.retainedTextSources.get(path);
+    const unchanged = (): PatchResult => ({
+      accepted: true,
+      error: '',
+      snapshot: this.snapshot()!,
+      affectedRecords: [],
+      diagnosticsAdded: [],
+      diagnosticsRemoved: [],
+    });
+    // Never use an observer hint as authorization to open an arbitrary file.
+    // Only previously acknowledged overlays can enter this path.
+    if (!retained) return unchanged();
+    const revision = await this.bridge.currentTextSourceRevision(path);
+    if (revision === retained.diskRevision) return unchanged();
+    const result = await this.bridge.request(
+      revision === 'absent'
+        ? {
+            operation: 'recoverDeletedTextSource',
+            expectedRevision: this.view.workingRevision,
+            path,
+            text: retained.text,
+            diskPrecondition: 'absent',
+          }
+        : {
+            operation: 'stageTextSource',
+            expectedRevision: this.view.workingRevision,
+            path,
+            text: retained.text,
+            diskPrecondition: revision,
+          },
+    );
+    if (!result || !('accepted' in result))
+      throw new Error('Native text reconciliation response is unavailable.');
+    if (!result.accepted) return result;
+    if (result.textSourceStaged === undefined || result.textSourceDiskRevision !== revision)
+      throw new Error('Native text reconciliation omitted the current baseline proof.');
+    this.view = this.mergeSnapshot(result.snapshot);
+    if (result.textSourceStaged)
+      this.retainedTextSources.set(path, {
+        ...retained,
+        diskRevision: revision,
+        conflictBaseRevision: retained.conflictBaseRevision ?? retained.diskRevision,
+      });
+    else this.retainedTextSources.delete(path);
+    this.checkpointDirtyWorkingState();
+    return { ...result, snapshot: this.view, affectedRecords: [`source:${path}`] };
   }
 
   /** Reuse the native recovery conflict boundary for an externally edited

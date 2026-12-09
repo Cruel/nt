@@ -49,9 +49,11 @@ import {
 } from '@/project/native-external-projection';
 import {
   currentNativeProjectDiagnostics,
+  invalidateNativeProjectDiagnostics,
   refreshNativeProjectDiagnostics,
   useNativeProjectDiagnostics,
 } from '@/project/native-project-diagnostics';
+import { nativeTextReconciliationOwner } from '../../shared/native-external-source-owners';
 import {
   externalConflictDiagnostic,
   reconcileExternalProjectChange,
@@ -1411,7 +1413,16 @@ export function WorkspacePage() {
               setBottomPanelVisible(true);
             }
           }
-          const owners = nativeOwnersForChangedSources(event.authoringChangedPaths);
+          const owners = [
+            ...(event.nativeReconciliationOwners ?? []),
+            ...nativeOwnersForChangedSources(event.authoringChangedPaths),
+            ...[
+              ...new Set([...(event.sourceChangedPaths ?? []), ...event.assetChangedPaths]),
+            ].flatMap((path) => {
+              const owner = nativeTextReconciliationOwner(path);
+              return owner ? [owner] : [];
+            }),
+          ];
           if (owners.length) {
             void useCommandStore
               .getState()
@@ -1474,9 +1485,13 @@ export function WorkspacePage() {
                   const current = useProjectStore.getState().document;
                   if (current) void runAssetAudit(current as AuthoringProject);
                 }
+                if (result.ok) void invalidateNativeProjectDiagnostics();
               });
           } else if (event.assetChangedPaths.length) {
             void runAssetAudit(latestProject);
+            void invalidateNativeProjectDiagnostics();
+          } else if (event.sourceChangedPaths?.length) {
+            void invalidateNativeProjectDiagnostics();
           }
           return;
         }

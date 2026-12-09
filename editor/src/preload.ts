@@ -144,13 +144,22 @@ const api: NovelTeaElectronApi = {
     ),
   nativeProjectFlushWorkingSources: (projectSessionId) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_FLUSH_WORKING_SOURCES, projectSessionId),
-  nativeProjectValidate: (projectSessionId, expectedRevision, fullStages) =>
+  nativeProjectValidate: (projectSessionId, expectedRevision, fullStages, projectionRevision) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
       projectSessionId,
       expectedRevision,
       fullStages ?? false,
+      projectionRevision,
     ),
+  onNativeProjectValidation: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      result: import('./shared/editor-tooling').NativeProjectValidationResponse,
+    ) => callback(result);
+    ipcRenderer.on(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, listener);
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, listener);
+  },
   nativeProjectSemanticGraph: (projectSessionId, expectedRevision, knownGraphGeneration) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,

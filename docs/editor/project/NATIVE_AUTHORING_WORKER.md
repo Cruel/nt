@@ -28,12 +28,12 @@ checks for intervening edits. Renderer Project switches request candidate admiss
 closing the incumbent, and only discard incumbent tabs after success. Native diagnostic source
 locations survive main classification and can navigate to the source-file editor.
 
-The explicit Editor Validate action runs the standalone native CLI's downstream physical stages
-against a disposable copy with acknowledged native dirty revisions replayed and committed by a
-separate native worker. The original Project files remain untouched. Automatic per-edit native
-diagnostics continue to use fast semantic `validateWorking`, not full shader/font/portable-source
-validation. The source generation and Project identity are rechecked on completion. See
-`PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the readiness and performance distinction.
+Automatic editor validation and explicit Validate share the native semantic stage and a
+session-owned persistent downstream validation worker. Automatic downstream passes settle for
+250 ms and coalesce pending edits before constructing the full detached projection; explicit Validate skips that delay. No working Project
+copy or temporary Save is required. The source generation and Project identity are rechecked
+before publication. Pre-admission Project Candidate repair instead uses the saved CLI validation
+adapter. See `PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the validation boundary.
 Native staged shader `.sc` files share the same recovery and exact-revision Save transport as
 Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes change.
 
@@ -48,8 +48,15 @@ writer lock. It imports independent shader/font evidence read-only and writes sh
 only under `.noveltea/cache/editor-working-shaders/`. The isolated cache has a working-only
 writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
 compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
-working YAML, without inventing coordinates for missing sources. Production main-process
-routing and scheduling onto this seam are the separate #745 integration.
+working YAML, without inventing coordinates for missing sources. The main-process controller
+owns the subprocess and publishes pending and terminal validation status with session, working
+revision and renderer projection identity. The existing validation request awaits a terminal
+result; progressive renderer consumption is the #746 integration. Physical drift is reconciled
+through the revisioned native owner, retaining dirty fields and staged text conflicts. A changed
+renderer revision supersedes the older pass; unchanged revisions retry once and fail closed on
+repeated drift. Native observations consumed by validation are retained for renderer reconciliation.
+The Electron quit guard awaits the validation child's graceful shutdown or bounded termination;
+`node editor/scripts/certify-working-validation-quit.mjs` certifies this with an unresponsive child.
 
 The host-only Node-API Project adapter lives in
 `tools/project_authoring/authoring_node_addon.cpp`. It owns the current

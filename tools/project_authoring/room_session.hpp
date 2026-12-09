@@ -543,6 +543,10 @@ public:
     // Certified physical changes are separate from working-state mutation; #495
     // will reconcile these paths into the resident editor/daemon Project model.
     SourceObservation observe_sources();
+    // The editor observer must receive changes even if validation or another
+    // native operation was first to observe them.
+    void enable_editor_source_observation() { editor_source_observation_ = true; }
+    SourceObservation observe_editor_sources();
     bool fence_observed_sources() { return source_authority_->fence(); }
     bool source_watcher_proof_available() const noexcept
     {
@@ -575,6 +579,8 @@ public:
     }
 
 private:
+    bool editor_source_observation_ = false;
+    std::map<std::string, std::string> pending_editor_source_revisions_;
     struct ResidentSemanticGraph;
     std::optional<std::map<std::string, std::string>> working_validation_exact_revisions();
     struct WorkingValidationAdmission {

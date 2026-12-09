@@ -214,8 +214,15 @@ parent.on('message', (raw: unknown) => {
     return;
   }
   if (stopped || !binding || handle === undefined) return;
+  let validationRequestId: number | undefined;
   try {
     const command = nativeAuthoringCommandSchema.parse(raw);
+    if (
+      command.operation === 'validateWorking' ||
+      command.operation === 'workingValidationProjection' ||
+      command.operation === 'locateWorkingDiagnostics'
+    )
+      validationRequestId = command.requestId;
     let result: NativeAuthoringEvent & { type: 'response' };
     switch (command.operation) {
       case 'semanticGraph': {
@@ -270,18 +277,22 @@ parent.on('message', (raw: unknown) => {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeAuthoringDiagnosticSchema
-            .array()
-            .parse(
-              JSON.parse(
-                binding.locateWorkingDiagnostics(
-                  handle,
-                  command.expectedRevision,
-                  command.projectionId,
-                  JSON.stringify(command.diagnostics),
+          result: {
+            workingRevision: command.expectedRevision,
+            projectionId: command.projectionId,
+            diagnostics: nativeAuthoringDiagnosticSchema
+              .array()
+              .parse(
+                JSON.parse(
+                  binding.locateWorkingDiagnostics(
+                    handle,
+                    command.expectedRevision,
+                    command.projectionId,
+                    JSON.stringify(command.diagnostics),
+                  ),
                 ),
               ),
-            ),
+          },
         };
         break;
       case 'validateClean':
@@ -598,6 +609,13 @@ parent.on('message', (raw: unknown) => {
     }
     send(result);
   } catch (error) {
-    fail(error);
+    if (validationRequestId !== undefined) {
+      send({
+        ...identity,
+        type: 'requestFailure',
+        requestId: validationRequestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } else fail(error);
   }
 });

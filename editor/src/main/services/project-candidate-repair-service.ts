@@ -11,7 +11,7 @@ import type {
   CandidateRepairSource,
   CandidateRepairStatus,
 } from '../../shared/project-candidate-repair';
-import { runNativeValidation } from './native-working-stage-validation';
+import { runNativeValidation } from './native-saved-cli-validation';
 
 const MAX_SOURCE_BYTES = 4 * 1024 * 1024;
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
