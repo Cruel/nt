@@ -273,7 +273,12 @@ function lowerAuthoringProject(project: AuthoringProject): LoweringResult {
             makeDiagnostic(diagnostic.code, 'error', diagnostic.path, diagnostic.message),
           ),
         );
-        if (remainingPrograms.draft) return { diagnostics, project: remainingPrograms.draft };
+        if (remainingPrograms.draft) {
+          // Spatial Text sources must share the post-managed-Lua Message ID
+          // table used by the emitted localization catalogs.
+          Object.assign(remainingPrograms.draft, lowerSpatialAuthoringProject(loweringProject));
+          return { diagnostics, project: remainingPrograms.draft };
+        }
       }
     }
     return { diagnostics };
@@ -370,7 +375,6 @@ export function compileAuthoringProjectValue(
     return finish(context);
   }
 
-  Object.assign(lowered.project, lowerSpatialAuthoringProject(project));
   const resourceDiagnostics = validateResourceClosure(lowered.project);
   context.diagnostics.push(...resourceDiagnostics);
   addStage(context, 'collect-resources', hasErrors(resourceDiagnostics) ? 'failed' : 'completed');

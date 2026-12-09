@@ -33,6 +33,8 @@ std::vector<std::byte> package_fixture(std::string version, bool spatial = false
             R"([{"id":"world","space":"world-3d","nodes":[
                  {"id":"camera","camera":{"projection":"perspective-3d"}}
             ]}])");
+        project["roomStageMounts"]["start"] =
+            nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
     }
     PackageExportOptions options;
     options.project_name = "Bootstrap Fixture";

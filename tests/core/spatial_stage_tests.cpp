@@ -120,7 +120,7 @@ CompiledProject scene_project(bool composition_mounts = false, bool composition_
             },"nodes":[{"id":"child","bindings":{"visible":"visible"}}]}
         ])json");
         document["roomStageMounts"] = nlohmann::json::parse(R"json(
-            {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
+            {"start":[],"tower":[],"hall":[{"slotId":"main","stage":{"kind":"stage","id":"canvas"}}]}
         )json");
     }
     auto decoded = decode_compiled_project(document, "scene-program.json");

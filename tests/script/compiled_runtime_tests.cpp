@@ -955,7 +955,7 @@ TEST_CASE("compiled runtime certifies room placement and map text Lua")
     RuntimeFixture runtime;
 
     auto invalid_placement = fixture("scene-program");
-    invalid_placement["definitions"]["rooms"][0]["placements"][0]["presentation"]["label"] = {
+    invalid_placement["roomStageMounts"]["hall"][0]["slotClaims"][0]["label"] = {
         {"markup", "plain"},
         {"source", {{"kind", "lua-expression"}, {"source", "local ="}}},
     };

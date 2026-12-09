@@ -16,6 +16,7 @@ public:
     unsigned compose_calls = 0;
     unsigned stage_calls = 0;
     unsigned other_calls = 0;
+    std::optional<StageMountSlotId> resolved_slot;
     Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>
     invoke(const runtime::ScriptInvocationRequest&, const runtime::RuntimeCapabilitySet&) override
     {
@@ -37,8 +38,9 @@ public:
         CHECK(capabilities.profile() == runtime::RuntimeCapabilityProfile::RoomComposition);
         if (request.hook == runtime::ProjectHookKind::StageResolve) {
             CHECK(compose_calls == 0);
-            CHECK(request.target == "shared");
+            CHECK((request.target == "shared" || request.target == "room:start:default"));
             REQUIRE(request.stage_slot);
+            resolved_slot = request.stage_slot;
             auto* draft = capabilities.room_composition_draft();
             REQUIRE(draft);
             REQUIRE(draft->set_stage_node_position(*request.stage_slot, "sprite", {10, 0, 0}));
@@ -50,8 +52,7 @@ public:
         if (stage_calls) {
             auto* draft = capabilities.room_composition_draft();
             REQUIRE(draft);
-            REQUIRE(draft->set_stage_node_position(StageMountSlotId::create("world").value(),
-                                                   "sprite", {20, 0, 0}));
+            REQUIRE(draft->set_stage_node_position(*resolved_slot, "sprite", {20, 0, 0}));
         }
         ++compose_calls;
         return Result<runtime::ProjectHookInvocationResult,
@@ -81,7 +82,7 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
 {
     auto document = room_project();
     bool explicit_stage = false;
-    SECTION("legacy Room") {}
+    SECTION("inline Room Stage") { document["stages"][0]["nodes"].push_back({{"id", "sprite"}}); }
     SECTION("authored continuous Stage")
     {
         explicit_stage = true;
@@ -111,7 +112,7 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
     REQUIRE(resolved);
     CHECK(resolved.value().presentation.visit == visit);
     CHECK(scripts.compose_calls == 1);
-    CHECK(scripts.stage_calls == (explicit_stage ? 1 : 0));
+    CHECK(scripts.stage_calls == 1);
     CHECK(scripts.other_calls == 0);
     CHECK_FALSE(runtime.state().room_visit());
     CHECK(runtime.state().room_visits(room) == 0);
@@ -141,9 +142,10 @@ TEST_CASE("Detached Room resolution uses initial world and compose without enter
     REQUIRE(stages);
     CHECK(stages.value().snapshot().stages.size() == 1);
     CHECK(stages.value().snapshot().outputs.size() == 1);
-    if (explicit_stage) {
-        const auto key = StageNodeKey{{source.owner, StageMountSlotId::create("world").value()},
-                                      {{}, {StageNodeId::create("sprite").value()}}};
+    {
+        const auto key = StageNodeKey{
+            {source.owner, StageMountSlotId::create(explicit_stage ? "world" : "default").value()},
+            {{}, {StageNodeId::create("sprite").value()}}};
         REQUIRE(stages.value().resolve(key));
         CHECK(stages.value().resolve(key)->authored_transform.position.x == 20);
         CHECK(stages.value().snapshot().stages.front().key.owner == source.owner);

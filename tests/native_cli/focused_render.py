@@ -671,9 +671,10 @@ data:
     type: integer
     nullable: false
     value: 23""").replace(
-                    '    color: "#071018"', '    color: "#071018"\n    asset: missing-query-only-image'))
+                    '            visualColor: "#071018"', '            visual: {kind: image, image: missing-query-only-image}'))
                 room = lab / "records/rooms/properties-and-traits.yaml"
-                room.write_text(room.read_text().replace("  exits:\n", """  scriptHooks:
+                room_text = room.read_text()
+                room_text = room_text.replace("  exits:\n", """  scriptHooks:
     - hook: resolve
       handler:
         module: static-render-compose
@@ -682,75 +683,70 @@ data:
       handler:
         module: static-render-compose
         export: forbidden
-  props:
-    - id: static-conditional-marker
-      placementId: static-conditional-marker
-      asset: pilot-button-sprite
-      order: 100
-      condition:
-        kind: all
-        conditions:
-          - kind: variable-comparison
-            variable: world-composition-enabled
-            operator: truthy
-          - kind: property-comparison
-            owner:
-              kind: room
-              room: feature-lab-home
-            propertyId: static-query-witness
-            operator: equal
-            value: 23
-          - kind: trait-presence
-            owner:
-              kind: interactable
-              interactable:
-                $ref:
-                  registry: interactableInstances
-                  id: state-specimen-instance
-            trait: lab-layered
-            present: true
-          - kind: location-comparison
-            subject:
-              kind: character
-              character: state-witness
-            operator: equal
-            location:
-              kind: room
-              room:
-                kind: room
-                room: properties-and-traits
-          - kind: inventory-quantity-comparison
-            inventory:
-              kind: owner-inventory
-              owner:
-                kind: interactable
-                interactable:
-                  $ref:
-                    registry: interactableInstances
-                    id: workbench-aggregate-bin
-              inventoryId: pocket
-            matcher:
-              definition: lab-supply
-              traits: []
-              properties: []
-            operator: equal
-            quantity: 3
-          - kind: lua-predicate
-            source: noveltea.project.character('state-witness'):prop('shared-state') == 7
-            additionalDependencies:
-              targets: []
   exits:
-""").replace("  placements:\n", """  placements:
-    - id: static-conditional-marker
-      bounds:
-        x: 0.02
-        "y": 0.82
-        width: 0.1
-        height: 0.12
-      presentation:
-        label: null
-        layout: null
-"""))
+""", 1)
+                room_text = room_text.replace("        cast:\n", """          - id: static-conditional-marker
+            transform: {position: [38.4, 885.6, 0]}
+            bounds: {x: 0, "y": 0, width: 192, height: 129.6}
+            visual: {kind: image, image: pilot-button-sprite}
+            painterOrder: 100
+            visible: false
+        cast:
+""", 1)
+                room_text = room_text.replace("            condition: always\n", """            condition:
+              kind: all
+              conditions:
+                - kind: variable-comparison
+                  variable: world-composition-enabled
+                  operator: truthy
+                - kind: property-comparison
+                  owner:
+                    kind: room
+                    room: feature-lab-home
+                  propertyId: static-query-witness
+                  operator: equal
+                  value: 23
+                - kind: trait-presence
+                  owner:
+                    kind: interactable
+                    interactable:
+                      $ref:
+                        registry: interactableInstances
+                        id: state-specimen-instance
+                  trait: lab-layered
+                  present: true
+                - kind: location-comparison
+                  subject:
+                    kind: character
+                    character: state-witness
+                  operator: equal
+                  location:
+                    kind: room
+                    room:
+                      kind: room
+                      room: properties-and-traits
+                - kind: inventory-quantity-comparison
+                  inventory:
+                    kind: owner-inventory
+                    owner:
+                      kind: interactable
+                      interactable:
+                        $ref:
+                          registry: interactableInstances
+                          id: workbench-aggregate-bin
+                    inventoryId: pocket
+                  matcher:
+                    definition: lab-supply
+                    traits: []
+                    properties: []
+                  operator: equal
+                  quantity: 3
+                - kind: lua-predicate
+                  source: noveltea.project.character('state-witness'):prop('shared-state') == 7
+                  additionalDependencies:
+                    targets: []
+""", 1)
+                room.write_text(room_text)
                 (lab / "records/scripts/static-render-compose.yaml").write_text(
                     "id: static-render-compose\nlabel: Static render compose\ndata:\n"
                     "  source:\n    kind: project-file\n    path: scripts/static-render-compose.lua\n")
@@ -764,11 +760,11 @@ local function compose(_, presentation)
   assert(shared == 7 and has_shared and shared_err == nil)
   local enabled, found, problem = Game.prop('world-composition-enabled')
   assert(found and problem == nil)
-  assert(presentation.set_character_visible('state-witness', enabled))
+  assert(noveltea.stage_presentation.set_node_visible('default', 'static-conditional-marker', enabled))
 end
 return { compose = compose, forbidden = function() error('Room lifecycle ran') end }
 """)
-                # The false condition and compose hook both hide a distinct
+                # The false cast condition and resolve hook both hide a distinct
                 # occurrence. Toggle only the authored initial property:
                 # no gameplay entry, state override or simulation.
                 render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
@@ -777,8 +773,8 @@ return { compose = compose, forbidden = function() error('Room lifecycle ran') e
                 variable.write_text(variable.read_text().replace("value: false", "value: true"))
                 render("room", "properties-and-traits", "--width", "480", "--time-ms", "250")
                 _, _, shown = decode_png(output)
-                for name, bounds in (("conditional prop", (10, 222, 57, 253)),
-                                     ("composed character", (337, 82, 431, 228))):
+                for name, bounds in (("resolved Stage marker", (10, 222, 57, 253)),
+                                     ("conditional Stage cast", (337, 82, 431, 228))):
                     x0, y0, x1, y1 = bounds
                     require(any(pixel(hidden, width, x, y) != pixel(shown, width, x, y)
                                 for y in range(y0, y1) for x in range(x0, x1)),

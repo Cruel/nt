@@ -3,27 +3,22 @@ label: Foyer
 traits: []
 data:
   displayName: Foyer
-  background:
-    asset: backdrop
-    materialApplication:
-      material: fixture-material
-      parameters: {}
-      textures: {}
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            materialApplication: {material: fixture-material, parameters: {}, textures: {}}
+          - id: hud
+            canvasLayout: {layout: fixture-hud, mode: screen}
   description:
     source:
       kind: inline
       text: A fixture with [b]rich text[/b].
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  overlays:
-    - id: hud
-      layout: fixture-hud
   scriptHooks:
     - hook: after-enter
       handler:

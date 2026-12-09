@@ -417,6 +417,7 @@ std::string navigable_compiled_project_fixture()
           {"target", {{"kind", "room"}, {"id", "hall"}}},
           {"transition", nullptr}}});
     rooms.push_back(std::move(hall));
+    project["roomStageMounts"]["hall"] = nlohmann::json::array();
     return project.dump();
 }
 
@@ -535,6 +536,8 @@ TEST_CASE("Package and loose gameplay load require host support for a 3D Stage")
         R"([{"id":"world","space":"world-3d","nodes":[
              {"id":"camera","camera":{"projection":"perspective-3d"}}
         ]}])");
+    project["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"world","stage":{"kind":"stage","id":"world"}}])");
     const auto gameplay = project.dump();
     const auto source = runtime_package_source(gameplay);
     const auto package = runtime::resolve_running_game_package_source(source, "game.ntpkg");

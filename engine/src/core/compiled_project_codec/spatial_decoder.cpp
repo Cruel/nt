@@ -1053,13 +1053,13 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                                : std::nullopt;
             bool valid = false;
             auto condition = decode_optional_condition(decoder, *item, p, valid);
-            if (layout && screen && condition && valid) {
+            if (layout && screen && valid) {
                 auto order = result.canvas.painter_order;
                 if (const auto* raw = field(*item, "order"))
                     order = decoder.integer<std::int32_t>(*raw, pointer_child(p, "order"))
                                 .value_or(order);
-                result.canvas_layout =
-                    StageNode::CanvasLayout{*layout, *screen, std::move(*condition), order};
+                result.canvas_layout = StageNode::CanvasLayout{
+                    *layout, *screen, condition.value_or(Condition{}), order};
             }
         }
     }

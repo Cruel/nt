@@ -648,8 +648,13 @@ TEST_CASE("audio Room Anchor Pan Source resolves from effective Room geometry")
     REQUIRE_FALSE(document.is_discarded());
     auto& start = document["definitions"]["rooms"][1];
     REQUIRE(start["id"] == "start");
-    start["anchors"] = nlohmann::json::array(
-        {{{"id", "door"}, {"bounds", {{"x", 0.7}, {"y", 0.2}, {"width", 0.2}, {"height", 0.4}}}}});
+    auto stage = std::ranges::find_if(
+        document["stages"], [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != document["stages"].end());
+    (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"door","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":432},
+        "transform":{"position":[1344,216,0]}
+    })"));
     auto decoded = decode_compiled_project(document, "audio-room-anchor.json");
     REQUIRE(decoded);
     auto project = std::move(decoded).value();

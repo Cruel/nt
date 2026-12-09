@@ -333,6 +333,7 @@ TEST_CASE("Current Room Composition binding yields to a matching Scene wait",
          "target":{"kind":"room","id":"other"},"transition":null,"onRejected":[]}
     ])json");
     rooms.push_back(std::move(other));
+    doc["roomStageMounts"]["other"] = nlohmann::json::array();
     doc["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
         {"instance":{"compositionInstances":[],"terminal":["a"]},
          "signalId":"selected","target":{"kind":"exit","id":"leave"}}

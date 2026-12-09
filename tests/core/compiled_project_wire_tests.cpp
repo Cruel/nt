@@ -301,7 +301,8 @@ TEST_CASE("Stage slot claims derive one semantic placement and Interactable occu
           "zoom":1.1,"containment":{"x":0,"y":0,"width":1000,"height":1000}}},
         {"id":"left-anchor","anchor":true,"bounds":{"x":100,"y":200,"width":100,"height":200}},
         {"id":"key-slot","transform":{"position":[100,200,0]},
-         "bounds":{"x":0,"y":0,"width":200,"height":200},"painterOrder":10}
+         "bounds":{"x":0,"y":0,"width":200,"height":200},"painterOrder":10,
+         "canvasLayout":{"layout":{"kind":"layout","id":"hud-inline"},"mode":"bounds","order":1024}}
       ]}
     )");
     document["roomStageMounts"]["start"] = nlohmann::json::parse(R"(
@@ -324,6 +325,9 @@ TEST_CASE("Stage slot claims derive one semantic placement and Interactable occu
         CHECK(anchor->bounds.x == Catch::Approx(0.1));
         REQUIRE(room->placements.size() == 1);
         CHECK(room->placements.front().id.text() == "key-placement");
+        REQUIRE(room->placements.front().presentation.layout);
+        CHECK(room->placements.front().presentation.layout->text() == "hud-inline");
+        CHECK(room->placements.front().presentation.layout_order == 1024);
         CHECK(room->placements.front().bounds.x > 0.0999);
         CHECK(room->placements.front().bounds.x < 0.1001);
         REQUIRE(room->interactables.size() == 1);
@@ -357,6 +361,11 @@ TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera co
             "cursor":{"kind":"system","cursor":"pointer"}}]}
       ]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"backdrop"}}])");
+
     SECTION("decode")
     {
         auto project = decode_compiled_project(document);
@@ -404,6 +413,11 @@ TEST_CASE("Named planar Input Regions decode normalized geometry without replaci
          ]}
       ]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     const auto& attachments =
@@ -457,6 +471,11 @@ TEST_CASE("Indexed Input Regions require distinct nonzero keys and Nearest asset
          ]}
       ]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     const auto& region = std::get<InputRegion>(
@@ -512,6 +531,11 @@ TEST_CASE("Explicit Input Region highlight masks have tolerance-independent grap
          ]}
       ]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     const auto& graph = *project.value().feature_contract();
@@ -702,6 +726,11 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
          {"id":"mount","composition":{"kind":"composition","id":"component"},
           "inputs":{"shown":false}}]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
     auto project = decode_compiled_project(document);
     REQUIRE(project);
     const auto& definitions = *project.value().spatial();
@@ -748,6 +777,11 @@ TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[{"id":"body"}]}
     ])");
+    for (const auto& room : document["definitions"]["rooms"])
+        document["roomStageMounts"][room["id"].get<std::string>()] = nlohmann::json::array();
+    document["roomStageMounts"]["start"] =
+        nlohmann::json::parse(R"([{"slotId":"probe","stage":{"kind":"stage","id":"canvas"}}])");
+
     auto inline_track = track;
     inline_track["root"]["target"] = nlohmann::json::array({"body"});
     document["stages"][0]["motionTracks"] = nlohmann::json::array({inline_track});

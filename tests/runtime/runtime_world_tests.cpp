@@ -110,8 +110,9 @@ void bind_hall_drop_surface(RuntimeWorld& world, const core::CompiledProject& pr
     auto occurrences = std::make_shared<core::StageOccurrences>();
     const core::StageMountKey mount{core::RoomPresentationOwner{id<core::RoomId>("hall")},
                                     id<core::StageMountSlotId>("default")};
-    REQUIRE(occurrences->recompose(*project.spatial(),
-                                   {{mount, id<core::StageId>("room:hall:default")}}));
+    REQUIRE(occurrences->recompose(
+        *project.spatial(),
+        {{mount, core::StageId::create_inline_stage("hall", "default").value()}}));
     auto evaluated = core::evaluate_stage(occurrences->snapshot().stages.front(), {}, {}, {});
     REQUIRE(evaluated);
     world.bind_drop_move_source(
@@ -696,6 +697,11 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
             ]},{"id":"camera","camera":{"projection":"canvas-2d"}}
         ]}
     )json"));
+    auto& stages = document["stages"];
+    stages.erase(
+        std::remove_if(stages.begin(), stages.end(),
+                       [](const auto& stage) { return stage["id"] == "room:hall:default"; }),
+        stages.end());
     document["roomStageMounts"]["hall"] = nlohmann::json::parse(R"json(
         [{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]
     )json");
