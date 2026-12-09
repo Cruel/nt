@@ -1384,9 +1384,11 @@ bool GameHost::advance(GameHostAdvanceInput input)
         });
         if (has_controllers && !m_stage_controllers) {
             m_stage_controllers = std::make_unique<StageControllerHost>();
-            auto initialized = m_stage_controllers->initialize(m_running_game->package().project(),
-                                                               m_dependencies.content_assets,
-                                                               m_dependencies.script_debug_sink);
+            auto initialized = m_stage_controllers->initialize(
+                m_running_game->package().project(), m_dependencies.content_assets,
+                m_dependencies.script_debug_sink, [this](const core::AssetId& asset) {
+                    return m_dependencies.runtime_ui.controller_cursor_image_ready(asset);
+                });
             if (!initialized)
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",
@@ -1418,6 +1420,23 @@ GameHost::stage_controller_samples() const noexcept
 {
     static const std::map<core::StageOccurrenceId, core::StageControllerSample> empty;
     return m_stage_controllers ? m_stage_controllers->samples() : empty;
+}
+
+bool GameHost::has_stage_controller_cursor_requests() const noexcept
+{
+    return m_stage_controllers && m_stage_controllers->has_cursor_requests() &&
+           m_lifecycle_state == LoadedGameLifecycleState::Running && m_running_game &&
+           !mandatory_assets_pending() && m_running_game->session().controller_snapshot_settled();
+}
+
+std::optional<core::StageControllerCursorSelection>
+GameHost::stage_controller_cursor(Vec2 normalized_pointer,
+                                  const std::optional<core::SpatialHitResult>& hit) const
+{
+    if (!has_stage_controller_cursor_requests() || !m_runtime_publication ||
+        !m_runtime_publication->stages)
+        return std::nullopt;
+    return m_stage_controllers->cursor(*m_runtime_publication->stages, normalized_pointer, hit);
 }
 
 void GameHost::clear_stage_controller_input() noexcept

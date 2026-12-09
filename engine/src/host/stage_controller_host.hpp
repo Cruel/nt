@@ -20,7 +20,8 @@ class StageControllerHost final {
 public:
     [[nodiscard]] core::Result<void, script::ScriptError>
     initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
-               std::function<void(const script::ScriptDebugMessage&)> sink = {});
+               std::function<void(const script::ScriptDebugMessage&)> sink = {},
+               std::function<bool(const core::AssetId&)> cursor_image_ready = {});
     void reset() noexcept;
     [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
                                                      const core::RuntimeClockUpdate& clock,
@@ -28,6 +29,10 @@ public:
                                                      const core::StageEvaluationSamples& base,
                                                      bool read_only = false);
     [[nodiscard]] const script::ControllerSamples& samples() const noexcept { return m_samples; }
+    [[nodiscard]] bool has_cursor_requests() const noexcept;
+    [[nodiscard]] std::optional<core::StageControllerCursorSelection>
+    cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
+           const std::optional<core::SpatialHitResult>& hit) const;
     [[nodiscard]] StageControllerFrameResult
     route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key, bool down,
               bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
@@ -72,6 +77,7 @@ private:
     const core::CompiledProject* m_project = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;
+    std::function<bool(const core::AssetId&)> m_cursor_image_ready;
 };
 
 } // namespace noveltea::host

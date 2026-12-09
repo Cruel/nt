@@ -1,11 +1,31 @@
 #pragma once
 
+#include "noveltea/core/domain_ids.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <variant>
 
 namespace noveltea::core {
+
+struct StageControllerCursorImage {
+    AssetId asset;
+    std::uint32_t hotspot_x;
+    std::uint32_t hotspot_y;
+    bool operator==(const StageControllerCursorImage&) const = default;
+};
+
+using StageControllerCursor = std::variant<std::string, StageControllerCursorImage>;
+
+struct StageControllerCursorSelection {
+    std::uint64_t occurrence;
+    StageControllerCursor cursor;
+    bool operator==(const StageControllerCursorSelection&) const = default;
+};
 
 // Closed semantic input vocabulary. SDL keycodes and device identifiers never
 // cross this boundary into controller Lua.

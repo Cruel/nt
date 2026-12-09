@@ -151,6 +151,10 @@ public:
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
     [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
     stage_controller_samples() const noexcept;
+    [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
+    [[nodiscard]] std::optional<core::StageControllerCursorSelection>
+    stage_controller_cursor(Vec2 normalized_pointer,
+                            const std::optional<core::SpatialHitResult>& hit) const;
     void clear_stage_controller_input() noexcept;
     [[nodiscard]] bool route_stage_controller_key(core::StageControllerKey key, bool down,
                                                   bool gameplay_paused,

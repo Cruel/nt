@@ -62,6 +62,8 @@ std::string_view cursor_request_source_name(CursorRequestSource source) noexcept
         return "gameplay-lua";
     case CursorRequestSource::RmlUi:
         return "rmlui";
+    case CursorRequestSource::StageController:
+        return "stage-controller";
     case CursorRequestSource::WorldHotspot:
         return "world-hotspot";
     case CursorRequestSource::ProjectDefault:

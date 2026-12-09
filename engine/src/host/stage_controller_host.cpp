@@ -63,7 +63,8 @@ std::string lua_number(float value)
 core::Result<void, script::ScriptError>
 StageControllerHost::initialize(const core::CompiledProject& project,
                                 const runtime::ScriptSourcePort& sources,
-                                std::function<void(const script::ScriptDebugMessage&)> sink)
+                                std::function<void(const script::ScriptDebugMessage&)> sink,
+                                std::function<bool(const core::AssetId&)> cursor_image_ready)
 {
     reset();
     m_scripts.set_debug_sink(std::move(sink));
@@ -73,8 +74,10 @@ StageControllerHost::initialize(const core::CompiledProject& project,
     auto prepared = m_scripts.prepare_project_modules(project);
     if (!prepared)
         reset();
-    else
+    else {
         m_project = &project;
+        m_cursor_image_ready = std::move(cursor_image_ready);
+    }
     return prepared;
 }
 
@@ -86,6 +89,7 @@ void StageControllerHost::reset() noexcept
     m_occurrences.clear();
     m_samples.clear();
     m_project = nullptr;
+    m_cursor_image_ready = {};
     m_scripts.shutdown();
 }
 
@@ -209,7 +213,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             environment ? environment.value()
                                                         : script::ScriptEnvironmentHandle{},
                                             std::make_shared<script::StageControllerContext>(
-                                                node.occurrence, m_project),
+                                                node.occurrence, m_project, m_cursor_image_ready),
                                             {},
                                             !environment})
                         .first;
@@ -266,6 +270,74 @@ void StageControllerHost::clear_input(bool gameplay_only) noexcept
     for (auto& [_, occurrence] : m_occurrences)
         if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
+}
+
+bool StageControllerHost::has_cursor_requests() const noexcept
+{
+    return std::ranges::any_of(m_occurrences, [](const auto& item) {
+        const auto& occurrence = item.second;
+        return occurrence.mounted && !occurrence.faulted &&
+               occurrence.context->pointer_admitted() && occurrence.context->cursor().has_value();
+    });
+}
+
+std::optional<core::StageControllerCursorSelection>
+StageControllerHost::cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
+                            const std::optional<core::SpatialHitResult>& hit) const
+{
+    const auto request =
+        [&](core::StageOccurrenceId id) -> std::optional<core::StageControllerCursorSelection> {
+        const auto found = m_occurrences.find(id);
+        if (found == m_occurrences.end() || found->second.faulted || !found->second.mounted ||
+            !found->second.context->pointer_admitted() || !found->second.context->cursor())
+            return std::nullopt;
+        return core::StageControllerCursorSelection{id.number(), *found->second.context->cursor()};
+    };
+    if (m_capture && !m_capture->touch) {
+        for (const auto& stage : snapshot.stages)
+            if (admits_input(snapshot, stage) &&
+                std::ranges::any_of(stage.nodes, [&](const auto& node) {
+                    return node.occurrence == m_capture->owner;
+                }))
+                return request(m_capture->owner);
+    }
+    if (hit) {
+        for (const auto& stage : snapshot.stages) {
+            if (!admits_input(snapshot, stage))
+                continue;
+            auto node =
+                std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
+            while (node != stage.nodes.end()) {
+                if (auto selected = request(node->occurrence))
+                    return selected;
+                if (!node->parent)
+                    break;
+                node = std::ranges::find(stage.nodes, *node->parent,
+                                         &core::MountedStageNode::occurrence);
+            }
+            if (std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence) !=
+                stage.nodes.end())
+                return std::nullopt;
+        }
+        return std::nullopt;
+    }
+    // A miss in a pass-through overlay belongs to the underlying Stage. For an
+    // ordinary viewport miss, the frontmost eligible mount owns cursor intent.
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool owns_pointer = std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+            const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+            return output.stage == stage->key && viewport && viewport->visible &&
+                   viewport->admits_input && !viewport->miss_pass_through &&
+                   viewport->bounds.contains(normalized_pointer);
+        });
+        if (!owns_pointer)
+            continue;
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node)
+            if (auto selected = request(node->occurrence))
+                return selected;
+        return std::nullopt;
+    }
+    return std::nullopt;
 }
 
 void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
@@ -365,6 +437,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
     const bool touch = event.kind == WorldPointerEventKind::TouchDown ||
                        event.kind == WorldPointerEventKind::TouchMove ||
                        event.kind == WorldPointerEventKind::TouchUp;
+    if (!touch)
+        update_pointer(snapshot, event.reference_position, gameplay_paused);
     const bool down = event.kind == WorldPointerEventKind::MouseDown ||
                       event.kind == WorldPointerEventKind::TouchDown;
     const bool up = event.kind == WorldPointerEventKind::MouseUp ||

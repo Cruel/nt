@@ -1994,6 +1994,71 @@ TEST_CASE("Stage Controller signals validate their own Composition and roll back
     }
 }
 
+TEST_CASE("Stage Controller cursor images require an occurrence allowlist and live callback")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        for (auto& stage : document["stages"])
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = {
+                        {"script", {{"kind", "script"}, {"id", "controller"}}},
+                        {"dependencies",
+                         {{"assets",
+                           nlohmann::json::array({{{"kind", "asset"}, {"id", "image-main"}}})}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        for (const auto& asset : document["resources"]["assets"])
+            if (asset["id"] == "image-main") {
+                auto other = asset;
+                other["id"] = "other-image";
+                other["path"] = "other-image.png";
+                document["resources"]["assets"].push_back(std::move(other));
+                break;
+            }
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& snapshot = *started.publication->stages;
+    const auto& camera = probe_node(snapshot, "camera");
+    auto context = std::make_shared<StageControllerContext>(camera.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto invoked =
+        controllers.invoke_controller_callback(environment.value(),
+                                               {.source = R"(
+        local ctx = __nt_controller_ctx
+        assert(ctx.cursor.set('crosshair'))
+        assert(not ctx.cursor.set('missing'))
+        assert(not ctx.cursor.set_image('other-image'))
+        assert(not ctx.cursor.set_image('image-main', {hotspot_x=1920,hotspot_y=0}))
+        assert(not ctx.cursor.set_image('image-main', {hotspot_x=1}))
+        assert(not ctx.cursor.set_image('image-main', {hotspot_x=0.5,hotspot_y=0}))
+        assert(ctx.cursor.set_image('image-main', {hotspot_x=3,hotspot_y=4}))
+        saved_cursor = ctx.cursor
+    )",
+                                                .chunk_name = "controller-cursor"},
+                                               issuer, std::nullopt, context, &snapshot, &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    REQUIRE_FALSE(invoked.value().batch);
+    REQUIRE(context->cursor());
+    CHECK(*context->cursor() == core::StageControllerCursor{core::StageControllerCursorImage{
+                                    core::AssetId::create("image-main").value(), 3, 4}});
+    CHECK_FALSE(context->clear_cursor());
+    CHECK_FALSE(context->set_cursor("wait"));
+    context->retire();
+    CHECK_FALSE(context->cursor());
+}
+
 TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

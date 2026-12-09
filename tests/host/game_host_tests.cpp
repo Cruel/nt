@@ -2054,6 +2054,8 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(root:set_position(helper.next(), 0, 0))
                 local child = ctx:node('child')
                 if child then
+                    assert(ctx.cursor.set('crosshair'))
+                    assert(not ctx.cursor.set('auto'))
                     assert(child:set_position(100, 0, 0))
                     assert(child:set_opacity(0.25))
                     assert(child:set_text_content('Parent'))
@@ -2062,6 +2064,8 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                     assert(not root:set_zoom(0))
                     assert(not root:set_fov(90))
                 else
+                    assert(ctx.cursor:set('move'))
+                    assert(not ctx.cursor.set_image('not-admitted'))
                     assert(root:opacity() == 0.25 and root:text_content() == 'Parent')
                     assert(root:set_opacity(0.5))
                     assert(root:set_text_reveal(0.75))
@@ -2091,6 +2095,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
             on_pointer_up = function(ctx, event)
                 assert(event.region == 'child')
                 assert(root:set_pivot(3, 0, 0))
+                assert(ctx.cursor.clear())
                 return false
             end,
             on_key_down = function(ctx, key)
@@ -2110,6 +2115,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     add_module("fault", R"(
         return { on_update = function(ctx)
             local root = assert(ctx:root())
+            assert(ctx.cursor.set('wait'))
             assert(root:set_position(99, 0, 0))
             assert(root:commit_transform())
             error('deliberate controller fault')
@@ -2195,6 +2201,14 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                               .reference_position = {10, 20},
                               .primary = true,
                               .admitted = true};
+    host.update_stage_controller_pointer(Vec2{10, 20}, false);
+    REQUIRE(host.has_stage_controller_cursor_requests());
+    const auto cursor = [&](const std::optional<core::SpatialHitResult>& target) {
+        return host.stage_controller_cursor({0.1f, 0.1f}, target);
+    };
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == child.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("move")});
     CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
     CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
@@ -2202,14 +2216,21 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     pointer.reference_position = {200, 300};
     CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{2, 0, 0});
+    REQUIRE(cursor(std::nullopt));
+    CHECK(cursor(std::nullopt)->occurrence == child.occurrence.number());
     pointer.kind = WorldPointerEventKind::MouseUp;
     CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{3, 0, 0});
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == camera.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("crosshair")});
     CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     pointer.kind = WorldPointerEventKind::MouseDown;
     pointer.reference_position = {10, 20};
     CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
     host.clear_stage_controller_input();
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+    CHECK_FALSE(cursor(hit));
     pointer.kind = WorldPointerEventKind::MouseUp;
     CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
@@ -2232,6 +2253,39 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
           }) == 1);
     CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
     CHECK(host.stage_controller_samples().empty());
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+}
+
+TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")
+{
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    ui.resize(metrics.value());
+    ui.configure_focused_preview_cursors({.default_cursor = "default",
+                                          .pointer_cursor = "pointer",
+                                          .hotspot_cursor = "pointer",
+                                          .named = {}});
+    const auto inspect = [&] { return ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(ui); };
+    ui.set_world_hotspot_cursor(std::nullopt, "hotspot");
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{42, std::string("move")});
+    CHECK(inspect().source == "stage-controller");
+    CHECK(inspect().owner == "stage-controller:42");
+    CHECK(inspect().effective == CursorShape::Move);
+    REQUIRE(ui.set_gameplay_cursor("wait"));
+    CHECK(inspect().source == "gameplay-lua");
+    ui.clear_gameplay_cursor();
+    CHECK(inspect().source == "stage-controller");
+    ui.set_stage_controller_cursor(std::nullopt);
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{43, std::string("none")});
+    CHECK(inspect().effective == CursorShape::Hidden);
+    ui.clear_project_cursors();
+    CHECK(inspect().source != "stage-controller");
 }
 
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")

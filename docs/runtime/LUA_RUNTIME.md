@@ -57,6 +57,18 @@ binding starts navigation through the same pre-batch rollback boundary, and cann
 with another transition. Room Feature signal bindings fail closed until transactional interaction
 admission is implemented.
 
+`ctx.cursor.set(name)`, `ctx.cursor.set_image(assetId, options)`, and `ctx.cursor.clear()` are
+disposable requests owned by the controller occurrence, available in both capability profiles.
+They never write `SessionState` or enter the gameplay batch. Names use the existing gameplay
+cursor vocabulary; image requests must be in the occurrence's exact admitted resource allowlist
+and have a valid source-pixel hotspot. The hit subtree's innermost request wins, capture retains
+its owner's request outside the hit, and an empty non-pass-through viewport can use its mounted
+controller request. UI and explicit gameplay Lua cursor requests retain priority. Invalid requests
+leave previous intent intact. Focus loss, UI admission loss, gameplay pause for gameplay-clock
+controllers, actual unmount, and fault quarantine remove cursor eligibility. Direct declared and
+inferred controller image dependencies and authored Composition image inputs are prepared when
+binding the package, avoiding frame-time source reads; an unprepared image cannot be displayed.
+
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,
 `on_update(ctx, dt)`, `on_key_down(ctx, key)`, and `on_key_up(ctx, key)` functions. `dt` is in

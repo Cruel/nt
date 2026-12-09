@@ -5,6 +5,7 @@
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
 #include <memory>
+#include <functional>
 #include <string_view>
 
 namespace noveltea::script {
@@ -15,9 +16,10 @@ using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControlle
 // borrowing StageSnapshot node addresses. All borrowed data is callback-scoped.
 class StageControllerContext final {
 public:
-    explicit StageControllerContext(core::StageOccurrenceId owner,
-                                    const core::CompiledProject* project = nullptr)
-        : m_owner(owner), m_project(project)
+    explicit StageControllerContext(
+        core::StageOccurrenceId owner, const core::CompiledProject* project = nullptr,
+        std::function<bool(const core::AssetId&)> cursor_image_ready = {})
+        : m_owner(owner), m_project(project), m_cursor_image_ready(std::move(cursor_image_ready))
     {
     }
 
@@ -57,6 +59,15 @@ public:
     [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
     [[nodiscard]] const core::CompositionSignal* signal_contract(std::string_view name) const;
     [[nodiscard]] bool emit_signal(std::string name, core::CompositionInputs payload);
+    [[nodiscard]] bool set_cursor(std::string name);
+    [[nodiscard]] bool set_cursor_image(core::AssetId asset, std::optional<std::uint32_t> x,
+                                        std::optional<std::uint32_t> y);
+    [[nodiscard]] bool clear_cursor() noexcept;
+    [[nodiscard]] const std::optional<core::StageControllerCursor>& cursor() const noexcept
+    {
+        return m_cursor;
+    }
+    [[nodiscard]] bool pointer_admitted() const noexcept { return m_pointer.has_value(); }
     void clear_input() noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
     void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }
@@ -84,6 +95,8 @@ private:
     ControllerSamples m_writes;
     std::set<core::StageControllerKey> m_held;
     std::optional<Vec2> m_pointer;
+    std::optional<core::StageControllerCursor> m_cursor;
+    std::function<bool(const core::AssetId&)> m_cursor_image_ready;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

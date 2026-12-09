@@ -37,6 +37,10 @@ public:
     set_gameplay_cursor_image(core::AssetId asset, std::optional<std::uint32_t> hotspot_x,
                               std::optional<std::uint32_t> hotspot_y) = 0;
     virtual void clear_gameplay_cursor() noexcept = 0;
+    [[nodiscard]] virtual bool controller_cursor_image_ready(const core::AssetId&) const noexcept
+    {
+        return false;
+    }
     [[nodiscard]] virtual core::ActiveTextPresentationPhase
     active_text_presentation_phase() const noexcept = 0;
     virtual void bind_title_document(const std::string& project_title, const std::string& subtitle,

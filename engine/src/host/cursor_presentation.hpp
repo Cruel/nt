@@ -33,6 +33,7 @@ enum class CursorRequestSource : std::uint8_t {
     LayoutLua,
     GameplayLua,
     RmlUi,
+    StageController,
     WorldHotspot,
     ProjectDefault,
     Count,

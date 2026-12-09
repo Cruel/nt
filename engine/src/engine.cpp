@@ -4293,6 +4293,17 @@ void Engine::Impl::settle_layout_surface_pointer()
 
 void Engine::Impl::sync_world_hotspot_cursor()
 {
+    std::optional<core::StageControllerCursorSelection> controller_cursor;
+    if (using_live_stage() && !m_focused_stage.frame() && m_pointer_valid &&
+        m_game_host.has_stage_controller_cursor_requests()) {
+        const auto* frame = m_stage_presentation.frame();
+        if (frame && frame->viewport.width > 0 && frame->viewport.height > 0)
+            controller_cursor =
+                m_game_host.stage_controller_cursor({m_pointer_position.x / frame->viewport.width,
+                                                     m_pointer_position.y / frame->viewport.height},
+                                                    m_stage_presentation.pick(m_pointer_position));
+    }
+    m_runtime_ui.set_stage_controller_cursor(std::move(controller_cursor));
     const auto hovered = using_stage() ? active_stage_input().hovered_cursor() : std::nullopt;
     if (!hovered) {
         m_runtime_ui.clear_world_hotspot_cursor();

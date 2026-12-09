@@ -1,5 +1,6 @@
 #include "bind_stage_controller.hpp"
 
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 #include <lua.hpp>
@@ -665,12 +666,82 @@ int pointer(lua_State* state)
     return 1;
 }
 
+ContextHandle* cursor_context(lua_State* state)
+{
+    return static_cast<ContextHandle*>(luaL_testudata(state, lua_upvalueindex(1), context_type));
+}
+
+int cursor_set(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    auto name = signal_string(state, lua_istable(state, 1) ? 2 : 1);
+    if (!handle || !name || !handle->context->set_cursor(std::move(*name)))
+        return rejected(state, "stage.invalid_controller_cursor");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int cursor_clear(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    if (!handle || !handle->context->clear_cursor())
+        return rejected(state, "stage.stale_controller_cursor");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int cursor_set_image(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    const int index = lua_istable(state, 1) ? 2 : 1;
+    auto name = signal_string(state, index);
+    if (!handle || !name)
+        return rejected(state, "stage.invalid_controller_cursor");
+    auto asset = core::AssetId::create(*name);
+    if (!asset)
+        return rejected(state, "stage.invalid_controller_cursor");
+    std::optional<std::uint32_t> x, y;
+    if (!lua_isnoneornil(state, index + 1)) {
+        if (!lua_istable(state, index + 1))
+            return rejected(state, "stage.invalid_controller_cursor_hotspot");
+        const auto read = [&](const char* field, std::optional<std::uint32_t>& target) {
+            lua_pushstring(state, field);
+            lua_rawget(state, index + 1);
+            const auto value = lua_tointeger(state, -1);
+            const bool valid =
+                lua_isnil(state, -1) ||
+                (lua_isinteger(state, -1) && value >= 0 &&
+                 static_cast<std::uint64_t>(value) <= std::numeric_limits<std::uint32_t>::max());
+            if (valid && !lua_isnil(state, -1))
+                target = static_cast<std::uint32_t>(value);
+            lua_pop(state, 1);
+            return valid;
+        };
+        if (!read("hotspot_x", x) || !read("hotspot_y", y) || x.has_value() != y.has_value())
+            return rejected(state, "stage.invalid_controller_cursor_hotspot");
+    }
+    if (!handle->context->set_cursor_image(std::move(asset).value(), x, y))
+        return rejected(state, "stage.controller_cursor_image_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int context_index(lua_State* state)
 {
     std::size_t size = 0;
     const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
     if (key && std::string_view(key, size) == "input") {
         lua_pushvalue(state, 1);
+        return 1;
+    }
+    if (key && std::string_view(key, size) == "cursor") {
+        lua_newtable(state);
+        for (const auto& method : std::array<luaL_Reg, 3>{
+                 {{"set", cursor_set}, {"set_image", cursor_set_image}, {"clear", cursor_clear}}}) {
+            lua_pushvalue(state, 1);
+            lua_pushcclosure(state, method.func, 1);
+            lua_setfield(state, -2, method.name);
+        }
         return 1;
     }
     lua_pushvalue(state, 2);
@@ -741,6 +812,7 @@ void StageControllerContext::retire() noexcept
 {
     end();
     m_writes.clear();
+    m_cursor.reset();
     clear_input();
 }
 
@@ -1110,6 +1182,53 @@ const core::CompositionSignal* StageControllerContext::signal_contract(std::stri
     const auto& signals = composition->second.contract.signals;
     const auto signal = signals.find(std::string(name));
     return signal == signals.end() ? nullptr : &signal->second;
+}
+
+bool StageControllerContext::set_cursor(std::string name)
+{
+    if (!resolve(m_owner) || !m_project)
+        return false;
+    constexpr std::array<std::string_view, 13> names{
+        "default",     "pointer",   "text",      "wait",        "progress",    "crosshair", "move",
+        "not-allowed", "ns-resize", "ew-resize", "nesw-resize", "nwse-resize", "none"};
+    if (name == "auto" || (std::ranges::find(names, name) == names.end() &&
+                           std::ranges::find(m_project->settings().cursors.named, name,
+                                             &core::compiled::NamedCursorDefinition::id) ==
+                               m_project->settings().cursors.named.end()))
+        return false;
+    m_cursor = std::move(name);
+    return true;
+}
+
+bool StageControllerContext::set_cursor_image(core::AssetId asset, std::optional<std::uint32_t> x,
+                                              std::optional<std::uint32_t> y)
+{
+    if (!resolve(m_owner) || !m_project || !m_project->feature_contract())
+        return false;
+    const auto* image = m_project->find_asset(asset);
+    if (!image || image->kind != core::compiled::AssetKind::Image || !image->width ||
+        !image->height || *image->width == 0 || *image->height == 0 ||
+        x.has_value() != y.has_value())
+        return false;
+    const auto hotspot_x = x.value_or(*image->width / 2);
+    const auto hotspot_y = y.value_or(*image->height / 2);
+    if (hotspot_x >= *image->width || hotspot_y >= *image->height)
+        return false;
+    const auto allowed = m_project->feature_contract()->controller_allowlist(*m_snapshot, m_owner);
+    if (!allowed || !allowed.value().admitted.contains(core::FeatureDependency{asset}))
+        return false;
+    if (m_cursor_image_ready && !m_cursor_image_ready(asset))
+        return false;
+    m_cursor = core::StageControllerCursorImage{std::move(asset), hotspot_x, hotspot_y};
+    return true;
+}
+
+bool StageControllerContext::clear_cursor() noexcept
+{
+    if (!m_snapshot)
+        return false;
+    m_cursor.reset();
+    return true;
 }
 
 bool StageControllerContext::emit_signal(std::string name, core::CompositionInputs payload)
