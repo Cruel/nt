@@ -545,7 +545,7 @@ and packages the actual player template. Four independent certification
 consumers restore its exact artifact ID and verify the producer's source/run,
 checkout path, archive hash and selected CTest registration inventories. They
 run lightweight native and Project transaction tests, incremental validation
-and recovery, platform export/repair/launch, and CLI/editor cache-writer handoff.
+and recovery, platform export/repair/launch, and saved CLI/editor read-only cache interoperation.
 The latter still builds the real native Node addon independently. The
 `windows-native-policy` job uses the identical configure and toolchain setup
 and runs the complete `cxx-policy` target including public-header probes,

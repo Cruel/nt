@@ -1819,7 +1819,11 @@ std::unique_ptr<ProjectSession> ProjectSession::open_impl(const std::filesystem:
                     effective.at("sourceLocaleLock").as<std::string>();
         }
         error.clear();
-        project->initialize_cache_lease();
+        // The editor (including focused render preparation) imports saved
+        // evidence read-only. Only the saved CLI owners elect a ledger writer.
+        project->clean_cache_write_allowed_ = !repairable_records;
+        if (project->clean_cache_write_allowed_)
+            project->initialize_cache_lease();
         return project;
     } catch (const std::exception& e) {
         error = e.what();
@@ -2214,8 +2218,9 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         if (editor_source_observation_) {
             auto result = source_->snapshot();
             result.valid = false;
-            result.diagnostics = {{"/", "source.conflict",
-                                   "Project manifest changed on disk; reconcile before validation."}};
+            result.diagnostics = {
+                {"/", "source.conflict",
+                 "Project manifest changed on disk; reconcile before validation."}};
             result.diagnostics.back().source_path = "project.yaml";
             validation_snapshot_.reset();
             return result;
@@ -4981,11 +4986,10 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
         }
         const bool adopting_disk = latest_revision_authorized && source_text == disk;
         const auto overlay_baseline = text_overlay_disk_revisions_.find(path);
-        const bool rebasing_source =
-            latest_revision_authorized &&
-            (actual_revision != text_disk_revisions_.at(path) ||
-             (overlay_baseline != text_overlay_disk_revisions_.end() &&
-              overlay_baseline->second != actual_revision));
+        const bool rebasing_source = latest_revision_authorized &&
+                                     (actual_revision != text_disk_revisions_.at(path) ||
+                                      (overlay_baseline != text_overlay_disk_revisions_.end() &&
+                                       overlay_baseline->second != actual_revision));
         if (!disk_precondition.empty() && disk_precondition != text_disk_revisions_.at(path) &&
             !latest_revision_authorized)
             throw std::runtime_error("Native Project text-source recovery conflict for " + path);

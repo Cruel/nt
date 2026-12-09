@@ -690,6 +690,8 @@ bool ProjectSession::owns_clean_cache_lease() const noexcept { return cache_leas
 
 bool ProjectSession::acquire_cache_lease_if_due()
 {
+    if (!clean_cache_write_allowed_)
+        return false;
     if (cache_lease_)
         return true;
     const auto now = std::chrono::steady_clock::now();

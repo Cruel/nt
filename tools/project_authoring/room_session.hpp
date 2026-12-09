@@ -260,7 +260,7 @@ public:
                                            const std::map<std::string, std::string>& post_revisions,
                                            std::string_view stages_json = "null",
                                            std::function<std::string()> deferred_stages = {});
-    // Resident CLI and editor hosts call this on their serialized idle loop.
+    // Resident saved CLI hosts call this on their serialized idle loop.
     // A nonowner only attempts an OS lock at the five-second retry cadence.
     void enable_resident_cache_maintenance();
     // True only after the elected writer has fenced and settled its quiet-window
@@ -625,6 +625,7 @@ private:
     std::shared_ptr<YamlDecodeCache> yaml_decode_cache_;
     std::filesystem::path root_;
     std::unique_ptr<CacheLease> cache_lease_;
+    bool clean_cache_write_allowed_ = true;
     bool resident_cache_maintenance_ = false;
     bool cache_maintenance_pending_ = true;
     bool cache_maintenance_active_ = false;

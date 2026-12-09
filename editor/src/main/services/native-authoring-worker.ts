@@ -25,8 +25,6 @@ interface NativeBinding {
   close(handle: unknown): void;
   snapshot(handle: unknown): string;
   validateClean(handle: unknown): string;
-  startCacheMaintenance(handle: unknown): void;
-  maintainCache(handle: unknown): void;
   validateWorking(handle: unknown, revision: number): string;
   workingValidationProjection(handle: unknown, revision: number): string;
   locateWorkingDiagnostics(
@@ -187,7 +185,6 @@ const poller =
           try {
             if (!stopped) {
               observe();
-              binding?.maintainCache(handle);
             }
           } catch (error) {
             fail(error);
@@ -199,7 +196,6 @@ const poller =
 try {
   binding = createRequire(start.addonPath)(start.addonPath) as NativeBinding;
   handle = binding.open(start.root);
-  if (start.pollIntervalMs !== 0) binding.startCacheMaintenance(handle);
   const snapshot = nativeAuthoringSnapshotSchema.parse(JSON.parse(binding.snapshot(handle)));
   send({ ...identity, type: 'snapshot', sequence: 0, snapshot });
 } catch (error) {

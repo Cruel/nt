@@ -1,4 +1,4 @@
-// Real Node-API editor resident used by the cross-host cache election test.
+// Real read-only Node-API editor resident used by the cross-host cache test.
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { spawnSync } from 'node:child_process';
@@ -7,7 +7,6 @@ const require = createRequire(import.meta.url);
 const native = require(process.argv[2]);
 const handle = native.open(process.argv[3]);
 const cli = process.argv[4];
-native.startCacheMaintenance(handle);
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 send({ ready: true });
 
@@ -16,7 +15,6 @@ for await (const command of createInterface({ input: process.stdin })) {
     switch (command) {
       case 'tick':
         native.observe(handle);
-        native.maintainCache(handle);
         send({ ok: true });
         break;
       case 'validate': {

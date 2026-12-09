@@ -36,6 +36,9 @@ before publication. Pre-admission Project Candidate repair instead uses the save
 adapter. See `PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` for the validation boundary.
 Native staged shader `.sc` files share the same recovery and exact-revision Save transport as
 Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes change.
+Editor Project sessions import the saved clean ledger read-only and never acquire its writer lease
+or run saved-cache maintenance, including on Save and shutdown. Public CLI validation and its
+resident daemon remain the saved-ledger publishers.
 
 The native working-validation seam (#744) provides a direct alternative to the disposable
 copy: `workingValidationProjection` on the authoring addon publishes an acknowledged,

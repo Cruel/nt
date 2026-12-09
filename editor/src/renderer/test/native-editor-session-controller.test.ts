@@ -21,6 +21,8 @@ import type {
   NativeAuthoringWorkingValidation,
 } from '../../main/services/native-authoring-worker-contract';
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
+import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
+import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
 import { projectFromNativeCompletePreparation } from '../../main/services/native-authoring-runtime-preparation';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
 import { NativeAuthoringSessionBridge } from '../../main/services/native-authoring-session-bridge';
@@ -109,6 +111,27 @@ function fixture(projectRoot = '/trusted/project') {
       diagnostics: [],
     }),
   );
+  const workingValidationProjection = vi.fn(
+    async (): Promise<WorkingValidationProjection> => ({
+      workingRevision: 0,
+      projectionId: 'test-projection',
+      semanticValid: true,
+      entrypointConfigured: true,
+      sourceWatchEpoch: 1,
+      domains: {
+        completeProject: { digest: 'project', data: {} },
+        sourceRevisions: { digest: 'sources', data: {} },
+        overlays: { digest: 'overlays', data: {} },
+        deletions: { digest: 'deletions', data: [] },
+      },
+    }),
+  );
+  const locateWorkingDiagnostics = vi.fn(
+    async (
+      _projection: WorkingValidationProjection,
+      diagnostics: NativeAuthoringWorkingValidation['diagnostics'],
+    ) => diagnostics,
+  );
   const applyRevisionedPatches = vi.fn(async () => ({
     accepted: true,
     error: '',
@@ -164,6 +187,8 @@ function fixture(projectRoot = '/trusted/project') {
     open,
     prepareCompleteWorking,
     validateWorking,
+    workingValidationProjection,
+    locateWorkingDiagnostics,
     applyRevisionedPatches,
     snapshot,
     workingRevision: () => snapshot()?.workingRevision,
@@ -200,6 +225,8 @@ function fixture(projectRoot = '/trusted/project') {
     preparation,
     prepareCompleteWorking,
     validateWorking,
+    workingValidationProjection,
+    locateWorkingDiagnostics,
     applyRevisionedPatches,
     saveUnits,
     saveOwners,
@@ -643,6 +670,71 @@ describe('native admission at the editor main Project lifecycle', () => {
       ],
     });
     test.controller.dispose();
+  });
+  it('publishes failed downstream validation as a terminal error and fences the superseded renderer projection', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    try {
+      await test.controller.admit('one', test.saved);
+      const publish = vi.fn();
+      validate.mockRejectedValueOnce(new Error('Working validation worker timed out.'));
+      const failed = await test.controller.validate('one', 0, true, 17, publish);
+      expect(failed).toMatchObject({
+        ok: false,
+        success: false,
+        semanticValid: true,
+        validationStatus: 'failed',
+        projectSessionId: 'one',
+        workingRevision: 0,
+        projectionRevision: 17,
+        diagnostics: [
+          expect.objectContaining({ code: 'editor.native-validation.failed', severity: 'error' }),
+        ],
+      });
+      expect(publish.mock.lastCall?.[0]).toEqual(failed);
+      expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
+
+      const projection = await test.workingValidationProjection();
+      let finish!: (value: Awaited<ReturnType<NativeWorkingValidationWorker['validate']>>) => void;
+      validate.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const olderEvents = vi.fn();
+      const older = test.controller.validate('one', 0, true, 18, olderEvents);
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      const complete = {
+        status: 'complete' as const,
+        projection,
+        ack: {
+          protocolVersion: 1 as const,
+          requestId: '1',
+          status: 'ok' as const,
+          acknowledgedProjectionId: projection.projectionId,
+          diagnostics: [],
+        },
+      };
+      validate.mockResolvedValueOnce(complete);
+      const latestEvents = vi.fn();
+      const latest = await test.controller.validate('one', 0, true, 19, latestEvents);
+      expect(latest).toMatchObject({
+        validationStatus: 'complete',
+        projectionRevision: 19,
+        success: true,
+      });
+      finish(complete);
+      expect(await older).toMatchObject({ validationStatus: 'superseded', projectionRevision: 18 });
+      expect(olderEvents.mock.calls.every(([event]) => event.validationStatus === 'pending')).toBe(
+        true,
+      );
+      expect(latestEvents.mock.lastCall?.[0]).toEqual(latest);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(1);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
   });
   it('guards source Save schema and resolves revisioned Stage/Save through the admitted owner', async () => {
     const id = 'b107a86e-0e36-472d-8db1-1ab0de300e04';
@@ -1445,6 +1537,12 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       );
       expect(savedText.accepted, savedText.error).toBe(true);
       expect(await readFile(shaderPath, 'utf8')).toBe('THIS IS NOT VALID SHADER CODE\n');
+      await expect(readdir(path.join(root, '.noveltea/build'))).rejects.toMatchObject({
+        code: 'ENOENT',
+      });
+      await expect(
+        readFile(path.join(root, '.noveltea/cache/authoring/native-clean-current.json')),
+      ).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await controller.disposeAndWait();
       sessions.dispose();
