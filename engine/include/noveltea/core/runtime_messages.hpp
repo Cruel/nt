@@ -242,7 +242,21 @@ struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;
     std::vector<ControllerCommand> commands;
+    // Only the Replay driver supplies an ordinal. Live callbacks never do.
+    std::optional<std::size_t> replay_ordinal = std::nullopt;
     bool operator==(const ControllerCommandBatchInput&) const = default;
+};
+struct RecordedControllerBatch {
+    std::size_t ordinal;
+    std::size_t step_index;
+    ControllerCommandBatchInput input;
+    [[nodiscard]] ControllerCommandBatchInput replay_input() const
+    {
+        auto result = input;
+        result.replay_ordinal = ordinal;
+        return result;
+    }
+    bool operator==(const RecordedControllerBatch&) const = default;
 };
 struct LayoutSignalInput {
     PresentationOwner owner;

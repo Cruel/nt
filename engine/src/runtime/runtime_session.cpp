@@ -1684,6 +1684,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             record_structural_mutation();
         }
         m_kernel->commit_pending_presentation();
+        finish_controller_recording(true);
         auto continued = run_kernel(work.events, work.observations);
         if (!continued.empty()) {
             core::append_diagnostics(result.diagnostics, std::move(continued));
@@ -1800,6 +1801,8 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         if (operation)
             result.presentation_predecessor = *source_snapshot;
         m_kernel->commit_pending_presentation(awaiting_admission);
+        if (!awaiting_admission)
+            finish_controller_recording(true);
     }
 
     std::vector<runtime::RuntimeGameplayInstanceSnapshot> gameplay_instances;
@@ -2108,6 +2111,131 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     }
 }
 
+core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
+RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
+                                         ControllerReplayLineage& lineage) const
+{
+    using Result = core::Result<core::ControllerCommandBatchInput, core::Diagnostics>;
+    const auto& state = m_kernel->state();
+    auto rebound = batch;
+    // Keep a one-to-one correspondence for process-local identities. A repeated
+    // address after a remount must correspond to a different recorded lifetime.
+    const auto bind = [](auto& mapping, const auto& recorded, const auto& live) {
+        if (const auto found = mapping.find(recorded); found != mapping.end())
+            return found->second == live;
+        if (std::ranges::any_of(mapping, [&](const auto& pair) { return pair.second == live; }))
+            return false;
+        mapping.emplace(recorded, live);
+        return true;
+    };
+    const auto owner = [&](core::PresentationOwner& value) {
+        auto live = value;
+        if (std::holds_alternative<core::SessionPresentationOwner>(value))
+            live = state.session_presentation_owner();
+        else if (const auto* room = std::get_if<core::CurrentRoomPresentationOwner>(&value)) {
+            const auto current = state.current_room_presentation_owner();
+            if (!current || current->room != room->room)
+                return false;
+            live = *current;
+        } else if (std::holds_alternative<core::ShellPresentationOwner>(value)) {
+            return false;
+        }
+        if (!bind(lineage.owners, value, live))
+            return false;
+        value = std::move(live);
+        return true;
+    };
+    const auto node = [&](core::StageNodeKey& key, core::StageOccurrenceId& occurrence) {
+        if (!owner(key.mount.owner))
+            return false;
+        const auto* resolved = m_stage_occurrences.resolve(key);
+        if (!resolved || !bind(lineage.nodes, occurrence, resolved->occurrence))
+            return false;
+        occurrence = resolved->occurrence;
+        return true;
+    };
+    const auto invalid = [this] {
+        return Result::failure({diagnostic(
+            "runtime.controller_replay_lineage",
+            "Recorded Controller address does not match the live semantic mount lifetime")});
+    };
+    if (!node(rebound.key, rebound.occurrence))
+        return invalid();
+    for (auto& command : rebound.commands) {
+        const bool valid = std::visit(
+            [&](auto& item) {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, core::ControllerTransformCommand>)
+                    return node(item.key, item.occurrence);
+                else if constexpr (std::is_same_v<T, core::MountedCompositionSignal>)
+                    return node(item.instance, item.occurrence);
+                else if constexpr (std::is_same_v<T, core::ControllerStateCommand>) {
+                    return std::visit(
+                        [&](auto& mutation) {
+                            using M = std::decay_t<decltype(mutation)>;
+                            if constexpr (std::is_same_v<M, core::ControllerMountStage>)
+                                return owner(mutation.mount.key.owner);
+                            else if constexpr (std::is_same_v<M, core::ControllerUnmountStage>)
+                                return owner(mutation.key.owner);
+                            else if constexpr (std::is_same_v<M, core::ControllerMountLayout>) {
+                                if (!owner(mutation.mount.owner))
+                                    return false;
+                                // The state allocator owns new Layout occurrence identities.
+                                mutation.mount.occurrence.reset();
+                                if (auto& parent = mutation.mount.presentation_parent; parent) {
+                                    if (!owner(parent->owner))
+                                        return false;
+                                    const auto& layouts = state.mounted_layouts();
+                                    const auto found =
+                                        std::ranges::find_if(layouts, [&](const auto& layout) {
+                                            return layout.key == parent->key &&
+                                                   layout.owner == parent->owner;
+                                        });
+                                    if (found == layouts.end() || !found->occurrence)
+                                        return false;
+                                    parent->occurrence = *found->occurrence;
+                                }
+                                return true;
+                            } else if constexpr (std::is_same_v<M, core::ControllerSetAudio>)
+                                return owner(mutation.value.owner);
+                            else if constexpr (std::is_same_v<M, core::ControllerUnmountLayout> ||
+                                               std::is_same_v<M, core::ControllerRemoveAudio> ||
+                                               std::is_same_v<M,
+                                                              core::ControllerRemoveAudioPurpose>)
+                                return owner(mutation.owner);
+                            else
+                                return true;
+                        },
+                        item);
+                } else
+                    return true;
+            },
+            command);
+        if (!valid)
+            return invalid();
+    }
+    return Result::success(std::move(rebound));
+}
+
+void RuntimeSession::finish_controller_recording(bool accepted)
+{
+    if (!m_pending_controller_recording)
+        return;
+    auto pending = std::move(*m_pending_controller_recording);
+    m_pending_controller_recording.reset();
+    if (!accepted)
+        return;
+    if (pending.input.replay_ordinal) {
+        if (pending.replay_lineage)
+            m_controller_replay_lineage = std::move(*pending.replay_lineage);
+        ++m_controller_replay_position;
+    } else if (pending.recording) {
+        m_recorded_controller_batches.push_back(
+            {m_recorded_controller_batches.size(), pending.step_index, std::move(pending.input)});
+        ++m_playback_step;
+    }
+}
+
 bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
                                                      bool admitted)
 {
@@ -2120,8 +2248,11 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
     if (admitted) {
         m_kernel->commit_pending_presentation();
         commit_logical_stage_sample();
+        finish_controller_recording(true);
         return true;
     }
+
+    finish_controller_recording(false);
 
     const auto rejected_completion = m_pending_presentation;
     const bool preserve_script_flow = rejected_completion &&
@@ -2171,6 +2302,36 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
         return result;
     }
+    if (const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&input)) {
+        if ((batch->replay_ordinal && batch->commands.empty()) ||
+            m_controller_replay != batch->replay_ordinal.has_value() ||
+            (batch->replay_ordinal && *batch->replay_ordinal != m_controller_replay_position)) {
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            result.diagnostics.push_back(diagnostic("runtime.controller_replay_order",
+                                                    "Controller batch origin or Replay ordinal "
+                                                    "does not match the current Replay position"));
+            return result;
+        }
+        // An admitted ordinal advances only when its current transaction settles.
+        // In particular, a budget-yielded Room precommit cannot be replaced by
+        // another submission of the same ordinal before asset admission begins.
+        if (m_pending_controller_recording) {
+            result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+            return result;
+        }
+    }
+    if (m_pending_controller_recording &&
+        (std::holds_alternative<core::BeginPlaybackInput>(input) ||
+         std::holds_alternative<core::EndPlaybackInput>(input) ||
+         std::holds_alternative<core::ClearPlaybackInput>(input) ||
+         std::holds_alternative<core::ReplayPlaybackInput>(input) ||
+         std::holds_alternative<core::UndoPlaybackStepInput>(input))) {
+        result.disposition = runtime::RuntimeInputDisposition::Failed;
+        result.diagnostics.push_back(
+            diagnostic("runtime.controller_replay_pending",
+                       "Recording controls require a settled Controller transaction"));
+        return result;
+    }
     if (m_pending_operation_publication &&
         (m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation) &&
@@ -2181,10 +2342,25 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         return result;
     }
 
+    std::optional<core::RuntimeInputMessage> rebound_input;
+    std::optional<ControllerReplayLineage> replay_lineage;
+    if (const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&input);
+        batch && batch->replay_ordinal) {
+        replay_lineage = m_controller_replay_lineage;
+        auto rebound = rebind_controller_replay(*batch, *replay_lineage);
+        if (!rebound) {
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            result.diagnostics = std::move(rebound).error();
+            return result;
+        }
+        rebound_input.emplace(std::move(rebound).value());
+    }
     m_dispatch_active = true;
     m_transaction_budget_outcome = {};
     m_session_replacement_request.reset();
-    auto work = apply_input(input);
+    auto work = apply_input(rebound_input ? *rebound_input : input);
+    if (replay_lineage && m_pending_controller_recording)
+        m_pending_controller_recording->replay_lineage = std::move(replay_lineage);
     result.disposition = work.disposition;
     core::append_diagnostics(result.diagnostics, std::move(work.diagnostics));
     if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
@@ -2193,12 +2369,20 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         // advance the playback observation counter.
         m_transaction_impacts.clear();
         m_transaction_elapsed = std::chrono::milliseconds{0};
+        if (!m_kernel->room_precommit_active() && !m_pending_operation_publication)
+            finish_controller_recording(false);
         result.budget = m_transaction_budget_outcome;
         m_dispatch_active = false;
         return result;
     }
     project_publication(work, result);
     core::append_diagnostics(result.diagnostics, settle_transaction());
+    if (m_pending_controller_recording && !m_pending_operation_publication &&
+        !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
+        finish_controller_recording(result.disposition ==
+                                        runtime::RuntimeInputDisposition::Handled &&
+                                    !has_blocking_diagnostic(result.diagnostics) &&
+                                    !std::holds_alternative<core::StopRuntimeInput>(input));
     result.events = std::move(work.events);
     const auto checkpoint_observation = m_checkpoint_service.observation(m_kernel->state());
     const bool checkpoint_observation_changed =
@@ -3113,6 +3297,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                              std::move(source_room));
                     }
                     m_kernel->state() = std::move(candidate);
+                    if (m_playback || m_controller_replay)
+                        m_pending_controller_recording =
+                            PendingControllerRecording{value, m_playback_step, m_playback};
                     record_structural_mutation();
                     if (navigation) {
                         result.diagnostics = run_kernel(result.events, result.observations);
@@ -3276,13 +3463,28 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_session_replacement_request = core::RuntimeInputMessage{value};
                 } else if constexpr (std::is_same_v<T, core::BeginPlaybackInput>) {
                     m_playback = true;
+                    m_controller_replay = false;
+                    m_controller_replay_position = 0;
+                    m_controller_replay_lineage = {};
+                    m_recorded_controller_batches.clear();
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::EndPlaybackInput>) {
                     m_playback = false;
+                    m_controller_replay = false;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
-                } else if constexpr (std::is_same_v<T, core::ClearPlaybackInput> ||
-                                     std::is_same_v<T, core::ReplayPlaybackInput>) {
+                } else if constexpr (std::is_same_v<T, core::ClearPlaybackInput>) {
+                    m_recorded_controller_batches.clear();
+                    m_controller_replay = false;
+                    m_controller_replay_position = 0;
+                    m_controller_replay_lineage = {};
+                    m_playback_step = 0;
+                    m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
+                } else if constexpr (std::is_same_v<T, core::ReplayPlaybackInput>) {
+                    m_playback = false;
+                    m_controller_replay = true;
+                    m_controller_replay_position = 0;
+                    m_controller_replay_lineage = {};
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::UndoPlaybackStepInput>) {
@@ -3345,7 +3547,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
         .game_completed = m_kernel->state().game_completed()}};
     result.observations.push_back(state_observation);
     result.events.emplace_back(runtime::ObservationEvent{std::move(state_observation)});
-    if (m_playback) {
+    if (m_playback && !std::holds_alternative<core::ControllerCommandBatchInput>(input)) {
         core::RuntimeObservation playback_observation{core::PlaybackObservation{
             m_playback_step++, result.disposition == runtime::RuntimeInputDisposition::Handled}};
         result.observations.push_back(playback_observation);

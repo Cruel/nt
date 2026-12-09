@@ -1505,6 +1505,7 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
     const auto& camera = probe_node(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     auto& gateway = fixture.session->gateway();
@@ -1550,17 +1551,21 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     CHECK(rejected.disposition == runtime::RuntimeInputDisposition::Failed);
     CHECK(gateway.global_property(count).value() == before.value());
     CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(camera.key));
+    CHECK(fixture.session->recorded_controller_batches().empty());
 
     auto valid = *clean.value().batch;
     valid.commands.emplace_back(
         core::ControllerTransformCommand{camera.occurrence, camera.key, transform});
     auto accepted = fixture.session->dispatch(valid);
     REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(fixture.session->recorded_controller_batches().size() == 1);
+    CHECK(fixture.session->recorded_controller_batches().front().input == valid);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
     CHECK(fixture.session->presentation_state().stage_desired_state().at(camera.key) == transform);
 
     auto fault = invoke("assert(Game.set_prop('count', 99)); error('fault')", batch());
     REQUIRE_FALSE(fault);
+    CHECK(fixture.session->recorded_controller_batches().size() == 1);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
     CHECK_FALSE(invoke("return", batch()));
 }
@@ -1589,6 +1594,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
     const auto& camera = probe_node(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     auto& gateway = fixture.session->gateway();
@@ -1658,6 +1664,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     auto pending = fixture.session->dispatch(*buffered.value().batch);
     REQUIRE(pending.diagnostics.empty());
     REQUIRE(fixture.presentation.last_candidate_operation);
+    CHECK(fixture.session->recorded_controller_batches().empty());
     REQUIRE(fixture.session->settle_presentation_publication(
         *fixture.presentation.last_candidate_operation, false));
     CHECK(gateway.global_property(count).value() == before.value());
@@ -1666,9 +1673,15 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
     CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
     CHECK(fixture.session->presentation_state().desired_audio() == audio_before);
-    fixture.presentation.defer_operation_publication = false;
     auto accepted = fixture.session->dispatch(*buffered.value().batch);
     REQUIRE(accepted.diagnostics.empty());
+    CHECK(fixture.session->recorded_controller_batches().empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    const auto operation = *fixture.presentation.last_candidate_operation;
+    REQUIRE(fixture.session->settle_presentation_publication(operation, true));
+    CHECK_FALSE(fixture.session->settle_presentation_publication(operation, true));
+    REQUIRE(fixture.session->recorded_controller_batches().size() == 1);
+    CHECK(fixture.session->recorded_controller_batches().front().input == *buffered.value().batch);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
     CHECK(gateway.character_location(character).value() ==
           core::CharacterWorldLocation{
@@ -1678,6 +1691,35 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
           core::compiled::InteractableLocation{core::compiled::UnplacedLocation{}});
     CHECK(fixture.session->presentation_state().mounted_layouts() != layouts_before);
     CHECK(fixture.session->presentation_state().desired_audio() != audio_before);
+
+    const auto mount = fixture.session->presentation_state().desired_mounted_stages().front().key;
+    REQUIRE(fixture.session->dispatch(core::EndPlaybackInput{}).diagnostics.empty());
+    REQUIRE(fixture.session->dispatch(core::ReplayPlaybackInput{}).diagnostics.empty());
+    auto replay = core::ControllerCommandBatchInput{
+        camera.occurrence,
+        camera.key,
+        {core::ControllerPropertyCommand{std::nullopt, count,
+                                         core::RuntimeValue{std::int64_t{321}}},
+         core::ControllerStateCommand{core::ControllerUnmountStage{mount}}},
+        0};
+    REQUIRE(fixture.session->dispatch(replay).diagnostics.empty());
+    CHECK(fixture.session->controller_replay_position() == 0);
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    CHECK(fixture.session->dispatch(replay).disposition ==
+          runtime::RuntimeInputDisposition::Unhandled);
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->controller_replay_position() == 0);
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+    REQUIRE(fixture.session->dispatch(replay).diagnostics.empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, true));
+    CHECK(fixture.session->controller_replay_position() == 1);
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{321}});
+    CHECK(fixture.session->dispatch(replay).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(fixture.session->recorded_controller_batches().size() == 1);
 }
 
 TEST_CASE("Stage Controller trailing navigation rolls back the entire callback on rejection")
@@ -1709,6 +1751,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
     const auto& camera = probe_node(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     const auto flag = make_id<core::PropertyIdTag>("flag");
@@ -1747,6 +1790,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     REQUIRE(blocked.value().batch->commands.size() == 3);
     auto guard_rejected = fixture.session->dispatch(*blocked.value().batch);
     CHECK(guard_rejected.disposition == runtime::RuntimeInputDisposition::Failed);
+    CHECK(fixture.session->recorded_controller_batches().empty());
     CHECK(diagnostics_have_code(guard_rejected.diagnostics,
                                 "runtime.controller_navigation_rejected"));
     CHECK_FALSE(guard_rejected.publication);
@@ -1775,6 +1819,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{456}});
     REQUIRE(fixture.session->settle_presentation_publication(
         *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->recorded_controller_batches().empty());
     CHECK(fixture.session->presentation_state().flow_stack().empty());
     CHECK(gateway.global_property(count).value() == count_before);
     CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == start);
@@ -1808,11 +1853,13 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     REQUIRE(pending.diagnostics.empty());
     REQUIRE(fixture.presentation.last_candidate_operation);
     CHECK_FALSE(fixture.session->controller_snapshot_settled());
+    CHECK(fixture.session->recorded_controller_batches().empty());
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
     CHECK(gateway.global_property(ratio).value() == core::RuntimeValue{0.875});
     CHECK(fixture.presentation.audio_operations.size() == audio_before);
     REQUIRE(fixture.session->settle_presentation_publication(
         *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->recorded_controller_batches().empty());
     CHECK(fixture.session->controller_snapshot_settled());
     CHECK(gateway.global_property(count).value() == count_before);
     CHECK(gateway.global_property(flag).value() == flag_before);
@@ -1822,6 +1869,8 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     fixture.presentation.defer_operation_publication = false;
     auto accepted = fixture.session->dispatch(*buffered.value().batch);
     REQUIRE(accepted.diagnostics.empty());
+    REQUIRE(fixture.session->recorded_controller_batches().size() == 1);
+    CHECK(fixture.session->recorded_controller_batches().front().input == *buffered.value().batch);
     // The fixture's After Leave hook runs only after admission and writes count = 3.
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{3}});
     CHECK(gateway.global_property(flag).value() == core::RuntimeValue{true});

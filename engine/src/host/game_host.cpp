@@ -1310,6 +1310,13 @@ void GameHost::finalize_runtime_dispatch(
         result.disposition = runtime::RuntimeInputDisposition::Failed;
 
     if (result.accepted() && !runtime_replaced) {
+        if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
+            std::erase_if(m_pending_runtime_inputs, [](const PendingGameHostInput& pending) {
+                const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&pending.input);
+                return batch && !batch->replay_ordinal;
+            });
+            clear_stage_controller_input();
+        }
         if (is_start_input(input))
             m_lifecycle_state = LoadedGameLifecycleState::Running;
         else if (stopping) {
@@ -1405,8 +1412,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 m_stage_controllers->advance(*snapshot, input.frame_clock, issuer, stage_samples);
             report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                        std::move(frame.diagnostics));
-            for (auto& batch : frame.batches)
-                enqueue_runtime_input(std::move(batch));
+            if (!m_running_game->session().controller_replay_active())
+                for (auto& batch : frame.batches)
+                    enqueue_runtime_input(std::move(batch));
             (void)dispatch_pending_runtime_inputs();
         }
     } else if (m_stage_controllers)
@@ -1463,8 +1471,9 @@ bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool dow
         m_stage_controllers->route_key(*m_runtime_publication->stages, key, down, gameplay_paused,
                                        issuer, samples ? *samples : empty);
     report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
-    for (auto& batch : result.batches)
-        enqueue_runtime_input(std::move(batch));
+    if (!m_running_game->session().controller_replay_active())
+        for (auto& batch : result.batches)
+            enqueue_runtime_input(std::move(batch));
     return result.consumed;
 }
 
@@ -1494,8 +1503,9 @@ bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
         m_stage_controllers->route_pointer(*m_runtime_publication->stages, event, hit,
                                            gameplay_paused, issuer, samples ? *samples : empty);
     report_runtime_diagnostics(HostFrameStage::AdvanceRuntime, std::move(result.diagnostics));
-    for (auto& batch : result.batches)
-        enqueue_runtime_input(std::move(batch));
+    if (!m_running_game->session().controller_replay_active())
+        for (auto& batch : result.batches)
+            enqueue_runtime_input(std::move(batch));
     return result.consumed;
 }
 
@@ -1518,6 +1528,10 @@ bool GameHost::dispatch_pending_runtime_inputs()
                                 "generation"}));
             continue;
         }
+        if (const auto* batch =
+                std::get_if<core::ControllerCommandBatchInput>(&pending_input.input);
+            batch && !batch->replay_ordinal && m_running_game->session().controller_replay_active())
+            continue;
         // Unscaled finite operations can cross markers while a Composition
         // cut awaits mandatory resources. Preserve their FIFO order and
         // delivery token until the candidate has settled.

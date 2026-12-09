@@ -2164,6 +2164,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     REQUIRE(host.runtime_publication());
     REQUIRE(host.runtime_publication()->stages);
     const auto snapshot = host.runtime_publication()->stages;
+    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
     const auto& stage = snapshot->stages.front();
     const auto find = [&](std::string_view name) -> const core::MountedStageNode& {
         auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
@@ -2247,10 +2248,63 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     const auto& desired = host.running_game()->session().presentation_state().stage_desired_state();
     REQUIRE(desired.contains(child.key));
     CHECK(desired.at(child.key).position == Vec3{3, 0, 0});
+    const auto recorded = host.running_game()->session().recorded_controller_batches();
+    REQUIRE(recorded.size() == 1);
+    CHECK(recorded.front().input.key == child.key);
+    CHECK(recorded.front().ordinal == 0);
     CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
               return diagnostic.code == "stage.controller_fault" &&
                      diagnostic.message.find("deliberate controller fault") != std::string::npos;
           }) == 1);
+    // Restore a clean runtime generation; tick controllers at a different cadence and
+    // replay only the committed typed batch, not the presentation callbacks' writes.
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    REQUIRE(host.runtime_publication());
+    const auto replay_snapshot = host.runtime_publication()->stages;
+    REQUIRE(replay_snapshot);
+    const auto& replay_nodes = replay_snapshot->stages.front().nodes;
+    const auto replay_child = std::ranges::find_if(
+        replay_nodes, [&](const auto& node) { return node.key.address == child.key.address; });
+    REQUIRE(replay_child != replay_nodes.end());
+    CHECK(replay_child->occurrence != child.occurrence);
+    // A queued live callback must not leak across the mode transition.
+    host.enqueue_runtime_input(recorded.front().input);
+    REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+    REQUIRE(host.running_game()->session().controller_replay_active());
+    tick(0.040);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    tick(0.020);
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        replay_child->key));
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    CHECK_FALSE(host.submit_runtime_input(recorded.front().input).accepted());
+    auto replay = recorded.front().replay_input();
+    auto gap = replay;
+    gap.replay_ordinal = 1;
+    CHECK_FALSE(host.submit_runtime_input(gap).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    auto replayed = host.submit_runtime_input(replay);
+    for (const auto& diagnostic : replayed.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(replayed.disposition == runtime::RuntimeInputDisposition::Handled);
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()
+              ->session()
+              .presentation_state()
+              .stage_desired_state()
+              .at(replay_child->key)
+              .position == Vec3{3, 0, 0});
+    CHECK_FALSE(host.submit_runtime_input(replay).accepted());
+    auto wrong_lifetime = replay;
+    wrong_lifetime.replay_ordinal = 1;
+    wrong_lifetime.key.address = camera.key.address;
+    CHECK_FALSE(host.submit_runtime_input(wrong_lifetime).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()->session().recorded_controller_batches().empty());
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    CHECK_FALSE(host.running_game()->session().controller_replay_active());
     CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
     CHECK(host.stage_controller_samples().empty());
     CHECK_FALSE(host.has_stage_controller_cursor_requests());

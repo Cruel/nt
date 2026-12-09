@@ -57,6 +57,18 @@ binding starts navigation through the same pre-batch rollback boundary, and cann
 with another transition. Room Feature signal bindings fail closed until transactional interaction
 admission is implemented.
 
+The native Replay boundary journals accepted nonempty controller batches while recording is
+enabled (`BeginPlaybackInput`). A pending admission is not a recorded step; admission rejection
+discards the journal candidate, and successful admission appends it exactly once. A driver can
+copy `RuntimeSession::recorded_controller_batches()` before resetting the runtime, enter Replay
+with `ReplayPlaybackInput`, and submit each `RecordedControllerBatch::replay_input()` at its
+recorded semantic input boundary. Ordinals reject repeats and gaps. Replay rebinds process-local
+Session, Room visit, and Stage occurrence IDs through exact semantic mount addresses and an
+accepted-only one-to-one lifetime map; the normal live occurrence/key checks still apply after
+rebinding. During Replay, controller presentation callbacks may run but the host discards their
+ambient batches (including already queued live batches). `EndPlaybackInput` leaves Replay mode.
+The journal is an in-memory typed stream, not yet a persisted editor test/Replay wire format.
+
 `ctx.cursor.set(name)`, `ctx.cursor.set_image(assetId, options)`, and `ctx.cursor.clear()` are
 disposable requests owned by the controller occurrence, available in both capability profiles.
 They never write `SessionState` or enter the gameplay batch. Names use the existing gameplay

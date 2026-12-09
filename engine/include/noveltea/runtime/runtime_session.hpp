@@ -95,6 +95,16 @@ public:
 
     [[nodiscard]] bool explicit_gameplay_paused() const noexcept;
     [[nodiscard]] bool controller_snapshot_settled() const noexcept;
+    [[nodiscard]] bool controller_replay_active() const noexcept { return m_controller_replay; }
+    [[nodiscard]] const std::vector<core::RecordedControllerBatch>&
+    recorded_controller_batches() const noexcept
+    {
+        return m_recorded_controller_batches;
+    }
+    [[nodiscard]] std::size_t controller_replay_position() const noexcept
+    {
+        return m_controller_replay_position;
+    }
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:
@@ -131,6 +141,21 @@ private:
         bool composition_cut = false;
         bool room_navigation = false;
     };
+
+    struct ControllerReplayLineage {
+        std::map<core::StageOccurrenceId, core::StageOccurrenceId> nodes;
+        std::map<core::PresentationOwner, core::PresentationOwner> owners;
+    };
+    struct PendingControllerRecording {
+        core::ControllerCommandBatchInput input;
+        std::size_t step_index;
+        bool recording;
+        std::optional<ControllerReplayLineage> replay_lineage = std::nullopt;
+    };
+    [[nodiscard]] core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
+    rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
+                             ControllerReplayLineage& lineage) const;
+    void finish_controller_recording(bool accepted);
 
     struct SceneEventPresentationOperation {
         core::FlowFrameId owner;
@@ -298,6 +323,11 @@ private:
     std::optional<core::AdvanceDialogueRevealInput> m_pending_locale_cue_reconciliation;
     bool m_running = false;
     bool m_playback = false;
+    bool m_controller_replay = false;
+    std::size_t m_controller_replay_position = 0;
+    ControllerReplayLineage m_controller_replay_lineage;
+    std::vector<core::RecordedControllerBatch> m_recorded_controller_batches;
+    std::optional<PendingControllerRecording> m_pending_controller_recording;
     core::EffectiveGameplayPause m_effective_gameplay_pause;
     std::size_t m_playback_step = 0;
     struct CommandBuilderState {
