@@ -283,24 +283,22 @@ void reclaim_locked(const fs::path& root)
                             std::istreambuf_iterator<char>{}};
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileByteReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileBytesRead>(bytes.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ShaderBytesRead>(bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileByteReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileBytesRead>(
+        bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesRead>(
+        bytes.size());
     if (input.bad() || bytes.size() != output.at("byteSize").get<std::uint64_t>())
         return false;
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofHashes>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ContentHashes>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ContentHashes>();
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ContentBytesHashed>(bytes.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ShaderBytesHashed>(bytes.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesHashed>(
+        bytes.size());
     return "sha256:" + core::sha256_hex(std::as_bytes(std::span(bytes.data(), bytes.size()))) ==
-               output.at("byteHash").get<std::string>();
+           output.at("byteHash").get<std::string>();
 }
 
 [[nodiscard]] bool source_matches(const std::map<std::string, std::string>& dependencies,
@@ -333,26 +331,24 @@ void reclaim_locked(const fs::path& root)
                                std::istreambuf_iterator<char>{}};
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileByteReads>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::FileBytesRead>(contents.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ShaderBytesRead>(contents.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileByteReads>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FileBytesRead>(
+        contents.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesRead>(
+        contents.size());
     if (input.bad() || (!source_revision.empty() &&
                         !authoring::source_revision_matches(contents, source_revision)))
         return false;
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofHashes>();
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ContentHashes>();
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ContentHashes>();
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ContentBytesHashed>(contents.size());
-    noveltea::authoring::count_validation_work<
-        noveltea::authoring::WorkCounter::ShaderBytesHashed>(contents.size());
+    noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::ShaderBytesHashed>(
+        contents.size());
     return "sha256:" +
-                   core::sha256_hex(std::as_bytes(std::span(contents.data(), contents.size()))) ==
-               expected;
+               core::sha256_hex(std::as_bytes(std::span(contents.data(), contents.size()))) ==
+           expected;
 }
 
 // The compiler materializes immutable engine source blobs into a project-local
@@ -562,8 +558,9 @@ struct MaterialShaderValidationCache::ArtifactProof {
         return drain(changed) && !changed;
     }
 
-    template<class Check> bool prove(const fs::path& path, const std::string& digest,
-                                     Check&& check, bool& physically_checked)
+    template<class Check>
+    bool prove(const fs::path& path, const std::string& digest, Check&& check,
+               bool& physically_checked)
     {
         physically_checked = false;
         bool changed = false;
@@ -720,9 +717,8 @@ void MaterialShaderValidationCache::certify_stage(
         return;
     // The primary compiler cache remains the source of truth for a miss.
     // This resident shortcut is never serialized into the offline ledger.
-    certified_stage_ =
-        CertifiedStage{material_programs, effective_materials, std::move(dependencies), stage,
-                       working};
+    certified_stage_ = CertifiedStage{material_programs, effective_materials,
+                                      std::move(dependencies), stage, working};
 }
 
 Json MaterialShaderValidationCache::validate(
@@ -797,7 +793,8 @@ Json MaterialShaderValidationCache::validate(
                 const auto path = fs::path(output.at("outputPath").get<std::string>());
                 if (!artifact_proof_->prove(
                         path, output.at("byteHash").get<std::string>(),
-                        [&] { return binary_current(root, output, working != nullptr); }, checked)) {
+                        [&] { return binary_current(root, output, working != nullptr); },
+                        checked)) {
                     reusable = false;
                     break;
                 }
@@ -847,6 +844,9 @@ Json MaterialShaderValidationCache::validate(
                        compiled.value("diagnostics", Json::array()).empty() &&
                        !compiled.value("outputs", Json::array()).empty()) {
                 admissible = true;
+                // A source dependency is repeated for every target variant.
+                // Prove each exact identity/hash once per compiler response.
+                std::map<std::string, std::string> proven_dependencies;
                 for (const auto& output : compiled.at("outputs")) {
                     if (!output.contains("dependencyRevisions") ||
                         !output.at("dependencyRevisions").is_array()) {
@@ -855,6 +855,16 @@ Json MaterialShaderValidationCache::validate(
                     }
                     for (const auto& dependency : output.at("dependencyRevisions")) {
                         const auto identity = dependency.value("identity", std::string{});
+                        const auto digest = dependency.value("contentHash", std::string{});
+                        const auto [prior, inserted] =
+                            proven_dependencies.emplace(identity, digest);
+                        if (!inserted) {
+                            if (prior->second != digest) {
+                                admissible = false;
+                                break;
+                            }
+                            continue;
+                        }
                         if (identity.starts_with("engine:/")) {
                             const auto hash = dependency.value("contentHash", std::string{});
                             const auto path = locate_engine_dependency(cache_root, identity, hash);
@@ -870,7 +880,8 @@ Json MaterialShaderValidationCache::validate(
                         const auto revision = source_revisions.find(path);
                         const auto hash = dependency.value("contentHash", std::string{});
                         if (hash == "absent") {
-                            if (revision != source_revisions.end() && revision->second != "absent") {
+                            if (revision != source_revisions.end() &&
+                                revision->second != "absent") {
                                 admissible = false;
                                 break;
                             }
@@ -881,14 +892,14 @@ Json MaterialShaderValidationCache::validate(
                         if (working && working->overlays.contains(path)) {
                             const auto& bytes = working->overlays.at(path);
                             bytes_match = "sha256:" + core::sha256_hex(std::as_bytes(
-                                                         std::span(bytes.data(), bytes.size()))) ==
+                                                          std::span(bytes.data(), bytes.size()))) ==
                                           hash;
                         } else {
-                            bytes_match = file_hash_matches(
-                                root / path, hash,
-                                working && revision != source_revisions.end()
-                                    ? std::string_view(revision->second)
-                                    : std::string_view{});
+                            bytes_match =
+                                file_hash_matches(root / path, hash,
+                                                  working && revision != source_revisions.end()
+                                                      ? std::string_view(revision->second)
+                                                      : std::string_view{});
                         }
                         if (revision == source_revisions.end() || revision->second == "absent" ||
                             !bytes_match) {
@@ -936,8 +947,10 @@ Json MaterialShaderValidationCache::ledger() const
         Json engine = Json::object();
         for (const auto& [path, revision] : entry.engine_revisions)
             engine[path.generic_string()] = revision;
-        entries[key] = {{"response", entry.response}, {"sources", entry.source_revisions},
-                        {"engine", engine}, {"failed", entry.failed}};
+        entries[key] = {{"response", entry.response},
+                        {"sources", entry.source_revisions},
+                        {"engine", engine},
+                        {"failed", entry.failed}};
     }
     for (const auto& [key, entry] : reflection_entries_)
         reflections[key] = {{"identity", entry.identity}, {"diagnostics", entry.diagnostics}};
@@ -948,9 +961,9 @@ bool MaterialShaderValidationCache::restore_ledger(const fs::path& root, const J
 {
     try {
         if (!snapshot.is_object() || snapshot.size() != 3 ||
-            snapshot.value("includeShadowProof", 0) != 1 ||
-            !snapshot.at("programs").is_object() || !snapshot.at("reflections").is_object() ||
-            snapshot.at("programs").size() > 256 || snapshot.at("reflections").size() > 256)
+            snapshot.value("includeShadowProof", 0) != 1 || !snapshot.at("programs").is_object() ||
+            !snapshot.at("reflections").is_object() || snapshot.at("programs").size() > 256 ||
+            snapshot.at("reflections").size() > 256)
             return false;
         std::map<std::string, Entry> entries;
         std::map<std::string, ReflectionEntry> reflections;

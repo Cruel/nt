@@ -191,7 +191,7 @@ with tempfile.TemporaryDirectory(
                     "completeProjectSerializationMicros", "completeProjectBytesSerialized"):
             assert end[key] == 0, (key, end)
 
-    def warm_stage_proofs(result):
+    def warm_stage_proofs(project, result):
         """Reused semantic stages must also avoid physical proof/rebuild work."""
         counters = result["validationWork"]
         physical = counters["endToEnd"]
@@ -207,7 +207,8 @@ with tempfile.TemporaryDirectory(
         for key in ("fontInputReuses", "materialInputReuses", "portableSourceReuses",
                     "noticeValidationReuses"):
             assert work(result, key) == 1, (key, counters)
-        if sys.platform.startswith("linux") and "shaderStageReuses" in counters:
+        has_shaders = any((project / "shaders").rglob("*.sc"))
+        if sys.platform.startswith("linux") and has_shaders:
             # Watched source generations permit reuse with zero physical
             # cache proofs, not merely zero shader/coverage semantic runs.
             assert work(result, "shaderStageReuses") == 1, counters
@@ -219,8 +220,10 @@ with tempfile.TemporaryDirectory(
             for key in ("shaderProofReads", "shaderProofHashes", "shaderBytesRead",
                         "shaderBytesHashed"):
                 assert physical[key] == 0, (key, physical)
-        elif "shaderStageReuses" not in counters:
+        elif not has_shaders:
             # A minimal Room-only fixture has no shader stage to reuse.
+            assert work(result, "shaderStageReuses") == 0
+            assert work(result, "shaderValidationCalls") == 0
             assert physical["shaderProofReads"] == physical["shaderProofHashes"] == 0
         if sys.platform.startswith("linux"):
             for key in ("fontProofReads", "fontProofHashes", "fontBytesRead",
@@ -351,10 +354,10 @@ with tempfile.TemporaryDirectory(
                     repeated["validationWork"])
                 assert public(repeated) == public(result), (project, repeated)
             no_stages(repeated)
-            warm_stage_proofs(repeated)
+            warm_stage_proofs(project, repeated)
         else:
             no_stages(result)
-            warm_stage_proofs(result)
+            warm_stage_proofs(project, result)
 
     def set_label(path, value):
         source = path.read_text()
@@ -446,7 +449,7 @@ with tempfile.TemporaryDirectory(
                               "localizationChecks"):
                     assert saved["validationWork"]["endToEnd"][stage] == 0, (
                         size, stage, saved["validationWork"], saved.get("semanticFallbackReasons"))
-                warm_stage_proofs(saved)
+                warm_stage_proofs(project, saved)
                 # Linux's pinned Project and system-font watchers prove this
                 # stage without rereading unchanged font bytes. Other hosts
                 # deliberately retain conservative full-byte verification.

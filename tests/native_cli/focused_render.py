@@ -660,6 +660,16 @@ data:
             require(not (lab / ".noveltea/build/prepared-media").exists(),
                     "Unrelated video preparation escaped Room demand")
 
+            if feature_lab_only:
+                # Static Room admission validates retained Dialogue references
+                # without executing the entry lifecycle. Character profiles
+                # used by that Dialogue must not be stripped by query projection.
+                response = render("room", "dialogue-presentation-stage",
+                                  "--width", "320", "--time-ms", "250")["render"]
+                require(response["subject"] == "room", "Dialogue Room response mismatch")
+                require(decode_png(output)[:2] == (320, 180),
+                        "Dialogue Room did not render its neutral Stage")
+
             if room_query_only:
                 # A query-only Room must retain its real declared properties,
                 # but its unrelated broken background must not be admitted.

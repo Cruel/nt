@@ -255,9 +255,8 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
                              const WorkingShaderSources* working)
 {
     noveltea::tooling::MaterialShaderValidationCache::Work shader_work;
-    const auto stage =
-        state.shader_cache.reuse_certified_stage(root, programs, effective, revisions,
-                                                working != nullptr);
+    const auto stage = state.shader_cache.reuse_certified_stage(root, programs, effective,
+                                                                revisions, working != nullptr);
     result["work"]["shaderStageReuses"] = stage ? 1 : 0;
     result["work"]["shaderValidationCalls"] = stage ? 0 : 1;
     result["materialCompilerResult"] = stage ? stage->compiled : [&] {
@@ -281,6 +280,18 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
     result["work"]["shaderOutputProofs"] = shader_work.output_proofs;
     result["work"]["materialInterfaceValidations"] = shader_work.interface_validations;
     result["work"]["materialInterfaceReuses"] = shader_work.interface_reuses;
+}
+
+// Only label-independent records from the exact external projection
+// generation may authorize reuse. A projection-only caller has no
+// compiled-spatial evidence, so these proofs must be independent of it.
+void capture_external_projection_records(NativeDownstreamValidationCache& state,
+                                         const NativeDownstreamValidationSource& source)
+{
+    state.external_projection_label_independent_records.clear();
+    for (const auto& [path, revision] : state.external_projection_sources)
+        if (auto record = source.label_independent_record(path, revision))
+            state.external_projection_label_independent_records.emplace(path, std::move(*record));
 }
 
 bool restore_stages(NativeDownstreamValidationCache& state,
@@ -414,6 +425,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             // constructing the complete Project. Pin that evidence to the entire
             // verified YAML/localization generation for later resident reuse.
             state.external_projection_sources = projection_sources;
+            capture_external_projection_records(state, source);
             result.update(projection);
         } catch (...) {
             // An optional, stale or malformed persisted stage cannot revoke
@@ -1206,11 +1218,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                 return false;
             if (prior->second == revision)
                 continue;
-            const auto compiler_source = state.spatial_sources.find(path);
-            const auto proof = state.spatial_label_independent_records.find(path);
-            if (compiler_source == state.spatial_sources.end() ||
-                compiler_source->second != prior->second ||
-                proof == state.spatial_label_independent_records.end())
+            const auto proof = state.external_projection_label_independent_records.find(path);
+            if (proof == state.external_projection_label_independent_records.end())
                 return false;
             const auto current = source.label_independent_record(path, revision);
             if (!current || *current != proof->second)
@@ -1524,6 +1533,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         result["materialCompilerPrograms"] = material_programs;
         result["materialEffectiveInputs"] = material_effective;
         state.external_projection_sources = current_projection_sources;
+        capture_external_projection_records(state, source);
     }
     if (external_stages) {
         {
@@ -1640,10 +1650,9 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             state.spatial_mask_sources = mask_sources;
         }
         std::size_t inspections = 0;
-        result["dropMaskDiagnostics"] =
-            native_project_drop_mask_diagnostics(*state.spatial_mask_inputs, root, revisions,
-                                                 &state.drop_mask_inspections, &inspections,
-                                                 source.working_overlays, source.working_deletions);
+        result["dropMaskDiagnostics"] = native_project_drop_mask_diagnostics(
+            *state.spatial_mask_inputs, root, revisions, &state.drop_mask_inspections, &inspections,
+            source.working_overlays, source.working_deletions);
         result["work"]["dropMaskInspections"] = inspections;
         if (!options.full_validation) {
             for (const auto& finding : result.at("dropMaskDiagnostics")) {

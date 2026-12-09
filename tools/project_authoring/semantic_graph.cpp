@@ -3170,6 +3170,22 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 return false;
             }
             const auto owner = owner_of(target);
+            // A retained Dialogue program is still structurally validated,
+            // even though a focused Room never executes its entry lifecycle.
+            // Its Character pose/profile references must resolve against
+            // complete configurations, not the query-only template.
+            if (subject == "room" &&
+                ((owner.starts_with("characters/") &&
+                  member_string(edge, "sourcePath").starts_with("/dialogues/")) ||
+                 (owner.starts_with("archetypes/") &&
+                  std::any_of(presentation_owners.begin(), presentation_owners.end(),
+                              [&](const auto& visible) {
+                                  return member_string(edge, "sourcePath")
+                                      .starts_with(record_pointer(visible) + "/");
+                              })))) {
+                if (presentation_owners.insert(owner).second && query_records.erase(owner))
+                    pending.push_back(owner);
+            }
             if (subject == "room" && !presentation_owners.contains(owner) &&
                 member_string(target, "kind") == "nested" &&
                 member_string(target, "family") == "room-exit" &&
