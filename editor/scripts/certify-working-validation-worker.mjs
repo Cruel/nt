@@ -200,6 +200,39 @@ try {
   assert.equal(restart.status, 'resync-required');
   const recovered = await send(workingValidationRequest('recover', shifted, null, true));
   assert.equal(recovered.status, 'ok', JSON.stringify(recovered));
+  const scriptPath = 'scripts/bootstrap.lua';
+  const script = await readFile(path.join(root, scriptPath), 'utf8');
+  const staged = JSON.parse(
+    native.stageTextSource(
+      handle,
+      snapshot().workingRevision,
+      scriptPath,
+      '-- Unsaved source line\n' + script,
+    ),
+  );
+  assert.equal(staged.accepted, true, JSON.stringify(staged));
+  patch([{ operation: 'remove', path: '/rooms/unrelated' }]);
+  const deleted = projection();
+  assert.equal(deleted.semanticValid, true);
+  assert.ok(deleted.domains.deletions.data.includes('records/rooms/unrelated.yaml'));
+  assert.equal(deleted.domains.sourceRevisions.data['records/rooms/unrelated.yaml'], 'absent');
+  assert.match(deleted.domains.overlays.data[scriptPath], /Unsaved source line/);
+  const [textLocation, tombstone] = locate(deleted, [
+    finding('/scripts/bootstrap.lua', { sourcePath: scriptPath, line: 2, column: 1 }),
+    finding('/rooms/unrelated/label', { line: 2, column: 1 }),
+  ]);
+  assert.equal(textLocation.sourcePath, 'project:/scripts/bootstrap.lua');
+  assert.equal(textLocation.line, 2);
+  assert.equal(textLocation.column, 1);
+  assert.equal(tombstone.sourcePath, 'project:/records/rooms/unrelated.yaml');
+  assert.equal(tombstone.line, undefined);
+  assert.equal(tombstone.column, undefined);
+  assert.equal(
+    (await send(workingValidationRequest('deleted', deleted, shifted, true))).status,
+    'ok',
+  );
+  assert.equal(await readFile(room, 'utf8'), saved);
+  assert.equal(await readFile(path.join(root, scriptPath), 'utf8'), script);
   child.stdin.end(frame({ protocolVersion: 1, type: 'shutdown' }));
   assert.deepEqual(await exited, [0, null], stderr);
   assert.equal((await reply.next()).done, true);
@@ -297,6 +330,22 @@ if (spatialFixture) {
     const later = project();
     edit([{ operation: 'remove', path: '/stages/layered/data/nodes/2' }]);
     const repaired = project();
+    const shaderPath = 'shaders/tint.fs.sc';
+    const shaderSaved = await readFile(path.join(projectRoot, shaderPath), 'utf8');
+    const stagedShader = JSON.parse(
+      native.stageShaderSource(
+        spatialHandle,
+        revision(),
+        shaderPath,
+        shaderSaved.replace(
+          '#include "noveltea_shader.sc"',
+          '#include "missing-working-include.sc"',
+        ),
+      ),
+    );
+    assert.equal(stagedShader.accepted, true, JSON.stringify(stagedShader));
+    const missingInclude = project();
+    assert.equal(missingInclude.semanticValid, true);
     const requests = [
       { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
       workingValidationRequest('partial', partial, null, true),
@@ -304,6 +353,8 @@ if (spatialFixture) {
       workingValidationRequest('later', later, partial, true),
       workingValidationRequest('same-error', later, later, true),
       workingValidationRequest('repaired', repaired, later, true),
+      workingValidationRequest('missing-include', missingInclude, repaired, true),
+      workingValidationRequest('retain-missing-include', missingInclude, missingInclude, true),
       { protocolVersion: 1, type: 'shutdown' },
     ];
     const run = spawnSync(cli, args, {
@@ -322,9 +373,9 @@ if (spatialFixture) {
       );
       offset += size + 4;
     }
-    assert.equal(acks.length, 5);
+    assert.equal(acks.length, 7);
     for (const reply of acks) assert.equal(reply.status, 'ok', JSON.stringify(reply));
-    const [, hydrated, invalid, retained, fixed] = acks;
+    const [, hydrated, invalid, retained, fixed, missing, retainedMissing] = acks;
     assert.equal(
       hydrated.diagnostics.some(({ severity }) => severity === 'error'),
       false,
@@ -345,14 +396,65 @@ if (spatialFixture) {
         'Dirty startup should hydrate untouched shaders',
       );
       assert.ok(hydrated.work.shaderProgramsReused > 0);
+      assert.equal(hydrated.work.fontCoverageRuns, 0);
       assert.equal(invalid.work.spatialCompilerReuses, 0);
       assert.equal(invalid.work.shaderCompileRuns, 0);
       assert.equal(retained.work.spatialCompilerReuses, 1);
       assert.equal(retained.work.fontCoverageRuns, 0);
       assert.equal(fixed.work.spatialCompilerReuses, 0);
+      assert.equal(missing.work.shaderCompileRuns, 1);
+      assert.equal(missing.work.spatialCompilerReuses, 1);
+      assert.equal(missing.work.fontCoverageRuns, 0);
+      assert.equal(retainedMissing.work.shaderCompileRuns, 0);
     }
+    const includeFinding = missing.diagnostics.find(
+      ({ code }) => code === 'native.shader.missing_source',
+    );
+    assert.ok(includeFinding, JSON.stringify(missing));
+    assert.equal(includeFinding.sourcePath, 'project:/shaders/tint.fs.sc');
+    assert.equal(includeFinding.line, 3);
+    assert.deepEqual(retainedMissing.diagnostics, missing.diagnostics);
+    const [includeLocation] = JSON.parse(
+      native.locateWorkingDiagnostics(
+        spatialHandle,
+        missingInclude.workingRevision,
+        missingInclude.projectionId,
+        JSON.stringify([includeFinding]),
+      ),
+    );
+    assert.equal(includeLocation.sourcePath, 'project:/shaders/tint.fs.sc');
+    assert.equal(includeLocation.line, 3);
+    assert.equal(await readFile(path.join(projectRoot, shaderPath), 'utf8'), shaderSaved);
     assert.deepEqual(await hashes(), before);
     assert.equal(await readFile(yaml, 'utf8'), stageSaved);
+    // A damaged ledger is optional acceleration, not an admission failure.
+    // It must neither prevent working validation nor be repaired by the worker.
+    const ledger = path.join(projectRoot, '.noveltea/cache/authoring/native-clean-current.json');
+    const ledgerBytes = await readFile(ledger);
+    try {
+      await writeFile(ledger, '{ broken saved ledger');
+      const cold = spawnSync(cli, args, {
+        input: Buffer.concat([
+          frame({ protocolVersion: 1, type: 'init', projectRoot, sessionId: 'corrupt-ledger' }),
+          frame(workingValidationRequest('cold-fallback', partial, null, true)),
+          frame({ protocolVersion: 1, type: 'shutdown' }),
+        ]),
+        maxBuffer: WORKING_VALIDATION_MAX_RESPONSE_BYTES,
+        timeout: 90000,
+      });
+      assert.equal(cold.status, 0, cold.stderr.toString());
+      const offset = cold.stdout.readUInt32BE() + 4;
+      const fallback = workingValidationAckSchema.parse(
+        JSON.parse(cold.stdout.subarray(offset + 4).toString()),
+      );
+      assert.equal(fallback.status, 'ok', JSON.stringify(fallback));
+      assert.deepEqual(fallback.diagnostics, hydrated.diagnostics);
+      if (fallback.work) assert.ok(fallback.work.shaderCompileRuns > 0);
+      assert.equal(await readFile(ledger, 'utf8'), '{ broken saved ledger');
+    } finally {
+      await writeFile(ledger, ledgerBytes);
+    }
+    assert.deepEqual(await hashes(), before);
     console.log(
       'Partially dirty saved-ledger hydration and coalesced ActiveText invalidation passed.',
     );

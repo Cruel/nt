@@ -1131,7 +1131,7 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible,
                 }
                 auto& finding = diagnostics.back();
                 if (path.starts_with("shaders/")) {
-                    finding["sourcePath"] = path;
+                    finding["sourcePath"] = "project:/" + path;
                     finding["path"] = "/" + path;
                     if (item.contains("line"))
                         finding["line"] = item.at("line");

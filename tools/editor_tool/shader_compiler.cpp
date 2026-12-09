@@ -1271,8 +1271,14 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
                 break;
             }
             if (error && error != std::errc::no_such_file_or_directory &&
-                error != std::errc::not_a_directory)
+                error != std::errc::not_a_directory) {
+                add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
+                               ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage,
+                               {}, source.path, {}, {}, 0,
+                               "Cannot inspect shader include candidate '" + *target + "'.");
+                diagnostics.back().line = line_number;
                 return false;
+            }
             const auto identity = source_identity_for_path(candidate, options);
             if (identity.starts_with("project:/shaders/"))
                 absent_dependencies.insert(identity);

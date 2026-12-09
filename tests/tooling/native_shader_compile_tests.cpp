@@ -220,7 +220,44 @@ TEST_CASE("working shader overlays and include shadowing preserve disk sources")
     REQUIRE(missing.at("success") == false);
     REQUIRE(missing.at("diagnostics").size() == 1);
     CHECK(missing.at("diagnostics").at(0).at("sourcePath") == "project:/shaders/nested/main.sc");
+    CHECK(missing.at("diagnostics").at(0).at("line") == 3);
     CHECK(std::filesystem::is_empty(temp.path() / "cache/staging"));
+
+    // Exercise the resident stage cache, not only shaderc's disk manifest.
+    // An absent shadow candidate must revoke a previously successful entry,
+    // and a negative entry must be revoked by the addition of that include.
+    using namespace noveltea::tooling;
+    MaterialShaderValidationCache resident;
+    const auto programs = Json{{"effect", request.at("shaderProject").at("programs")}};
+    using noveltea::authoring::exact_source_revision;
+    std::map<std::string, std::string> revisions{
+        {"shaders/nested/main.sc", exact_source_revision(fragment)},
+        {"shaders/color.inc", exact_source_revision(fallback)}};
+    std::filesystem::remove(root / "shaders/nested/color.inc");
+    WorkingShaderSources working;
+    const auto run = [&](std::size_t expected_compiles) {
+        MaterialShaderValidationCache::Work work;
+        auto result = resident.validate(root, programs, revisions, work, &working);
+        INFO(result.dump());
+        CHECK(work.compiler_runs == expected_compiles);
+        return result;
+    };
+    REQUIRE(run(1).at("success") == true);
+    REQUIRE(run(0).at("success") == true);
+    working.overlays["shaders/nested/color.inc"] = shadow;
+    revisions["shaders/nested/color.inc"] = exact_source_revision(shadow);
+    REQUIRE(run(1).at("success") == true);
+    REQUIRE(run(0).at("success") == true);
+    working.overlays.clear();
+    revisions.erase("shaders/nested/color.inc");
+    working.deletions.insert("shaders/color.inc");
+    revisions["shaders/color.inc"] = "absent";
+    REQUIRE(run(1).at("success") == false);
+    REQUIRE(run(0).at("success") == false);
+    write(root / "shaders/nested/color.inc", shadow);
+    revisions["shaders/nested/color.inc"] = exact_source_revision(shadow);
+    REQUIRE(run(1).at("success") == true);
+    REQUIRE(run(0).at("success") == true);
 }
 
 TEST_CASE("working shader misses cannot publish saved shader artifacts", "[working-validation]")
@@ -299,6 +336,13 @@ TEST_CASE("working shader misses cannot publish saved shader artifacts", "[worki
         true);
     CHECK(dirty_again.compiler_runs == 0);
     CHECK(read(shader) == fragment);
+    MaterialShaderValidationCache restarted;
+    MaterialShaderValidationCache::Work restart_work;
+    const auto restarted_result =
+        restarted.validate(root, programs, dirty_revisions, restart_work, &working);
+    REQUIRE(restarted_result.at("success") == true);
+    for (const auto& output : restarted_result.at("outputs"))
+        CHECK(output.at("cacheHit") == true);
 
     // A Material-only request change cannot publish saved artifacts either.
     auto new_programs = programs;
