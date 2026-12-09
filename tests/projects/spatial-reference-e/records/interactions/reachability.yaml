@@ -1,0 +1,140 @@
+id: reachability
+label: Reachability and canonical-camera relocation
+data:
+  rules:
+    - id: scenery
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: interactable, interactable: {$ref: {registry: interactableInstances, id: scenery}}}
+      priority: 20
+      offer: {slotId: target, rank: 20, primary: true}
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: scenery}
+    - id: hidden-crate
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: interactable, interactable: {$ref: {registry: interactableInstances, id: hidden-crate}}}
+      priority: 20
+      offer: {slotId: target, rank: 20, primary: true}
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: hidden-crate}
+    - id: stove
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: stove}}
+      priority: 20
+      offer: {slotId: target, rank: 20, primary: true}
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: stove}
+    - id: lock
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: lock}}
+      priority: 20
+      program:
+        instructions:
+          - {id: lock, kind: set-global-property, variable: door-open, value: false}
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: locked}
+    - id: input-box
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: input-box}}
+      priority: 20
+      offer: {slotId: target, rank: 20, primary: true}
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: input-box}
+    - id: hide-guide
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: vn, featureId: hide-guide}}
+      priority: 20
+      program:
+        instructions:
+          - {id: hide, kind: set-global-property, variable: guide-visible, value: false}
+    - id: show-guide
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: vn, featureId: show-guide}}
+      priority: 20
+      program:
+        instructions:
+          - {id: show, kind: set-global-property, variable: guide-visible, value: true}
+    - id: unlock
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: unlock}}
+      priority: 20
+      program:
+        instructions:
+          - {id: unlock, kind: set-global-property, variable: door-open, value: true}
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: unlocked}
+    - id: relocate
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: relocate}}
+      priority: 20
+      program:
+        instructions:
+          - id: check
+            kind: run-lua
+            source: |
+              local visible = assert(noveltea.interactables.canonical_visibility('scenery'))
+              assert(visible.visible, 'visible sibling scenery missing')
+              local ok, err = noveltea.interactables.move_offscreen(
+                  'scenery', 'kitchen', 'overlay', {'receiving-slot'}, visible.revision)
+              assert(not ok and err, 'visible relocation was admitted')
+              local hidden = assert(noveltea.interactables.canonical_visibility('hidden-crate'))
+              assert(not hidden.visible, 'off-screen sibling incorrectly visible')
+              ok, err = noveltea.interactables.move_offscreen(
+                  'hidden-crate', 'kitchen', 'overlay', {'receiving-slot'}, hidden.revision + 1)
+              assert(not ok and err, 'stale visibility token was admitted')
+              assert(noveltea.interactables.move_offscreen(
+                  'hidden-crate', 'kitchen', 'overlay', {'receiving-slot'}, hidden.revision))
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: relocated}
+    - id: verify-relocation
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: verify-relocation}}
+      priority: 20
+      program:
+        instructions:
+          - id: check
+            kind: run-lua
+            source: |
+              local current = assert(noveltea.interactables.canonical_visibility('hidden-crate'))
+              assert(current.visible, 'relocated object is not visible from Kitchen')
+          - {id: mark, kind: set-global-property, variable: interaction-result, value: verified}

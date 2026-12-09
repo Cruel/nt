@@ -13,13 +13,13 @@ The authored cases include:
 
 | Case | Source | Evidence status |
 | --- | --- | --- |
-| Inline VN, cast, feature, indexed masks, custom highlight and depth-masked drop | Room `vn` | Development: pixels, indexed exit and mask gap, semantic depth Drop passed; cast/hover witnesses incomplete |
+| Inline VN, cast, feature, indexed masks, custom highlight and depth-masked drop | Room `vn` | Development: pixels, indexed exit and mask gap, semantic depth Drop, conditional cast, custom masked highlight and tolerant logical click with active Reactive Driver passed |
 | Shared continuous World3D and Canvas2D stack, reordered mounts, camera inheritance, reset and unmount | Rooms `kitchen`, `dining`, `landing`, `garden` | Development: live identity, order, selected Camera, reset, unmount and durable override restoration passed |
-| Reachability and shared scenery | Kitchen/dining/landing, `scenery` instance | Development: sibling Drop presence passed; reachability and relocation witnesses incomplete |
+| Reachability and shared scenery | Kitchen/dining/landing, `scenery` and `hidden-crate` instances | Development: sibling Drop presence, distant Verb-filtered and approach Exit guard reject/pass, full and visual-only, revision-bound canonical visibility and atomic off-screen relocation/restore/replay passed in authored CLI route |
 | Stage then Room resolve | `resolve-hooks.lua` | Development: live visibility precedence passed |
 | Isolated Scene Stage modes | `inherited`, `staged-room`, `blank` | Development: `e-scenes` verifies invocation-local override, independent staged occurrence, hidden blank viewport, and restoration of the original continuous Stage |
 | Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Development: typed navigation, in-flight barriers and settled checkpoints after host Skip passed; mid-flight pixels, cancellation and lease witnesses incomplete |
-| Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Development: semantic UV and slot Drops passed; 3D picking witnesses incomplete |
+| Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Development: semantic UV and slot Drops, real-player Box and InputBox feature dispatch, indexed UV-mask gap/hit and replayed Drop passed |
 
 Run the initial archive and pixel witnesses using exact-revision binaries:
 
@@ -63,7 +63,7 @@ inventory, not a passing test result or proof that behavior is preserved.
 | Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Exact-revision runtime suite |
 | Preview scrub | `room_stage_scrub.py`: actual focused presenter and static CLI absolute-time landmark samples, repeat equality, neutral drivers, no gameplay events, exact standalone Stage pixel parity; Composition render | Exact-revision qualification |
 | Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | Exact completion/lease/camera endpoint comparison, cancellation |
-| Deterministic replay | Authored `drop-route` and `e-rollback`: semantic Drop repeated after checkpoint restoration, exact saved state | Click, distant interaction and off-screen relocation replay |
+| Deterministic replay | Authored `drop-route`, `reachability`, `e-rollback`, `e-picking`, `e-click-replay`: restored/replayed Drops, guarded distant command, relocation, and tolerant Exit hit against logical rather than displaced visual geometry | Exact-revision runtime qualification; explicit multi-aspect canonical visibility witness and distant-command replay |
 | Pause clocks | `e-track-pause`: live CameraTrack freezes during Gameplay pause, Unscaled ambient motion advances, resume progresses without catch-up and settles | Exact-revision qualification |
 
 Development evidence is not final qualification. Static CLI rendering cannot
@@ -102,6 +102,28 @@ These reports were produced during development, not from a clean exact-revision
 qualification build. Nonfatal RmlUI exit-array diagnostics during navigation
 remain to be investigated.
 
+Development report `build/reports/spatial-736-e-combined-development` covers
+all thirteen E variants (nineteen player captures) using package SHA-256
+`91b38e5118b9e90ae8580c0754616ebeed91c0efca51365b5affff1af43ec556`.
+The authored `reachability` route passes sixteen steps, including a locked
+and unlocked approach Exit, full/distant/visual-only reachability, rejection
+of a visible relocation and a stale visibility revision, valid relocation
+of the off-screen crate, restored Location, and replay. Its slot is authored
+within the Canvas and moved out of view by an ambient track, since authored
+slot placement bounds must remain normalized. The `e-cast` witness counts
+30, 0, 30 guide-colored pixels in the same region while toggling the cast
+condition; the Character is located in Garden throughout. `e-hover` checks
+the selected region's custom shader color (237, 62, 152) and unchanged
+mask gap/right region (202, 83, 104). `e-picking` checks durable feature
+dispatch from a Box and an invisible InputBox, a miss in the UV gap, and
+identical committed plane Drop state after semantic replay. In
+`e-click-replay`, the displaced door's visible left edge is x=952, its
+logical left edge is x=933.33, and x=931 dispatches the declared Exit via
+hit tolerance; replay without pointer coordinates restores identical save
+state apart from elapsed play time. All four authored tests and the
+complete thirteen-variant development package/readback/player verification
+pass. These are development results, not an exact-revision certification.
+
 ## Qualification record
 
 Runner: dev-lawdeep, Debian 12 x86-64, GNU 12.2.0. The ordinary Debug build
@@ -115,9 +137,9 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | Repository C++ format check | Failed on pre-existing `engine/src/engine.cpp` formatting |
 | Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build; remaining exact-revision verification pending |
 | Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and `ldd` passed; Release viewport exclusion pending |
-| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 3/3 tests passed; Room/Stage render succeeded. Remaining targets and exact-revision verification pending |
+| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Remaining targets and exact-revision verification pending |
 | Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
-| Real-player Xvfb readbacks, A–E | All seven E variants passed development verification; A–D and exact-revision verification pending |
+| Real-player Xvfb readbacks, A–E | All thirteen E variants passed combined development verification; A–D and exact-revision verification pending |
 | Electron Vitest and WASM preview build | Pending |
 | Matched-host historical/candidate performance | Pending; no new package hashes or timing/counter results yet |
 

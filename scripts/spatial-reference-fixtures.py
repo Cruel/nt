@@ -22,6 +22,14 @@ COLORS = {
 }
 
 POINTERS = {
+    "e-click-replay": [(45, "move", 1270, 360), (81, "down", 931, 300),
+                       (82, "up", 931, 300), (115, "move", 0, 360)],
+    "e-hover": [(80, "move", 480, 200)],
+    "e-picking": [(32, "move", 570, 360), (33, "down", 570, 360), (34, "up", 570, 360),
+                  (47, "move", 768, 360), (48, "down", 768, 360), (49, "up", 768, 360),
+                  (65, "down", 80, 500), (66, "up", 80, 500),
+                  (83, "move", 704, 360), (84, "down", 704, 360), (85, "up", 704, 360),
+                  (93, "move", 640, 360), (94, "down", 640, 360), (95, "up", 640, 360)],
     "e-navigate": [(80, "move", 700, 200), (81, "down", 700, 200),
                    (82, "up", 700, 200)],
     "e-mask-gap": [(80, "move", 590, 200), (81, "down", 590, 200),
@@ -106,8 +114,19 @@ VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures",
               "d-portrait-replay")
 E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
-              "e-rollback", "e-scenes", "e-track-pause")
+              "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
+              "e-click-replay", "e-hover")
 ACTIONS = {
+    "e-click-replay": [(70, "save"), (95, "continue"), (100, "save-slot:2"),
+                       (105, "load"), (110, "continue"), (120, "navigate:kitchen"),
+                       (135, "continue"), (145, "save-slot:3")],
+    "e-hover": [(119, "observe")],
+    "e-picking": [(5, "navigate:kitchen"), (15, "continue"), (40, "save"),
+                  (55, "save-slot:2"), (60, "navigate:dining"), (75, "continue"),
+                  (80, "save-slot:3"), (90, "save-slot:4"), (103, "save-slot:5"),
+                  (110, "load-slot:3"), (120, "continue"),
+                  (130, "inspect-feature:dining:table"), (140, "save-slot:6")],
+    "e-cast": [(60, "inspect-feature:vn:hide-guide"), (100, "inspect-feature:vn:show-guide")],
     "e": [(119, "observe")],
     "e-navigate": [(119, "observe")],
     "e-mask-gap": [(119, "observe")],
@@ -192,6 +211,9 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "e-click-replay": (79, 160),
+    "e-picking": (150,),
+    "e-cast": (55, 95, 125),
     "e-track-pause": (65, 80, 105, 155),
     "e-scenes": (120,),
     "e-transitions": (180,),
@@ -1165,8 +1187,81 @@ def verify_e_track_pause(directory):
     print("e-track-pause: CameraTrack held, unscaled ambient advanced, no resume spike, endpoint settled: pass")
 
 
+def verify_e_picking(directory, log):
+    states = [read_fixture_c_save(directory, f"slot-{i}.ntsav") for i in range(1, 7)]
+    def result(state):
+        return next(row["value"] for row in state["propertyOverrides"]
+                    if row["target"] == {"kind": "global"} and row["property"] == "interaction-result")
+    if [result(state) for state in states] != ["stove"] + ["input-box"] * 5:
+        raise RuntimeError("e-picking: visible Box or invisible InputBox dispatched the wrong feature")
+    parcels = [next(row for row in state["interactables"] if row["id"] == "parcel")
+               for state in states]
+    if any(parcel["location"]["kind"] != "inventory" for parcel in parcels[:4]):
+        raise RuntimeError("e-picking: indexed UV mask gap incorrectly dispatched the plane")
+    if (parcels[4]["location"] != {"kind": "room", "room": "dining"}
+            or parcels[4]["dynamicRoomOccurrence"]["stagePosition"] != [1.5, 0, 0]
+            or parcels[4] != parcels[5]):
+        raise RuntimeError("e-picking: UV hit failed or semantic replay changed the committed Drop")
+    for field in ("propertyOverrides", "interactables", "randomState", "activeRoomVisit",
+                  "roomVisits", "mode", "presentation"):
+        if states[4][field] != states[5][field]:
+            raise RuntimeError(f"e-picking: semantic replay diverged in {field}")
+    for frame in (40, 55, 80, 90, 103, 140):
+        if f"NOVELTEA_SMOKE_SAVE frame={frame} status=0 autosave=0\n" not in log:
+            raise RuntimeError(f"e-picking: missing committed save at {frame}")
+    if "NOVELTEA_SMOKE_SAVE frame=110 status=1 autosave=0\n" not in log:
+        raise RuntimeError("e-picking: missing restore outcome")
+    print("e-picking: Box, InputBox, indexed UV gap and hit, exact semantic replay: pass")
+
+
+def verify_e_cast(directory):
+    counts = []
+    for frame in CAPTURE_FRAMES["e-cast"]:
+        verify_actions(directory, "e-cast", frame)
+        width, pixels = read_ppm(directory / f"frame-{frame}.ppm")
+        counts.append(sum(tuple(pixels[3*(y*width+x):3*(y*width+x)+3]) == (71, 173, 220)
+                          for y in range(380, 420) for x in range(180, 220)))
+    if counts[0] < 20 or counts[1] != 0 or counts[0] != counts[2]:
+        raise RuntimeError(f"e-cast: conditional cast visibility incorrect: {counts}")
+    print(f"e-cast: Character located in Garden appears, hides, reappears in VN: {counts}")
+
+
+def verify_e_click_replay(directory):
+    verify_actions(directory, "e-click-replay", 79)
+    log = verify_actions(directory, "e-click-replay", 160)
+    width, pixels = read_ppm(directory / "frame-79.ppm")
+    xs = [i % width for i in range(width * 720)
+          if tuple(pixels[3*i:3*i+3]) == (88, 168, 90)]
+    # The logical left edge is 1400 * 2/3 = 933.33. The scheduled click
+    # x=931 is outside it but within the six logical-pixel tolerance. The
+    # pointer driver displaces the visible door farther to the right.
+    if len(xs) < 1000 or min(xs) <= 945:
+        raise RuntimeError("e-click-replay: reactive displacement not demonstrated")
+    for frame, room in ((95, "kitchen"), (105, "vn"), (135, "kitchen")):
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room={room} scene=- next=-\n" not in log:
+            raise RuntimeError(f"e-click-replay: wrong Room at {frame}")
+    clicked, replayed = [read_fixture_c_save(directory, f"slot-{i}.ntsav", "data-160")
+                         for i in (2, 3)]
+    if clicked["mode"] != {"kind": "room", "room": "kitchen"}:
+        raise RuntimeError("e-click-replay: tolerant click did not navigate")
+    # The two input schedules intentionally take different wall/play time.
+    # All durable semantic state, including exact entry Exit, must match.
+    for key in clicked:
+        if key != "playTimeMs" and clicked[key] != replayed[key]:
+            raise RuntimeError(f"e-click-replay: semantic replay diverged in {key}")
+    if clicked["activeRoomVisit"]["entryExit"] != {"room": "vn", "exit": "kitchen"}:
+        raise RuntimeError("e-click-replay: wrong semantic Exit")
+    print("e-click-replay: tolerant hit against logical geometry and identical semantic replay: pass")
+
+
 def verify(output, variant):
     directory = output / variant
+    if variant == "e-click-replay":
+        verify_e_click_replay(directory)
+        return
+    if variant == "e-cast":
+        verify_e_cast(directory)
+        return
     if variant == "e-track-pause":
         verify_e_track_pause(directory)
         return
@@ -1185,6 +1280,18 @@ def verify(output, variant):
             return
         if variant == "e-scenes":
             verify_e_scenes(directory, log)
+            return
+        if variant == "e-picking":
+            verify_actions(directory, variant, 150)
+            verify_e_picking(directory, log)
+            return
+        if variant == "e-hover":
+            verify_actions(directory, variant, 120)
+            verify_regions(directory / "frame.ppm", [
+                ("custom shader selected region", 480, 200, (237, 62, 152)),
+                ("unselected mask gap", 590, 200, (202, 83, 104)),
+                ("unselected right region", 700, 200, (202, 83, 104)),
+            ])
             return
         if variant == "e-transitions":
             expected = {40: "dining", 80: "kitchen", 100: "dining",

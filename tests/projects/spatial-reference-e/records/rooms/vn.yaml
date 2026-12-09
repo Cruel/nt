@@ -32,6 +32,8 @@ data:
           - id: door
             bounds: {x: 1400, "y": 300, width: 220, height: 360}
             visualColor: "#58a85a"
+            reactiveDrivers:
+              - {type: pointer-parallax, property: position, axisScale: [40, 0, 0], maxOffset: 40, smoothTimeMs: 120}
             inputRegions:
               - {id: enter, shape: bounds, hitTolerance: 6}
           - id: painting
@@ -59,5 +61,7 @@ data:
     - {slotId: default, node: {compositionInstances: [], terminal: [painting]}, regionId: hidden-door, target: {kind: exit, exitId: kitchen}}
   features:
     - {id: painting, label: Painting, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: hide-guide, label: Hide cast, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: show-guide, label: Show cast, traits: [], localProperties: [], defaultProperties: [], inventories: []}
   exits:
     - {id: kitchen, label: Enter mansion, direction: east, target: kitchen}

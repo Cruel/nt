@@ -118,6 +118,17 @@ inventories:
   - id: inventory
     label: Inventory
 interactableInstances:
+  hidden-crate:
+    id: hidden-crate
+    definition: {$ref: {collection: interactables, id: crate}}
+    location: {kind: room, room: {$ref: {collection: rooms, id: dining}}}
+    enabled: true
+    visible: true
+    quantity: 1
+    traits: {add: [], remove: []}
+    localProperties: []
+    materialApplication: {material: null, parameters: {}, textures: {}}
+    featureOverrides: []
   scenery:
     id: scenery
     definition: {$ref: {collection: interactables, id: crate}}

@@ -1,0 +1,110 @@
+id: reachability
+label: Reachability and relocation
+data:
+  displayName: Reachability and relocation
+  steps:
+    - id: start
+      label: "Navigate to kitchen"
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: distant-verb
+      label: "Inspect sibling scenery without changing Room"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: scenery}}
+        - {id: scenery, type: location, operator: eq, location: {entityKind: interactable, entityId: scenery, locationKind: room, roomId: dining}}
+    - id: lock
+      label: "Lock the approach Exit"
+      input: run-interaction
+      runInteraction: {verb: inspect, bindings: [{slotId: target, subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: lock}}}]}
+      expectations:
+        - {id: locked, type: property, operator: eq, property: {scope: global, propertyId: door-open, value: false}}
+    - id: guard-reject
+      label: "Distant approach must honor rejected Exit"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - {id: no-interaction, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: locked}}
+    - id: unlock
+      label: "Unlock approach"
+      input: run-interaction
+      runInteraction: {verb: inspect, bindings: [{slotId: target, subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: unlock}}}]}
+      expectations:
+        - {id: unlocked, type: property, operator: eq, property: {scope: global, propertyId: door-open, value: true}}
+    - id: guard-pass
+      label: "Approach through guarded Exit rather than interact"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: dining}}
+        - {id: no-drop, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: unlocked}}
+    - id: return-kitchen
+      label: Return to Kitchen
+      input: navigate
+      navigate: {exitId: kitchen}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+    - id: save
+      label: "Capture before relocation"
+      input: save
+      saveSlot: {slotId: slot-1}
+    - id: relocate
+      label: "Reject visible and stale relocations, move off-screen crate"
+      input: run-interaction
+      runInteraction: {verb: inspect, bindings: [{slotId: target, subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: relocate}}}]}
+      expectations:
+        - {id: hidden-crate, type: location, operator: eq, location: {entityKind: interactable, entityId: hidden-crate, locationKind: room, roomId: kitchen}}
+        - {id: scenery, type: location, operator: eq, location: {entityKind: interactable, entityId: scenery, locationKind: room, roomId: dining}}
+        - {id: relocated, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: relocated}}
+    - id: verify
+      label: "Verify relocated crate visible in committed Camera"
+      input: run-interaction
+      runInteraction: {verb: inspect, bindings: [{slotId: target, subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: verify-relocation}}}]}
+      expectations:
+        - {id: verified, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: verified}}
+    - id: rollback
+      label: "Restore prior slot and Location"
+      input: load
+      saveSlot: {slotId: slot-1}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: kitchen}}
+        - {id: hidden-crate, type: location, operator: eq, location: {entityKind: interactable, entityId: hidden-crate, locationKind: room, roomId: dining}}
+        - {id: scenery, type: location, operator: eq, location: {entityKind: interactable, entityId: scenery, locationKind: room, roomId: dining}}
+    - id: repeat
+      label: "Replay canonical relocation"
+      input: run-interaction
+      runInteraction: {verb: inspect, bindings: [{slotId: target, subject: {kind: feature, feature: {ownerKind: room, room: kitchen, featureId: relocate}}}]}
+      expectations:
+        - {id: hidden-crate, type: location, operator: eq, location: {entityKind: interactable, entityId: hidden-crate, locationKind: room, roomId: kitchen}}
+        - {id: relocated, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: relocated}}
+    - id: dining-again
+      label: Visit Dining after relocation
+      input: navigate
+      navigate: {exitId: dining}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: dining}}
+    - id: full
+      label: "Interact with reachable relocated sibling Kitchen crate"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: hidden-crate}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: dining}}
+        - {id: inspected, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: hidden-crate}}
+    - id: landing
+      label: "Navigate to landing"
+      input: navigate
+      navigate: {exitId: inherit}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: landing}}
+    - id: visual-only
+      label: "Visual-only sibling scenery does not dispatch"
+      input: primary-activate
+      subjectAction: {subject: {kind: interactable, interactable: {"$ref": {registry: interactableInstances, id: scenery}}}}
+      expectations:
+        - {id: room, type: current-room, operator: eq, currentRoom: {roomId: landing}}
+        - {id: unchanged, type: property, operator: eq, property: {scope: global, propertyId: interaction-result, value: hidden-crate}}
