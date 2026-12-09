@@ -515,8 +515,13 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
                                                {"sampling", "nearest"},
                                                {"width", 64},
                                                {"height", 64}});
-    document["definitions"]["rooms"][2]["background"]["asset"] = {{"id", "image-alt"},
-                                                                  {"kind", "asset"}};
+    auto* tower = test_support::json_object_by_id(document["stages"], "room:tower:default");
+    REQUIRE(tower);
+    (*tower)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"background","plane":"world-background",
+        "bounds":{"x":0,"y":0,"width":1920,"height":1080},
+        "visual":{"kind":"image","image":{"kind":"asset","id":"image-alt"}}
+    })"));
     document["definitions"]["scenes"][0]["stage"]["background"]["asset"] = {{"id", "image-main"},
                                                                             {"kind", "asset"}};
     document["definitions"]["scenes"][0]["terminal"] = {
@@ -563,17 +568,20 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
     (*key)["presentation"]["inputRegions"] = alpha_hotspot;
-    const nlohmann::json hall_hotspot = {
-        {"target", {{"kind", "exit"}, {"exitId", "south-exit"}}},
-        {"condition", {{"kind", "always"}}},
-        {"highlight", {{"kind", "default"}}},
-        {"id", "hall-door"},
-        {"inputOrder", 0},
-        {"label", "Hall door"},
-        {"shape",
-         {{"kind", "rect"},
-          {"bounds", {{"x", 0.25}, {"y", 0.25}, {"width", 0.5}, {"height", 0.5}}}}}};
-    document["definitions"]["rooms"][0]["hotspots"] = nlohmann::json::array({hall_hotspot});
+    auto* hall = test_support::json_object_by_id(document["stages"], "room:hall:default");
+    REQUIRE(hall);
+    auto* background = test_support::json_object_by_id((*hall)["nodes"], "background");
+    REQUIRE(background);
+    (*background)["inputRegions"] = nlohmann::json::parse(R"([
+        {"id":"hall-door","shape":"normalized-rect",
+         "rect":{"x":0.25,"y":0.25,"width":0.5,"height":0.5},
+         "alphaMask":{"kind":"asset","id":"image-main"},
+         "highlight":{"kind":"default"}}
+    ])");
+    document["roomStageMounts"]["hall"][0]["regionBindings"] = nlohmann::json::parse(R"([
+        {"node":{"compositionInstances":[],"terminal":["background"]},"regionId":"hall-door",
+         "target":{"kind":"exit","exitId":"south-exit"}}
+    ])");
 
     if (include_text_style) {
         document["resources"]["materialInterfaces"].push_back(
@@ -591,17 +599,21 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
         document["typography"]["defaultStyle"] = "pattern";
     }
     if (include_stage) {
-        document["roomStageMounts"] = nlohmann::json::parse(
-            R"({"start":[{"slotId":"stage","stage":{"kind":"stage","id":"stage"}}]})");
-        document["stages"] = nlohmann::json::parse(R"([
+        document["roomStageMounts"]["start"] = nlohmann::json::parse(
+            R"([{"slotId":"stage","stage":{"kind":"stage","id":"stage"},"regionBindings":[{"node":{"compositionInstances":[],"terminal":["sprite"]},"regionId":"hit","target":{"kind":"exit","exitId":"north-exit"}}]}])");
+        auto& stages = document["stages"];
+        stages.erase(
+            std::remove_if(stages.begin(), stages.end(),
+                           [](const auto& stage) { return stage["id"] == "room:start:default"; }),
+            stages.end());
+        document["stages"].push_back(nlohmann::json::parse(R"(
           {"id":"stage","space":"canvas-2d","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
             {"id":"sprite","bounds":{"x":0,"y":0,"width":1,"height":1},
              "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
              "inputRegions":[{"id":"hit","shape":"bounds",
-                 "alphaMask":{"kind":"asset","id":"image-current"},
-                 "target":{"kind":"exit","room":{"kind":"room","id":"start"},"exit":"north-exit"}}]}]}
-        ])");
+                 "alphaMask":{"kind":"asset","id":"image-current"}}]}]}
+        )"));
     }
     return package_from_document(std::move(document), "structured-prefetch-project.json",
                                  include_text_style, include_text_style);
@@ -639,24 +651,17 @@ core::LoadedCompiledPackage animation_collector_package()
                  {"frames", nlohmann::json::array(
                                 {{{"image", {{"kind", "asset"}, {"id", "animation-frame-c"}}},
                                   {"durationMs", 100}}})}}})}}});
-    document["definitions"]["rooms"][0]["environments"] = nlohmann::json::array(
-        {{{"id", "rain"},
-          {"condition", {{"kind", "always"}}},
-          {"visual",
-           {{"kind", "animation"},
-            {"animation", {{"kind", "animation"}, {"id", "rain-loop"}}},
-            {"motionId", nullptr},
-            {"playback", nullptr}}},
-          {"material", {{"kind", "material"}, {"id", "sprite-material"}}},
-          {"materialParameters", nlohmann::json::array()},
-          {"materialTextures", nlohmann::json::array()},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"plane", "world-background"},
-          {"order", 0},
-          {"clock", "gameplay"},
-          {"scrollPerSecond", {{"x", 0.0}, {"y", 0.0}}},
-          {"opacity", 1.0},
-          {"visible", true}}});
+    auto* hall = test_support::json_object_by_id(document["stages"], "room:hall:default");
+    REQUIRE(hall);
+    (*hall)["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"rain","plane":"world-background",
+        "bounds":{"x":0,"y":0,"width":1920,"height":1080},
+        "visual":{"kind":"animation","animation":{"kind":"animation","id":"rain-loop"},
+                  "motionId":null,"playback":null},
+        "materialApplication":{"material":{"kind":"material","id":"sprite-material"},
+                               "parameters":[],"textures":[]},
+        "visualClock":"gameplay"
+    })"));
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
     (*key)["presentation"]["visual"] = {{"kind", "animation"},
@@ -934,7 +939,8 @@ public:
             .video_source = request.video_sample && !request.video_session
                                 ? std::make_shared<RecordingVideoSource>(*this)
                                 : nullptr,
-            .video_session = request.video_session};
+            .video_session = request.video_session,
+            .region_highlight = request.region_highlight};
         if (request.retain_alpha_coverage) {
             const auto stride = (texture.width + 7) / 8;
             texture.alpha_coverage = assets::TextureAlphaCoverage{
@@ -1988,6 +1994,10 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
         stage_id};
     core::StageOccurrences occurrences;
     REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    REQUIRE(occurrences.bind_region_target(
+        {mount.key, {{}, {id<core::StageNodeId>("sprite")}}}, id<core::InputRegionId>("hit"),
+        core::compiled::RoomExitRef{id<core::RoomId>("start"), id<core::RoomExitId>("north-exit")},
+        true));
     core::RuntimePresentationSnapshot snapshot;
     snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
     // Readiness must not depend on unreferenced Project assets.
@@ -2020,7 +2030,7 @@ TEST_CASE("Input Region exact mask realizations participate in readiness, prefet
                                                {"width", 32},
                                                {"height", 32}});
     document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"cam","camera":{"projection":"canvas-2d"}},
@@ -2096,7 +2106,7 @@ TEST_CASE("Stage readiness and Room prefetch use mounted nested Composition depe
              {"height", 16}});
     }
     document["roomStageMounts"] = nlohmann::json::parse(
-        R"({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
+        R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})");
     document["stages"] = nlohmann::json::parse(R"([
       {"id":"canvas","space":"canvas-2d","nodes":[
         {"id":"outer","composition":{"kind":"composition","id":"outer"}}]},
@@ -2206,7 +2216,7 @@ TEST_CASE(
     })json");
     scene["program"]["events"].insert(scene["program"]["events"].begin(), cue);
     document["roomStageMounts"] = nlohmann::json::parse(
-        R"json({"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json");
+        R"json({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"world"}}]})json");
     document["stages"] = nlohmann::json::parse(R"json([{
         "id":"world","space":"world-3d","nodes":[
             {"id":"camera","camera":{"projection":"perspective-3d"}},
@@ -2972,8 +2982,11 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     const auto plan = assets::resolve_flow_prediction(index, projection);
     const auto mask =
         std::find_if(plan.candidates.begin(), plan.candidates.end(), [](const auto& candidate) {
-            return std::holds_alternative<assets::HotspotMaskAssetRequest>(
-                candidate.descriptor.request);
+            const auto* request =
+                std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+            return request && request->path == "project:/assets/images/main.png" &&
+                   request->region_highlight == core::InputRegionMaskSelection{
+                                                    core::InputMaskMode::Alpha, .5f, std::nullopt};
         });
     REQUIRE(mask != plan.candidates.end());
 
@@ -2981,9 +2994,15 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     const auto report = planner.replace_generation_on_owner(plan);
     REQUIRE(report);
     fixture.run_until_idle();
-    CHECK(std::count(fixture.recorder.calls.begin(), fixture.recorder.calls.end(),
-                     "hotspot-mask") == 1);
+    const auto loads = [&] {
+        return std::ranges::count_if(fixture.textures.requests, [&](const auto& request) {
+            return assets::make_texture_cache_key(request, generation) ==
+                   mask->descriptor.cache_key;
+        });
+    };
+    CHECK(loads() == 1);
 
+    const auto prepared_steps = fixture.recorder.preparation_steps;
     assets::MandatoryAssetRequestGroup mandatory(
         fixture.manager, {mask->descriptor},
         {.reason = assets::AssetRequestReason::Demand, .show_overlay_immediately = true});
@@ -2991,7 +3010,11 @@ TEST_CASE("Flow-predicted Room hotspot mask is ready for later mandatory Demand"
     CHECK(mandatory.state_on_owner() == assets::MandatoryAssetGroupState::Ready);
     auto leases = mandatory.take_ready_leases_on_owner();
     REQUIRE(leases);
-    CHECK(leases->find_hotspot_mask(mask->descriptor.cache_key) != nullptr);
+    CHECK(leases->find_texture(mask->descriptor.cache_key) != nullptr);
+    // The loader may create a task eagerly even for a cache hit. No second
+    // preparation step may execute, and mandatory Demand must be immediately ready.
+    fixture.run_until_idle();
+    CHECK(fixture.recorder.preparation_steps == prepared_steps);
 }
 
 TEST_CASE("mandatory gate advances speculative Scene prediction from the live execution position",
@@ -6211,8 +6234,7 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
 
             auto room = room_template;
             room["id"] = room_id;
-            room["background"]["asset"] = nullptr;
-            room["background"]["material"] = nullptr;
+            document["roomStageMounts"][room_id] = nlohmann::json::array();
             const auto exit_condition =
                 index == 2 ? nlohmann::json{{"kind", "global-property-comparison"},
                                             {"operator", "truthy"},
@@ -6374,12 +6396,8 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
     const auto add_room = [&](std::string room_id, std::optional<std::string> target) {
         auto room = room_template;
         room["id"] = room_id;
-        room["background"]["asset"] = nullptr;
-        room["background"]["material"] = nullptr;
-        room["cast"] = nlohmann::json::array();
-        room["interactables"] = nlohmann::json::array();
+        document["roomStageMounts"][room_id] = nlohmann::json::array();
         room["features"] = nlohmann::json::array();
-        room["hotspots"] = nlohmann::json::array();
         room["exits"] = nlohmann::json::array();
         if (target) {
             room["exits"].push_back(
