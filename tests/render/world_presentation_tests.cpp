@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/active_text_layout.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
@@ -127,6 +128,19 @@ public:
 
 class FakeWorldResources final : public WorldPresentationResourceResolver {
 public:
+    Result<PreparedStageText, Diagnostics> resolve_stage_text(const StageText& text,
+                                                              std::string_view) override
+    {
+        const auto* literal = std::get_if<InlineText>(&text.content.source);
+        if (!literal)
+            return Result<PreparedStageText, Diagnostics>::failure(
+                {{.code = "test.text_source", .message = "Expected literal"}});
+        prepared_texts.push_back(literal->value);
+        PreparedStageText prepared{};
+        prepared.layout = std::make_shared<ActiveTextLayout>();
+        return Result<PreparedStageText, Diagnostics>::success(std::move(prepared));
+    }
+    std::vector<std::string> prepared_texts;
     void add_texture(const char* asset, std::uint16_t handle, std::uint16_t width,
                      std::uint16_t height,
                      MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear,
@@ -591,6 +605,73 @@ void finish_initial_room_transition(FlowExecutor& executor)
 }
 
 } // namespace
+
+TEST_CASE("Controller samples realize disposable Camera, Material, opacity and Text changes",
+          "[spatial][stage-backend][controller]")
+{
+    FakeWorldResources resources;
+    StagePresentationBackend backend(resources);
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    compiled::MaterialApplication application{id<core::MaterialId>("paint"),
+                                              {{"u_factor", compiled::MaterialParameterType::Float,
+                                                compiled::MaterialApplicationLiteralSource{0.25}}},
+                                              {}};
+    sprite.attachments.emplace_back(core::Visual{.source = std::nullopt,
+                                                 .material = application,
+                                                 .color = std::nullopt,
+                                                 .bounds = {20, 20, 20, 20}});
+    StageNode text{.id = id<StageNodeId>("text")};
+    text.attachments.emplace_back(
+        StageText{.content = {InlineText{"Authored"}}, .bounds = {50, 50, 20, 20}});
+    SpatialDefinitions definitions;
+    const auto stage_id = id<StageId>("stage");
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, sprite, text},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    const auto camera_id = snapshot->stages[0].nodes[0].occurrence;
+    const auto sprite_id = snapshot->stages[0].nodes[1].occurrence;
+    const auto text_id = snapshot->stages[0].nodes[2].occurrence;
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
+    REQUIRE(resources.prepared_texts == std::vector<std::string>{"Authored"});
+    std::map<StageOccurrenceId, StageControllerSample> samples;
+    samples[camera_id].camera_zoom = 2;
+    samples[sprite_id].opacity = 0.5;
+    samples[sprite_id].material_parameters["u_factor"] = 0.75;
+    samples[text_id].opacity = 0.25;
+    samples[text_id].text_reveal = 0.5;
+    samples[text_id].text_content = "Controller";
+    backend.set_controller_samples(samples);
+    backend.realize({});
+    const auto& output = backend.frame()->outputs.front();
+    CHECK(output.geometry.camera_zoom == 2);
+    REQUIRE(output.batch.commands().size() == 2);
+    const auto& paint = output.batch.commands()[0];
+    CHECK(paint.color.a == Catch::Approx(0.5));
+    REQUIRE(paint.material_uniform_overrides.size() == 1);
+    CHECK(std::get<float>(paint.material_uniform_overrides[0].value) == Catch::Approx(0.75));
+    REQUIRE(output.batch.commands()[1].text);
+    CHECK(output.batch.commands()[1].text->opacity == Catch::Approx(0.25));
+    CHECK(output.batch.commands()[1].text->reveal == Catch::Approx(0.5));
+    REQUIRE(resources.prepared_texts == std::vector<std::string>{"Authored", "Controller"});
+    backend.realize({});
+    CHECK(resources.prepared_texts.size() == 2);
+    backend.set_controller_samples({});
+    backend.realize({});
+    CHECK(output.geometry.camera_zoom == 1);
+    CHECK(output.batch.commands()[0].color.a == Catch::Approx(1));
+    REQUIRE(resources.prepared_texts ==
+            std::vector<std::string>{"Authored", "Controller", "Authored"});
+    CHECK(backend.take_diagnostics().empty());
+}
 
 TEST_CASE("Stage Canvas publication retains pixels, input and leases on late output failure",
           "[spatial][stage-backend]")

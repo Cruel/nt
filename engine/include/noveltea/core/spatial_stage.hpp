@@ -739,6 +739,12 @@ struct StageControllerSample {
     TransformOverride transform = {};
     std::optional<bool> visible = std::nullopt;
     std::map<InputRegionId, bool> region_admission = {};
+    std::optional<double> opacity = std::nullopt;
+    std::optional<double> text_reveal = std::nullopt;
+    std::optional<std::string> text_content = std::nullopt;
+    std::optional<float> camera_zoom = std::nullopt;
+    std::optional<float> camera_fov = std::nullopt;
+    std::map<std::string, compiled::MaterialParameterValue> material_parameters = {};
     bool operator==(const StageControllerSample&) const = default;
 };
 

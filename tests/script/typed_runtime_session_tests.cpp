@@ -4,6 +4,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"
@@ -1562,6 +1563,70 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     REQUIRE_FALSE(fault);
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{7}});
     CHECK_FALSE(invoke("return", batch()));
+}
+
+TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        auto& interfaces = document["resources"]["materialInterfaces"];
+        const auto material = std::ranges::find_if(
+            interfaces, [](const auto& value) { return value["id"] == "sprite-material"; });
+        REQUIRE(material != interfaces.end());
+        (*material)["parameters"].push_back(
+            {{"name", "u_runtime"}, {"type", "float"}, {"rendererBinding", nullptr}});
+        (*material)["parameters"].push_back(
+            {{"name", "u_index"}, {"type", "int"}, {"rendererBinding", nullptr}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    auto snapshot = *started.publication->stages;
+    auto& node = snapshot.stages.front().nodes.front();
+    core::compiled::MaterialApplication application{
+        core::MaterialId::create("sprite-material").value(),
+        {{"u_runtime", core::compiled::MaterialParameterType::Float,
+          core::compiled::MaterialApplicationLiteralSource{0.25}}},
+        {}};
+    node.attachments.clear();
+    node.flatten_material.reset();
+    node.attachments.emplace_back(
+        core::Visual{.source = std::nullopt, .material = application, .color = std::nullopt});
+    auto context = std::make_shared<StageControllerContext>(node.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    auto invoked =
+        controllers.invoke_controller_callback(environment.value(),
+                                               {.source = R"(
+            local node = assert(__nt_controller_ctx:root())
+            assert(node:material_parameter('u_runtime') == 0.25)
+            assert(node:set_material_parameter('u_runtime', 0.75))
+            assert(node:material_parameter('u_runtime') == 0.75)
+            assert(not node:set_material_parameter('u_runtime', true))
+            assert(not node:set_material_parameter('u_runtime', '1'))
+            assert(not node:set_material_parameter('missing', 1))
+            assert(node:set_material_parameter('u_index', 16777216))
+            assert(not node:set_material_parameter('u_index', 16777217))
+            assert(not node:set_material_parameter('u_index', 1.5))
+        )",
+                                                .chunk_name = "controller-material-test"},
+                                               issuer, std::nullopt, context, &snapshot, &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    CHECK_FALSE(invoked.value().batch);
+    const auto& values = context->samples().at(node.occurrence).material_parameters;
+    CHECK(values.at("u_runtime") == core::compiled::MaterialParameterValue{0.75});
+    CHECK(values.at("u_index") == core::compiled::MaterialParameterValue{std::int64_t{16777216}});
+    CHECK_FALSE(context->material_parameter(node.occurrence, "u_runtime"));
+    context->retire();
+    CHECK(context->samples().empty());
 }
 
 TEST_CASE("Lua Stage probe: owner unmount invalidates handles and callbacks",

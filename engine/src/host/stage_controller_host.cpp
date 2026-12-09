@@ -73,6 +73,8 @@ StageControllerHost::initialize(const core::CompiledProject& project,
     auto prepared = m_scripts.prepare_project_modules(project);
     if (!prepared)
         reset();
+    else
+        m_project = &project;
     return prepared;
 }
 
@@ -83,6 +85,7 @@ void StageControllerHost::reset() noexcept
         occurrence.context->retire();
     m_occurrences.clear();
     m_samples.clear();
+    m_project = nullptr;
     m_scripts.shutdown();
 }
 
@@ -206,7 +209,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             environment ? environment.value()
                                                         : script::ScriptEnvironmentHandle{},
                                             std::make_shared<script::StageControllerContext>(
-                                                node.occurrence),
+                                                node.occurrence, m_project),
                                             {},
                                             !environment})
                         .first;

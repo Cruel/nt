@@ -15,7 +15,11 @@ using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControlle
 // borrowing StageSnapshot node addresses. All borrowed data is callback-scoped.
 class StageControllerContext final {
 public:
-    explicit StageControllerContext(core::StageOccurrenceId owner) : m_owner(owner) {}
+    explicit StageControllerContext(core::StageOccurrenceId owner,
+                                    const core::CompiledProject* project = nullptr)
+        : m_owner(owner), m_project(project)
+    {
+    }
 
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
                std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept;
@@ -29,6 +33,25 @@ public:
     [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;
     [[nodiscard]] bool write(core::StageOccurrenceId id, const core::TransformOverride& value);
     [[nodiscard]] bool set_visible(core::StageOccurrenceId id, bool value);
+    [[nodiscard]] std::optional<double> opacity(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_opacity(core::StageOccurrenceId id, double value);
+    [[nodiscard]] std::optional<double> text_reveal(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_text_reveal(core::StageOccurrenceId id, double value);
+    [[nodiscard]] std::optional<std::string> text_content(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_text_content(core::StageOccurrenceId id, std::string_view value);
+    [[nodiscard]] std::optional<float> camera_zoom(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_camera_zoom(core::StageOccurrenceId id, float value);
+    [[nodiscard]] std::optional<float> camera_fov(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_camera_fov(core::StageOccurrenceId id, float value);
+    [[nodiscard]] std::optional<core::compiled::MaterialParameterType>
+    material_type(core::StageOccurrenceId id, std::string_view parameter) const;
+    [[nodiscard]] std::optional<core::compiled::MaterialParameterValue>
+    material_parameter(core::StageOccurrenceId id, std::string_view parameter) const;
+    [[nodiscard]] bool set_material_parameter(core::StageOccurrenceId id,
+                                              std::string_view parameter,
+                                              core::compiled::MaterialParameterValue value);
+    [[nodiscard]] std::optional<bool> region_admission(core::StageOccurrenceId id,
+                                                       std::string_view region) const;
     [[nodiscard]] bool set_region_admission(core::StageOccurrenceId id, std::string_view region,
                                             bool value);
     [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
@@ -39,7 +62,20 @@ public:
     [[nodiscard]] std::optional<Vec2> pointer() const noexcept;
 
 private:
+    template<class T>
+    [[nodiscard]] std::optional<T>
+    sample(core::StageOccurrenceId id, std::optional<T> core::StageControllerSample::*field) const
+    {
+        if (const auto found = m_writes.find(id); found != m_writes.end() && found->second.*field)
+            return found->second.*field;
+        if (m_base_samples)
+            if (const auto found = m_base_samples->controllers.find(id);
+                found != m_base_samples->controllers.end() && found->second.*field)
+                return found->second.*field;
+        return std::nullopt;
+    }
     core::StageOccurrenceId m_owner;
+    const core::CompiledProject* m_project;
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;
     std::shared_ptr<runtime::ControllerCommandBatch> m_batch;

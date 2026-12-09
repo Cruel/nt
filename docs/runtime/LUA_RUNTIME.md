@@ -75,6 +75,19 @@ on pointer down captures that pointer until release; captured movement and relea
 original Region identity even outside its bounds. UI consumption, focus loss, gameplay pause
 for gameplay-clock owners, unmount, and faults release capture.
 
+Additional disposable node properties are `opacity()`/`set_opacity(value)`,
+`text_reveal()`/`set_text_reveal(value)` (both in [0, 1]),
+`text_content()`/`set_text_content(text)`, `zoom()`/`set_zoom(value)`,
+`fov()`/`set_fov(degrees)`, and `material_parameter(name)`/`set_material_parameter(name, value)`.
+`admits_input(regionId)` reads a Region's current controller override or authored default.
+Text overrides are plain UTF-8 literals of at most 16 KiB, retaining the authored style and
+bounds. Camera zoom is positive (Canvas zoom, or an orthographic magnification factor); FOV
+applies only to perspective cameras. Material writes require an unambiguous mounted application
+and a declared parameter of the matching type; vectors and colors use indexed component tables.
+These samples are not saved and are removed with their controller occurrence. Property reads
+currently resolve controller overrides and available authored literals, not every evaluated motion,
+localization, or dynamic material source.
+
 ## Canonical visibility and off-screen relocation
 
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and

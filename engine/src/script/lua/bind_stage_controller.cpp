@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <new>
 #include <utility>
 
@@ -34,6 +35,62 @@ const core::MountedStageNode* find_node(const core::StageSnapshot& snapshot,
             if (node.occurrence == id)
                 return &node;
     return nullptr;
+}
+
+template<class T> const T* attachment(const core::MountedStageNode* node)
+{
+    if (node)
+        for (const auto& item : node->attachments)
+            if (const auto* value = std::get_if<T>(&item))
+                return value;
+    return nullptr;
+}
+
+const core::compiled::MaterialApplication* material_application(const core::MountedStageNode* node)
+{
+    if (!node)
+        return nullptr;
+    if (const auto* surface = attachment<core::LayoutSurface>(node); surface && surface->material)
+        return &*surface->material;
+    const auto* visual = attachment<core::Visual>(node);
+    if (node->flatten_material && visual && visual->material)
+        return nullptr; // Ambiguous application on a single Node.
+    if (node->flatten_material)
+        return &*node->flatten_material;
+    if (visual && visual->material)
+        return &*visual->material;
+    return nullptr;
+}
+
+bool unit_value(double value) { return std::isfinite(value) && value >= 0 && value <= 1; }
+
+bool valid_text_utf8(std::string_view value)
+{
+    for (std::size_t i = 0; i < value.size();) {
+        const auto lead = static_cast<unsigned char>(value[i++]);
+        if (lead < 0x80) {
+            if (lead == 0)
+                return false;
+            continue;
+        }
+        const unsigned count = lead >= 0xc2 && lead <= 0xdf   ? 1
+                               : lead >= 0xe0 && lead <= 0xef ? 2
+                               : lead >= 0xf0 && lead <= 0xf4 ? 3
+                                                              : 0;
+        if (!count || count > value.size() - i)
+            return false;
+        unsigned code = lead & (0x7fU >> (count + 1));
+        for (unsigned j = 0; j < count; ++j) {
+            const auto next = static_cast<unsigned char>(value[i++]);
+            if ((next & 0xc0U) != 0x80U)
+                return false;
+            code = (code << 6U) | (next & 0x3fU);
+        }
+        if ((count == 1 && code < 0x80) || (count == 2 && code < 0x800) ||
+            (count == 3 && code < 0x10000) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+            return false;
+    }
+    return true;
 }
 
 constexpr const char* context_type = "noveltea.stage-controller.context";
@@ -98,6 +155,8 @@ void push_vec(lua_State* state, Vec3 value)
 
 std::optional<float> number(lua_State* state, int index)
 {
+    if (lua_type(state, index) != LUA_TNUMBER)
+        return std::nullopt;
     int valid = 0;
     const auto value = static_cast<float>(lua_tonumberx(state, index, &valid));
     if (!valid || !std::isfinite(value))
@@ -254,6 +313,177 @@ int set_visible(lua_State* state)
     return 1;
 }
 
+template<class T, std::optional<T> (StageControllerContext::*Read)(core::StageOccurrenceId) const>
+int read_scalar(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto value = handle ? ((*handle->context).*Read)(handle->id) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_property_unavailable");
+    lua_pushnumber(state, *value);
+    return 1;
+}
+
+template<class T, bool (StageControllerContext::*Write)(core::StageOccurrenceId, T)>
+int write_scalar(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = number(state, 2);
+    if (!handle || !value || !((*handle->context).*Write)(handle->id, static_cast<T>(*value)))
+        return rejected(state, "spatial.invalid_controller_property");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int read_text(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto value = handle ? handle->context->text_content(handle->id) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_text_unavailable");
+    lua_pushlstring(state, value->data(), value->size());
+    return 1;
+}
+
+std::optional<std::string_view> string_arg(lua_State* state, int index)
+{
+    std::size_t size = 0;
+    const auto* value =
+        lua_type(state, index) == LUA_TSTRING ? lua_tolstring(state, index, &size) : nullptr;
+    return value ? std::optional{std::string_view(value, size)} : std::nullopt;
+}
+
+int write_text(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = string_arg(state, 2);
+    if (!handle || !value || !handle->context->set_text_content(handle->id, *value))
+        return rejected(state, "spatial.invalid_controller_text");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+using MaterialValue = core::compiled::MaterialParameterValue;
+using MaterialType = core::compiled::MaterialParameterType;
+
+template<std::size_t N> std::optional<std::array<double, N>> material_vector(lua_State* state)
+{
+    if (!lua_istable(state, 3) || lua_rawlen(state, 3) != N)
+        return std::nullopt;
+    std::array<double, N> values{};
+    for (std::size_t index = 0; index < N; ++index) {
+        lua_rawgeti(state, 3, static_cast<lua_Integer>(index + 1));
+        const auto component = number(state, -1);
+        lua_pop(state, 1);
+        if (!component)
+            return std::nullopt;
+        values[index] = *component;
+    }
+    return values;
+}
+
+std::optional<MaterialValue> material_arg(lua_State* state, MaterialType type)
+{
+    switch (type) {
+    case MaterialType::Float:
+        if (const auto value = number(state, 3))
+            return MaterialValue{static_cast<double>(*value)};
+        break;
+    case MaterialType::Vec2:
+        if (const auto value = material_vector<2>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Vec3:
+        if (const auto value = material_vector<3>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Vec4:
+        if (const auto value = material_vector<4>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Color:
+        if (const auto value = material_vector<4>(state))
+            return MaterialValue{core::compiled::MaterialColorValue{(*value)[0], (*value)[1],
+                                                                    (*value)[2], (*value)[3]}};
+        break;
+    case MaterialType::Int:
+        if (lua_isinteger(state, 3))
+            return MaterialValue{static_cast<std::int64_t>(lua_tointeger(state, 3))};
+        break;
+    case MaterialType::Bool:
+        if (lua_isboolean(state, 3))
+            return MaterialValue{lua_toboolean(state, 3) != 0};
+        break;
+    }
+    return std::nullopt;
+}
+
+void push_material_value(lua_State* state, const MaterialValue& value)
+{
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double>)
+                lua_pushnumber(state, item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                lua_pushinteger(state, static_cast<lua_Integer>(item));
+            else if constexpr (std::is_same_v<T, bool>)
+                lua_pushboolean(state, item);
+            else {
+                const auto values = [&] {
+                    if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                        return std::array<double, 4>{item.r, item.g, item.b, item.a};
+                    else
+                        return item;
+                }();
+                lua_createtable(state, static_cast<int>(values.size()), 0);
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    lua_pushnumber(state, values[i]);
+                    lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
+                }
+            }
+        },
+        value);
+}
+
+int read_material(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto parameter = string_arg(state, 2);
+    const auto value = handle && parameter
+                           ? handle->context->material_parameter(handle->id, *parameter)
+                           : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_material_parameter_unavailable");
+    push_material_value(state, *value);
+    return 1;
+}
+
+int write_material(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto parameter = string_arg(state, 2);
+    const auto type =
+        handle && parameter ? handle->context->material_type(handle->id, *parameter) : std::nullopt;
+    const auto value = type ? material_arg(state, *type) : std::nullopt;
+    if (!value || !handle->context->set_material_parameter(handle->id, *parameter, *value))
+        return rejected(state, "spatial.invalid_controller_material_parameter");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int read_region_admission(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto region = string_arg(state, 2);
+    const auto value =
+        handle && region ? handle->context->region_admission(handle->id, *region) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_region_unavailable");
+    lua_pushboolean(state, *value);
+    return 1;
+}
+
 int set_region_admission(lua_State* state)
 {
     auto* handle = node_handle(state);
@@ -362,6 +592,18 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
         merge_transform(destination.transform, value.transform);
         if (value.visible)
             destination.visible = value.visible;
+        if (value.opacity)
+            destination.opacity = value.opacity;
+        if (value.text_reveal)
+            destination.text_reveal = value.text_reveal;
+        if (value.text_content)
+            destination.text_content = value.text_content;
+        if (value.camera_zoom)
+            destination.camera_zoom = value.camera_zoom;
+        if (value.camera_fov)
+            destination.camera_fov = value.camera_fov;
+        for (const auto& [parameter, parameter_value] : value.material_parameters)
+            destination.material_parameters.insert_or_assign(parameter, parameter_value);
         for (const auto& [region, admits] : value.region_admission)
             destination.region_admission.insert_or_assign(region, admits);
     }
@@ -516,6 +758,196 @@ bool StageControllerContext::set_visible(core::StageOccurrenceId id, bool value)
     return true;
 }
 
+std::optional<double> StageControllerContext::opacity(core::StageOccurrenceId id) const
+{
+    const auto* node = resolve(id);
+    if (!node)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::opacity))
+        return value;
+    if (const auto* visual = attachment<core::Visual>(node))
+        return visual->color ? visual->color->a : 1.0;
+    return attachment<core::Mesh>(node) || attachment<core::StageText>(node) ? std::optional{1.0}
+                                                                             : std::nullopt;
+}
+
+bool StageControllerContext::set_opacity(core::StageOccurrenceId id, double value)
+{
+    if (!unit_value(value) || !opacity(id))
+        return false;
+    m_writes[id].opacity = value;
+    return true;
+}
+
+std::optional<double> StageControllerContext::text_reveal(core::StageOccurrenceId id) const
+{
+    const auto* text = attachment<core::StageText>(resolve(id));
+    return text ? std::optional{sample(id, &core::StageControllerSample::text_reveal)
+                                    .value_or(text->reveal)}
+                : std::nullopt;
+}
+
+bool StageControllerContext::set_text_reveal(core::StageOccurrenceId id, double value)
+{
+    if (!unit_value(value) || !attachment<core::StageText>(resolve(id)))
+        return false;
+    m_writes[id].text_reveal = value;
+    return true;
+}
+
+std::optional<std::string> StageControllerContext::text_content(core::StageOccurrenceId id) const
+{
+    const auto* text = attachment<core::StageText>(resolve(id));
+    if (!text)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::text_content))
+        return value;
+    if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
+        return literal->value;
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_text_content(core::StageOccurrenceId id, std::string_view value)
+{
+    if (value.size() > 16 * 1024 || !valid_text_utf8(value) ||
+        !attachment<core::StageText>(resolve(id)))
+        return false;
+    m_writes[id].text_content = std::string(value);
+    return true;
+}
+
+std::optional<float> StageControllerContext::camera_zoom(core::StageOccurrenceId id) const
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    if (!camera)
+        return std::nullopt;
+    if (const auto* canvas = std::get_if<core::Canvas2D>(&camera->projection))
+        return sample(id, &core::StageControllerSample::camera_zoom).value_or(canvas->zoom);
+    if (std::holds_alternative<core::Orthographic3D>(camera->projection))
+        return sample(id, &core::StageControllerSample::camera_zoom).value_or(1.0f);
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_camera_zoom(core::StageOccurrenceId id, float value)
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    if (!camera || !std::isfinite(value) || value <= 0)
+        return false;
+    auto projection = camera->projection;
+    if (auto* canvas = std::get_if<core::Canvas2D>(&projection))
+        canvas->zoom = value;
+    else if (auto* orthographic = std::get_if<core::Orthographic3D>(&projection))
+        orthographic->vertical_size /= value;
+    else
+        return false;
+    if (!core::valid_projection(projection))
+        return false;
+    m_writes[id].camera_zoom = value;
+    return true;
+}
+
+std::optional<float> StageControllerContext::camera_fov(core::StageOccurrenceId id) const
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    const auto* perspective =
+        camera ? std::get_if<core::Perspective3D>(&camera->projection) : nullptr;
+    return perspective ? std::optional{sample(id, &core::StageControllerSample::camera_fov)
+                                           .value_or(perspective->vertical_fov_degrees)}
+                       : std::nullopt;
+}
+
+bool StageControllerContext::set_camera_fov(core::StageOccurrenceId id, float value)
+{
+    if (!camera_fov(id) || !std::isfinite(value) || value <= 0 || value >= 180)
+        return false;
+    m_writes[id].camera_fov = value;
+    return true;
+}
+
+std::optional<MaterialType> StageControllerContext::material_type(core::StageOccurrenceId id,
+                                                                  std::string_view parameter) const
+{
+    const auto* application = material_application(resolve(id));
+    const auto* interface = application && m_project
+                                ? m_project->find_material_interface(application->material)
+                                : nullptr;
+    if (!interface)
+        return std::nullopt;
+    for (const auto& declaration : interface->parameters)
+        if (declaration.name == parameter)
+            return declaration.type;
+    return std::nullopt;
+}
+
+std::optional<MaterialValue>
+StageControllerContext::material_parameter(core::StageOccurrenceId id,
+                                           std::string_view parameter) const
+{
+    const auto* application = material_application(resolve(id));
+    if (!application || !material_type(id, parameter))
+        return std::nullopt;
+    for (const auto* samples : {&m_writes, &m_base_samples->controllers})
+        if (const auto found = samples->find(id); found != samples->end())
+            if (const auto value = found->second.material_parameters.find(std::string(parameter));
+                value != found->second.material_parameters.end())
+                return value->second;
+    for (const auto& entry : application->parameters)
+        if (entry.name == parameter)
+            if (const auto* literal =
+                    std::get_if<core::compiled::MaterialApplicationLiteralSource>(&entry.source))
+                return literal->value;
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_material_parameter(core::StageOccurrenceId id,
+                                                    std::string_view parameter, MaterialValue value)
+{
+    const auto type = material_type(id, parameter);
+    if (!type || static_cast<std::size_t>(*type) != value.index())
+        return false;
+    const auto valid = std::visit(
+        [](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            const auto finite = [](double v) {
+                return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
+            };
+            if constexpr (std::is_same_v<T, double>)
+                return finite(item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                return core::compiled::material_int_is_exact(item);
+            else if constexpr (std::is_same_v<T, bool>)
+                return true;
+            else if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return finite(item.r) && finite(item.g) && finite(item.b) && finite(item.a);
+            else
+                return std::ranges::all_of(item, finite);
+        },
+        value);
+    if (!valid)
+        return false;
+    m_writes[id].material_parameters.insert_or_assign(std::string(parameter), std::move(value));
+    return true;
+}
+
+std::optional<bool> StageControllerContext::region_admission(core::StageOccurrenceId id,
+                                                             std::string_view region) const
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return std::nullopt;
+    for (const auto& item : target->attachments)
+        if (const auto* input = std::get_if<core::InputRegion>(&item);
+            input && input->id.text() == region) {
+            for (const auto* samples : {&m_writes, &m_base_samples->controllers})
+                if (const auto found = samples->find(id); found != samples->end())
+                    if (const auto value = found->second.region_admission.find(input->id);
+                        value != found->second.region_admission.end())
+                        return value->second;
+            return input->admits_input;
+        }
+    return std::nullopt;
+}
+
 bool StageControllerContext::set_region_admission(core::StageOccurrenceId id,
                                                   std::string_view region, bool value)
 {
@@ -564,6 +996,19 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"set_billboard", set_billboard},
         {"visible", visible},
         {"set_visible", set_visible},
+        {"opacity", read_scalar<double, &StageControllerContext::opacity>},
+        {"set_opacity", write_scalar<double, &StageControllerContext::set_opacity>},
+        {"text_reveal", read_scalar<double, &StageControllerContext::text_reveal>},
+        {"set_text_reveal", write_scalar<double, &StageControllerContext::set_text_reveal>},
+        {"text_content", read_text},
+        {"set_text_content", write_text},
+        {"zoom", read_scalar<float, &StageControllerContext::camera_zoom>},
+        {"set_zoom", write_scalar<float, &StageControllerContext::set_camera_zoom>},
+        {"fov", read_scalar<float, &StageControllerContext::camera_fov>},
+        {"set_fov", write_scalar<float, &StageControllerContext::set_camera_fov>},
+        {"material_parameter", read_material},
+        {"set_material_parameter", write_material},
+        {"admits_input", read_region_admission},
         {"set_admits_input", set_region_admission},
         {"commit_transform", commit_transform},
         {nullptr, nullptr}};

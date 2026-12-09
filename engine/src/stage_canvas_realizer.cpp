@@ -18,12 +18,18 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
     // captured by their nearest flattened ancestor, even when their own
     // plane or painter order would otherwise interleave with other nodes.
     std::map<core::StageOccurrenceId, bool> visible;
+    std::set<core::StageOccurrenceId> controlled;
     std::map<core::StageOccurrenceId, std::optional<core::StageOccurrenceId>> containing;
     for (const auto& node : stage.nodes) {
         realized.node_order.emplace(node.occurrence, realized.node_order.size());
         const auto parent_visibility = node.parent ? visible.find(*node.parent) : visible.end();
+        if ((node.parent && controlled.contains(*node.parent)) ||
+            std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<core::StageControllerAttachment>(attachment);
+            }))
+            controlled.insert(node.occurrence);
         const bool shown =
-            node.visible &&
+            (node.visible || controlled.contains(node.occurrence)) &&
             (!node.parent || (parent_visibility != visible.end() && parent_visibility->second));
         visible.emplace(node.occurrence, shown);
         std::optional<core::StageOccurrenceId> group;
@@ -205,6 +211,14 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
         paint.source_range_reveal = true;
         paint.opacity *= prepared.preview_playback.state.alpha;
     }
+    if (motion)
+        if (const auto controller = motion->eval.controllers.find(node);
+            controller != motion->eval.controllers.end()) {
+            if (controller->second.text_reveal)
+                paint.reveal = *controller->second.text_reveal;
+            if (controller->second.opacity)
+                paint.opacity = static_cast<float>(*controller->second.opacity);
+        }
     for (const auto& font : prepared.fonts)
         font.mark_used_on_owner();
     return paint;
@@ -226,6 +240,13 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
                     Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
                     bool sample_media, const StageMotionNodeSamples* motion)
 {
+    for (auto& group : output.groups) {
+        group.controller_parameters.clear();
+        if (motion && group.application)
+            if (const auto found = motion->eval.controllers.find(group.node);
+                found != motion->eval.controllers.end())
+                group.controller_parameters = found->second.material_parameters;
+    }
     for (const auto& draw : output.geometry.sprites) {
         if (draw.text) {
             const auto found = texts.find({draw.node, draw.attachment_index});
@@ -383,6 +404,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                     uniform->value = output.geometry.camera_zoom;
             }
         }
+        stage_detail::apply_controller_material_parameters(composite, group->controller_parameters);
         append(group->parent, {group->placement, std::move(composite), rank(group->node)});
     }
     sort(screen);

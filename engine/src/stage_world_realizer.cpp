@@ -114,6 +114,9 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 if (blended)
                     color.a = static_cast<float>(std::get<double>(blended.value()));
             }
+            if (const auto controller = motion->eval.controllers.find(draw.node);
+                controller != motion->eval.controllers.end() && controller->second.opacity)
+                color.a = static_cast<float>(*controller->second.opacity);
         }
         WorldMeshCommand command{.shape = draw.shape,
                                  .world = draw.world,

@@ -34,6 +34,9 @@ inline std::chrono::microseconds elapsed_since(std::chrono::microseconds now,
 
 const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
 Color multiply_color(Color a, Color b);
+void apply_controller_material_parameters(
+    QuadCommand& command,
+    const std::map<std::string, core::compiled::MaterialParameterValue>& parameters);
 // A single clock tick spans all retained revisions. The decoder cache is
 // private to the sampler and dies at the end of the tick.
 class SpriteClockSample {

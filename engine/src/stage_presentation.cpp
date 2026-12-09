@@ -531,13 +531,29 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         std::vector<std::pair<StageSpriteKey, core::Visual>> visuals;
         std::set<StageSpriteKey> panel_material_keys;
         std::vector<const core::InputRegion*> regions;
+        // Controllers can reveal any descendant without a structural publication.
+        // Admit those authored resources before the occurrence begins executing.
+        std::set<core::StageOccurrenceId> controlled;
+        std::set<core::StageOccurrenceId> potentially_visible;
+        core::StageEvaluationSamples force_visible;
+        for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
+            force_visible.visibility.emplace(occ, true);
+        for (const auto& node : stage->nodes) {
+            if ((node.parent && controlled.contains(*node.parent)) ||
+                std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::StageControllerAttachment>(attachment);
+                })) {
+                controlled.insert(node.occurrence);
+                force_visible.visibility.insert_or_assign(node.occurrence, true);
+            }
+            if ((node.visible || force_visible.visibility.contains(node.occurrence)) &&
+                (!node.parent || potentially_visible.contains(*node.parent)))
+                potentially_visible.insert(node.occurrence);
+        }
         if (stage->space == core::StageSpace::World3D) {
             // Prepare visual/mesh leases for all nodes that ambient visibility tracks can reveal
             // so toggling visible=true later always finds resident leases.
-            if (!candidate->ambient_samples.eval.visibility.empty()) {
-                core::StageEvaluationSamples force_visible;
-                for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
-                    force_visible.visibility.emplace(occ, true);
+            if (!force_visible.visibility.empty()) {
                 auto base_eval = core::evaluate_world_output(
                     *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
                 if (!base_eval)
@@ -556,7 +572,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             world = std::move(evaluated).value();
             geometry.viewport = world->viewport;
             geometry.admits_input = world->admits_input;
-            if (candidate->ambient_samples.eval.visibility.empty()) {
+            if (force_visible.visibility.empty()) {
                 auto collected = collect_world_sprites(
                     *world, visuals, panel_material_keys, candidate->layout_surfaces,
                     candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
@@ -566,10 +582,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             for (const auto& target : world->regions)
                 regions.push_back(&target.region);
         } else {
-            if (!candidate->ambient_samples.eval.visibility.empty()) {
-                core::StageEvaluationSamples force_visible;
-                for (const auto& [occ, _] : candidate->ambient_samples.eval.visibility)
-                    force_visible.visibility.emplace(occ, true);
+            if (!force_visible.visibility.empty()) {
                 auto base_eval = core::evaluate_canvas_output(
                     *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
                 if (!base_eval)
@@ -585,7 +598,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             geometry = std::move(evaluated).value();
-            if (candidate->ambient_samples.eval.visibility.empty()) {
+            if (force_visible.visibility.empty()) {
                 for (const auto& draw : geometry.sprites)
                     if (!draw.text)
                         visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
@@ -649,13 +662,26 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     return Result::failure(std::move(alpha).error());
             }
         }
+        for (const auto& node : stage->nodes)
+            if (controlled.contains(node.occurrence) &&
+                potentially_visible.contains(node.occurrence))
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                        region && region->sample_visual_alpha) {
+                        auto enabled = *region;
+                        enabled.admits_input = true;
+                        auto alpha = validate_alpha(node.occurrence, enabled);
+                        if (!alpha)
+                            return Result::failure(std::move(alpha).error());
+                    }
         // A hidden node can become visible through an ambient track without a
         // presentation rebuild. Pin and validate its explicit masks now.
         for (const auto& node : stage->nodes)
             for (const auto& attachment : node.attachments)
                 if (const auto* region = std::get_if<core::InputRegion>(&attachment);
-                    region && region->admits_input &&
-                    (region->uses_explicit_mask_coverage() || region->highlight_mask()))
+                    region && (region->admits_input || controlled.contains(node.occurrence)) &&
+                    (region->uses_explicit_mask_coverage() || region->highlight_mask() ||
+                     (controlled.contains(node.occurrence) && region->alpha_mask)))
                     regions.push_back(region);
         for (const auto* input : regions) {
             const auto& region = *input;
@@ -719,7 +745,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         for (const auto& node : stage->nodes) {
             for (const auto& attachment : node.attachments) {
                 const auto* region = std::get_if<core::InputRegion>(&attachment);
-                if (!region || !region->admits_input || !region->has_highlight())
+                if (!region || (!region->admits_input && !controlled.contains(node.occurrence)) ||
+                    !region->has_highlight())
                     continue;
                 const auto mask = region->highlight_mask();
                 const StageHotspotSelection selection{node.occurrence, region->id};
@@ -974,7 +1001,9 @@ StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
     const StageMotionNodeSamples* motion =
-        frame.ambient_motions.empty() ? nullptr : &frame.ambient_samples;
+        frame.ambient_motions.empty() && frame.ambient_samples.eval.controllers.empty()
+            ? nullptr
+            : &frame.ambient_samples;
     for (auto& output : frame.outputs) {
         output.batch.clear();
         output.input_transforms_sampled = false;
@@ -1498,6 +1527,7 @@ void StagePresentationBackend::retain_only(
 void StagePresentationBackend::reset() noexcept
 {
     reset_reactive();
+    m_controller_samples.clear();
     std::vector<std::shared_ptr<RealizedStageFrame>> retired;
     for (auto& [_, frame] : m_frames)
         retired.push_back(std::move(frame));
@@ -1559,13 +1589,50 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             sample_canvas_groups(output, clock);
         bool changed =
             sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
-        if (!frame->ambient_motions.empty() ||
-            frame->ambient_samples.eval.controllers != m_controller_samples) {
+        const auto& previous_controllers = frame->ambient_samples.eval.controllers;
+        std::map<core::StageOccurrenceId, core::StageControllerSample> controller_samples;
+        if (!m_controller_samples.empty())
+            for (const auto& stage : frame->snapshot->stages)
+                for (const auto& node : stage.nodes) {
+                    const auto sample = m_controller_samples.find(node.occurrence);
+                    if (sample != m_controller_samples.end())
+                        controller_samples.emplace(sample->first, sample->second);
+                }
+        if (previous_controllers != controller_samples) {
+            // Text shaping is performed once per changed literal, not every tick.
+            for (const auto& stage : frame->snapshot->stages)
+                for (const auto& node : stage.nodes) {
+                    const auto content =
+                        [&](const auto& samples) -> const std::optional<std::string>& {
+                        static const std::optional<std::string> empty;
+                        const auto found = samples.find(node.occurrence);
+                        return found != samples.end() ? found->second.text_content : empty;
+                    };
+                    const auto& next = content(controller_samples);
+                    if (next == content(previous_controllers))
+                        continue;
+                    for (std::size_t i = 0; i < node.attachments.size(); ++i)
+                        if (const auto* authored =
+                                std::get_if<core::StageText>(&node.attachments[i])) {
+                            auto text = *authored;
+                            if (next)
+                                text.content = {core::InlineText{*next}, core::TextMarkup::Plain};
+                            auto prepared = m_resources.resolve_stage_text(text, "controller/text");
+                            if (prepared)
+                                frame->texts.insert_or_assign(StageSpriteKey{node.occurrence, i},
+                                                              std::move(prepared).value());
+                            else
+                                core::append_diagnostics(m_diagnostics,
+                                                         std::move(prepared).error());
+                        }
+                }
+        }
+        if (!frame->ambient_motions.empty() || previous_controllers != controller_samples) {
             auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
             if (!sampled) {
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {
-                frame->ambient_samples.eval.controllers = m_controller_samples;
+                frame->ambient_samples.eval.controllers = std::move(controller_samples);
                 const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
                 for (auto& output : frame->outputs) {
                     const auto stage =

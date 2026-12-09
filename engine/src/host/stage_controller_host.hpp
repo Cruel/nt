@@ -69,6 +69,7 @@ private:
     };
     std::optional<PointerCapture> m_capture;
     script::ScriptRuntime m_scripts;
+    const core::CompiledProject* m_project = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;
 };

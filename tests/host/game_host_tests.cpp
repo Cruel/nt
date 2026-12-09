@@ -2033,6 +2033,9 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
     nodes[0]["children"][0]["inputRegion"] = {
         {"shape", "rect"}, {"rect", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
+    nodes[0]["children"][0]["text"] = {
+        {"content", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Before"}}}}},
+        {"bounds", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
     nodes.push_back(
         {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
     auto& modules = project["resources"]["scripts"];
@@ -2050,7 +2053,25 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(not ctx:node('../fault'))
                 assert(root:set_position(helper.next(), 0, 0))
                 local child = ctx:node('child')
-                if child then assert(child:set_position(100, 0, 0)) end
+                if child then
+                    assert(child:set_position(100, 0, 0))
+                    assert(child:set_opacity(0.25))
+                    assert(child:set_text_content('Parent'))
+                    assert(root:zoom() == 1)
+                    assert(root:set_zoom(2))
+                    assert(not root:set_zoom(0))
+                    assert(not root:set_fov(90))
+                else
+                    assert(root:opacity() == 0.25 and root:text_content() == 'Parent')
+                    assert(root:set_opacity(0.5))
+                    assert(root:set_text_reveal(0.75))
+                    assert(root:set_text_content('Child'))
+                    assert(not root:set_text_content(string.char(255)))
+                    assert(not root:set_text_content(string.char(0)))
+                    assert(not root:set_text_content(string.rep('a', 16385)))
+                    assert(root:admits_input('child'))
+                    assert(not root:set_opacity(2))
+                end
             end,
             on_fixed_update = function(ctx, dt)
                 assert(dt == 0.01)
@@ -2159,6 +2180,10 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     REQUIRE(samples.contains(child.occurrence));
     CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
     CHECK(samples.at(child.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(camera.occurrence).camera_zoom == 2.f);
+    CHECK(samples.at(child.occurrence).opacity == 0.5);
+    CHECK(samples.at(child.occurrence).text_reveal == 0.75);
+    CHECK(samples.at(child.occurrence).text_content == "Child");
     const core::SpatialHitResult hit{child.occurrence,
                                      core::InputRegionId::create("child").value(),
                                      {},

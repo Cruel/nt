@@ -600,6 +600,24 @@ static core::MotionValue zero_motion_value_like(const core::MotionValue& sample)
         sample);
 }
 
+void apply_controller_material_parameters(
+    QuadCommand& command,
+    const std::map<std::string, core::compiled::MaterialParameterValue>& parameters)
+{
+    for (const auto& [name, parameter] : parameters) {
+        const auto value = render_material_parameter_value(parameter);
+        if (!value)
+            continue;
+        auto& uniforms = command.material_uniform_overrides;
+        const auto existing =
+            std::ranges::find_if(uniforms, [&](const auto& u) { return u.name == name; });
+        if (existing != uniforms.end())
+            existing->value = *value;
+        else
+            uniforms.push_back({name, *value});
+    }
+}
+
 void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
                                       const core::Visual& visual, const std::array<Vec2, 4>& base,
                                       Size viewport, const StageMotionNodeSamples* motion)
@@ -638,6 +656,13 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
             else
                 uniforms.push_back({entry.parameter, *uniform_value});
         }
+    }
+    if (const auto controller = motion->eval.controllers.find(node);
+        controller != motion->eval.controllers.end()) {
+        if (controller->second.opacity && visual.base_visible)
+            command.color.a = static_cast<float>(*controller->second.opacity);
+        if (visual.material)
+            apply_controller_material_parameters(command, controller->second.material_parameters);
     }
     if (const auto osc = motion->viewport_oscillation.find(node);
         osc != motion->viewport_oscillation.end()) {

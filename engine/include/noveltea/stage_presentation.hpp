@@ -89,6 +89,7 @@ struct RealizedStageOutput {
         std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
         std::optional<core::compiled::MaterialApplication> application = std::nullopt;
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
+        std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
     };
     // Children are evaluated before their enclosing flattened group.
     std::vector<Group> groups = {};
