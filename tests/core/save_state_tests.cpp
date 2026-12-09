@@ -309,24 +309,25 @@ TEST_CASE("native SaveState projects all typed Property overrides")
 
 TEST_CASE("owner-local Property overrides survive save encode decode and restore")
 {
-    const auto project = load_fixture("trait-properties-localization.json", [](nlohmann::json&
-                                                                                   document) {
-        document["properties"].push_back(
-            {{"id", "local-state"},
-             {"label", "Local state"},
-             {"description", ""},
-             {"type", "boolean"},
-             {"nullable", false},
-             {"enumValues", nlohmann::json::array()},
-             {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
-             {"scope", "identity"}});
-        auto& rooms = document["definitions"]["rooms"];
-        const auto start = std::find_if(rooms.begin(), rooms.end(), [](const nlohmann::json& room) {
-            return room["id"] == "start";
+    const auto project =
+        load_fixture("trait-properties-localization.json", [](nlohmann::json& document) {
+            document["properties"].push_back(
+                {{"id", "local-state"},
+                 {"label", "Local state"},
+                 {"description", ""},
+                 {"type", "boolean"},
+                 {"nullable", false},
+                 {"enumValues", nlohmann::json::array()},
+                 {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+                 {"scope", "identity"}});
+            auto& rooms = document["definitions"]["rooms"];
+            const auto start =
+                std::find_if(rooms.begin(), rooms.end(),
+                             [](const nlohmann::json& room) { return room["id"] == "start"; });
+            REQUIRE(start != rooms.end());
+            (*start)["propertyAssignments"].push_back(
+                {{"propertyId", "local-state"}, {"value", true}});
         });
-        REQUIRE(start != rooms.end());
-        (*start)["propertyAssignments"].push_back({{"propertyId", "local-state"}, {"value", true}});
-    });
     auto state = make_state(project);
     PropertyResolver properties(project, state);
     const PropertyOwnerRef owner{id<RoomId>("start")};

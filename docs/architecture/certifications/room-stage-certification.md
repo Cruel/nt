@@ -153,7 +153,7 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
 | Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification using the Debug runtime described below; final revision repeat pending |
 | Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM build pending |
-| Matched-host historical/candidate performance | Pending; no new package hashes or timing/counter results yet |
+| Matched-host historical/candidate performance | Fresh historical leg complete; clean candidate trials and matched gates pending (see below) |
 
 The CI run at the cutover revision (`48227793422`) exposed a persisted
 validation-cache contributor allowlist regression. Stage and Composition
@@ -191,11 +191,39 @@ Additional local qualification (2026-12-09, Debian 12):
   package passed independent real-player-equivalent sandbox capture: all
   four corner pixels were exactly RGB (32, 64, 96). A full clean rerun is
   still required. Report: `build/issue-736-linux/ctest-final.log`.
-- Fresh matched-host performance evidence remains missing. A clean detached
-  historical worktree at `c1c7a9667812106ca9ae496bea812ad50d6c01b7`
-  was prepared with the pinned Node/pnpm dependencies, but the historical
-  binaries and trials have not been completed. Do not substitute archival
-  timings for the matched run.
+- The initial native CTest run recorded 1722 passes and 91 failures. All 91
+  original failures subsequently passed targeted reruns, including the 76
+  domain/runtime/presentation/save/script/asset witnesses, four renderer
+  regressions, four readback/package-smoke tests, native disk validation,
+  native authoring contracts, runtime artifact parity, focused Room queries,
+  platform commands, public CLI contract, and complete compiler parity.
+  Runtime repairs include Stage-backed camera focus, Material targeting,
+  CanvasLayout condition defaults, post-Lua localization message IDs, and
+  highlighted sub-envelope UV mapping on uncropped Stage visuals. Reports:
+  `build/issue-736-linux/repair-final-witness-tests.log`,
+  `repair-render-tests.log`, `repair-render-smoke.log`,
+  `repair-disk-validation-tests.log`, `repair-parity-validation.log`,
+  `repair-cli-final.log`, and `repair-full-parity.log` in that same directory.
+  These incremental checks do not replace the final exact-revision full
+  native suite.
+- The fresh historical benchmark leg completed on the same Linux runner
+  using clean detached revision
+  `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, GNU 12.2.0 Debug,
+  OpenGL 4.3/X11, 1280 x 720, fixed-step clock, no vsync, four preparation
+  frames, and three trials of 300 measured frames per profile. All four
+  reports (static/active x clean/diagnostic) completed. The historical
+  compiler SHA-256 is
+  `87238638f9ca63bcc25facaf4948737007901d2a4b99f0bd1eabed6a2e4c3679`.
+  Static package SHA-256:
+  `0967608062251991b6efbab2995fba9829ae9f6aa4b3128c8ebef302c062262f`;
+  active package SHA-256:
+  `de4d94e877b9fdf436ca19b814304945af2ccea974deed48621c06d4a93ba714`.
+  Clean median-of-three p50/p95 frame wall times are 59.544/93.485 ms
+  (static) and 60.580/94.287 ms (active). Manifest, packages, raw samples
+  and report build identities are retained in
+  `build/reports/spatial-736-historical-matched`. The original historical
+  toolchain does not emit the later spatial counters. Candidate timing
+  and counter qualification remains pending.
 
 The preliminary CLI inspection used an older binary reporting revision
 `cd668349084c63a7e2e48a94771ea4f5570e0391`. It revealed that the authoring
