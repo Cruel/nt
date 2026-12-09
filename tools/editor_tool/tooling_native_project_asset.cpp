@@ -734,6 +734,7 @@ Json native_project_workspace_preflight(const fs::path& root, bool agent_sync, b
                                                          "export",
                                                          "bootstrapModule",
                                                          "undefinedInteractionProgram",
+                                                         "sessionStages",
                                                          "entrypoint",
                                                          "inventories",
                                                          "interactableInstances"};
