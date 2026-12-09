@@ -581,6 +581,13 @@
     }
   },
   "bottomPanel": {
+    "problemsFilters": {
+      "error": "[Ërrörs]",
+      "warning": "[Wärñïñgs]",
+      "info": "[Ïñfö]",
+      "checking": "[Çhëçkïñg…]",
+      "noMatches": "[Ñö välïdätïöñ dïägñöstïçs mätçh thë fïltërs.]"
+    },
     "empty": {
       "commandHistory": "⟦No project commands yet.⟧",
       "output": "⟦No activity entries yet.⟧",

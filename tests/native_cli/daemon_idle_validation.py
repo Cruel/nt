@@ -184,6 +184,27 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
         await_publication(before, since=time.monotonic())
         repaired_ms = first_hit(0)
 
+        # A direct client can observe a new manifest while the elected
+        # daemon has already consumed its semantic generation at idle.
+        # Old portable/notice projections must not be stamped with that
+        # new generation even though the previous watched files still exist.
+        missing_notice = authored.replace(
+            "distributionNotices: []",
+            "distributionNotices:\n    - path: notices/missing.txt")
+        assert missing_notice != authored
+        before = publications()
+        config.write_text(missing_notice, encoding="utf-8")
+        notice_changed_at = time.monotonic()
+        direct, _ = validate(expected=4, local=True)
+        assert {"WORKSPACE_SOURCE_READ", "authoring.distribution-notice.invalid"} <= {
+            item["code"] for item in direct["diagnostics"]}
+        await_publication(before, since=notice_changed_at)
+        assert validate(expected=4)[0] == direct
+        before = publications()
+        config.write_text(authored, encoding="utf-8")
+        await_publication(before, since=time.monotonic())
+        first_hit(0)
+
         # Malformed physical source must not be promoted to a public exact
         # generation; repair must restore idle publication.
         room = project / "records/rooms/entry.yaml"

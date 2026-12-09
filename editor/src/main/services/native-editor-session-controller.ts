@@ -25,6 +25,8 @@ import type { EditorRuntimePreparationResult } from '../../shared/editor-runtime
 import type {
   PlaybackReportResponse,
   NativeRecoveredInvalidDrafts,
+  NativeProjectValidationResponse,
+  NativeValidationStatus,
 } from '../../shared/editor-tooling';
 import { buildRuntimeTestCatalog } from '../../shared/runtime-test-catalog';
 import { invokeNovelTeaNativeOperation } from '../../shared/noveltea-cli-subprocess';
@@ -39,7 +41,15 @@ import { diffJsonDocuments } from '../../renderer/project/project-external-recon
 import type { JsonValue } from '../../renderer/project/json-value';
 import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-authoring-source-proof';
 import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
-import { validateNativeWorkingStages } from './native-working-stage-validation';
+import { NativeWorkingValidationWorker } from './native-working-validation-worker';
+import {
+  nativeOwnersForChangedSources,
+  nativeTextReconciliationOwner,
+} from '../../shared/native-external-source-owners';
+import type {
+  WorkingValidationDiagnostic,
+  WorkingValidationProjection,
+} from '../../shared/working-validation-worker-contract';
 import {
   NativeWorkingSourcePublisher,
   nativeWorkingSourceProjection,
@@ -80,6 +90,13 @@ export class NativeEditorSessionController {
   private recoveryFailure: string | null = null;
   private assetStaging: NativeAssetStagingService | null = null;
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
+  private validationWorker: NativeWorkingValidationWorker | null = null;
+  private validationSequence = 0;
+  private validationPhysicalSequence = 0;
+  private readonly validationSourceOwners = new Map<string, number>();
+  private readonly validationSourceFailures = new Map<string, string>();
+  private readonly validationSourceWaiters = new Set<() => void>();
+  private readonly unsubscribeSourceObservation?: () => void;
 
   constructor(
     private readonly authority: Pick<
@@ -90,7 +107,7 @@ export class NativeEditorSessionController {
       Partial<
         Pick<
           NativeAuthoringSessionBridge,
-          'sourceRevision' | 'validationWorkerOptions' | 'exchangeWorkingSource' | 'closeAndWait'
+          'sourceRevision' | 'exchangeWorkingSource' | 'closeAndWait' | 'subscribe'
         >
       >,
     private readonly working: Pick<
@@ -117,11 +134,21 @@ export class NativeEditorSessionController {
       | 'markExternalWorkingConflicts'
       | 'setPendingFieldText'
     > &
-      Partial<Pick<NativeAuthoringWorkingProject, 'dirtyOwnerPaths'>>,
+      Partial<
+        Pick<
+          NativeAuthoringWorkingProject,
+          | 'dirtyOwnerPaths'
+          | 'workingValidationProjection'
+          | 'locateWorkingDiagnostics'
+          | 'observeValidationSources'
+          | 'hasStagedTextSource'
+        >
+      >,
     private readonly checkpoints: Pick<
       NativeDirtyCheckpointStore,
       'readResult' | 'write'
     > = new NativeDirtyCheckpointStore(),
+    private readonly validationOptions: { reconcileThroughRenderer?: boolean } = {},
   ) {
     this.workingSourcePublisher = new NativeWorkingSourcePublisher(
       200,
@@ -132,10 +159,117 @@ export class NativeEditorSessionController {
       const sessionId = this.activeId;
       if (!sessionId) return;
       this.activeId = null;
+      this.notifyValidationSourceWaiters();
+      const validationDrain = this.validationWorker?.close();
+      this.validationWorker = null;
+      this.publicationDrain = Promise.all([this.publicationDrain, validationDrain]).then(
+        () => undefined,
+      );
       const generation = ++this.generation;
       this.recoveryFailure = `Native Project worker failed: ${error.message}. Reopen the Project to restore acknowledged unsaved changes.`;
       void this.recoverWorker(sessionId, generation);
     });
+    this.unsubscribeSourceObservation = bridge.subscribe?.((delta) => {
+      if (delta.sessionId !== this.activeId || !this.isAdmitted(delta.sessionId)) return;
+      this.validationPhysicalSequence++;
+      if (!delta.observation.authoritative || !delta.observation.scopedAuthority) return;
+      const owners = new Set(nativeOwnersForChangedSources(delta.changedSourcePaths));
+      for (const path of delta.changedSourcePaths) {
+        const owner = nativeTextReconciliationOwner(path);
+        if (owner && this.working.hasStagedTextSource?.(path)) owners.add(owner);
+      }
+      for (const owner of owners) {
+        this.validationSourceOwners.set(owner, delta.sequence);
+        this.validationSourceFailures.delete(owner);
+      }
+      this.notifyValidationSourceWaiters();
+    });
+  }
+
+  private notifyValidationSourceWaiters(): void {
+    for (const waiter of this.validationSourceWaiters) waiter();
+  }
+
+  /** A renderer watcher can attach after a native observation was consumed.
+   * Replay only still-unacknowledged native reconciliation owners. */
+  pendingValidationSourceOwners(projectSessionId: string): string[] {
+    if (!this.isAdmitted(projectSessionId)) return [];
+    return [...this.validationSourceOwners.keys()].sort();
+  }
+
+  private async fenceValidationObservation(
+    physicalSequence: number,
+    requireAuthority: boolean,
+  ): Promise<void> {
+    const observation = await this.working.observeValidationSources?.();
+    if (
+      physicalSequence !== this.validationPhysicalSequence ||
+      (requireAuthority &&
+        observation &&
+        (!observation.authoritative || !observation.scopedAuthority))
+    )
+      throw new Error('Working validation sources changed before publication.');
+  }
+
+  /** Renderer-owned structured projections must be rebased on their existing
+   * native command queue. Never advance that projection behind the renderer.
+   * Main-only callers instead reconcile directly against the same native owner. */
+  private async reconcileValidationSources(
+    sessionId: string,
+    sequence: number,
+    expectedRevision: number,
+  ): Promise<number | undefined> {
+    await this.working.observeValidationSources?.();
+    if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+    const failure = () => {
+      const error = this.validationSourceFailures.values().next().value;
+      if (error) throw new Error('Working validation sources changed: ' + error);
+    };
+    failure();
+    if (!this.validationSourceOwners.size) return;
+    if (!this.validationOptions.reconcileThroughRenderer) {
+      let revision = expectedRevision;
+      for (const owner of [...this.validationSourceOwners.keys()].sort()) {
+        if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
+        const result = await this.reconcile(sessionId, revision, owner);
+        if (!result.accepted)
+          throw new Error('Working validation sources changed: ' + result.error);
+        revision = result.snapshot.workingRevision;
+      }
+      return revision;
+    }
+    // The native observation event is already on the renderer's normal
+    // reconciliation lane. Wait for its acknowledged owner operations, not a
+    // speculative second native mutation or an arbitrary filesystem read.
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        this.validationSourceWaiters.delete(check);
+        if (error) reject(error);
+        else resolve();
+      };
+      const check = () => {
+        if (
+          sequence !== this.validationSequence ||
+          !this.isAdmitted(sessionId) ||
+          !this.validationSourceOwners.size ||
+          this.validationSourceFailures.size
+        )
+          finish();
+      };
+      const timer = setTimeout(
+        () =>
+          finish(
+            new Error(
+              'Working validation sources changed: native reconciliation did not acknowledge the observed owners.',
+            ),
+          ),
+        30_000,
+      );
+      this.validationSourceWaiters.add(check);
+      check();
+    });
+    failure();
   }
 
   sourceRevisionFor(): ((bytes: Uint8Array) => string) | undefined {
@@ -468,6 +602,12 @@ export class NativeEditorSessionController {
    * already-started publication settles. Teardown owners must await
    * waitForPublicationDrain() before removing/reusing Project files. */
   close(): void {
+    const validationDrain = this.validationWorker?.close();
+    this.validationWorker = null;
+    this.validationSequence++;
+    this.validationSourceOwners.clear();
+    this.validationSourceFailures.clear();
+    this.notifyValidationSourceWaiters();
     const drainPublication = this.workingSourcePublisher.cancel();
     this.assetStaging?.close();
     this.assetStaging = null;
@@ -476,18 +616,20 @@ export class NativeEditorSessionController {
     this.projectIdentity = null;
     this.recoveredProject = null;
     this.recoveryFailure = null;
-    this.publicationDrain = Promise.all([this.publicationDrain, drainPublication]).then(
-      async () => {
-        this.bridge.close();
-        // Teardown cannot leave an untracked cache deletion racing a caller
-        // removing the Project after close()/waitForShutdown() resolves.
-        try {
-          await this.runtimeCache.clear();
-        } catch (error) {
-          console.error('Failed to release native Project runtime cache:', error);
-        }
-      },
-    );
+    this.publicationDrain = Promise.all([
+      this.publicationDrain,
+      drainPublication,
+      validationDrain,
+    ]).then(async () => {
+      this.bridge.close();
+      // Teardown cannot leave an untracked cache deletion racing a caller
+      // removing the Project after close()/waitForShutdown() resolves.
+      try {
+        await this.runtimeCache.clear();
+      } catch (error) {
+        console.error('Failed to release native Project runtime cache:', error);
+      }
+    });
   }
 
   waitForPublicationDrain(): Promise<void> {
@@ -1154,13 +1296,28 @@ export class NativeEditorSessionController {
     this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native Project reconciliation revision.');
-    const result = await this.working.reconcile(owner);
-    if (generation !== this.generation || !this.isAdmitted(projectSessionId))
-      throw new Error('Native reconciliation completed for a superseded Project.');
-    if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
-    return result.accepted
-      ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
-      : result;
+    const observed = this.validationSourceOwners.get(owner);
+    const acknowledge = (error?: string) => {
+      if (observed !== undefined && this.validationSourceOwners.get(owner) === observed) {
+        this.validationSourceOwners.delete(owner);
+        if (error) this.validationSourceFailures.set(owner, error);
+        else this.validationSourceFailures.delete(owner);
+        this.notifyValidationSourceWaiters();
+      } else if (observed === undefined && !error) this.validationSourceFailures.delete(owner);
+    };
+    try {
+      const result = await this.working.reconcile(owner, expectedRevision);
+      if (generation !== this.generation || !this.isAdmitted(projectSessionId))
+        throw new Error('Native reconciliation completed for a superseded Project.');
+      if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
+      acknowledge(result.accepted ? undefined : result.error);
+      return result.accepted
+        ? { ...result, dirtyOwnerPaths: this.working.dirtyOwnerPaths?.() }
+        : result;
+    } catch (error) {
+      acknowledge(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
   }
 
   /** Adopt only conflicting native logical paths, preserving other dirty
@@ -1186,76 +1343,189 @@ export class NativeEditorSessionController {
       : result;
   }
 
-  async validate(projectSessionId: string, expectedRevision: number, fullStages = false) {
+  async validate(
+    projectSessionId: string,
+    expectedRevision: number,
+    fullStages = false,
+    projectionRevision = expectedRevision,
+    publish?: (result: NativeProjectValidationResponse) => void,
+  ): Promise<NativeProjectValidationResponse> {
     if (!this.isAdmitted(projectSessionId))
       throw new Error('Native Project is not admitted for this editor session.');
     const generation = this.generation;
-    this.authority.requireActiveProjectRoot(projectSessionId);
+    const root = this.authority.requireActiveProjectRoot(projectSessionId);
     if (this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native validation working revision.');
-    const validated = await this.working.validateWorking();
-    if (
-      generation !== this.generation ||
-      !this.isAdmitted(projectSessionId) ||
-      this.working.workingRevision() !== expectedRevision ||
-      validated.workingRevision !== expectedRevision
-    )
-      throw new Error('Native Project validation was superseded by another edit or Project.');
-    const diagnostics = classifyProjectValidationDiagnostics(validated.diagnostics, {
-      producer: 'authoring',
-    });
-    if (validated.valid && fullStages) {
-      if (!this.bridge.validationWorkerOptions)
-        throw new Error('Native downstream validation tooling is unavailable.');
-      // Only the native worker's acknowledged recovery projection can enter
-      // this disposable C++ stage runner; no renderer Project is admissible.
-      const root = this.authority.requireActiveProjectRoot(projectSessionId);
-      const before = this.copyRecovery(projectSessionId);
-      const sourceBefore = await this.working.prepareCompleteWorking('', true);
-      if (!sourceBefore.accepted || !sourceBefore.completeProject)
-        throw new Error(sourceBefore.error || 'Native validation source proof is unavailable.');
-      const downstream = await validateNativeWorkingStages({
-        sourceRoot: root,
-        worker: this.bridge.validationWorkerOptions(),
-        checkpoint: before.checkpoint,
-      });
-      const sourceAfter = await this.working.prepareCompleteWorking('', true);
-      if (
-        JSON.stringify(sourceAfter.sourceRevisions) !== JSON.stringify(sourceBefore.sourceRevisions)
-      )
-        throw new Error('Physical Project sources changed during downstream validation.');
-      if (JSON.stringify(this.copyRecovery(projectSessionId)) !== JSON.stringify(before))
-        throw new Error('Native Project changed during downstream validation.');
-      // The full CLI result already includes native authoring diagnostics.
-      // Prefer its complete generation instead of duplicating retained warnings.
-      diagnostics.length = 0;
-      diagnostics.push(
-        ...classifyProjectValidationDiagnostics(downstream.diagnostics, {
-          producer: 'authoring',
-        }),
+    const sequence = ++this.validationSequence;
+    this.notifyValidationSourceWaiters();
+    this.validationWorker?.cancelPending();
+    let projectionId: string | null = null;
+    let semanticValid = false;
+    let entrypointConfigured = false;
+    const current = () =>
+      generation === this.generation &&
+      this.isAdmitted(projectSessionId) &&
+      this.working.workingRevision() === expectedRevision &&
+      sequence === this.validationSequence;
+    const result = (
+      validationStatus: NativeValidationStatus,
+      entries: WorkingValidationDiagnostic[],
+    ): NativeProjectValidationResponse => {
+      const diagnostics = classifyProjectValidationDiagnostics(
+        entries
+          .filter((entry) => entry.code !== 'AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE')
+          .map((entry) => ({
+            ...entry,
+            ...(entry.sourcePath?.startsWith('project:/')
+              ? { sourcePath: entry.sourcePath.slice('project:/'.length) }
+              : {}),
+          })),
+        { producer: 'authoring' },
       );
-      if (
-        !downstream.success &&
-        !downstream.diagnostics.some((entry) => entry.severity === 'error')
-      )
-        throw new Error('Native CLI downstream validation failed without diagnostics.');
-    }
-    if (!validated.valid && !diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-      diagnostics.push({
-        code: 'editor.native-validation.rejected',
-        severity: 'error',
-        path: '/',
-        message: 'Native working Project validation rejected the current revision.',
-        boundaries: ['authoring'],
-        ownerPaths: ['/'],
-      });
-    }
-    return {
-      ok: true,
-      success:
-        validated.valid && !diagnostics.some((diagnostic) => diagnostic.severity === 'error'),
-      diagnostics,
+      const success =
+        validationStatus === 'complete' &&
+        semanticValid &&
+        !diagnostics.some((diagnostic) => diagnostic.severity === 'error');
+      const response = {
+        ok: validationStatus !== 'failed' && validationStatus !== 'superseded',
+        success,
+        semanticValid,
+        compiledEligible: semanticValid && entrypointConfigured,
+        validationStatus,
+        projectSessionId,
+        workingRevision: expectedRevision,
+        projectionRevision,
+        projectionId,
+        diagnostics,
+      };
+      if (current() && validationStatus !== 'superseded') publish?.(response);
+      return response;
     };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const reconciledRevision = await this.reconcileValidationSources(
+          projectSessionId,
+          sequence,
+          expectedRevision,
+        );
+        if (!current()) {
+          if (
+            !this.validationOptions.reconcileThroughRenderer &&
+            reconciledRevision !== undefined &&
+            reconciledRevision === this.working.workingRevision() &&
+            generation === this.generation &&
+            sequence === this.validationSequence &&
+            this.isAdmitted(projectSessionId) &&
+            projectionRevision === expectedRevision
+          ) {
+            // A standalone main caller has no renderer projection to rebase.
+            // The newly acknowledged owner revision is its validation target.
+            expectedRevision = reconciledRevision;
+            projectionRevision = expectedRevision;
+          } else return result('superseded', []);
+        }
+        const physicalSequence = this.validationPhysicalSequence;
+        const validated = await this.working.validateWorking();
+        if (!current() || validated.workingRevision !== expectedRevision)
+          return result('superseded', []);
+        semanticValid = validated.semanticValid;
+        entrypointConfigured = validated.entrypointConfigured;
+        if (!semanticValid) {
+          if (
+            validated.diagnostics.some((entry) =>
+              ['source.revision', 'source.authority', 'source.conflict'].includes(entry.code),
+            )
+          )
+            throw new Error('Working validation sources changed during Stage 1.');
+          await this.fenceValidationObservation(physicalSequence, false);
+          if (!current()) return result('superseded', []);
+          const diagnostics = [...validated.diagnostics];
+          if (!diagnostics.some((entry) => entry.severity === 'error'))
+            diagnostics.push({
+              code: 'editor.native-validation.rejected',
+              severity: 'error',
+              path: '/',
+              message: 'Native working Project validation rejected the current revision.',
+            });
+          return result('skipped-stage1', diagnostics);
+        }
+        if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
+          throw new Error('Native downstream validation tooling is unavailable.');
+        await this.fenceValidationObservation(physicalSequence, true);
+        if (!current()) return result('superseded', []);
+        // Publish Stage 1 before the settle delay and before assembling the
+        // potentially large detached projection. Obsolete pending jobs never
+        // serialize a complete Project.
+        result('pending', validated.diagnostics);
+        this.validationWorker ??= new NativeWorkingValidationWorker(root, projectSessionId);
+        const admission: { projection?: WorkingValidationProjection } = {};
+        const downstream = await this.validationWorker
+          .validate(async () => {
+            if (!current()) return null;
+            const projection = await this.working.workingValidationProjection!();
+            if (!current() || projection.workingRevision !== expectedRevision) return null;
+            if (
+              !projection.semanticValid ||
+              projection.entrypointConfigured !== entrypointConfigured
+            )
+              throw new Error('Working validation sources changed during projection.');
+            await this.fenceValidationObservation(physicalSequence, true);
+            if (!current()) return null;
+            projectionId = projection.projectionId;
+            admission.projection = projection;
+            // Expose the detached native projection identity before dispatch.
+            result('pending', validated.diagnostics);
+            return projection;
+          }, fullStages)
+          .catch(async (error: unknown) => {
+            // The detached pipeline can reject a stale physical read before
+            // returning findings. Ask the native owner to prove the generation:
+            // only actual source drift permits a retry, not a crash or timeout.
+            if (
+              current() &&
+              admission.projection &&
+              error instanceof Error &&
+              error.message === 'Working source generation could not be validated.'
+            ) {
+              await this.working.locateWorkingDiagnostics!(admission.projection, []);
+              await this.fenceValidationObservation(physicalSequence, true);
+            }
+            throw error;
+          });
+        if (!current() || downstream.status === 'superseded') return result('superseded', []);
+        const located = await this.working.locateWorkingDiagnostics(downstream.projection, [
+          ...validated.diagnostics,
+          ...downstream.ack.diagnostics,
+        ]);
+        await this.fenceValidationObservation(physicalSequence, true);
+        if (!current()) return result('superseded', []);
+        return result('complete', located);
+      } catch (error) {
+        if (!current()) return result('superseded', []);
+        const message = error instanceof Error ? error.message : String(error);
+        const drift =
+          /Working validation sources changed|External source revision changed during preparation|Project source revision changed during complete preparation|Working validation source proof unavailable|Working diagnostic source proof unavailable/u.test(
+            message,
+          );
+        if (drift && attempt === 0) {
+          projectionId = null;
+          semanticValid = false;
+          entrypointConfigured = false;
+          continue;
+        }
+        return result('failed', [
+          {
+            code: drift
+              ? 'editor.native-validation.source-conflict'
+              : 'editor.native-validation.failed',
+            severity: 'error',
+            path: '/',
+            message,
+          },
+        ]);
+      }
+    }
+    throw new Error('Unreachable native validation retry state.');
   }
 
   /** Read-only Asset discovery and other editor file consumers use the same
@@ -1724,6 +1994,7 @@ export class NativeEditorSessionController {
   dispose(): void {
     this.close();
     this.unsubscribeFailure();
+    this.unsubscribeSourceObservation?.();
   }
 
   /** Fully retire the Project before the caller deletes or reuses its source tree.

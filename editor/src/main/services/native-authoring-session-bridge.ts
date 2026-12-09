@@ -2,6 +2,7 @@ import path from 'node:path';
 import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Worker, type WorkerOptions } from 'node:worker_threads';
+import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
 import {
   nativeAuthoringEventSchema,
   assertPatchAck,
@@ -15,13 +16,16 @@ import {
   type NativeAuthoringEvent,
   type NativeAuthoringPreparation,
   type NativeFocusedWorkingPreparation,
+  type nativeWorkingDiagnosticLocationsSchema,
 } from './native-authoring-worker-contract';
+import type { z } from 'zod';
 import type { ActiveProjectSessionService } from './active-project-session-service';
 
 type Event = NativeAuthoringEvent;
 type Snapshot = Extract<Event, { type: 'snapshot' }>;
 type Delta = Extract<Event, { type: 'delta' }>;
 type Response = Extract<Event, { type: 'response' }>;
+type Located = z.infer<typeof nativeWorkingDiagnosticLocationsSchema>;
 type Command = NativeAuthoringCommand extends infer T
   ? T extends NativeAuthoringCommand
     ? Omit<T, 'requestId'>
@@ -86,11 +90,6 @@ export class NativeAuthoringSessionBridge {
     >,
     private readonly options: NativeAuthoringSessionOptions,
   ) {}
-
-  /** Host-owned matching native worker for disposable read-only validation copies. */
-  validationWorkerOptions(): Pick<NativeAuthoringSessionOptions, 'addonPath' | 'workerScript'> {
-    return { addonPath: this.options.addonPath, workerScript: this.options.workerScript };
-  }
 
   /** The same pinned native algorithm used by SourceAuthority, without a
    * second JavaScript digest implementation or an extra filesystem read. */
@@ -237,6 +236,10 @@ export class NativeAuthoringSessionBridge {
   request(
     command: Extract<Command, { operation: 'validateWorking' }>,
   ): Promise<NativeAuthoringWorkingValidation>;
+  request(
+    command: Extract<Command, { operation: 'workingValidationProjection' }>,
+  ): Promise<WorkingValidationProjection>;
+  request(command: Extract<Command, { operation: 'locateWorkingDiagnostics' }>): Promise<Located>;
   request(command: Extract<Command, { operation: 'patch' }>): Promise<PatchAck>;
   request(
     command: Exclude<
@@ -248,6 +251,8 @@ export class NativeAuthoringSessionBridge {
           | 'prepareFocusedWorking'
           | 'validateClean'
           | 'validateWorking'
+          | 'workingValidationProjection'
+          | 'locateWorkingDiagnostics'
           | 'semanticGraph'
           | 'patch';
       }
@@ -259,6 +264,8 @@ export class NativeAuthoringSessionBridge {
       | NativeFocusedWorkingPreparation
       | NativeAuthoringCleanValidation
       | NativeAuthoringWorkingValidation
+      | WorkingValidationProjection
+      | Located
       | PatchAck
     >
   >;
@@ -334,10 +341,47 @@ export class NativeAuthoringSessionBridge {
         this.fail(state, new Error('Out-of-order native Project response.'));
         return;
       }
+      if (event.type === 'requestFailure') {
+        if (
+          !['validateWorking', 'workingValidationProjection', 'locateWorkingDiagnostics'].includes(
+            pending.command.operation,
+          )
+        ) {
+          this.fail(state, new Error('Unexpected native validation request failure.'));
+          return;
+        }
+        state.lastResponse = event.requestId;
+        state.pending.delete(event.requestId);
+        pending.reject(new Error(event.error));
+        return;
+      }
       // The graph DTO is independently scoped inside the response envelope;
       // a stale/cross-Project payload must not be admitted merely because
       // the worker transport's outer event header is current.
       const result = event.result;
+      const projectionReply = result !== null && 'projectionId' in result && 'domains' in result;
+      if (pending.command.operation === 'workingValidationProjection' || projectionReply) {
+        if (
+          pending.command.operation !== 'workingValidationProjection' ||
+          !projectionReply ||
+          result.workingRevision !== pending.command.expectedRevision
+        ) {
+          this.fail(state, new Error('Native working validation projection identity mismatch.'));
+          return;
+        }
+      }
+      const locatedReply = result !== null && 'projectionId' in result && 'diagnostics' in result;
+      if (pending.command.operation === 'locateWorkingDiagnostics' || locatedReply) {
+        if (
+          pending.command.operation !== 'locateWorkingDiagnostics' ||
+          !locatedReply ||
+          result.workingRevision !== pending.command.expectedRevision ||
+          result.projectionId !== pending.command.projectionId
+        ) {
+          this.fail(state, new Error('Unexpected native working diagnostic locations response.'));
+          return;
+        }
+      }
       const patchAck = result !== null && 'baseWorkingRevision' in result;
       if (pending.command.operation === 'patch' || patchAck) {
         try {

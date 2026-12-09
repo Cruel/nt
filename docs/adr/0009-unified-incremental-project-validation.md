@@ -1,6 +1,6 @@
 # Unified Incremental Project Validation Across Editor and CLI
 
-Status: proposed (implementation specification: #742).
+Status: accepted (2026-12-09; implementation specification: #742; certification: #747).
 
 ## Decision
 
@@ -197,3 +197,33 @@ and saved validation caches:
 - `noveltea validate --working` stays out of initial scope, but the overlay-aware downstream
   pipeline interface is designed so `validate --working` can drop its own temporary directory copy
   in a small follow-up.
+
+## Certification (#747)
+
+- `node editor/scripts/certify-native-unified-validation-parity.mjs` exercises automatic and explicit
+  validation through the real main-process controller, native addon and persistent worker. Disposable
+  Feature Lab and spatial fixtures are compared with independently saved CLI fixtures in direct,
+  resident and warm-resident modes. Diagnostic comparisons include normalized source identity,
+  coordinates, and the explicit public CLI compatibility projections. Authored sources, saved build
+  outputs and the saved validation ledger remain byte-identical except for intentional Save or
+  external mutations and the daemon's subsequent publication. Linux syscall tracing witnesses
+  zero working-worker saved writer-lease acquisition attempts with a resident daemon active.
+- `native_cli_working_validation_worker`, with work counters required, exercises unchanged and
+  label-only reuse, spatial lowering, ActiveText errors and repair, physical mask invalidation,
+  shader include errors, repair and higher-priority shadowing, and one-locale font invalidation.
+  The controller-level parity cases also cover inverse/forward history patches, Save continuity,
+  retained disk conflicts and Use Disk. Separate native shader-cache tests cover clean misses,
+  Material-only changes and tampered saved binaries without publishing into saved build roots.
+- `native_cli_daemon_idle_validation`, `native_cli_cache_writer_editor_interop` and
+  `native_cli_portable_validation_cache` certify idle publication, read-only editor coexistence,
+  external input invalidation and safe cache reuse. Saved downstream input projections carry their
+  own exact source-generation proof rather than inheriting the semantic cache generation.
+- Focused editor suites with the real CLI and addon include Project Candidate Repair, native
+  session lifecycle and reconciliation, localization, diagnostics and Problems filtering.
+  The Linux debug certification passed 117 focused native-backed editor tests, the default editor
+  suite (2,723 passed, 278 environment-gated skips), and TypeScript typechecking. The native public
+  CLI contract and daemon-owner tests passed with a bound compiler identity, including runtime
+  package preparation with absent shader include candidates.
+  The permanent [validation matrix](../editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md)
+  and [native worker documentation](../editor/project/NATIVE_AUTHORING_WORKER.md) describe the
+  production validation path and reproducible certification entry point.

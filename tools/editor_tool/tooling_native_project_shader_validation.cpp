@@ -4,11 +4,13 @@
 
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/platform_source_monitor.hpp"
+#include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -23,15 +25,17 @@
 #include <vector>
 
 #if defined(__linux__)
-#include <cerrno>
 #include <sys/inotify.h>
 #endif
 
 #if defined(_WIN32)
+#include <Windows.h>
 #include <fcntl.h>
 #include <io.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -125,23 +129,144 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
            });
 }
 
+[[nodiscard]] fs::path working_shader_root(const fs::path& root)
+{
+    return root / ".noveltea/cache/editor-working-shaders";
+}
+
+[[nodiscard]] bool below(const fs::path& base, const fs::path& path)
+{
+    const auto relative = path.lexically_relative(base);
+    return !relative.empty() && relative != "." && !relative.is_absolute() &&
+           *relative.begin() != ".." && relative == relative.lexically_normal();
+}
+
+[[nodiscard]] bool safe_working_shader_root(const fs::path& root)
+{
+    auto cursor = root;
+    for (const auto& part : fs::path(".noveltea/cache/editor-working-shaders")) {
+        cursor /= part;
+        std::error_code error;
+        const auto status = fs::symlink_status(cursor, error);
+        if (error && error != std::errc::no_such_file_or_directory)
+            return false;
+        if (fs::exists(status) && !fs::is_directory(status))
+            return false;
+    }
+    // Scratch toolchain and compiler manifests also need containment, not just binaries.
+    std::error_code error;
+    const auto scratch = working_shader_root(root);
+    if (!fs::exists(scratch, error))
+        return !error;
+    for (fs::recursive_directory_iterator it(scratch, error), end; !error && it != end;
+         it.increment(error))
+        if (fs::is_symlink(it->symlink_status(error)) || error)
+            return false;
+    return !error;
+}
+
+// Serializes only working shader cache writers, never the saved validator.
+// The lock is persistent so a crashed worker cannot leave a stale ownership
+// marker, and a second worker cannot reclaim an active staging directory.
+class WorkingCacheLock {
+public:
+    explicit WorkingCacheLock(const fs::path& root)
+    {
+        if (!safe_working_shader_root(root))
+            throw std::runtime_error("Unsafe working shader cache root.");
+        const auto scratch = working_shader_root(root);
+        fs::create_directories(scratch);
+        const auto path = scratch / "working-cache.lock";
+#if defined(_WIN32)
+        handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle_ != INVALID_HANDLE_VALUE) {
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (GetFileInformationByHandle(handle_, &info) &&
+                !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                GetFileType(handle_) == FILE_TYPE_DISK &&
+                LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped_))
+                return;
+            CloseHandle(handle_);
+        }
+#else
+        fd_ = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd_ >= 0) {
+            struct stat status {};
+            if (fstat(fd_, &status) == 0 && S_ISREG(status.st_mode)) {
+                int result;
+                do {
+                    result = flock(fd_, LOCK_EX);
+                } while (result != 0 && errno == EINTR);
+                if (result == 0)
+                    return;
+            }
+            close(fd_);
+        }
+#endif
+        throw std::runtime_error("Cannot acquire isolated working shader cache lock.");
+    }
+    ~WorkingCacheLock()
+    {
+#if defined(_WIN32)
+        UnlockFileEx(handle_, 0, 1, 0, &overlapped_);
+        CloseHandle(handle_);
+#else
+        close(fd_);
+#endif
+    }
+    WorkingCacheLock(const WorkingCacheLock&) = delete;
+    WorkingCacheLock& operator=(const WorkingCacheLock&) = delete;
+
+private:
+#if defined(_WIN32)
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+    OVERLAPPED overlapped_{};
+#else
+    int fd_ = -1;
+#endif
+};
+
+void reclaim_locked(const fs::path& root)
+{
+    const auto scratch = working_shader_root(root);
+    if (!safe_working_shader_root(root))
+        throw std::runtime_error("Unsafe working shader cache root.");
+    fs::remove_all(scratch / "staging");
+    constexpr std::uintmax_t budget = 256u * 1024 * 1024;
+    std::uintmax_t size = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(scratch)) {
+        if (!entry.is_regular_file())
+            continue;
+        const auto bytes = entry.file_size();
+        if (bytes > budget - size) {
+            // This is disposable evidence. Clearing whole cache families
+            // avoids retaining a manifest that points to pruned outputs.
+            for (const auto& child : fs::directory_iterator(scratch))
+                if (child.path().filename() != "working-cache.lock")
+                    fs::remove_all(child.path());
+            return;
+        }
+        size += bytes;
+    }
+}
+
 // A cache hit never trusts file metadata alone. This is the same SHA-256
 // output-integrity gate used by the native shaderc manifest on disk hits.
-[[nodiscard]] bool binary_current(const fs::path& root, const Json& output)
+[[nodiscard]] bool binary_current(const fs::path& root, const Json& output, bool working)
 {
     if (!output.is_object() || !output.contains("outputPath") ||
         !output.at("outputPath").is_string() || !output.contains("byteHash") ||
         !output.at("byteHash").is_string() || !output.contains("byteSize") ||
         !output.at("byteSize").is_number_unsigned())
         return false;
-    const auto base = root / ".noveltea" / "build";
     const fs::path path(output.at("outputPath").get<std::string>());
-    const auto relative = path.lexically_relative(base);
-    if (relative.empty() || relative == "." || relative.is_absolute() ||
-        *relative.begin() == ".." || relative != relative.lexically_normal())
+    if (!below(root / ".noveltea/build", path) &&
+        !(working && below(working_shader_root(root) / "output", path)))
         return false;
     auto current = root;
-    for (const auto& part : fs::path(".noveltea") / "build" / relative) {
+    for (const auto& part : path.lexically_relative(root)) {
         current /= part;
         std::error_code ec;
         if (fs::is_symlink(fs::symlink_status(current, ec)) || ec)
@@ -183,13 +308,14 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
 {
     for (const auto& [path, revision] : dependencies) {
         const auto found = current.find(path);
-        if (found == current.end() || found->second != revision)
+        if (found == current.end() ? revision != "absent" : found->second != revision)
             return false;
     }
     return true;
 }
 
-[[nodiscard]] bool file_hash_matches(const fs::path& path, const std::string& expected)
+[[nodiscard]] bool file_hash_matches(const fs::path& path, const std::string& expected,
+                                     std::string_view source_revision = {})
 {
     std::error_code ec;
     auto cursor = path.root_path();
@@ -213,7 +339,8 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
         noveltea::authoring::WorkCounter::FileBytesRead>(contents.size());
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderBytesRead>(contents.size());
-    if (input.bad())
+    if (input.bad() || (!source_revision.empty() &&
+                        !authoring::source_revision_matches(contents, source_revision)))
         return false;
     noveltea::authoring::count_validation_work<
         noveltea::authoring::WorkCounter::ShaderProofHashes>();
@@ -232,7 +359,7 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
 // toolchain directory. Do not assume these physical copies are immutable:
 // establish their exact location once on a miss, then reprove only the
 // individual files on hits (never walk the engine/include tree again).
-[[nodiscard]] std::optional<fs::path> locate_engine_dependency(const fs::path& root,
+[[nodiscard]] std::optional<fs::path> locate_engine_dependency(const fs::path& cache_root,
                                                                std::string_view identity,
                                                                const std::string& expected)
 {
@@ -243,7 +370,7 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
     if (relative.empty() || relative.is_absolute() || relative != relative.lexically_normal() ||
         *relative.begin() == "..")
         return std::nullopt;
-    const auto toolchains = root / ".noveltea" / "cache" / "toolchain" / "noveltea-shaders";
+    const auto toolchains = cache_root / "toolchain" / "noveltea-shaders";
     std::error_code ec;
     if (!fs::is_directory(toolchains, ec) || ec)
         return std::nullopt;
@@ -262,6 +389,14 @@ shader_inventory(const std::map<std::string, std::string>& revisions)
 }
 
 } // namespace
+
+void reclaim_working_shader_cache(const fs::path& root)
+{
+    if (!fs::exists(working_shader_root(root)))
+        return;
+    const WorkingCacheLock lock(root);
+    reclaim_locked(root);
+}
 
 // .noveltea/build and the materialized engine toolchain are not part of the
 // Project source observer. Proof reuse requires a separate physical fence;
@@ -478,10 +613,10 @@ void MaterialShaderValidationCache::discard_certified_stage() { certified_stage_
 std::optional<MaterialShaderValidationCache::Stage>
 MaterialShaderValidationCache::reuse_certified_stage(
     const fs::path& root, const Json& material_programs, const Json& effective_materials,
-    const std::map<std::string, std::string>& source_revisions)
+    const std::map<std::string, std::string>& source_revisions, bool working)
 {
     if (!certified_stage_ || !artifact_proof_ || artifact_proof_->root != root ||
-        certified_stage_->programs != material_programs ||
+        certified_stage_->working != working || certified_stage_->programs != material_programs ||
         certified_stage_->effective != effective_materials ||
         !source_matches(certified_stage_->dependencies, source_revisions) ||
         !artifact_proof_->quiet()) {
@@ -500,7 +635,8 @@ MaterialShaderValidationCache::reuse_certified_stage(
 
 void MaterialShaderValidationCache::certify_stage(
     const fs::path& root, const Json& material_programs, const Json& effective_materials,
-    const std::map<std::string, std::string>& source_revisions, const Stage& stage, Work& work)
+    const std::map<std::string, std::string>& source_revisions, const Stage& stage, Work& work,
+    bool working)
 {
     certified_stage_.reset();
     if (!stage.compiled.value("ok", false) || !stage.compiled.value("success", false))
@@ -571,7 +707,7 @@ void MaterialShaderValidationCache::certify_stage(
         bool checked = false;
         if (!proof.prove(
                 path, output.at("byteHash").get<std::string>(),
-                [&] { return binary_current(root, output); }, checked))
+                [&] { return binary_current(root, output, working); }, checked))
             return;
         work.output_proofs += checked;
     }
@@ -585,13 +721,33 @@ void MaterialShaderValidationCache::certify_stage(
     // The primary compiler cache remains the source of truth for a miss.
     // This resident shortcut is never serialized into the offline ledger.
     certified_stage_ =
-        CertifiedStage{material_programs, effective_materials, std::move(dependencies), stage};
+        CertifiedStage{material_programs, effective_materials, std::move(dependencies), stage,
+                       working};
 }
 
 Json MaterialShaderValidationCache::validate(
     const fs::path& root, const Json& material_programs,
-    const std::map<std::string, std::string>& source_revisions, Work& work)
+    const std::map<std::string, std::string>& source_revisions, Work& work,
+    const WorkingShaderSources* working)
 {
+    const auto cache_root = working ? working_shader_root(root) : root / ".noveltea/cache";
+    const auto output_root = working ? cache_root / "output" : root / ".noveltea/build";
+    if (working) {
+        for (const auto& [path, bytes] : working->overlays) {
+            const auto revision = source_revisions.find(path);
+            if (!path.starts_with("shaders/") || revision == source_revisions.end() ||
+                !authoring::source_revision_matches(bytes, revision->second))
+                throw std::runtime_error("Working shader overlay has no matching source proof.");
+        }
+        for (const auto& path : working->deletions) {
+            if (working->overlays.contains(path))
+                continue;
+            const auto revision = source_revisions.find(path);
+            if (!path.starts_with("shaders/") ||
+                (revision != source_revisions.end() && revision->second != "absent"))
+                throw std::runtime_error("Working shader deletion has no matching source proof.");
+        }
+    }
     // Preserve the standalone CLI's canonical-program deduplication and
     // output alias ordering. Compilation itself is owned by the same native
     // shaderc service, not another validator.
@@ -617,6 +773,7 @@ Json MaterialShaderValidationCache::validate(
                 {"success", true},
                 {"outputs", Json::array()},
                 {"diagnostics", Json::array()}};
+    std::unique_ptr<WorkingCacheLock> working_lock;
     for (const auto& [id, program] : programs) {
         const auto key = id + "\n" + program.dump();
         auto cached = entries_.find(key);
@@ -640,7 +797,7 @@ Json MaterialShaderValidationCache::validate(
                 const auto path = fs::path(output.at("outputPath").get<std::string>());
                 if (!artifact_proof_->prove(
                         path, output.at("byteHash").get<std::string>(),
-                        [&] { return binary_current(root, output); }, checked)) {
+                        [&] { return binary_current(root, output, working != nullptr); }, checked)) {
                     reusable = false;
                     break;
                 }
@@ -657,16 +814,21 @@ Json MaterialShaderValidationCache::validate(
             // A failed proof must force compiler staging and manifest checks;
             // never return a cached result for tampered or missing binaries.
             entries_.erase(key);
+            if (working && !working_lock) {
+                working_lock = std::make_unique<WorkingCacheLock>(root);
+                reclaim_locked(root);
+            }
             const Json request = {
                 {"shaderProject",
                  {{"schema", "noveltea.shader-source-programs"}, {"programs", {{id, program}}}}},
                 {"options",
                  {{"projectRoot", root.string()},
-                  {"outputRoot", (root / ".noveltea" / "build").string()},
-                  {"cacheRoot", (root / ".noveltea" / "cache").string()},
+                  {"outputRoot", output_root.string()},
+                  {"cacheRoot", cache_root.string()},
                   {"shaderVariants", Json::array({"glsl-330", "essl-300", "metal"})},
                   {"forceRebuild", false},
-                  {"sourceOverlays", Json::object()}}}};
+                  {"sourceOverlays", working ? Json(working->overlays) : Json::object()},
+                  {"deletedSources", working ? Json(working->deletions) : Json::array()}}}};
             ++work.compiler_runs;
             {
                 SuppressCompilerStdout silence;
@@ -695,7 +857,7 @@ Json MaterialShaderValidationCache::validate(
                         const auto identity = dependency.value("identity", std::string{});
                         if (identity.starts_with("engine:/")) {
                             const auto hash = dependency.value("contentHash", std::string{});
-                            const auto path = locate_engine_dependency(root, identity, hash);
+                            const auto path = locate_engine_dependency(cache_root, identity, hash);
                             if (!path) {
                                 admissible = false;
                                 break;
@@ -706,7 +868,30 @@ Json MaterialShaderValidationCache::validate(
                             continue;
                         const auto path = project_shader_path(identity);
                         const auto revision = source_revisions.find(path);
-                        if (revision == source_revisions.end()) {
+                        const auto hash = dependency.value("contentHash", std::string{});
+                        if (hash == "absent") {
+                            if (revision != source_revisions.end() && revision->second != "absent") {
+                                admissible = false;
+                                break;
+                            }
+                            entry.source_revisions.emplace(path, "absent");
+                            continue;
+                        }
+                        bool bytes_match = false;
+                        if (working && working->overlays.contains(path)) {
+                            const auto& bytes = working->overlays.at(path);
+                            bytes_match = "sha256:" + core::sha256_hex(std::as_bytes(
+                                                         std::span(bytes.data(), bytes.size()))) ==
+                                          hash;
+                        } else {
+                            bytes_match = file_hash_matches(
+                                root / path, hash,
+                                working && revision != source_revisions.end()
+                                    ? std::string_view(revision->second)
+                                    : std::string_view{});
+                        }
+                        if (revision == source_revisions.end() || revision->second == "absent" ||
+                            !bytes_match) {
                             admissible = false;
                             break;
                         }
@@ -756,13 +941,14 @@ Json MaterialShaderValidationCache::ledger() const
     }
     for (const auto& [key, entry] : reflection_entries_)
         reflections[key] = {{"identity", entry.identity}, {"diagnostics", entry.diagnostics}};
-    return {{"programs", entries}, {"reflections", reflections}};
+    return {{"includeShadowProof", 1}, {"programs", entries}, {"reflections", reflections}};
 }
 
 bool MaterialShaderValidationCache::restore_ledger(const fs::path& root, const Json& snapshot)
 {
     try {
-        if (!snapshot.is_object() || snapshot.size() != 2 ||
+        if (!snapshot.is_object() || snapshot.size() != 3 ||
+            snapshot.value("includeShadowProof", 0) != 1 ||
             !snapshot.at("programs").is_object() || !snapshot.at("reflections").is_object() ||
             snapshot.at("programs").size() > 256 || snapshot.at("reflections").size() > 256)
             return false;

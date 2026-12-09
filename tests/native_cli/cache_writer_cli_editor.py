@@ -1,4 +1,4 @@
-"""#593: real daemon Project owner competes with the native Electron addon.
+"""#593/#745: real saved CLI owners publish; the Electron addon imports read-only.
 
 Usage: python3 cache_writer_cli_editor.py <noveltea-cli> <node-addon> <repo-root>
 """
@@ -24,7 +24,7 @@ class Editor:
     def __init__(self, project):
         env = {**os.environ, "NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS": "300"}
         self.child = subprocess.Popen(
-            ["node", str(host), str(addon), str(project)],
+            ["node", str(host), str(addon), str(project), str(cli)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=env,
             text=True, bufsize=1,
@@ -106,25 +106,27 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
         return result
 
     try:
-        # Editor first: the CLI daemon opens and validates independently, but
-        # cannot publish its clean result while the addon owns the lock.
+        # Editor first: it never acquires the saved writer lock. The CLI can
+        # validate and publish even while the editor owns a working Project.
         project = temp / "editor-first"
         shutil.copytree(fixture, project, ignore=shutil.ignore_patterns(".noveltea"))
         ledger = project / ".noveltea/cache/authoring/native-clean-current.json"
         e = editor(project)
-        first = validate(project)
-        assert not ledger.exists(), "Daemon must not publish over editor writer"
         assert e.command("validate")["valid"]
+        assert not ledger.exists(), "Editor must not publish a saved ledger"
+        assert not ledger.with_name("native-clean-writer.lock").exists()
+        first = validate(project)
         until(lambda: e.command("tick"), lambda _: ledger.exists())
         assert validate(project, local=True)["diagnostics"] == first["diagnostics"]
-        baseline = ledger.read_bytes()
-        change_label(project, "Edited while both hosts are active")
-        assert e.command("validate")["valid"]
-        assert validate(project)["success"]
-        assert ledger.read_bytes() == baseline, "Simultaneous debounce must not publish early"
         run("daemon", "stop")
+        baseline = ledger.read_bytes()
+        change_label(project, "Edited while only the editor is active")
+        assert e.command("validate")["valid"]
+        e.command("tick")
         e.close()
-        assert ledger.read_bytes() != baseline, "Editor graceful shutdown flushes"
+        assert ledger.read_bytes() == baseline, "Editor shutdown must not publish"
+        assert validate(project, local=True)["success"]
+        assert ledger.read_bytes() != baseline, "Saved CLI must publish the changed generation"
 
         # Daemon first: its resident owns the writer lock, while an editor
         # validates and observes without changing the persisted ledger.
@@ -134,6 +136,13 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
         validate(project)
         e = editor(project)
         assert e.command("validate")["valid"]
+        until(lambda: e.command("tick"), lambda _: ledger.exists())
+        before_working = ledger.read_bytes()
+        saved_sources = (project / "records/rooms/start.yaml").read_bytes()
+        working = e.command("working-validate")
+        assert working["valid"] and not working["diagnostics"], working
+        assert ledger.read_bytes() == before_working, "Working worker changed saved ledger"
+        assert (project / "records/rooms/start.yaml").read_bytes() == saved_sources
         # Daemon may have published during idle, but the editor cannot mutate
         # a ledger whose ownership belongs to the daemon.
         old = ledger.read_bytes() if ledger.exists() else None
@@ -142,11 +151,15 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
         assert (ledger.read_bytes() if ledger.exists() else None) == old
         assert validate(project)["success"]
         run("daemon", "stop")
-        # The editor can acquire only after its five-second nonowner retry,
-        # then prove physical bytes and publish without daemon assistance.
-        until(lambda: e.command("tick"), lambda _: ledger.exists() and
-              (old is None or ledger.read_bytes() != old))
+        # Once the daemon has exited, the editor remains a reader, not a
+        # replacement writer. The direct saved CLI can still publish.
+        settled = ledger.read_bytes()
+        change_label(project, "Changed after the saved owner exited")
+        assert e.command("validate")["valid"]
+        e.command("tick")
+        assert ledger.read_bytes() == settled
         assert validate(project, local=True)["success"]
+        assert ledger.read_bytes() != settled
         e.close()
         assert not run("daemon", "status")["daemon"]["running"]
     finally:
@@ -154,4 +167,4 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
             e.kill()
         run("daemon", "stop")
 
-print("Real daemon/editor cross-process cache ownership passed.")
+print("Real saved CLI/editor read-only cache interoperation passed.")

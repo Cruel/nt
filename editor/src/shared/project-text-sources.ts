@@ -62,6 +62,7 @@ export function projectTextSourceBoundaryCode(code: string): ProjectTextSourceBo
     case 'request-limit':
       return PROJECT_TRUST_FAILURE.SOURCE_TOO_LARGE;
     case 'hash-mismatch':
+    case 'source-absent':
     case 'read-failed':
     case 'invalid-utf8':
       return PROJECT_TRUST_FAILURE.SOURCE_REVISION_MISMATCH;

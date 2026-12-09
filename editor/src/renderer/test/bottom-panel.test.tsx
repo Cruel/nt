@@ -11,13 +11,14 @@ import { consumeWorkbenchRevealTarget } from '@/workbench/workbench-navigation';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useToolingActivityStore } from '@/workbench/tooling-activity-store';
 import { useProjectStore } from '@/project/project-store';
+import { beginExplicitNativeValidation } from '@/project/native-project-diagnostics';
 import type { JsonValue } from '@/project/json-value';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useCandidateRepairStore } from '@/project/candidate-repair-store';
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import { repairDiagnosticKey } from '@/project/repair-prompt';
 import { useWorkspaceStore } from '@/stores/workspace-store';
-import { usePreferencesStore } from '@/stores/preferences-store';
+import { DEFAULT_PROBLEMS_SEVERITY_FILTERS, usePreferencesStore } from '@/stores/preferences-store';
 import { WORKSPACE_TOOLBAR_COMMAND_EVENT } from '@/workspace/workspace-toolbar-events';
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
@@ -52,13 +53,39 @@ beforeEach(() => {
   useEntityUsagesStore.getState().clearUsages();
   usePackageExportStore.getState().clear();
   usePreviewManagerStore.getState().resetPreviewManager();
-  usePreferencesStore.setState({ developerMode: false });
+  usePreferencesStore.setState({
+    developerMode: false,
+    problemsSeverityFilters: { ...DEFAULT_PROBLEMS_SEVERITY_FILTERS },
+  });
   useBottomPanelStore.getState().hydrate({ visible: true, activePanelId: 'problems' });
   useWorkbenchStore.getState().resetWorkbench();
   useToolingActivityStore.getState().clear();
 });
 
 describe('BottomPanel', () => {
+  it('keeps the Problems toolbar and explicit checking visible even without matching findings', () => {
+    render(<BottomPanel />);
+    expect(screen.getByRole('button', { name: 'Errors' })).toBeInTheDocument();
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+    let finish!: () => void;
+    act(() => {
+      finish = beginExplicitNativeValidation();
+    });
+    try {
+      expect(screen.getByText('Checking…')).toBeInTheDocument();
+      act(() =>
+        useWorkspaceStore
+          .getState()
+          .setDiagnostics([{ severity: 'info', message: 'Hidden information', path: '/' }]),
+      );
+      expect(screen.getByText('No validation diagnostics match the filters.')).toBeInTheDocument();
+      expect(screen.getByText('Checking…')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Problems' })).toBeInTheDocument();
+    } finally {
+      act(() => finish());
+    }
+    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
   it('shows only globally available panels without a Project and falls back deterministically', () => {
     useProjectStore.getState().clearProject();
     useBottomPanelStore.getState().hydrate({ visible: true, activePanelId: 'problems' });
@@ -550,6 +577,15 @@ describe('BottomPanel', () => {
     useWorkspaceStore.getState().setDiagnostics(diagnostics);
     render(<BottomPanel />);
 
+    expect(screen.getByRole('button', { name: /^Problems\s*4$/u })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Errors' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Warnings' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByRole('button', { name: 'Info' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByText('Info A')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Info' }));
     expect(
       screen.getAllByText(/^(?:Error|Warning|Info) [AB]$/u).map((element) => element.textContent),
     ).toEqual(['Error A', 'Error B', 'Warning A', 'Warning B', 'Info A', 'Info B']);
@@ -564,6 +600,13 @@ describe('BottomPanel', () => {
     });
     expect(useRepairPromptStore.getState().draft?.text).toContain('Error A');
     expect(useRepairPromptStore.getState().draft?.text).not.toContain('Error B');
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.contextMenu(screen.getByText('Warning B'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));
+    expect(useRepairPromptStore.getState().draft?.selectedKey).toBe(
+      repairDiagnosticKey(diagnostics[5]!),
+    );
+    expect(screen.getByRole('button', { name: /^Problems\s*4$/u })).toBeInTheDocument();
   });
 
   it('shows candidate diagnostics Error → Warning → Info without changing native order', () => {
@@ -578,6 +621,8 @@ describe('BottomPanel', () => {
       .getState()
       .register('candidate-order', '/candidate/order', 'strong', diagnostics);
     render(<BottomPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Warnings' }));
 
     expect(
       screen
@@ -694,6 +739,7 @@ describe('BottomPanel', () => {
   });
 
   it('localizes coded project diagnostics at the renderer boundary', async () => {
+    usePreferencesStore.getState().toggleProblemsSeverity('info');
     useWorkspaceStore.getState().setDiagnostics([
       {
         code: 'hotspot.authoring.target.none',
@@ -785,11 +831,16 @@ describe('BottomPanel', () => {
       { severity: 'warning', path: '/settings', message: 'Optional warning' },
     ]);
     render(<BottomPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Warnings' }));
+    expect(screen.getByText('No validation diagnostics match the filters.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fix All Errors' }));
     expect(useRepairPromptStore.getState().draft?.scope).toBe('errors');
     expect(useRepairPromptStore.getState().draft?.text).not.toContain('Optional warning');
     fireEvent.click(screen.getByRole('button', { name: 'Fix All' }));
     expect(useRepairPromptStore.getState().draft?.text).toContain('Optional warning');
+    expect(useRepairPromptStore.getState().draft?.text).toContain('Broken preview');
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
     expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
     fireEvent.contextMenu(screen.getByText('Broken preview'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));

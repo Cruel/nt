@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
 import {
   compositionPreviewInputsSchema,
   previewDisplayPreferenceSchema,
@@ -17,6 +18,14 @@ export const nativeAuthoringDiagnosticSchema = z
     sourcePath: z.string().optional(),
     line: z.number().int().positive().optional(),
     column: z.number().int().positive().optional(),
+  })
+  .strict();
+
+export const nativeWorkingDiagnosticLocationsSchema = z
+  .object({
+    workingRevision: z.number().int().nonnegative(),
+    projectionId: z.string().min(1),
+    diagnostics: z.array(nativeAuthoringDiagnosticSchema),
   })
   .strict();
 
@@ -400,6 +409,8 @@ export const nativeValidationWorkCountersSchema = z
 export const nativeAuthoringWorkingValidationSchema = z
   .object({
     valid: z.boolean(),
+    semanticValid: z.boolean(),
+    entrypointConfigured: z.boolean(),
     workingRevision: z.number().int().nonnegative(),
     diagnostics: z.array(nativeAuthoringDiagnosticSchema),
     work: nativeValidationWorkCountersSchema.optional(),
@@ -609,6 +620,8 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
         nativeFocusedWorkingPreparationSchema,
         nativeAuthoringCleanValidationSchema,
         nativeAuthoringWorkingValidationSchema,
+        workingValidationProjectionSchema,
+        nativeWorkingDiagnosticLocationsSchema,
         nativeSemanticGraphReplySchema,
         nativeSaveUnitPathsSchema,
         z.null(),
@@ -616,6 +629,14 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ ...base, type: z.literal('failure'), error: z.string() }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('requestFailure'),
+      requestId: z.number().int().positive(),
+      error: z.string(),
+    })
+    .strict(),
 ]);
 
 export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
@@ -627,6 +648,22 @@ export const nativeAuthoringCommandSchema = z.discriminatedUnion('operation', [
       requestId: z.number().int().positive(),
       operation: z.literal('validateWorking'),
       expectedRevision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('workingValidationProjection'),
+      expectedRevision: z.number().int().nonnegative(),
+    })
+    .strict(),
+  z
+    .object({
+      requestId: z.number().int().positive(),
+      operation: z.literal('locateWorkingDiagnostics'),
+      expectedRevision: z.number().int().nonnegative(),
+      projectionId: z.string().min(1),
+      diagnostics: z.array(nativeAuthoringDiagnosticSchema),
     })
     .strict(),
   z.object({ requestId: z.number().int().positive(), operation: z.literal('observe') }).strict(),

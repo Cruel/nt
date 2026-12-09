@@ -623,7 +623,7 @@ host CTest suite separately to preserve independent correctness evidence.
 
 ### #593: cross-process clean-ledger writer and quiet publication
 
-Native Project sessions now attempt a nonblocking exclusive OS lock at
+Saved CLI Project sessions attempt a nonblocking exclusive OS lock at
 `.noveltea/cache/authoring/native-clean-writer.lock` on admission. The lock
 belongs to the canonical Project directory, is never unlinked on release, and
 is released by the operating system on process death. Unix/macOS uses `flock`;
@@ -634,9 +634,10 @@ missing, read-only or malformed optional cache directory must not make Project
 validation fail.
 
 The CLI daemon's existing Project owner uses its broker-approved idle turn for
-cache maintenance; Electron's existing native worker polls it on its normal
-serialized observer loop. Neither starts a separate cache daemon, thread, or
-Project reader. Only the elected writer observes sources *for maintenance*;
+cache maintenance. Since #745, Electron's native Project session reads saved
+evidence without acquiring the writer lease, and its working validation worker
+maintains independent downstream evidence. Neither starts a separate cache daemon
+or Project reader for saved-ledger maintenance. Only the elected writer observes sources *for maintenance*;
 every physical change delays publication until the source set has been quiet
 for five seconds. The writer then uses the same resident dependency validator,
 exact source-generation proofs and atomic ledger replacement as public
@@ -657,9 +658,10 @@ elapsed-time thresholds are not CI acceptance criteria.
 
 The independent `cache_writer_cli_editor.py` integration also runs a real
 brokered CLI daemon alongside the editor's Node-API Project resident, in both
-opening orders. It checks nonowner validation without publication, concurrent
-debounce, direct `--no-daemon` parity, owner handoff, and a Feature Lab shutdown
-flush. The latter caught a broker-level shutdown bug: ordinary daemon stop
+opening orders. It checks editor validation without publication or a writer
+lease, direct `--no-daemon` parity, and saved CLI publication while the editor
+is open and after daemon shutdown. The earlier #593 shutdown certification
+caught a broker-level shutdown bug: ordinary daemon stop
 previously terminated its owners before their native cache destructors ran.
 The broker now gives a retiring owner up to eight seconds to flush and exit
 before force termination, without making crash recovery depend on that path.

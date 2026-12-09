@@ -5,10 +5,19 @@ import { toJsonValue } from '../project/json-value';
 import { useProjectStore } from '../project/project-store';
 import { useCommandStore } from '../commands/command-store';
 import {
+  installNativeValidationFixture,
+  nativeValidationReply,
+} from '../test-support/native-validation-fixture';
+import type { NativeProjectValidationResponse, ToolDiagnostic } from '../../shared/editor-tooling';
+import {
   currentNativeProjectDiagnostics,
+  currentNativeValidationStatus,
+  nativeProjectDiagnosticsSettled,
   nativeProjectDiagnosticsReady,
   refreshNativeProjectDiagnostics,
   useNativeProjectDiagnostics,
+  useNativeValidationChecking,
+  beginExplicitNativeValidation,
 } from '../project/native-project-diagnostics';
 
 const session = '72ed9703-dfa9-4cb1-a68b-f7fdc13ae938';
@@ -20,6 +29,176 @@ afterEach(() => {
 });
 
 describe('native validation findings during edits', () => {
+  it('publishes acknowledged Stage 1, retains only old downstream findings, and checks quietly', async () => {
+    const project = toJsonValue(createAuthoringProject());
+    useProjectStore.getState().loadProjectDocument({
+      document: project,
+      savedDocument: project,
+      projectPath: '/tmp/progressive-validation',
+      projectFilePath: '/tmp/progressive-validation/project.yaml',
+      projectSessionId: session,
+      nativeSession: true,
+    });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const projection = useProjectStore.getState().projectRevision;
+    const stage1: ToolDiagnostic = {
+      severity: 'info',
+      code: 'authoring.interaction.selector-conditional',
+      path: '/interactions/x',
+      message: 'Conditional selector',
+    };
+    const downstream: ToolDiagnostic = {
+      severity: 'error',
+      code: 'rich_text.invalid_tag',
+      path: '/rooms/a',
+      message: 'Old invalid tag',
+    };
+    const nextStage1: ToolDiagnostic = {
+      severity: 'warning',
+      code: 'room.warning',
+      path: '/rooms/b',
+      message: 'New Stage 1',
+    };
+    let publish!: (reply: NativeProjectValidationResponse) => void;
+    vi.mocked(window.noveltea.onNativeProjectValidation).mockImplementation((callback) => {
+      publish = callback;
+      return () => {};
+    });
+    let finish!: (reply: NativeProjectValidationResponse) => void;
+    const validate = vi.fn(
+      () =>
+        new Promise<NativeProjectValidationResponse>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    installNativeValidationFixture(validate);
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => ({
+      diagnostics: useNativeProjectDiagnostics(),
+      checking: useNativeValidationChecking(),
+    }));
+    const reply = (revision: number, overrides: Partial<NativeProjectValidationResponse>) =>
+      nativeValidationReply(session, revision, projection, overrides);
+    try {
+      await act(async () => {});
+      act(() =>
+        publish(
+          reply(0, { validationStatus: 'pending', projectionId: null, diagnostics: [stage1] }),
+        ),
+      );
+      expect(result.current.diagnostics).toEqual([{ ...stage1, observedAgainst: 'working' }]);
+      expect(nativeProjectDiagnosticsSettled()).toBe(false);
+      expect(nativeProjectDiagnosticsReady()).toBe(false);
+      await act(async () => finish(reply(0, { diagnostics: [stage1, downstream] })));
+      expect(nativeProjectDiagnosticsReady()).toBe(true);
+      expect(nativeProjectDiagnosticsSettled()).toBe(true);
+      act(() => useCommandStore.setState({ nativeMutationPending: true }));
+      expect(result.current.checking).toBe(false);
+      act(() =>
+        useCommandStore.setState({ nativeMutationPending: false, nativeWorkingRevision: 1 }),
+      );
+      await act(async () => {});
+      act(() => {
+        publish(
+          reply(1, {
+            validationStatus: 'pending',
+            projectSessionId: 'other-session',
+            diagnostics: [nextStage1],
+          }),
+        );
+        publish(
+          reply(1, {
+            validationStatus: 'pending',
+            projectionRevision: projection + 1,
+            diagnostics: [nextStage1],
+          }),
+        );
+        publish(reply(0, { validationStatus: 'pending', diagnostics: [nextStage1] }));
+      });
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([
+        stage1.code,
+        downstream.code,
+      ]);
+      act(() =>
+        publish(
+          reply(1, { validationStatus: 'pending', projectionId: null, diagnostics: [nextStage1] }),
+        ),
+      );
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([
+        nextStage1.code,
+        downstream.code,
+      ]);
+      act(() => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(result.current.checking).toBe(false);
+      act(() => publish(reply(1, { validationStatus: 'pending', diagnostics: [nextStage1] })));
+      act(() => {
+        vi.advanceTimersByTime(399);
+      });
+      expect(result.current.checking).toBe(false);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(result.current.checking).toBe(true);
+      await act(async () =>
+        finish(
+          reply(1, {
+            validationStatus: 'skipped-stage1',
+            semanticValid: false,
+            diagnostics: [nextStage1],
+          }),
+        ),
+      );
+      expect(result.current.checking).toBe(false);
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([nextStage1.code]);
+      expect(currentNativeValidationStatus()).toBe('skipped-stage1');
+      expect(nativeProjectDiagnosticsSettled()).toBe(true);
+      expect(nativeProjectDiagnosticsReady()).toBe(false);
+      act(() => useCommandStore.setState({ nativeWorkingRevision: 2 }));
+      await act(async () => {});
+      act(() => publish(reply(2, { validationStatus: 'pending', diagnostics: [] })));
+      act(() => {
+        vi.advanceTimersByTime(100);
+      });
+      await act(async () => finish(reply(2, { diagnostics: [downstream] })));
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(result.current.checking).toBe(false);
+      expect(nativeProjectDiagnosticsReady()).toBe(true);
+      act(() => useCommandStore.setState({ nativeWorkingRevision: 3 }));
+      await act(async () => {});
+      act(() => publish(reply(3, { validationStatus: 'pending', diagnostics: [] })));
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([downstream.code]);
+      await act(async () =>
+        finish(reply(3, { validationStatus: 'failed', diagnostics: [nextStage1] })),
+      );
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([nextStage1.code]);
+      expect(nativeProjectDiagnosticsSettled()).toBe(true);
+      expect(nativeProjectDiagnosticsReady()).toBe(false);
+      act(() => useCommandStore.setState({ nativeWorkingRevision: 4 }));
+      await act(async () => {});
+      await act(async () =>
+        finish(reply(4, { projectionRevision: projection + 1, diagnostics: [downstream] })),
+      );
+      expect(currentNativeValidationStatus()).toBe('superseded');
+      expect(nativeProjectDiagnosticsSettled()).toBe(false);
+      expect(nativeProjectDiagnosticsReady()).toBe(false);
+      expect(result.current.diagnostics.map((entry) => entry.code)).toEqual([nextStage1.code]);
+      let done!: () => void;
+      act(() => {
+        done = beginExplicitNativeValidation();
+      });
+      expect(result.current.checking).toBe(true);
+      act(() => done());
+      expect(result.current.checking).toBe(false);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the previous findings visible until the next revision completes', async () => {
     const project = toJsonValue(createAuthoringProject());
     expect(
@@ -50,10 +229,7 @@ describe('native validation findings during edits', () => {
             finishNext = resolve;
           }),
     );
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: validate,
-    });
+    installNativeValidationFixture(validate);
     const { unmount } = renderHook(() => useNativeProjectDiagnostics());
     try {
       await act(async () => {
@@ -72,7 +248,14 @@ describe('native validation findings during edits', () => {
       act(() =>
         useCommandStore.setState({ nativeMutationPending: false, nativeWorkingRevision: 1 }),
       );
-      await waitFor(() => expect(validate).toHaveBeenCalledWith(session, 1, false));
+      await waitFor(() =>
+        expect(validate).toHaveBeenCalledWith(
+          session,
+          1,
+          false,
+          useProjectStore.getState().projectRevision,
+        ),
+      );
       expect(nativeProjectDiagnosticsReady()).toBe(false);
       expect(currentNativeProjectDiagnostics()).toEqual([
         { ...previous, observedAgainst: 'working' },

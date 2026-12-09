@@ -43,6 +43,37 @@ describe('preferences-store', () => {
     expect(usePreferencesStore.getState().theme).toBe('dark');
   });
 
+  it('persists Problems filters independently and restores their defaults', async () => {
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: true,
+      info: false,
+    });
+    usePreferencesStore.getState().toggleProblemsSeverity('warning');
+    usePreferencesStore.getState().toggleProblemsSeverity('info');
+    const persisted = localStorage.getItem('noveltea-preferences')!;
+    expect(JSON.parse(persisted).state.problemsSeverityFilters).toEqual({
+      error: true,
+      warning: false,
+      info: true,
+    });
+    usePreferencesStore.getState().resetToDefaults();
+    localStorage.setItem('noveltea-preferences', persisted);
+    await usePreferencesStore.persist.rehydrate();
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: false,
+      info: true,
+    });
+    expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(false);
+    usePreferencesStore.getState().resetToDefaults();
+    expect(usePreferencesStore.getState().problemsSeverityFilters).toEqual({
+      error: true,
+      warning: true,
+      info: false,
+    });
+  });
+
   it('normalizes viewport preferences and resets only their category', () => {
     const state = usePreferencesStore.getState();
     state.setTheme('dark');

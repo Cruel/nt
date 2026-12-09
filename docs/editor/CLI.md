@@ -471,6 +471,16 @@ incompatible or corrupt entries trigger fresh native reconciliation, never a
 legacy ScriptC fallback. Source and Asset changes must be re-proven before a
 cached result or heavy-output publication can be accepted.
 
+Public `validate` first admits the Project's schema, semantics and localization.
+If that admission succeeds, portable sources, distribution notices, physical
+Drop Surface masks, font coverage, Material/shader checks and eligible Compiled
+Project/ActiveText checks contribute independent findings. A missing entrypoint
+skips only Compiled Project lowering and reports `COMPILER_ENTRYPOINT_REQUIRED`.
+The same pipeline serves daemon and `--no-daemon` validation. Mixed failures
+use exit-code precedence 70 > 5 > 3 > 6 > 4 > 0; a downstream portable-source
+`WORKSPACE_SOURCE_READ` is exit 4, whereas a Stage 1 workspace parse failure is
+exit 3. Font coverage errors and native shader/tool errors are exit 6.
+
 Runtime and authored-Test caches are separate from editor dirty state. Native
 Test catalog entries have their own freshness checks; source changes invalidate
 the affected runtime or catalog evidence. Runtime Packages, editable Project

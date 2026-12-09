@@ -2,6 +2,7 @@
 #include "../../tools/editor_tool/tooling_native.hpp"
 #include "../../tools/editor_tool/tooling_native_project_localization.hpp"
 #include "../../tools/editor_tool/tooling_native_project_bundle.hpp"
+#include "../../tools/editor_tool/tooling_native_project_asset.hpp"
 #include "../../tools/project_authoring/room_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -78,6 +79,48 @@ struct Copy {
 constexpr std::string_view kMinimalProject =
     "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
+
+TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")
+{
+    Copy project("tests/projects/spatial-reference-a");
+    const std::string relative = "assets/images/white.png";
+    const auto bytes = read(project.root / relative);
+    const auto revision = noveltea::authoring::exact_source_revision(bytes);
+    Json effective = Json::object();
+    effective["assets"]["white"]["data"] = {{"kind", "image"}, {"source", {{"path", relative}}}};
+    effective["stages"]["stage"]["data"]["nodes"] =
+        Json::array({{{"dropSurface", {{"mask", {{"$ref", {{"id", "white"}}}}}}}}});
+    std::map<std::string, std::string> revisions{{relative, revision}}, overlays;
+    std::set<std::string> deletions;
+    DropMaskInspectionCache cache;
+    std::size_t inspections = 0;
+    const auto check = [&] {
+        inspections = 0;
+        return native_project_drop_mask_diagnostics(effective, project.root, revisions, &cache,
+                                                    &inspections, &overlays, &deletions);
+    };
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(check().empty());
+    CHECK(inspections == 0);
+    overlays[relative] = "not an image";
+    revisions[relative] = noveltea::authoring::exact_source_revision(overlays.at(relative));
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 1);
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    overlays.clear();
+    deletions.insert(relative);
+    revisions[relative] = "absent";
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    // Active overlay wins even if its previous source is a tombstone.
+    overlays[relative] = bytes;
+    revisions[relative] = revision;
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(read(project.root / relative) == bytes);
+}
 
 TEST_CASE("native disk validation stays resident and proves edits without mutating YAML",
           "[native-disk-validation]")
@@ -356,6 +399,118 @@ TEST_CASE("validation final proof rejects intervening disk changes on a minimal 
     }
     REQUIRE(proof()["ok"] == false);
     REQUIRE(disk_validate(project.root, "release")["ok"] == true);
+}
+
+TEST_CASE("downstream validation aggregates independent failures and retains exact mask proofs",
+          "[native-disk-validation][validation]")
+{
+    Copy project("tests/projects/spatial-reference-a");
+    const auto validate = [&] {
+        return disk_validate(
+            project.root, "project-validate",
+            {{"includeFontCoverageInputs", true}, {"compactValidationResponse", true}});
+    };
+    const auto has = [](const Json& result, std::string_view code) {
+        for (const auto& finding : result.at("downstreamDiagnostics"))
+            if (finding.at("code") == code)
+                return true;
+        return false;
+    };
+    const auto stage = project.root / "records/stages/layered.yaml";
+    const auto stage_text = read(stage);
+    write(stage, stage_text + R"(    - id: drop
+      dropSurface:
+        kind: canvas-region
+        bounds: {x: 0, "y": 0, width: 100, height: 100}
+        mask: white
+)");
+    const auto image = project.root / "assets/images/white.png";
+    const auto image_bytes = read(image);
+    const auto manifest = project.root / "project.yaml";
+    const auto manifest_text = read(manifest);
+    auto missing_notice = manifest_text;
+    const auto notices = missing_notice.find("distributionNotices: []");
+    REQUIRE(notices != std::string::npos);
+    missing_notice.replace(notices, std::string("distributionNotices: []").size(),
+                           "distributionNotices:\n    - path: notes/missing.md");
+    const auto clean = validate();
+    INFO(clean.dump());
+    REQUIRE(clean.at("semanticValid") == true);
+    REQUIRE(clean.at("compiledEligible") == true);
+    REQUIRE(clean.at("downstreamDiagnostics").empty());
+    const auto room = project.root / "records/rooms/hall.yaml";
+    auto room_text = read(room);
+    const auto label = room_text.find("label: Room hall");
+    REQUIRE(label != std::string::npos);
+    room_text.replace(label, std::string("label: Room hall").size(), "label: Relabeled hall");
+    write(room, room_text);
+    const auto relabeled = validate();
+    REQUIRE(relabeled.at("downstreamDiagnostics").empty());
+    CHECK(relabeled["work"]["spatialCompilerReuses"] == 1);
+    CHECK(relabeled["work"]["dropMaskInspections"] == 0);
+    CHECK(relabeled["work"]["fontCoverageRuns"] == 0);
+    CHECK(relabeled["work"]["shaderCompileRuns"] == 0);
+    CHECK(relabeled["work"]["portableSourceReuses"] == 1);
+    CHECK(relabeled["work"]["noticeValidationRuns"] == 0);
+
+    const auto clean_stage = read(stage);
+    write(stage, clean_stage + R"(    - id: bad-text
+      text:
+        content: {markup: active-text, source: {kind: inline, text: "[f=sys]Sample[/f]"}}
+        bounds: {x: 0, "y": 0, width: 400, height: 100}
+)");
+    const auto invalid_markup = validate();
+    REQUIRE(invalid_markup.at("semanticValid") == true);
+    CHECK(has(invalid_markup, "rich_text.invalid_tag"));
+    CHECK(invalid_markup["work"]["spatialCompilerReuses"] == 0);
+    CHECK(validate()["work"]["spatialCompilerReuses"] == 1);
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    CHECK(validate().at("downstreamDiagnostics") == invalid_markup.at("downstreamDiagnostics"));
+    write(manifest, missing_notice);
+    const auto mixed_markup = validate();
+    CHECK(has(mixed_markup, "rich_text.invalid_tag"));
+    CHECK(has(mixed_markup, "source.portable"));
+    write(stage, clean_stage);
+
+    write(image, "corrupt but present");
+    const auto mixed = validate();
+    INFO(mixed.dump());
+    REQUIRE(mixed.at("semanticValid") == true);
+    REQUIRE(mixed.at("compiledEligible") == true);
+    CHECK(has(mixed, "source.portable"));
+    CHECK(has(mixed, "authoring.distribution-notice.invalid"));
+    CHECK(has(mixed, "spatial.drop_mask_invalid"));
+    const auto repeated = validate();
+    CHECK(repeated.at("downstreamDiagnostics") == mixed.at("downstreamDiagnostics"));
+    CHECK(repeated["work"]["dropMaskInspections"] == 0);
+
+    const auto entrypoint = missing_notice.find("\nentrypoint:");
+    REQUIRE(entrypoint != std::string::npos);
+    write(manifest, missing_notice.substr(0, entrypoint));
+    const auto without_entrypoint = validate();
+    INFO(without_entrypoint.dump());
+    REQUIRE(without_entrypoint.at("semanticValid") == true);
+    REQUIRE(without_entrypoint.at("compiledEligible") == false);
+    CHECK(has(without_entrypoint, "COMPILER_ENTRYPOINT_REQUIRED"));
+    CHECK(has(without_entrypoint, "source.portable"));
+    CHECK(has(without_entrypoint, "spatial.drop_mask_invalid"));
+    CHECK_FALSE(without_entrypoint.contains("spatialDiagnostics"));
+
+    std::filesystem::remove(image);
+    const auto missing_image = validate();
+    REQUIRE(missing_image.at("semanticValid") == false);
+    CHECK_FALSE(missing_image.contains("downstreamDiagnostics"));
+
+    write(image, image_bytes);
+    write(manifest, manifest_text);
+    const auto repaired = validate();
+    INFO(repaired.dump());
+    REQUIRE(repaired.at("semanticValid") == true);
+    CHECK(repaired.at("downstreamDiagnostics").empty());
+    CHECK(repaired["work"]["dropMaskInspections"] == 1);
+    REQUIRE(disk_validate(project.root, "release").value("ok", false));
+    const auto cold = validate();
+    CHECK(cold.at("downstreamDiagnostics") == repaired.at("downstreamDiagnostics"));
 }
 
 TEST_CASE("warm font coverage matches cold recomputation after a translation edit",

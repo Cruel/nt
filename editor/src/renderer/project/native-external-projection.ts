@@ -47,27 +47,7 @@ const localizationFileRoots: Record<string, readonly string[]> = {
   'i18n/messages.yaml': ['messages', 'structuredMessageIds'],
 };
 
-/** The watcher supplies hints, never disk values. The native worker verifies
- * the actual bytes when each owner is reconciled. */
-export function nativeOwnersForChangedSources(paths: readonly string[]): string[] {
-  const owners = new Set<string>();
-  for (const path of paths) {
-    if (path === 'project.yaml') owners.add('project');
-    else if (path === 'editor.yaml') owners.add('editor');
-    else if (path === 'traits.yaml') owners.add('traits');
-    else if (path === 'typography.yaml') owners.add('typography');
-    else if (/^i18n\/(?:project|messages|usage-notes|tracking|orphans)\.yaml$/.test(path))
-      owners.add(path);
-    else if (/^i18n\/(?:locales|assets)\/[^/]+\.yaml$/.test(path)) owners.add(path);
-    else {
-      const layout = /^records\/layouts\/([^/]+)\/layout\.yaml$/.exec(path);
-      const record = /^records\/([^/]+)\/([^/]+)\.yaml$/.exec(path);
-      if (layout) owners.add(`layouts/${layout[1]}`);
-      else if (record) owners.add(`${record[1]}/${record[2]}`);
-    }
-  }
-  return [...owners].sort();
-}
+export { nativeOwnersForChangedSources } from '../../shared/native-external-source-owners';
 
 function diskPath(owner: string): string {
   if (owner === 'project' || owner === 'editor' || owner === 'traits' || owner === 'typography')
@@ -194,6 +174,10 @@ export function projectNativeExternalResult(input: {
   let working = cloneJsonValue(stripLocalEditorProjectState(input.working) as JsonValue);
   const nativeConflicts: Array<{ owner: string; paths: JsonPointer[]; revision: string }> = [];
   for (const owner of input.result.affectedRecords) {
+    // Physical text buffers are reconciled by the source store. Their
+    // acknowledged baseline changes advance the native revision but do not
+    // represent a structured Project record to remove or replace.
+    if (owner.startsWith('source:')) continue;
     const state: Source | undefined =
       owner === 'project' ? input.result.snapshot : input.result.snapshot.recordSnapshots?.[owner];
     if (state && state.baseline === undefined)

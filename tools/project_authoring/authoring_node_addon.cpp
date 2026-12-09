@@ -508,6 +508,7 @@ napi_value call(napi_env env, napi_callback_info info)
             auto project = ProjectSession::open_editor(string_arg(env, argv[0]), error);
             if (!project)
                 throw std::runtime_error("Native Project open failed: " + error);
+            project->enable_editor_source_observation();
             auto handle = std::make_unique<Session>();
             handle->project = std::move(project);
             handle->root = std::filesystem::canonical(string_arg(env, argv[0]));
@@ -526,19 +527,6 @@ napi_value call(napi_env env, napi_callback_info info)
         auto& session = session_arg(env, argv[0]);
         if (name == "close") {
             session.project.reset();
-            napi_value value = nullptr;
-            napi_get_undefined(env, &value);
-            return value;
-        }
-        if (name == "startCacheMaintenance" || name == "maintainCache") {
-            if (argc != 1)
-                throw std::runtime_error("Cache maintenance requires only the session handle.");
-            if (name == "startCacheMaintenance")
-                session.project->enable_resident_cache_maintenance();
-            else
-                // Electron already polled the exact source authority on the
-                // same serialized worker turn; do not capture it twice.
-                session.project->maintain_clean_cache(false, true);
             napi_value value = nullptr;
             napi_get_undefined(env, &value);
             return value;
@@ -566,12 +554,15 @@ napi_value call(napi_env env, napi_callback_info info)
             if (static_cast<std::uint64_t>(revision) != session.project->working_revision())
                 throw std::runtime_error("Working Project changed during native validation.");
             bool valid = validated.valid;
+            bool entrypoint_configured = false;
             auto diagnostics = validated.diagnostics;
             // Compiler readiness belongs to validation, not mutable Project admission.
             // A Project without an entrypoint must remain editable in the editor.
-            if (valid && !validated.normalized_json.empty()) {
+            if (!validated.normalized_json.empty()) {
                 const auto project = Json::parse(validated.normalized_json);
-                if (!project.contains("entrypoint") || project.at("entrypoint").is_null()) {
+                entrypoint_configured =
+                    project.contains("entrypoint") && !project.at("entrypoint").is_null();
+                if (valid && !entrypoint_configured) {
                     noveltea::authoring::Diagnostic issue{
                         "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
                         "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
@@ -589,11 +580,46 @@ napi_value call(napi_env env, napi_callback_info info)
             result["work"] = validation_work_json(counts);
 #endif
             result["valid"] = valid;
+            result["semanticValid"] = validated.valid;
+            result["entrypointConfigured"] = entrypoint_configured;
             result["diagnostics"] =
                 Json::parse(noveltea::authoring::validation_result_json(
                                 noveltea::authoring::ValidationResult{valid, "", diagnostics}))
                     .at("diagnostics");
             return js_string(env, result.to_string());
+        }
+        if (name == "workingValidationProjection" || name == "locateWorkingDiagnostics") {
+            if (argc != (name == "workingValidationProjection" ? 2 : 4))
+                throw std::runtime_error("Invalid working validation operation arguments.");
+            std::int64_t revision = -1;
+            if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
+                throw std::runtime_error("Invalid working validation revision.");
+            if (name == "workingValidationProjection")
+                return js_string(env, session.project->working_validation_projection(
+                                          static_cast<std::uint64_t>(revision)));
+            const auto projection_id = string_arg(env, argv[2]);
+            const auto input = Json::parse(string_arg(env, argv[3]));
+            if (!input.is_array())
+                throw std::runtime_error("Working diagnostic locations require an array.");
+            std::vector<noveltea::authoring::Diagnostic> diagnostics;
+            for (const auto& item : input.array_range()) {
+                noveltea::authoring::Diagnostic diagnostic{
+                    item.at("path").as<std::string>(), item.at("code").as<std::string>(),
+                    item.at("message").as<std::string>(), item.at("severity").as<std::string>()};
+                if (item.contains("sourcePath"))
+                    diagnostic.source_path = item.at("sourcePath").as<std::string>();
+                if (item.contains("line"))
+                    diagnostic.line = item.at("line").as<std::size_t>();
+                if (item.contains("column"))
+                    diagnostic.column = item.at("column").as<std::size_t>();
+                diagnostics.push_back(std::move(diagnostic));
+            }
+            const auto located = session.project->locate_working_diagnostics(
+                static_cast<std::uint64_t>(revision), projection_id, std::move(diagnostics));
+            return js_string(
+                env, Json::parse(noveltea::authoring::validation_result_json({true, "", located}))
+                         .at("diagnostics")
+                         .to_string());
         }
         if (name == "validateClean") {
             if (argc != 1)
@@ -879,7 +905,8 @@ napi_value call(napi_env env, napi_callback_info info)
             if (argc != 1)
                 throw std::runtime_error("observe takes only the session handle.");
             return js_string(
-                env, observation_json(session, session.project->observe_sources()).to_string());
+                env,
+                observation_json(session, session.project->observe_editor_sources()).to_string());
         }
         if (name == "coverageLost") {
             session.project->source_watch_coverage_lost();
@@ -1338,9 +1365,9 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "close",
                                     "snapshot",
                                     "validateClean",
-                                    "startCacheMaintenance",
-                                    "maintainCache",
                                     "validateWorking",
+                                    "workingValidationProjection",
+                                    "locateWorkingDiagnostics",
                                     "observe",
                                     "inspect",
                                     "reconcile",

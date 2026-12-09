@@ -1826,7 +1826,11 @@ std::unique_ptr<ProjectSession> ProjectSession::open_impl(const std::filesystem:
                     effective.at("sourceLocaleLock").as<std::string>();
         }
         error.clear();
-        project->initialize_cache_lease();
+        // The editor (including focused render preparation) imports saved
+        // evidence read-only. Only the saved CLI owners elect a ledger writer.
+        project->clean_cache_write_allowed_ = !repairable_records;
+        if (project->clean_cache_write_allowed_)
+            project->initialize_cache_lease();
         return project;
     } catch (const std::exception& e) {
         error = e.what();
@@ -1846,6 +1850,335 @@ RoomSessionSnapshot ProjectSession::validate_working_project()
 #else
     return validate_project();
 #endif
+}
+
+YamlSourceResult RoomSession::working_yaml_source() const
+{
+    if (disk_revision_ == "absent")
+        return open_yaml_source(working_json_);
+    if (working_json_ == disk_json_)
+        return open_yaml_source(disk_source_);
+    const auto disk = Json::parse(disk_json_);
+    const auto working = Json::parse(working_json_);
+    std::vector<YamlValueEdit> edits;
+    source_diff(&disk, &working, "", unsaved_patches_, edits);
+    auto edited = edit_yaml_source(disk_source_, edits);
+    if (edited.accepted && Json::parse(edited.source_json) != working)
+        edited.accepted = false;
+    return edited;
+}
+
+std::string ProjectSession::working_validation_projection(std::uint64_t expected_revision)
+{
+    working_validation_admission_.reset();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Stale working validation projection revision.");
+    const auto validated = validate_working_project();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Working validation projection revision advanced.");
+    Json project = Json::null();
+    std::map<std::string, std::string> revisions, overlays;
+    std::set<std::string> deletions;
+    bool entrypoint = false;
+    if (!validated.normalized_json.empty()) {
+        const auto manifest = Json::parse(validated.normalized_json);
+        entrypoint = manifest.contains("entrypoint") && !manifest.at("entrypoint").is_null();
+    }
+    if (validated.valid) {
+        const auto prepared = prepare_complete_working(expected_revision, {}, true, true);
+        if (!prepared.accepted)
+            throw std::runtime_error(prepared.error);
+        project = Json::parse(prepared.complete_project_json);
+        entrypoint = project.contains("entrypoint") && !project.at("entrypoint").is_null();
+        const auto exact = working_validation_exact_revisions();
+        if (!exact)
+            throw std::runtime_error("Working validation source proof unavailable.");
+        revisions = *exact;
+        const auto add_yaml = [&](const RoomSession& record) {
+            if (!record.snapshot().dirty)
+                return;
+            const auto relative = record.path_.lexically_relative(root_).generic_string();
+            const auto edited = record.working_yaml_source();
+            if (!edited.accepted)
+                throw std::runtime_error("Cannot project working YAML source: " + relative);
+            overlays.insert_or_assign(relative, edited.source);
+        };
+        add_yaml(*source_);
+        for (const auto& [owner, record] : records_)
+            if (!deleted_records_.contains(owner))
+                add_yaml(*record);
+        for (const auto& [owner, record] : deleted_records_) {
+            deletions.insert(record->path_.lexically_relative(root_).generic_string());
+            if (owner.starts_with("layouts/"))
+                for (const auto* extension : {"rml", "rcss", "lua"})
+                    deletions.insert("records/" + owner + "/layout." + extension);
+        }
+        for (const auto& [path, bytes] : staged_layout_text_sources())
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& [path, bytes] : text_source_overlays_)
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& [path, bytes] : shader_overlays_)
+            overlays.insert_or_assign(path, bytes);
+        for (const auto& path : deletions)
+            revisions.insert_or_assign(path, "absent");
+        for (const auto& [path, bytes] : overlays)
+            revisions.insert_or_assign(path, exact_source_revision(bytes));
+        if (!fence_observed_sources()) {
+            const auto observed = observe_sources();
+            if (!observed.authoritative || working_validation_exact_revisions() != exact)
+                throw std::runtime_error("Working validation sources changed during projection.");
+        }
+        if (expected_revision != working_revision_)
+            throw std::runtime_error("Working validation sources changed during projection.");
+        working_validation_admission_ =
+            WorkingValidationAdmission{expected_revision,
+                                       *exact,
+                                       {},
+                                       source_watcher_proof_available() ? source_watch_epoch() : 0};
+    }
+    Json domains = Json::object();
+    const auto domain = [&](const char* name, Json data) {
+        Json value = Json::object();
+        value["digest"] = exact_source_revision(data.to_string());
+        value["data"] = std::move(data);
+        domains[name] = std::move(value);
+    };
+    domain("completeProject", std::move(project));
+    Json source_revisions = Json::object(), source_overlays = Json::object(),
+         removed = Json::array();
+    for (const auto& [path, revision] : revisions)
+        source_revisions[path] = revision;
+    for (const auto& [path, bytes] : overlays)
+        source_overlays[path] = bytes;
+    for (const auto& path : deletions)
+        removed.push_back(path);
+    domain("sourceRevisions", std::move(source_revisions));
+    domain("overlays", std::move(source_overlays));
+    domain("deletions", std::move(removed));
+    Json result = Json::object();
+    result["workingRevision"] = expected_revision;
+    result["semanticValid"] = validated.valid;
+    result["entrypointConfigured"] = entrypoint;
+    result["sourceWatchEpoch"] = source_watcher_proof_available() ? source_watch_epoch() : 0;
+    const auto projection_id = exact_source_revision(domains.to_string());
+    result["projectionId"] = projection_id;
+    if (working_validation_admission_)
+        working_validation_admission_->projection_id = projection_id;
+    result["domains"] = std::move(domains);
+    return result.to_string();
+}
+
+std::vector<Diagnostic>
+ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
+                                           std::string_view projection_id,
+                                           std::vector<Diagnostic> diagnostics)
+{
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Stale working diagnostic revision.");
+    if (!working_validation_admission_ ||
+        working_validation_admission_->revision != expected_revision ||
+        working_validation_admission_->projection_id != projection_id)
+        throw std::runtime_error("Working diagnostics require an admitted validation projection.");
+    const auto check_admission = [&] {
+        const auto epoch = working_validation_admission_->watch_epoch;
+        const bool fenced = fence_observed_sources();
+        // A watcher that saw an intervening relevant write cannot prove that
+        // the detached worker read the original bytes, even if the write was
+        // subsequently undone (ABA). Let the caller readmit and retry.
+        if (epoch != 0 &&
+            (!fenced || !source_watcher_proof_available() || source_watch_epoch() != epoch))
+            throw std::runtime_error("Working validation sources changed before publication.");
+        if (!fenced) {
+            const auto observed = observe_sources();
+            if (!observed.authoritative)
+                throw std::runtime_error("Working diagnostic source proof unavailable.");
+        }
+        const auto current = working_validation_exact_revisions();
+        if (!current || *current != working_validation_admission_->saved_revisions)
+            throw std::runtime_error("Working validation sources changed before publication.");
+    };
+    check_admission();
+    const auto before = verified_source_revisions();
+    if (!before)
+        throw std::runtime_error("Working diagnostic source proof unavailable.");
+    std::map<std::string, YamlSourceResult> yaml;
+    const auto staged_layouts = staged_layout_text_sources();
+    for (auto& issue : diagnostics) {
+        std::string relative = issue.source_path;
+        if (relative.starts_with("project:/"))
+            relative.erase(0, 9);
+        const auto physical = issue.path.starts_with("project:/") ? issue.path.substr(9)
+                              : issue.path.starts_with('/')       ? issue.path.substr(1)
+                                                                  : issue.path;
+        if (relative.empty() &&
+            (before->contains(physical) || text_source_overlays_.contains(physical) ||
+             shader_overlays_.contains(physical) || staged_layouts.contains(physical)))
+            relative = physical;
+        std::string owner, local = issue.path;
+        if (issue.path.starts_with('/')) {
+            const auto split = issue.path.find('/', 1);
+            const auto family = issue.path.substr(1, split - 1);
+            if (record_contracts().contains(family) && split != std::string::npos) {
+                const auto end = issue.path.find('/', split + 1);
+                const auto id = issue.path.substr(split + 1, end - split - 1);
+                if (is_id(id)) {
+                    owner = family + "/" + id;
+                    local = end == std::string::npos ? "" : issue.path.substr(end);
+                    if (relative.empty())
+                        relative = family == "layouts" ? "records/" + owner + "/layout.yaml"
+                                                       : "records/" + owner + ".yaml";
+                }
+            } else if (family == "editor" || family == "traits" || family == "typography") {
+                owner = family;
+                local = split == std::string::npos ? "" : issue.path.substr(split);
+                if (relative.empty())
+                    relative = family + ".yaml";
+            } else if (family == "localization") {
+                local = split == std::string::npos ? "" : issue.path.substr(split);
+                std::string fragment = "i18n/project.yaml";
+                for (const auto& [prefix, directory] :
+                     {std::pair{"/translations/", "i18n/locales/"},
+                      std::pair{"/assets/", "i18n/assets/"}}) {
+                    if (!local.starts_with(prefix))
+                        continue;
+                    const auto begin = std::string_view(prefix).size();
+                    const auto end = local.find('/', begin);
+                    const auto locale = local.substr(begin, end - begin);
+                    if (std::all_of(locale.begin(), locale.end(),
+                                    [](unsigned char c) { return std::isalnum(c) || c == '-'; }) &&
+                        !locale.empty()) {
+                        fragment = std::string(directory) + locale + ".yaml";
+                        local = end == std::string::npos ? "" : local.substr(end);
+                    }
+                    break;
+                }
+                if (local.starts_with("/messages/") || local.starts_with("/structuredMessageIds/"))
+                    fragment = "i18n/messages.yaml";
+                for (const auto& [prefix, file] :
+                     {std::pair{"/usageNotes", "i18n/usage-notes.yaml"},
+                      std::pair{"/sourceMessageTracking", "i18n/tracking.yaml"},
+                      std::pair{"/orphanedMessages", "i18n/orphans.yaml"}})
+                    if (local.starts_with(prefix)) {
+                        fragment = file;
+                        local.erase(0, std::string_view(prefix).size());
+                        break;
+                    }
+                owner = fragment;
+                if (relative.empty())
+                    relative = fragment;
+            } else if (relative.empty() && family != "compiler" && family != "shaders" &&
+                       family != "") {
+                owner = "project";
+                relative = "project.yaml";
+            }
+        }
+        // Inline source diagnostics already carry semantic owner pointers;
+        // their virtual path is never a navigable physical file.
+        if (relative.starts_with("inline/")) {
+            issue.source_path.clear();
+            issue.line.reset();
+            issue.column.reset();
+            if (owner.empty())
+                continue;
+            relative = owner.starts_with("layouts/") ? "records/" + owner + "/layout.yaml"
+                                                     : "records/" + owner + ".yaml";
+        }
+        const std::filesystem::path path(relative);
+        if (relative.empty() || path.is_absolute() || path != path.lexically_normal() ||
+            *path.begin() == ".." || relative.starts_with(".noveltea/") ||
+            relative.find_first_of(":\\") != std::string::npos) {
+            issue.source_path.clear();
+            issue.line.reset();
+            issue.column.reset();
+            continue;
+        }
+        issue.source_path = "project:/" + relative;
+        const bool overlay = text_source_overlays_.contains(relative) ||
+                             shader_overlays_.contains(relative) ||
+                             staged_layouts.contains(relative);
+        if (owner.empty() && relative.starts_with("records/layouts/")) {
+            const auto end = relative.find('/', sizeof("records/layouts/") - 1);
+            if (end != std::string::npos)
+                owner = relative.substr(sizeof("records/") - 1, end - sizeof("records/") + 1);
+        }
+        if (!overlay && deleted_records_.contains(owner)) {
+            issue.line.reset();
+            issue.column.reset();
+            continue;
+        }
+        if (!relative.ends_with(".yaml")) {
+            if (!overlay && (!before->contains(relative) || before->at(relative) == "absent")) {
+                issue.line.reset();
+                issue.column.reset();
+            }
+            continue;
+        }
+        // Never reuse coordinates from a previous working or saved revision.
+        issue.line.reset();
+        issue.column.reset();
+        auto found = yaml.find(relative);
+        if (found == yaml.end()) {
+            YamlSourceResult opened;
+            if (const auto text = text_source_overlays_.find(relative);
+                text != text_source_overlays_.end())
+                opened = open_yaml_source(text->second);
+            else if (relative == "project.yaml")
+                opened = source_->working_yaml_source();
+            else if (const auto record = records_.find(owner); record != records_.end())
+                opened = record->second->working_yaml_source();
+            else if (const auto* verified = verified_observed_source(relative);
+                     verified && verified->yaml)
+                opened = *verified->yaml;
+            found = yaml.emplace(relative, std::move(opened)).first;
+        }
+        if (!found->second.accepted)
+            continue;
+        const auto value = Json::parse(found->second.source_json);
+        std::string nearest;
+        for (std::size_t start = 0; start < local.size() && local[start] == '/';) {
+            const auto end = local.find('/', start + 1);
+            auto token = local.substr(start + 1, end - start - 1);
+            const auto parent = at_pointer(value, nearest);
+            if (!parent)
+                break;
+            if (parent->is_array() && token.starts_with('@')) {
+                const auto items = parent->array_range();
+                const auto match = std::find_if(items.begin(), items.end(), [&](const Json& item) {
+                    return item.is_object() && item.contains("id") && item.at("id").is_string() &&
+                           item.at("id").as<std::string>() == token.substr(1);
+                });
+                if (match == items.end())
+                    break;
+                token = std::to_string(std::distance(items.begin(), match));
+            }
+            const auto candidate = nearest + "/" + token;
+            if (!at_pointer(value, candidate))
+                break;
+            nearest = candidate;
+            if (end == std::string::npos)
+                break;
+            start = end;
+        }
+        for (;;) {
+            if (nearest.empty())
+                break; // No actual field origin; do not manufacture a root coordinate.
+            const auto& locations = found->second.locations;
+            const auto location =
+                std::find_if(locations.begin(), locations.end(),
+                             [&](const auto& item) { return item.path == nearest; });
+            if (location != locations.end() && location->line) {
+                issue.line = location->line;
+                issue.column = location->column;
+                break;
+            }
+            const auto end = nearest.rfind('/');
+            nearest = end == std::string::npos ? "" : nearest.substr(0, end);
+        }
+    }
+    check_admission();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Working diagnostic revision advanced.");
+    return diagnostics;
 }
 
 RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
@@ -1886,7 +2219,19 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         validation_invalidated_owners_.insert("project");
     std::set<std::string> presentation_only_updates;
     std::string invalid_manifest;
-    if (validation_pending_source_revisions_.contains("project.yaml")) {
+    if (const auto pending = validation_pending_source_revisions_.find("project.yaml");
+        pending != validation_pending_source_revisions_.end() &&
+        pending->second != source_->snapshot().disk_source_revision) {
+        if (editor_source_observation_) {
+            auto result = source_->snapshot();
+            result.valid = false;
+            result.diagnostics = {
+                {"/", "source.conflict",
+                 "Project manifest changed on disk; reconcile before validation."}};
+            result.diagnostics.back().source_path = "project.yaml";
+            validation_snapshot_.reset();
+            return result;
+        }
         if (source_->snapshot().dirty) {
             invalid_manifest = "Project manifest changed on disk while local edits are pending.";
         } else {
@@ -4280,6 +4625,9 @@ void ProjectSession::reindex_asset_consumers(std::string_view asset_id)
 SourceObservation ProjectSession::observe_sources()
 {
     auto observed = source_authority_->observe();
+    if (editor_source_observation_)
+        for (const auto& [path, revision] : observed.delta_revisions)
+            pending_editor_source_revisions_.insert_or_assign(path, revision);
     // A clean-ledger hit intentionally defers materializing its contributor
     // graph while the sources are unchanged. On the first physical mutation,
     // however, the old YAML owners must be available *before* we decide
@@ -4473,6 +4821,34 @@ SourceObservation ProjectSession::observe_sources()
     return observed;
 }
 
+SourceObservation ProjectSession::observe_editor_sources()
+{
+    auto observed = observe_sources();
+    if (!observed.authoritative || !observed.scoped_authority)
+        return observed;
+    // Internal semantic/physical reads may have consumed these deltas.
+    // Publish each latest verified identity exactly once to the editor.
+    // Added/changed both trigger the same native owner reconciliation.
+    const auto* current = source_authority_->scoped_revisions_view();
+    if (!current)
+        return observed;
+    for (const auto& [path, revision] : pending_editor_source_revisions_) {
+        (void)revision;
+        if (observed.delta_revisions.contains(path))
+            continue;
+        const auto found = current->find(path);
+        const auto latest = found == current->end() ? "absent" : found->second;
+        observed.delta_revisions.emplace(path, latest);
+        if (latest == "absent")
+            observed.delta.removed.push_back(path);
+        else
+            observed.delta.changed.push_back(path);
+    }
+    pending_editor_source_revisions_.clear();
+    observed.unchanged = observed.delta_revisions.empty();
+    return observed;
+}
+
 bool ProjectSession::repairable_raw_record(std::string_view relative_path) const
 {
     const std::string path(relative_path);
@@ -4608,9 +4984,20 @@ RoomSessionResult ProjectSession::stage_text_source(std::uint64_t revision,
         // cannot silently overwrite another writer's changes.
         const bool latest_revision_authorized =
             !disk_precondition.empty() && disk_precondition == actual_revision;
+        // Observation removes a deleted source from the physical text index,
+        // but must not remove an acknowledged dirty overlay. Reconciliation
+        // can retain that overlay against the newly verified absent baseline.
+        if (latest_revision_authorized && text_source_overlays_.contains(path) &&
+            !text_disk_revisions_.contains(path)) {
+            text_source_paths_.insert(path);
+            text_disk_revisions_.emplace(path, actual_revision);
+        }
         const bool adopting_disk = latest_revision_authorized && source_text == disk;
-        const bool rebasing_source =
-            latest_revision_authorized && actual_revision != text_disk_revisions_.at(path);
+        const auto overlay_baseline = text_overlay_disk_revisions_.find(path);
+        const bool rebasing_source = latest_revision_authorized &&
+                                     (actual_revision != text_disk_revisions_.at(path) ||
+                                      (overlay_baseline != text_overlay_disk_revisions_.end() &&
+                                       overlay_baseline->second != actual_revision));
         if (!disk_precondition.empty() && disk_precondition != text_disk_revisions_.at(path) &&
             !latest_revision_authorized)
             throw std::runtime_error("Native Project text-source recovery conflict for " + path);
@@ -4836,7 +5223,8 @@ ProjectSession::validated_material_compiler_effective(std::string_view material_
         const auto snapshot = entry->second->snapshot();
         return snapshot.valid ? std::optional<std::string>{snapshot.normalized_json} : std::nullopt;
     };
-    const auto effective = resolve_material(material_id, source.normalized_json, resolve, root_);
+    const auto effective =
+        resolve_material(material_id, source.normalized_json, resolve, root_, shader_overlays_);
     return effective.accepted ? std::optional<std::string>{effective.effective_json} : std::nullopt;
 }
 

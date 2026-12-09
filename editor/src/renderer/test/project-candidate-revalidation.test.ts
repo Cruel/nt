@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { ProjectCandidateRepairService } from '../../main/services/project-candidate-repair-service';
-import { runNativeValidation } from '../../main/services/native-working-stage-validation';
+import { runNativeValidation } from '../../main/services/native-saved-cli-validation';
 import type { CandidateRepairStatus } from '../../shared/project-candidate-repair';
 
 async function withRoot(run: (root: string) => Promise<void>) {

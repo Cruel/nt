@@ -581,6 +581,13 @@
     }
   },
   "bottomPanel": {
+    "problemsFilters": {
+      "error": "Erros",
+      "warning": "Avisos",
+      "info": "Informações",
+      "checking": "Verificando…",
+      "noMatches": "Nenhum diagnóstico de validação corresponde aos filtros."
+    },
     "empty": {
       "commandHistory": "Ainda não há comandos de projeto.",
       "output": "Ainda não há entradas de atividade.",

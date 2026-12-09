@@ -152,7 +152,11 @@ interface NovelTeaElectronApiContract {
     projectSessionId: string,
     expectedRevision: number,
     fullStages?: boolean,
-  ): Promise<ValidationResponse>;
+    projectionRevision?: number,
+  ): Promise<import('./editor-tooling').NativeProjectValidationResponse>;
+  onNativeProjectValidation(
+    callback: (result: import('./editor-tooling').NativeProjectValidationResponse) => void,
+  ): () => void;
   nativeProjectSemanticGraph(
     projectSessionId: string,
     expectedRevision: number,

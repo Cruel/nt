@@ -3,7 +3,9 @@
 #include "noveltea/render/material.hpp"
 
 #include <filesystem>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,7 @@ struct ShaderCompileDiagnostic {
     std::string command_line;
     int exit_code = 0;
     std::string message;
+    std::optional<std::size_t> line;
 };
 
 struct ShaderCompileOptions {
@@ -58,6 +61,8 @@ struct ShaderCompileOptions {
     std::filesystem::path cache_root;
     std::vector<ShaderCompileVariant> variants;
     bool force_rebuild = false;
+    std::map<std::string, std::string> source_overlays;
+    std::set<std::string> deleted_sources;
 };
 
 struct ShaderSourceProgramRequest {

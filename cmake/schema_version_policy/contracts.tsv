@@ -18,5 +18,6 @@ engine-render-request	1	development	editor+engine	tools/editor_tool/native_cli_r
 engine-render-response	1	development	editor+engine	tools/editor_tool/engine_worker_render.cpp	tools/editor_tool/native_cli_render_protocol.hpp,tools/editor_tool/native_cli_render.cpp,tests/native_cli/focused_render.py
 prepared-media-cache	1	development	editor	tools/project_authoring/native_runtime_media.cpp	tools/project_authoring/native_runtime_media.cpp
 daemon-protocol	1	development	editor	tools/editor_tool/tooling_daemon_broker.cpp	tools/editor_tool/native_cli_daemon.cpp,tools/editor_tool/tooling_daemon_broker.cpp
+working-validation-protocol	1	development	editor	editor/src/shared/working-validation-worker-contract.ts,tools/project_authoring/room_session.cpp,tools/editor_tool/native_working_validation_worker.cpp	editor/src/shared/working-validation-worker-contract.ts,tools/editor_tool/native_working_validation_worker.cpp,editor/scripts/certify-working-validation-worker.mjs
 benchmark-run-config	1	development	build	apps/benchmark/benchmark_report.cpp	apps/benchmark/benchmark_report.cpp,apps/benchmark/main.cpp
 benchmark-result	1	development	build	apps/benchmark/benchmark_report.cpp	apps/benchmark/benchmark_report_tests.cpp

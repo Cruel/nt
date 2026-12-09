@@ -161,6 +161,7 @@ private:
     RoomSession(std::filesystem::path path, std::string room_id, std::string source,
                 std::string source_json);
     RoomSessionResult result(bool accepted, std::string error = {}, bool changed = false) const;
+    YamlSourceResult working_yaml_source() const;
     ValidationResult
     validate_source(std::string_view source_json,
                     const std::map<std::string, std::string>* layout_companions = nullptr) const;
@@ -195,6 +196,10 @@ private:
     mutable std::optional<std::pair<std::string, ValidationResult>> asset_structural_cache_;
 };
 
+// Read only the compatible saved stage envelope; does not admit a semantic
+// generation or acquire the saved validation writer lease.
+std::optional<std::string> read_saved_validation_stage_ledger(const std::filesystem::path& root);
+
 // Certification-only resident working model: manifest and touched Room/Map owners
 // use one revision and one atomic generic patch batch. Production still uses TS.
 class ProjectSession {
@@ -227,6 +232,11 @@ public:
     // against the resident physical observation. An intact watcher fence
     // replaces redundant scans; physical mutations still take the full path.
     RoomSessionSnapshot validate_working_project();
+    // Detached, revision-pinned downstream snapshot; no saved publication.
+    std::string working_validation_projection(std::uint64_t expected_revision);
+    std::vector<Diagnostic> locate_working_diagnostics(std::uint64_t expected_revision,
+                                                       std::string_view projection_id,
+                                                       std::vector<Diagnostic> diagnostics);
     // Portable exact-result cache shared by the opt-in editor worker and the
     // existing CLI Project owner; dirty working state is never published.
     struct CleanValidation {
@@ -250,7 +260,7 @@ public:
                                            const std::map<std::string, std::string>& post_revisions,
                                            std::string_view stages_json = "null",
                                            std::function<std::string()> deferred_stages = {});
-    // Resident CLI and editor hosts call this on their serialized idle loop.
+    // Resident saved CLI hosts call this on their serialized idle loop.
     // A nonowner only attempts an OS lock at the five-second retry cadence.
     void enable_resident_cache_maintenance();
     // True only after the elected writer has fenced and settled its quiet-window
@@ -533,6 +543,10 @@ public:
     // Certified physical changes are separate from working-state mutation; #495
     // will reconcile these paths into the resident editor/daemon Project model.
     SourceObservation observe_sources();
+    // The editor observer must receive changes even if validation or another
+    // native operation was first to observe them.
+    void enable_editor_source_observation() { editor_source_observation_ = true; }
+    SourceObservation observe_editor_sources();
     bool fence_observed_sources() { return source_authority_->fence(); }
     bool source_watcher_proof_available() const noexcept
     {
@@ -565,7 +579,17 @@ public:
     }
 
 private:
+    bool editor_source_observation_ = false;
+    std::map<std::string, std::string> pending_editor_source_revisions_;
     struct ResidentSemanticGraph;
+    std::optional<std::map<std::string, std::string>> working_validation_exact_revisions();
+    struct WorkingValidationAdmission {
+        std::uint64_t revision;
+        std::map<std::string, std::string> saved_revisions;
+        std::string projection_id;
+        std::uint64_t watch_epoch;
+    };
+    std::optional<WorkingValidationAdmission> working_validation_admission_;
     std::shared_ptr<ResidentSemanticGraph> semantic_graph_;
     void invalidate_semantic_graph();
     void ensure_semantic_graph(std::uint64_t expected_revision);
@@ -601,6 +625,7 @@ private:
     std::shared_ptr<YamlDecodeCache> yaml_decode_cache_;
     std::filesystem::path root_;
     std::unique_ptr<CacheLease> cache_lease_;
+    bool clean_cache_write_allowed_ = true;
     bool resident_cache_maintenance_ = false;
     bool cache_maintenance_pending_ = true;
     bool cache_maintenance_active_ = false;

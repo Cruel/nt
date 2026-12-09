@@ -26,6 +26,7 @@ import {
   isSafeProjectAttachmentPath,
 } from '../shared/project-schema/authoring-assets';
 import { authoringCollectionKeys } from '../shared/project-schema/authoring-collections';
+import { nativeTextReconciliationOwner } from '../shared/native-external-source-owners';
 import {
   editorPendingRawInputSchema,
   editorProjectStateSchema,
@@ -794,11 +795,8 @@ const nativeProjectTextArguments = [
   projectSessionIdSchema,
   z.number().int().nonnegative(),
   projectRelativePathSchema.refine(
-    (value) =>
-      /^(?:scripts|assets)\/(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.(?:lua|rml|rcss)$/u.test(
-        value,
-      ) || /^records\/layouts\/[a-z][a-z0-9-]*\/layout\.(?:lua|rml|rcss)$/u.test(value),
-    'Native text Save must target an admitted Lua/RML/RCSS source.',
+    (value) => nativeTextReconciliationOwner(value) !== null,
+    'Native text Save must target an admitted Lua/RML/RCSS/shader source.',
   ),
   sourceRevisionSchema,
   z.string().refine((value) => utf8ByteLength(value) <= 4 * 1024 * 1024),
@@ -827,6 +825,7 @@ export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   projectSessionIdSchema,
   z.number().int().nonnegative(),
   z.boolean(),
+  z.number().int().nonnegative().optional(),
 ]);
 export const nativeProjectReconcileArgumentsSchema = z.tuple([
   projectSessionIdSchema,
@@ -835,6 +834,15 @@ export const nativeProjectReconcileArgumentsSchema = z.tuple([
     z.literal('project'),
     z.literal('editor'),
     z.literal('traits'),
+    z.literal('typography'),
+    z
+      .string()
+      .refine(
+        (owner) =>
+          owner.startsWith('source:') &&
+          projectRelativePathSchema.safeParse(owner.slice(7)).success &&
+          nativeTextReconciliationOwner(owner.slice(7)) === owner,
+      ),
     z.enum([
       'i18n/project.yaml',
       'i18n/messages.yaml',

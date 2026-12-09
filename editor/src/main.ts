@@ -175,6 +175,7 @@ import { createNativeEditorProject } from './main/services/native-editor-project
 import { NativeEditorProjectHandoff } from './main/services/native-editor-project-handoff';
 import { NativeEditorSessionController } from './main/services/native-editor-session-controller';
 import { createNativeWorkingSourceExitGuard } from './main/services/native-working-source-exit-guard';
+import { createNativeEditorQuitDrain } from './main/services/native-editor-quit-drain';
 import { saveNativeProjectCopyAs } from './main/services/native-project-copy-service';
 import {
   exportPackage,
@@ -427,6 +428,8 @@ function createNativeEditorController(): NativeEditorSessionController {
     activeProjectSessions,
     bridge,
     new NativeAuthoringWorkingProject(bridge),
+    undefined,
+    { reconcileThroughRenderer: true },
   );
   nativeEditorObservers.set(
     controller,
@@ -460,12 +463,15 @@ const nativeTestCatalogArgumentsSchema = {
     return [null];
   },
 };
+let nativeEditorShutdownDrain: Promise<void> = Promise.resolve();
 async function closeNativeEditorHandoff(): Promise<void> {
   const controller = nativeEditorHandoff?.current();
   if (controller) nativeEditorObservers.get(controller)?.close();
   const closing = nativeEditorHandoff?.close();
   enginePreviewServer.setProjectFilePath(null);
-  await closing;
+  const drain = Promise.all([nativeEditorShutdownDrain, closing]).then(() => undefined);
+  nativeEditorShutdownDrain = drain.catch(() => undefined);
+  await drain;
 }
 const workingSourceExit = createNativeWorkingSourceExitGuard(
   async () => {
@@ -1703,10 +1709,24 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
     (arguments_) => nativeProjectFullValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision, fullStages) => {
+    (projectSessionId, expectedRevision, fullStages, projectionRevision?: number) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project validation is not enabled for this editor.');
-      return nativeEditorAdmission.validate(projectSessionId, expectedRevision, fullStages);
+      return nativeEditorAdmission.validate(
+        projectSessionId,
+        expectedRevision,
+        fullStages,
+        projectionRevision,
+        (result) => {
+          if (
+            activeProjectSessions.isCurrent(projectSessionId) &&
+            mainWindow &&
+            !mainWindow.isDestroyed() &&
+            !mainWindow.webContents.isDestroyed()
+          )
+            mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, result);
+        },
+      );
     },
   );
 
@@ -2335,6 +2355,23 @@ void app.whenReady().then(async () => {
         if (!controller?.isAdmitted(projectSessionId))
           throw new Error('Native Project observer requires the current admitted session.');
         nativeEditorObservers.get(controller)!.start(projectSessionId);
+        const owners = controller.pendingValidationSourceOwners(projectSessionId);
+        if (
+          owners.length &&
+          mainWindow &&
+          !mainWindow.isDestroyed() &&
+          !mainWindow.webContents.isDestroyed()
+        )
+          mainWindow.webContents.send(IPC_CHANNELS.PROJECT_WORKSPACE_WATCH_EVENT, {
+            projectSessionId,
+            changedPaths: [],
+            authoringChangedPaths: [],
+            assetChangedPaths: [],
+            sourceChangedPaths: owners
+              .filter((owner) => owner.startsWith('source:'))
+              .map((owner) => owner.slice(7)),
+            nativeReconciliationOwners: owners,
+          });
         return { ok: true, success: true, diagnostics: [] };
       } catch (error) {
         const message =
@@ -2673,16 +2710,26 @@ void app.whenReady().then(async () => {
   });
 });
 
+const drainNativeEditorQuit = createNativeEditorQuitDrain(
+  async () => {
+    const results = await Promise.allSettled([
+      projectCandidateRepairs.revokeAll(),
+      closeNativeEditorHandoff(),
+    ]);
+    for (const result of results)
+      if (result.status === 'rejected')
+        console.error('Failed to drain native Project shutdown:', result.reason);
+  },
+  () => app.quit(),
+  (error) => console.error('Failed to drain native Project shutdown:', error),
+);
 app.on('before-quit', (event) => {
   if (!workingSourceExit.ready) {
     event.preventDefault();
     workingSourceExit.request(() => app.quit());
     return;
   }
-  void projectCandidateRepairs.revokeAll().catch(() => undefined);
-  void closeNativeEditorHandoff().catch((error) => {
-    console.error('Failed to drain native Project shutdown:', error);
-  });
+  if (!drainNativeEditorQuit(event)) return;
   activeProjectSessions.dispose();
   void enginePreviewServer.stop();
 });

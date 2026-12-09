@@ -19,6 +19,7 @@ bool compileShader(const char* varying, const char* comment, char* shader, std::
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -41,6 +42,8 @@ bool compileShader(const char* varying, const char* comment, char* shader, std::
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace noveltea {
@@ -672,6 +675,17 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     return buffer.str();
 }
 
+[[nodiscard]] std::string unique_file_suffix(char separator = '.')
+{
+    static std::atomic<std::uint64_t> sequence{0};
+#if defined(_WIN32)
+    const auto pid = GetCurrentProcessId();
+#else
+    const auto pid = getpid();
+#endif
+    return std::to_string(pid) + separator + std::to_string(sequence.fetch_add(1));
+}
+
 [[nodiscard]] bool write_text_file_if_changed(const std::filesystem::path& path,
                                               std::string_view value)
 {
@@ -681,11 +695,25 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     std::filesystem::create_directories(path.parent_path(), directory_error);
     if (directory_error)
         return false;
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    if (!file)
-        return false;
-    file.write(value.data(), static_cast<std::streamsize>(value.size()));
-    return static_cast<bool>(file);
+    auto temporary = path;
+    temporary += ".tmp." + unique_file_suffix();
+    bool written = false;
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (file) {
+            file.write(value.data(), static_cast<std::streamsize>(value.size()));
+            file.close();
+            written = static_cast<bool>(file);
+        }
+    }
+    std::error_code error;
+    if (written) {
+        std::filesystem::rename(temporary, path, error);
+        if (!error)
+            return true;
+    }
+    std::filesystem::remove(temporary, error);
+    return false;
 }
 
 [[nodiscard]] std::filesystem::path resolve_source_path(const ShaderStageDefinition& stage,
@@ -918,12 +946,10 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     native_options.preprocessOnly = preprocess_only;
 #if defined(_WIN32)
     const auto stage_key = hash_hex(path_utf8(source_path) + ":" + variant.name + ":" +
-                                    std::string(to_string(stage)));
+                                    std::string(to_string(stage))) + "-" + unique_file_suffix('-');
     const auto stage_root =
         std::filesystem::temp_directory_path() / "noveltea-shaderc" / stage_key;
     ScopedDirectoryCleanup stage_cleanup{stage_root};
-    std::error_code reset_error;
-    std::filesystem::remove_all(stage_root, reset_error);
     std::error_code stage_error;
     std::filesystem::create_directories(stage_root, stage_error);
     if (stage_error)
@@ -1194,6 +1220,7 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
 [[nodiscard]] bool collect_source_dependencies(
     const ResolvedSourceFile& source, const ShaderCompileOptions& options,
     std::vector<std::pair<std::string, std::string>>& dependencies,
+    std::set<std::string>& absent_dependencies,
     std::vector<ShaderCompileDiagnostic>& diagnostics, ShaderStage stage)
 {
     if (std::any_of(dependencies.begin(), dependencies.end(), [&](const auto& dependency) {
@@ -1212,9 +1239,11 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
 
     std::istringstream lines(*text);
     std::string line;
+    std::size_t line_number = 0;
     while (std::getline(lines, line)) {
+        ++line_number;
         const auto target = include_target(line);
-        if (!target || *target == "bgfx_shader.sh" || *target == "bgfx_compute.sh")
+        if (!target)
             continue;
         const auto include_path = path_from_utf8(*target);
         if (include_path.is_absolute()) {
@@ -1241,8 +1270,22 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
                 resolved = candidate;
                 break;
             }
+            if (error && error != std::errc::no_such_file_or_directory &&
+                error != std::errc::not_a_directory) {
+                add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
+                               ShaderCompileDiagnosticCode::SourceReadFailed, ShaderId{}, stage,
+                               {}, source.path, {}, {}, 0,
+                               "Cannot inspect shader include candidate '" + *target + "'.");
+                diagnostics.back().line = line_number;
+                return false;
+            }
+            const auto identity = source_identity_for_path(candidate, options);
+            if (identity.starts_with("project:/shaders/"))
+                absent_dependencies.insert(identity);
         }
         if (!resolved) {
+            if (*target == "bgfx_shader.sh" || *target == "bgfx_compute.sh")
+                continue;
             const auto lexical_candidate = source.path.parent_path() / include_path;
             if (!path_within_root(lexical_candidate, options.project_root / "shaders") &&
                 (options.engine_shader_root.empty() ||
@@ -1256,8 +1299,10 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
                 add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                                ShaderCompileDiagnosticCode::MissingSource, ShaderId{}, stage, {},
                                source.path, {}, {}, 0,
-                               "Shader include could not be resolved: '" + *target + "'.");
+                               "Shader include could not be resolved: '" + *target +
+                                   "' (line " + std::to_string(line_number) + ").");
             }
+            diagnostics.back().line = line_number;
             return false;
         }
         const auto identity = source_identity_for_path(*resolved, options);
@@ -1268,7 +1313,8 @@ resolve_source_identity(std::string_view identity, const ShaderCompileOptions& o
             return false;
         }
         const ResolvedSourceFile dependency{.path = *resolved, .identity = identity};
-        if (!collect_source_dependencies(dependency, options, dependencies, diagnostics, stage))
+        if (!collect_source_dependencies(dependency, options, dependencies, absent_dependencies,
+                                         diagnostics, stage))
             return false;
     }
     return true;
@@ -1518,6 +1564,59 @@ void write_cache_manifest(const std::filesystem::path& path, const nlohmann::jso
     return true;
 }
 
+[[nodiscard]] bool stage_working_shader_tree(const ShaderCompileOptions& options,
+                                              const std::filesystem::path& staging_root)
+{
+    namespace fs = std::filesystem;
+    const auto safe_key = [&](const std::string& key) {
+        const auto path = path_from_utf8(key);
+        return key.starts_with("shaders/") && path.lexically_normal() == path &&
+               safe_compiler_output_path(options.project_root, options.project_root / path);
+    };
+    for (const auto& [key, _] : options.source_overlays)
+        if (!safe_key(key))
+            return false;
+    for (const auto& key : options.deleted_sources)
+        if (!safe_key(key))
+            return false;
+    std::error_code error;
+    const auto source_root = options.project_root / "shaders";
+    fs::create_directories(staging_root / "shaders", error);
+    if (error)
+        return false;
+    const auto status = fs::symlink_status(source_root, error);
+    if (error && error != std::errc::no_such_file_or_directory)
+        return false;
+    if (fs::is_symlink(status))
+        return false;
+    if (fs::is_directory(status)) {
+        error.clear();
+        for (fs::recursive_directory_iterator it(source_root, error), end;
+             !error && it != end; it.increment(error)) {
+            const auto entry_status = it->symlink_status(error);
+            if (error || fs::is_symlink(entry_status))
+                return false;
+            if (!fs::is_regular_file(entry_status))
+                continue;
+            const auto relative = it->path().lexically_relative(options.project_root);
+            const auto key = path_utf8(relative);
+            if (options.source_overlays.contains(key) || options.deleted_sources.contains(key))
+                continue;
+            const auto bytes = read_text_file(it->path());
+            if (!bytes || !write_text_file_if_changed(staging_root / relative, *bytes))
+                return false;
+        }
+        if (error)
+            return false;
+    } else if (fs::exists(status)) {
+        return false;
+    }
+    for (const auto& [key, bytes] : options.source_overlays)
+        if (!write_text_file_if_changed(staging_root / path_from_utf8(key), bytes))
+            return false;
+    return true;
+}
+
 void upsert_compiled_ref(ShaderStageDefinition& stage, std::string variant, std::string path,
                          const CompiledBinaryMetadata& metadata)
 {
@@ -1655,6 +1754,61 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
     const ShaderSourceProgramRequest& request, const ShaderCompileOptions& options) const
 {
     ShaderSourceProgramCompileResult result;
+    if (!options.source_overlays.empty() || !options.deleted_sources.empty()) {
+        const auto staging_root = options.cache_root / "staging" / unique_file_suffix('-');
+        if (!safe_compiler_output_path(options.cache_root, staging_root)) {
+            add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
+                           ShaderCompileDiagnosticCode::SourceWriteFailed, ShaderId{},
+                           ShaderStage::Fragment, {}, {}, {}, {}, 0,
+                           "Unsafe working shader staging root.");
+            return result;
+        }
+        std::error_code staging_error;
+        std::filesystem::create_directories(staging_root.parent_path(), staging_error);
+        if (staging_error || !std::filesystem::create_directory(staging_root, staging_error)) {
+            add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
+                           ShaderCompileDiagnosticCode::SourceWriteFailed, ShaderId{},
+                           ShaderStage::Fragment, {}, {}, {}, {}, 0,
+                           "Cannot reserve a unique working shader staging directory.");
+            return result;
+        }
+        struct Cleanup {
+            std::filesystem::path root;
+            ~Cleanup()
+            {
+                std::error_code error;
+                std::filesystem::remove_all(root, error);
+            }
+        } cleanup{staging_root};
+        if (!stage_working_shader_tree(options, staging_root)) {
+            add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
+                           ShaderCompileDiagnosticCode::SourceWriteFailed, ShaderId{},
+                           ShaderStage::Fragment, {}, {}, {}, {}, 0,
+                           "Failed to stage the effective working shader tree.");
+            return result;
+        }
+        auto staged = options;
+        staged.project_root = staging_root;
+        staged.source_overlays.clear();
+        staged.deleted_sources.clear();
+        result = compile_source_program(request, staged);
+        const auto prefix = path_utf8(staging_root) + "/";
+        const auto remap_text = [&](std::string& text) {
+            std::size_t offset = 0;
+            while ((offset = text.find(prefix, offset)) != std::string::npos) {
+                text.replace(offset, prefix.size(), "project:/");
+                offset += 9;
+            }
+        };
+        for (auto& diagnostic : result.diagnostics) {
+            auto source = path_utf8(diagnostic.source_path);
+            remap_text(source);
+            diagnostic.source_path = path_from_utf8(source);
+            remap_text(diagnostic.message);
+            remap_text(diagnostic.command_line);
+        }
+        return result;
+    }
     if (!validate_tools(options, result.diagnostics))
         return result;
 
@@ -1786,6 +1940,7 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         std::filesystem::path compiled_source;
         bool video_alpha_wrapped = false;
         std::vector<std::pair<std::string, std::string>> dependencies;
+        std::set<std::string> absent_dependencies;
     };
     std::vector<StageWork> stages;
     const auto prepare_stage = [&](ShaderStage stage, const std::string& identity) {
@@ -1797,7 +1952,7 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
         StageWork work{.stage = stage, .source = std::move(*source)};
         work.compiled_source = work.source.path;
         if (!collect_source_dependencies(work.source, effective_options, work.dependencies,
-                                         result.diagnostics, stage)) {
+                                         work.absent_dependencies, result.diagnostics, stage)) {
             return false;
         }
         stages.push_back(std::move(work));
@@ -1873,6 +2028,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
     for (const auto& stage : stages) {
         identity_input << "stage=" << to_string(stage.stage) << '\n';
         identity_input << source_dependency_fingerprint(stage.dependencies);
+        for (const auto& absent : stage.absent_dependencies)
+            identity_input << "absent=" << absent << '\n';
     }
     result.program_identity = hash_hex(identity_input.str());
 
@@ -1911,10 +2068,9 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
             args.push_back("-i");
             args.push_back(path_utf8(*embedded_include_root));
             std::vector<std::filesystem::path> include_roots = {
-                effective_options.project_root / "shaders"};
+                stage.source.path.parent_path(), effective_options.project_root / "shaders"};
             if (!effective_options.engine_shader_root.empty())
                 include_roots.push_back(effective_options.engine_shader_root);
-            include_roots.push_back(stage.source.path.parent_path());
             include_roots.push_back(*embedded_include_root);
 #endif
             const auto command_line = command_line_from_args(args);
@@ -2072,6 +2228,8 @@ ShaderSourceProgramCompileResult ShaderCompilerService::compile_source_program(
                     dependency_revisions.push_back(
                         {.identity = dependency.first, .content_hash = content_hash(dependency.second)});
                 }
+                for (const auto& absent : stage.absent_dependencies)
+                    dependency_revisions.push_back({.identity = absent, .content_hash = "absent"});
                 dependencies.push_back(base_varying->identity);
                 dependency_revisions.push_back({.identity = base_varying->identity,
                                                 .content_hash = content_hash(*base_varying_text)});

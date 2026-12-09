@@ -118,7 +118,8 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
         (args) => nativeProjectFullValidateArgumentsSchema.parse(args),
-        (id, revision, fullStages) => handoff.current()!.validate(id, revision, fullStages),
+        (id, revision, fullStages, projectionRevision?: number) =>
+          handoff.current()!.validate(id, revision, fullStages, projectionRevision),
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,
@@ -293,7 +294,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           'glsl-330',
           null,
         );
-        expect(nativePreview).toMatchObject({ status: 'prepared' });
+        expect(nativePreview, JSON.stringify(nativePreview)).toMatchObject({ status: 'prepared' });
         expect(nativePreview).toHaveProperty('artifact.compiledProject');
         const testReport = await ipc.invoke(
           IPC_CHANNELS.NATIVE_PROJECT_RUN_TEST,

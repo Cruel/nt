@@ -9,6 +9,7 @@ import {
   resolveNovelTeaCliPath,
 } from '../../shared/noveltea-cli-subprocess';
 import { parseShaderCompileResponse } from '../../shared/shader-compile-contract';
+import { proveProjectSourceAbsent } from './project-source-absence';
 import type {
   RuntimeArtifactPathAdapter,
   RuntimeArtifactShaderCompilerAdapter,
@@ -51,6 +52,10 @@ export function createNodeRuntimeArtifactPaths(
           if (!projectRoot) return { status: 'unavailable' as const, assetId };
           try {
             const root = await realpath(projectRoot);
+            if (expectedContentHash === 'absent')
+              return (await proveProjectSourceAbsent(root, projectRelativePath))
+                ? { status: 'absent' as const, assetId }
+                : { status: 'unavailable' as const, assetId };
             const source = await realpath(path.resolve(root, projectRelativePath));
             const relative = path.relative(root, source);
             if (

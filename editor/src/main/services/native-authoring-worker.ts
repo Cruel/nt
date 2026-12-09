@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
+import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
 import {
   nativeAuthoringCleanValidationSchema,
   nativeAuthoringWorkingValidationSchema,
+  nativeAuthoringDiagnosticSchema,
   nativeAuthoringCommandSchema,
   nativeAuthoringObservationSchema,
   nativeAuthoringResultSchema,
@@ -23,9 +25,14 @@ interface NativeBinding {
   close(handle: unknown): void;
   snapshot(handle: unknown): string;
   validateClean(handle: unknown): string;
-  startCacheMaintenance(handle: unknown): void;
-  maintainCache(handle: unknown): void;
   validateWorking(handle: unknown, revision: number): string;
+  workingValidationProjection(handle: unknown, revision: number): string;
+  locateWorkingDiagnostics(
+    handle: unknown,
+    revision: number,
+    projectionId: string,
+    diagnostics: string,
+  ): string;
   inspect(handle: unknown, owner: string): string;
   reconcile(handle: unknown, owner: string): string;
   recoverOwner(
@@ -178,7 +185,6 @@ const poller =
           try {
             if (!stopped) {
               observe();
-              binding?.maintainCache(handle);
             }
           } catch (error) {
             fail(error);
@@ -190,7 +196,6 @@ const poller =
 try {
   binding = createRequire(start.addonPath)(start.addonPath) as NativeBinding;
   handle = binding.open(start.root);
-  if (start.pollIntervalMs !== 0) binding.startCacheMaintenance(handle);
   const snapshot = nativeAuthoringSnapshotSchema.parse(JSON.parse(binding.snapshot(handle)));
   send({ ...identity, type: 'snapshot', sequence: 0, snapshot });
 } catch (error) {
@@ -205,8 +210,15 @@ parent.on('message', (raw: unknown) => {
     return;
   }
   if (stopped || !binding || handle === undefined) return;
+  let validationRequestId: number | undefined;
   try {
     const command = nativeAuthoringCommandSchema.parse(raw);
+    if (
+      command.operation === 'validateWorking' ||
+      command.operation === 'workingValidationProjection' ||
+      command.operation === 'locateWorkingDiagnostics'
+    )
+      validationRequestId = command.requestId;
     let result: NativeAuthoringEvent & { type: 'response' };
     switch (command.operation) {
       case 'semanticGraph': {
@@ -244,6 +256,39 @@ parent.on('message', (raw: unknown) => {
           result: nativeAuthoringWorkingValidationSchema.parse(
             JSON.parse(binding.validateWorking(handle, command.expectedRevision)),
           ),
+        };
+        break;
+      case 'workingValidationProjection':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: workingValidationProjectionSchema.parse(
+            JSON.parse(binding.workingValidationProjection(handle, command.expectedRevision)),
+          ),
+        };
+        break;
+      case 'locateWorkingDiagnostics':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: {
+            workingRevision: command.expectedRevision,
+            projectionId: command.projectionId,
+            diagnostics: nativeAuthoringDiagnosticSchema
+              .array()
+              .parse(
+                JSON.parse(
+                  binding.locateWorkingDiagnostics(
+                    handle,
+                    command.expectedRevision,
+                    command.projectionId,
+                    JSON.stringify(command.diagnostics),
+                  ),
+                ),
+              ),
+          },
         };
         break;
       case 'validateClean':
@@ -560,6 +605,13 @@ parent.on('message', (raw: unknown) => {
     }
     send(result);
   } catch (error) {
-    fail(error);
+    if (validationRequestId !== undefined) {
+      send({
+        ...identity,
+        type: 'requestFailure',
+        requestId: validationRequestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } else fail(error);
   }
 });
