@@ -282,7 +282,7 @@ std::string reference_role(std::string_view path, std::string_view target_collec
     if (has("/typography/fontFamilies/"))
         return "font-stack";
     if (target_collection == "stages" &&
-        (path.starts_with("/sessionStages/") ||
+        (path.starts_with("/sessionStages/") || has("/controller/dependencies/stages/") ||
          (path.starts_with("/scenes/") && has("/data/events/") && path.ends_with("/stage/$ref"))))
         return "stage-mount";
     if (target_collection == "variables")

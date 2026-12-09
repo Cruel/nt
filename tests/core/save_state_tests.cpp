@@ -1239,6 +1239,10 @@ TEST_CASE(
     CHECK_FALSE(std::get<ViewportOutput>(before.outputs[0].target).admits_input);
     CHECK(std::get<ViewportOutput>(before.outputs[0].target).bounds ==
           noveltea::Rect{0.75f, 0, 0.25f, 0.25f});
+    const auto visit_owner = state.current_room_presentation_owner();
+    REQUIRE(visit_owner);
+    REQUIRE(state.upsert_mounted_stage(
+        project, {{*visit_owner, id<StageMountSlotId>("visit-only")}, id<StageId>("compass")}));
     const compiled::RoomExitRef exit{id<RoomId>("start"), id<RoomExitId>("north-exit")};
     REQUIRE(flow.start_navigation(id<RoomId>("hall"), exit));
     REQUIRE(flow.advance_room_transition(RoomTransitionStage::ExitCondition));
@@ -1264,6 +1268,7 @@ TEST_CASE(
     REQUIRE(flow.advance_room_transition(RoomTransitionStage::AfterEnter));
     REQUIRE(flow.advance_room_transition(RoomTransitionStage::Complete));
     REQUIRE(flow.complete_room_transition());
+    REQUIRE(state.desired_mounted_stages().size() == 2);
     auto next = RoomStageProjection::prepare(first.value(), catalog, {}, *project.spatial(), {},
                                              state.desired_mounted_stages());
     REQUIRE(next);

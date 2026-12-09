@@ -5721,6 +5721,24 @@ TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed 
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
+        document["resources"]["scripts"].push_back(
+            {{"id", "stage-mount-module"},
+             {"source",
+              {{"kind", "inline-lua"},
+               {"source",
+                "return { mount = function() "
+                "local stage = 'com' .. 'pass'; "
+                "local ok, err = noveltea.stages.mount('compass', stage, "
+                "{owner='session', order=3, bounds={x=0.75,y=0,width=0.25,height=0.25}, "
+                "admits_input=false, during_modal_activity='visible'}); assert(ok, err) end }"}}}});
+        auto hall = std::ranges::find_if(document["definitions"]["rooms"],
+                                         [](const auto& room) { return room["id"] == "hall"; });
+        REQUIRE(hall != document["definitions"]["rooms"].end());
+        (*hall)["scriptHooks"].push_back(
+            {{"hook", "before-enter"},
+             {"handler",
+              {{"module", {{"kind", "script"}, {"id", "stage-mount-module"}}},
+               {"export", "mount"}}}});
     });
     auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
     REQUIRE(started.diagnostics.empty());
@@ -5794,6 +5812,82 @@ TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed 
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(flushed.diagnostics.empty());
     CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+    // Named Room ownership stays dormant until the target Room becomes active.
+    REQUIRE(execute_session_lua(
+        fixture,
+        "local ok, err = noveltea.stages.mount('named', 'compass', {owner='room', room='hall'}); "
+        "assert(ok and err == nil)",
+        "named-room-stage-mount"));
+    REQUIRE(advance().diagnostics.empty());
+    REQUIRE(fixture.session->presentation_state().desired_mounted_stages().size() == 1);
+    CHECK(std::holds_alternative<core::RoomPresentationOwner>(
+        fixture.session->presentation_state().desired_mounted_stages().front().key.owner));
+    auto navigated = fixture.session->dispatch(core::RuntimeInputMessage{
+        core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")}});
+    for (const auto& diagnostic : navigated.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(navigated.diagnostics.empty());
+    REQUIRE(advance().diagnostics.empty());
+    const auto& after_navigation = fixture.session->presentation_state().desired_mounted_stages();
+    REQUIRE(after_navigation.size() == 2);
+    CHECK(
+        std::holds_alternative<core::SessionPresentationOwner>(after_navigation.back().key.owner));
+    CHECK(after_navigation.back().stage.text() == "compass");
+}
+
+TEST_CASE("Scene Stage mount instructions cut atomically and release invocation-owned mounts")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        auto stage = document["stages"][0];
+        stage["id"] = "compass";
+        const auto camera = std::ranges::find_if(
+            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].end());
+        const auto camera_node = *camera;
+        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage.erase("cast");
+        stage.erase("motionTracks");
+        document["stages"].push_back(std::move(stage));
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] = scene_events(nlohmann::json::parse(R"([
+            {"id":"mount-session","kind":"mount-stage","owner":"runtime-session",
+             "slotId":"default","stage":{"kind":"stage","id":"compass"}},
+            {"id":"mount-scene","kind":"mount-stage","owner":"invocation",
+             "slotId":"scene-overlay","stage":{"kind":"stage","id":"compass"}},
+            {"id":"mount-temporary","kind":"mount-stage","owner":"invocation",
+             "slotId":"temporary","stage":{"kind":"stage","id":"compass"}},
+            {"id":"unmount-temporary","kind":"unmount-stage","owner":"invocation",
+             "slotId":"temporary"},
+            {"id":"wait","kind":"wait-duration","durationMs":10,"skippable":true}
+        ])"));
+        opening["terminal"] = {{"kind", "continue-scene"},
+                               {"scene", {{"kind", "scene"}, {"id", "closing"}}},
+                               {"inputs", nlohmann::json::array()}};
+    });
+    const auto advance = [&](int ms) {
+        auto result = fixture.session->dispatch(
+            core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{ms}}});
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+        return result;
+    };
+    const auto started =
+        fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    for (int i = 0; i < 8; ++i)
+        (void)advance(0);
+    const auto& mounted = fixture.session->presentation_state().desired_mounted_stages();
+    REQUIRE(mounted.size() == 2);
+    CHECK(std::holds_alternative<core::SessionPresentationOwner>(mounted[0].key.owner));
+    CHECK(std::holds_alternative<core::ScenePresentationOwner>(mounted[1].key.owner));
+    REQUIRE(fixture.session->presentation_state().blocker());
+    (void)advance(10);
+    for (int i = 0; i < 4; ++i)
+        (void)advance(0);
+    const auto& remaining = fixture.session->presentation_state().desired_mounted_stages();
+    REQUIRE(remaining.size() == 1);
+    CHECK(std::holds_alternative<core::SessionPresentationOwner>(remaining[0].key.owner));
 }
 
 TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner and identity")

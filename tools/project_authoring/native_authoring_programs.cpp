@@ -93,9 +93,9 @@ Json references(const Json& source)
               std::pair{"verbs", "verb"}, std::pair{"traits", "trait"},
               std::pair{"materials", "material"}, std::pair{"assets", "asset"},
               std::pair{"animations", "animation"}, std::pair{"motion-tracks", "motion-track"},
-              std::pair{"compositions", "composition"}, std::pair{"layouts", "layout"},
-              std::pair{"archetypes", "archetype"}, std::pair{"variables", "property"},
-              std::pair{"scripts", "script"}})
+              std::pair{"compositions", "composition"}, std::pair{"stages", "stage"},
+              std::pair{"layouts", "layout"}, std::pair{"archetypes", "archetype"},
+              std::pair{"variables", "property"}, std::pair{"scripts", "script"}})
             if (collection == name)
                 return ref(source, kind);
         throw std::runtime_error("Unsupported normalized reference collection '" + collection +

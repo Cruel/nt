@@ -593,6 +593,10 @@ if(BUILD_TESTING)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_controller.py"
             "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
     set_tests_properties(native_cli_stage_controller PROPERTIES TIMEOUT 180)
+    add_test(NAME native_cli_stage_mounts
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/stage_mounts.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}" ${_stage_preparation_package})
+    set_tests_properties(native_cli_stage_mounts PROPERTIES TIMEOUT 180)
     unset(_stage_preparation_package)
     add_test(NAME native_cli_production_regressions
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/production_regressions.py"
