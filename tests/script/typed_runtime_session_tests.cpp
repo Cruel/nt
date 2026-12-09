@@ -810,16 +810,12 @@ public:
 };
 
 template<class T>
-concept HasPublicBeginDispatchTransaction = requires(T& value)
-{
-    value.begin_dispatch_transaction();
-};
+concept HasPublicBeginDispatchTransaction =
+    requires(T& value) { value.begin_dispatch_transaction(); };
 
 template<class T>
-concept HasPublicSettleDispatchTransaction = requires(T& value)
-{
-    value.settle_dispatch_transaction();
-};
+concept HasPublicSettleDispatchTransaction =
+    requires(T& value) { value.settle_dispatch_transaction(); };
 
 enum class DispatchArtifactKind {
     Publication,
