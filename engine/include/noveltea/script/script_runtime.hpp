@@ -145,6 +145,9 @@ public:
     evaluate_string(std::string_view expression, std::string_view chunk_name = "expression");
 
     [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError> create_environment();
+    // Controller environments own their import cache and run synchronously under a fresh budget.
+    [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError>
+    create_controller_environment();
     [[nodiscard]] core::Result<ScriptEnvironmentHandle, ScriptError>
     create_environment(std::span<const DataAssetBinding> data_assets);
     void synchronize_project_data_assets(const core::CompiledProject& project);
@@ -217,6 +220,10 @@ private:
                         std::optional<std::string_view> requester = std::nullopt);
     static int data_load_callback(lua_State* state);
     static int project_import_callback(lua_State* state);
+    static int controller_import_callback(lua_State* state);
+    [[nodiscard]] std::optional<ScriptError>
+    push_controller_import(lua_State* state, std::string_view module_id,
+                           std::optional<std::string_view> export_name);
     static int project_hook_register_callback(lua_State* state);
     static int managed_message_callback(lua_State* state);
     static int message_ref_callback(lua_State* state);

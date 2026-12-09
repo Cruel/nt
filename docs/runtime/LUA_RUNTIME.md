@@ -12,6 +12,17 @@ preview/export readiness and again during compiled package load. Invalid inline 
 Lua source prevents publication/session construction and reports structured diagnostics without
 executing the script.
 
+Controller-specific environments are separate from the ordinary Project Module export cache.
+`ScriptRuntime::create_controller_environment()` creates a fresh import closure and cache per
+environment, including the entry module and recursively imported helpers. Destroying that
+environment or replacing the prepared Project invalidates it. Synchronous execution in these
+environments has a fresh one-million-instruction / 50 ms Lua execution budget per call, shared by
+entry, callback, and helper code executed in that call; script-created coroutines are unavailable.
+Budget exhaustion is reported even if a protected Lua call attempts to catch the error.
+An uncaught execution error or exhausted budget invalidates only the faulting environment;
+other occurrences remain live. Controller environments cannot be installed as the VM-global
+environment through the unguarded layout activation API.
+
 ## Canonical visibility and off-screen relocation
 
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and

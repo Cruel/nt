@@ -11,6 +11,7 @@
 #include <sol/sol.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <algorithm>
 #include <limits>
@@ -34,8 +35,34 @@ ScriptError make_error(ScriptErrorCode code, std::string message, std::string ch
 
 char data_null_sentinel;
 char static_binding_key;
+char controller_budget_key;
 constexpr int static_hook_interval = 1000;
 constexpr std::uint32_t static_instruction_budget = 1'000'000;
+
+struct ControllerExecutionBudget {
+    std::uint32_t remaining = 1'000'000;
+    std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    bool exhausted = false;
+};
+
+void controller_instruction_hook(lua_State* state, lua_Debug*)
+{
+    lua_rawgetp(state, LUA_REGISTRYINDEX, &controller_budget_key);
+    auto* budget = static_cast<ControllerExecutionBudget*>(lua_touserdata(state, -1));
+    lua_pop(state, 1);
+    if (!budget)
+        return;
+    if (budget->exhausted || budget->remaining <= static_hook_interval ||
+        std::chrono::steady_clock::now() >= budget->deadline) {
+        budget->exhausted = true;
+        // A protected call must not permit execution to continue after exhaustion.
+        lua_sethook(state, controller_instruction_hook, LUA_MASKCOUNT, 1);
+        luaL_error(state, "Stage Controller Lua execution budget exhausted");
+        return;
+    }
+    budget->remaining -= static_hook_interval;
+}
 
 LuaRuntimeBindingState* static_binding(lua_State* state)
 {
@@ -566,6 +593,7 @@ struct ScriptRuntime::Impl {
     std::unordered_map<std::uint64_t, InvocationRecord> invocations;
     LuaRuntimeBindingState runtime_binding;
     std::unordered_map<std::uint64_t, int> environments;
+    std::unordered_set<std::uint64_t> controller_environments;
     std::uint64_t next_environment = 1;
     std::unordered_map<std::string, ProjectModule> project_modules;
     std::unordered_map<std::string, std::string> data_assets;
@@ -882,6 +910,9 @@ void ScriptRuntime::clear_project_modules() noexcept
 {
     if (!m_impl)
         return;
+    // Occurrence imports belong to the prepared Project generation.
+    while (!m_impl->controller_environments.empty())
+        destroy_environment(ScriptEnvironmentHandle{*m_impl->controller_environments.begin()});
     for (auto& [_, module] : m_impl->project_modules) {
         if (module.exports_reference != LUA_NOREF)
             m_impl->release(module.exports_reference);
@@ -1050,6 +1081,101 @@ int ScriptRuntime::project_import_callback(lua_State* state)
         return lua_error(state);
     }
     return 1;
+}
+
+int ScriptRuntime::controller_import_callback(lua_State* state)
+{
+    auto* runtime = static_cast<ScriptRuntime*>(lua_touserdata(state, lua_upvalueindex(1)));
+    if (!runtime || !runtime->is_initialized())
+        return luaL_error(state, "Stage Controller module loader is unavailable");
+    std::size_t size = 0;
+    const char* module = luaL_checklstring(state, 1, &size);
+    std::optional<std::string_view> export_name;
+    if (!lua_isnoneornil(state, 2)) {
+        std::size_t export_size = 0;
+        const char* name = luaL_checklstring(state, 2, &export_size);
+        export_name = std::string_view(name, export_size);
+    }
+    if (auto error = runtime->push_controller_import(state, {module, size}, export_name)) {
+        lua_pushlstring(state, error->message.data(), error->message.size());
+        error.reset();
+        return lua_error(state);
+    }
+    return 1;
+}
+
+std::optional<ScriptError>
+ScriptRuntime::push_controller_import(lua_State* state, std::string_view module_id,
+                                      std::optional<std::string_view> export_name)
+{
+    const int cache = lua_upvalueindex(3);
+    const std::string chunk = "@module:" + std::string(module_id);
+    lua_pushlstring(state, module_id.data(), module_id.size());
+    lua_rawget(state, cache);
+    if (lua_isboolean(state, -1)) {
+        lua_pop(state, 1);
+        return make_error(ScriptErrorCode::RuntimeFailed,
+                          "Stage Controller module import cycle or prior failure: " +
+                              std::string(module_id),
+                          chunk);
+    }
+    if (lua_isnil(state, -1)) {
+        lua_pop(state, 1);
+        const auto found = m_impl->project_modules.find(std::string(module_id));
+        if (found == m_impl->project_modules.end())
+            return make_error(ScriptErrorCode::LoadFailed,
+                              "Script Module '" + std::string(module_id) + "' does not exist",
+                              chunk);
+        const auto& module = found->second;
+        std::string asset_source;
+        std::string_view source = module.source;
+        if (module.asset_path) {
+            auto text = m_impl->sources->read_script_source(*module.asset_path);
+            if (!text)
+                return make_error(ScriptErrorCode::LoadFailed, text.error().message,
+                                  *module.asset_path);
+            asset_source = std::move(*text.value_if());
+            source = asset_source;
+        }
+        // The cache belongs to this occurrence, not to ProjectModule's gameplay exports.
+        lua_pushlstring(state, module_id.data(), module_id.size());
+        lua_pushboolean(state, false);
+        lua_rawset(state, cache);
+        const int base = lua_gettop(state);
+        if (luaL_loadbufferx(state, source.data(), source.size(), chunk.c_str(), "t") != LUA_OK) {
+            auto message = lua_value_message(state, -1);
+            lua_settop(state, base);
+            return make_error(ScriptErrorCode::LoadFailed, std::move(message), chunk);
+        }
+        lua_pushvalue(state, lua_upvalueindex(2));
+        if (lua_setupvalue(state, -2, 1) == nullptr)
+            lua_pop(state, 1);
+        if (lua_pcall(state, 0, LUA_MULTRET, 0) != LUA_OK) {
+            auto message = lua_value_message(state, -1);
+            lua_settop(state, base);
+            return make_error(ScriptErrorCode::RuntimeFailed, std::move(message), chunk);
+        }
+        if (lua_gettop(state) != base + 1 || !lua_istable(state, -1)) {
+            lua_settop(state, base);
+            return make_error(ScriptErrorCode::InvalidResult,
+                              "Script Modules must return exactly one exports table", chunk);
+        }
+        lua_pushlstring(state, module_id.data(), module_id.size());
+        lua_pushvalue(state, -2);
+        lua_rawset(state, cache);
+    }
+    if (export_name) {
+        lua_pushlstring(state, export_name->data(), export_name->size());
+        lua_rawget(state, -2);
+        lua_remove(state, -2);
+        if (lua_isnil(state, -1)) {
+            lua_pop(state, 1);
+            return make_error(ScriptErrorCode::InvalidResult,
+                              "Script Module has no export '" + std::string(*export_name) + "'",
+                              chunk);
+        }
+    }
+    return std::nullopt;
 }
 
 int ScriptRuntime::project_hook_register_callback(lua_State* state)
@@ -1783,12 +1909,38 @@ void ScriptRuntime::destroy_environment(ScriptEnvironmentHandle environment) noe
         return;
     m_impl->release(found->second);
     m_impl->environments.erase(found);
+    m_impl->controller_environments.erase(environment.value);
+}
+
+core::Result<ScriptEnvironmentHandle, ScriptError> ScriptRuntime::create_controller_environment()
+{
+    auto result = create_environment();
+    if (!result)
+        return result;
+    const auto handle = result.value();
+    lua_State* state = m_impl->lua.lua_state();
+    lua_rawgeti(state, LUA_REGISTRYINDEX, m_impl->environment_reference(handle));
+    const int environment = lua_gettop(state);
+    for (const char* name : {"coroutine", "hooks", "os", "debug", "collectgarbage"}) {
+        lua_pushnil(state);
+        lua_setfield(state, environment, name);
+    }
+    lua_pushlightuserdata(state, this);
+    lua_pushvalue(state, environment);
+    lua_newtable(state);
+    lua_pushcclosure(state, &ScriptRuntime::controller_import_callback, 3);
+    lua_setfield(state, environment, "import");
+    lua_pop(state, 1);
+    m_impl->controller_environments.insert(handle.value);
+    return result;
 }
 
 ScriptRuntime::ScopedEnvironmentActivation
 ScriptRuntime::activate_environment(ScriptEnvironmentHandle environment) noexcept
 {
-    if (!m_impl)
+    // Controller chunks must enter through the guarded execution path, not the
+    // unguarded global-table activation used by focused layout scripts.
+    if (!m_impl || m_impl->controller_environments.contains(environment.value))
         return {};
     const int environment_reference = m_impl->environment_reference(environment);
     if (environment_reference == LUA_NOREF)
@@ -1831,6 +1983,20 @@ run_in_environment(RuntimeImpl& impl, ScriptEnvironmentHandle environment, std::
         return Result::failure(make_error(ScriptErrorCode::StaleInvocation,
                                           "Lua environment handle is not active",
                                           std::string(chunk_name)));
+    const bool controller = impl.controller_environments.contains(environment.value);
+    struct FaultQuarantine {
+        RuntimeImpl& impl;
+        ScriptEnvironmentHandle environment;
+        bool armed;
+        ~FaultQuarantine()
+        {
+            if (!armed)
+                return;
+            impl.release(impl.environment_reference(environment));
+            impl.environments.erase(environment.value);
+            impl.controller_environments.erase(environment.value);
+        }
+    } quarantine{impl, environment, controller};
     std::string buffer;
     if (expression) {
         buffer = "return ";
@@ -1851,7 +2017,24 @@ run_in_environment(RuntimeImpl& impl, ScriptEnvironmentHandle environment, std::
     if (lua_setupvalue(thread, -2, 1) == nullptr)
         lua_pop(thread, 1);
     int returns = 0;
+    ControllerExecutionBudget budget;
+    if (controller) {
+        lua_pushlightuserdata(thread, &budget);
+        lua_rawsetp(thread, LUA_REGISTRYINDEX, &controller_budget_key);
+        lua_sethook(thread, controller_instruction_hook, LUA_MASKCOUNT, static_hook_interval);
+    }
     const int status = lua_resume(thread, main, 0, &returns);
+    if (controller) {
+        lua_sethook(thread, nullptr, 0, 0);
+        lua_pushnil(thread);
+        lua_rawsetp(thread, LUA_REGISTRYINDEX, &controller_budget_key);
+        if (budget.exhausted || std::chrono::steady_clock::now() >= budget.deadline) {
+            impl.release(thread_reference);
+            return Result::failure(make_error(ScriptErrorCode::RuntimeFailed,
+                                              "Stage Controller Lua execution budget exhausted",
+                                              chunk));
+        }
+    }
     if (status == LUA_YIELD) {
         impl.release(thread_reference);
         return Result::failure(make_error(ScriptErrorCode::YieldForbidden,
@@ -1865,6 +2048,8 @@ run_in_environment(RuntimeImpl& impl, ScriptEnvironmentHandle environment, std::
     auto value =
         expression ? to_script_value(thread, returns, chunk) : Result::success(std::monostate{});
     impl.release(thread_reference);
+    if (value)
+        quarantine.armed = false;
     return value;
 }
 } // namespace
