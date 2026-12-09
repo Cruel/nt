@@ -34,6 +34,11 @@ data:
       - id: begin
         kind: call-scene
         scene: layout-counter
+  scriptHooks:
+    - hook: before-enter
+      handler:
+        module: feature-lab-bootstrap
+        export: show_session_overlay
   exits:
     - id: leave
       label: Leave and return from home

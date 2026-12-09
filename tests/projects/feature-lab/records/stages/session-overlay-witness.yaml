@@ -1,0 +1,13 @@
+id: session-overlay-witness
+label: Session overlay witness
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: marker
+      bounds: {x: 560, "y": 140, width: 800, height: 800}
+      visual: {kind: image, image: pilot-button-sprite}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

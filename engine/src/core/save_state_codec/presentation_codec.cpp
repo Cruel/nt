@@ -2383,6 +2383,19 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
                                        {"visible", value.visible}});
     }
 
+    nlohmann::json mounted_stages = nlohmann::json::array();
+    for (const auto& mount : save.desired_mounted_stages)
+        mounted_stages.push_back(
+            {{"owner", encode_presentation_owner(mount.owner)},
+             {"slot", mount.slot.text()},
+             {"stage", mount.stage.text()},
+             {"order", mount.order},
+             {"bounds", mount.bounds ? encode_rect(*mount.bounds) : nlohmann::json(nullptr)},
+             {"visible", mount.visible},
+             {"admitsInput", mount.admits_input},
+             {"duringModalActivity",
+              mount.during_modal_activity == StageDuringModalActivity::Visible ? "visible"
+                                                                               : "hide"}});
     nlohmann::json layouts = nlohmann::json::array();
     for (const auto& value : save.mounted_layouts) {
         nlohmann::json inputs = nlohmann::json::array();
@@ -2430,6 +2443,7 @@ nlohmann::json encode_presentation_records(const CompiledProject& project, const
             {"materialSelections", std::move(material_selections)},
             {"materialParameters", std::move(material_parameters)},
             {"postprocessEffects", std::move(postprocess_effects)},
+            {"desiredMountedStages", std::move(mounted_stages)},
             {"mountedLayouts", std::move(layouts)},
             {"layoutStateSlots", std::move(layout_state_slots)},
             {"desiredAudio", std::move(desired_audio)},
@@ -2442,8 +2456,8 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
 {
     if (!d.object(value, pointer,
                   {"stageNodes", "motionSelections", "materialSelections", "materialParameters",
-                   "postprocessEffects", "mountedLayouts", "layoutStateSlots", "desiredAudio",
-                   "presentedText", "activeChoice"}))
+                   "postprocessEffects", "desiredMountedStages", "mountedLayouts",
+                   "layoutStateSlots", "desiredAudio", "presentedText", "activeChoice"}))
         return std::nullopt;
     const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
     auto stage_records =
@@ -2453,6 +2467,7 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
     const auto* material_selections_value = d.member(value, "materialSelections", pointer);
     const auto* material_parameters_value = d.member(value, "materialParameters", pointer);
     const auto* postprocess_effects_value = d.member(value, "postprocessEffects", pointer);
+    const auto* mounted_stages_value = d.member(value, "desiredMountedStages", pointer);
     const auto* layouts_value = d.member(value, "mountedLayouts", pointer);
     const auto* layout_state_slots_value = d.member(value, "layoutStateSlots", pointer);
     const auto* desired_audio_value = d.member(value, "desiredAudio", pointer);
@@ -2720,6 +2735,63 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                           })
             : std::nullopt;
 
+    auto mounted_stages =
+        mounted_stages_value
+            ? decode_required_array<SavedMountedStage>(
+                  d, *mounted_stages_value, child(pointer, "desiredMountedStages"),
+                  [&d](const nlohmann::json& entry,
+                       const std::string& path) -> std::optional<SavedMountedStage> {
+                      if (!d.object(entry, path,
+                                    {"owner", "slot", "stage", "order", "bounds", "visible",
+                                     "admitsInput", "duringModalActivity"}))
+                          return std::nullopt;
+                      const auto* owner_value = d.member(entry, "owner", path);
+                      const auto* slot_value = d.member(entry, "slot", path);
+                      const auto* stage_value = d.member(entry, "stage", path);
+                      const auto* order_value = d.member(entry, "order", path);
+                      const auto* bounds_value = d.member(entry, "bounds", path);
+                      const auto* visible_value = d.member(entry, "visible", path);
+                      const auto* input_value = d.member(entry, "admitsInput", path);
+                      const auto* modal_value = d.member(entry, "duringModalActivity", path);
+                      if (!owner_value || !slot_value || !stage_value || !order_value ||
+                          !bounds_value || !visible_value || !input_value || !modal_value)
+                          return std::nullopt;
+                      auto owner = decode_presentation_owner(d, *owner_value, child(path, "owner"));
+                      auto slot = d.id<StageMountSlotId>(*slot_value, child(path, "slot"));
+                      auto stage = d.id<StageId>(*stage_value, child(path, "stage"));
+                      auto order = decode_order(d, *order_value, child(path, "order"));
+                      std::optional<compiled::NormalizedRect> bounds;
+                      if (!bounds_value->is_null()) {
+                          bounds = decode_rect(d, *bounds_value, child(path, "bounds"));
+                          if (!bounds || !valid_stage_mount_bounds(*bounds)) {
+                              d.error(k_type, "Expected normalized Stage viewport bounds.",
+                                      child(path, "bounds"));
+                              return std::nullopt;
+                          }
+                      }
+                      auto visible = d.boolean(*visible_value, child(path, "visible"));
+                      auto input = d.boolean(*input_value, child(path, "admitsInput"));
+                      auto modal = d.string(*modal_value, child(path, "duringModalActivity"));
+                      if (modal && *modal != "hide" && *modal != "visible") {
+                          d.error(k_type, "Expected hide or visible.",
+                                  child(path, "duringModalActivity"));
+                          return std::nullopt;
+                      }
+                      if (!owner || !slot || !stage || !order || !visible || !input || !modal)
+                          return std::nullopt;
+                      return SavedMountedStage{std::move(*owner),
+                                               std::move(*slot),
+                                               std::move(*stage),
+                                               *order,
+                                               bounds,
+                                               *visible,
+                                               *input,
+                                               *modal == "visible"
+                                                   ? StageDuringModalActivity::Visible
+                                                   : StageDuringModalActivity::Hide};
+                  })
+            : std::nullopt;
+
     auto layouts =
         layouts_value
             ? decode_required_array<SavedMountedLayout>(
@@ -2930,22 +3002,17 @@ decode_presentation_records(Decoder& d, const nlohmann::json& value, std::string
                              : std::nullopt;
 
     if (!stage_records || !motion_selections || !material_selections || !material_parameters ||
-        !postprocess_effects || !layouts || !layout_state_slots || !desired_audio ||
-        !presented_text || !active_choice)
+        !postprocess_effects || !mounted_stages || !layouts || !layout_state_slots ||
+        !desired_audio || !presented_text || !active_choice)
         return std::nullopt;
-    return SavedPresentationRecords{std::move(stage_records->desired),
-                                    std::move(stage_records->features),
-                                    std::move(stage_records->motion),
-                                    std::move(stage_records->inputs),
-                                    std::move(*motion_selections),
-                                    std::move(*material_selections),
-                                    std::move(*material_parameters),
-                                    std::move(*postprocess_effects),
-                                    std::move(*layouts),
-                                    std::move(*layout_state_slots),
-                                    std::move(*desired_audio),
-                                    std::move(*presented_text),
-                                    std::move(*active_choice)};
+    return SavedPresentationRecords{
+        std::move(stage_records->desired), std::move(stage_records->features),
+        std::move(stage_records->motion),  std::move(stage_records->inputs),
+        std::move(*motion_selections),     std::move(*material_selections),
+        std::move(*material_parameters),   std::move(*postprocess_effects),
+        std::move(*mounted_stages),        std::move(*layouts),
+        std::move(*layout_state_slots),    std::move(*desired_audio),
+        std::move(*presented_text),        std::move(*active_choice)};
 }
 
 } // namespace noveltea::core::save_state_codec

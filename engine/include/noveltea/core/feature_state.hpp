@@ -77,6 +77,32 @@ struct StageMountKey {
     auto operator<=>(const StageMountKey&) const = default;
 };
 
+struct DesiredMountedStage {
+    StageMountKey key;
+    StageId stage;
+    std::int32_t order = 0;
+    std::optional<compiled::NormalizedRect> bounds;
+    bool visible = true;
+    bool admits_input = true;
+    StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
+    std::uint64_t mount_sequence = 0;
+    bool operator==(const DesiredMountedStage&) const = default;
+};
+
+[[nodiscard]] inline bool valid_stage_mount_bounds(const compiled::NormalizedRect& bounds)
+{
+    return bounds.x >= 0 && bounds.y >= 0 && bounds.width > 0 && bounds.height > 0 &&
+           bounds.x + bounds.width <= 1 && bounds.y + bounds.height <= 1;
+}
+
+[[nodiscard]] inline bool valid_dynamic_stage_owner(const PresentationOwner& owner)
+{
+    return std::holds_alternative<SessionPresentationOwner>(owner) ||
+           std::holds_alternative<ScenePresentationOwner>(owner) ||
+           std::holds_alternative<CurrentRoomPresentationOwner>(owner) ||
+           std::holds_alternative<RoomPresentationOwner>(owner);
+}
+
 enum class PresentationAuthority : std::uint8_t {
     Gameplay,
     Shell,

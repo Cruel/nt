@@ -851,6 +851,36 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                           "noveltea.gameplay-identity");
             recognize(i, {"noveltea", ".", "presentation", ".", "cursor", ".", "set", "("},
                       "cursor", "noveltea.presentation.cursor.set");
+            // The Stage ID is the second argument; the slot may be a computed expression.
+            // Walk backward across the first argument's balanced delimiters.
+            if (i >= 8 && tokens[i - 1].text == "," &&
+                (i + 1 == tokens.size() || tokens[i + 1].text == "," ||
+                 tokens[i + 1].text == ")")) {
+                int depth = 0;
+                for (std::size_t j = i - 1; j-- > 0;) {
+                    const auto& token = tokens[j];
+                    if (token.kind == Token::Kind::String)
+                        continue;
+                    if (token.text == ")" || token.text == "}" || token.text == "]")
+                        ++depth;
+                    else if (token.text == "(" || token.text == "{" || token.text == "[") {
+                        if (depth > 0) {
+                            --depth;
+                            continue;
+                        }
+                        if (token.text == "(" && j >= 5 && tokens[j - 5].text == "noveltea" &&
+                            tokens[j - 4].text == "." && tokens[j - 3].text == "stages" &&
+                            tokens[j - 2].text == "." && tokens[j - 1].text == "mount") {
+                            std::vector<std::string> prefix;
+                            for (auto k = j - 5; k < i; ++k)
+                                prefix.push_back(tokens[k].text);
+                            recognize(i, prefix, "stages", "noveltea.stages.mount");
+                        }
+                        break;
+                    } else if (depth == 0 && (token.text == "," || token.text == ";"))
+                        break;
+                }
+            }
             if (i >= 10 && tokens[i - 10].text == "hooks" && tokens[i - 9].text == "." &&
                 tokens[i - 8].text == "register" && tokens[i - 7].text == "(" &&
                 (tokens[i - 6].text == "room" ||

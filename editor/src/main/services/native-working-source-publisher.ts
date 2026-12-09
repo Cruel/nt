@@ -60,6 +60,7 @@ function pendingOwner(field: string): string | null {
       'export',
       'entrypoint',
       'bootstrapModule',
+      'sessionStages',
       'interactableInstances',
       'prefetchHints',
     ].includes(parts[1]!)

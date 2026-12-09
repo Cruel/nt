@@ -606,6 +606,20 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             if (marker.composition_signal)
                 append_signal_values(entry.edges, *marker.composition_signal);
     }
+    std::set<StageMountSlotId> session_slots;
+    for (const auto& mount : definitions.session_stages) {
+        if (!session_slots.insert(mount.slot).second)
+            return graph_error<FeatureContractGraph>(
+                "spatial.duplicate_mount", "Duplicate Session Stage slot: " + mount.slot.text());
+        const auto stage = definitions.stages.find(mount.stage);
+        if (stage == definitions.stages.end() || !valid_dynamic_stage_target(stage->second))
+            return graph_error<FeatureContractGraph>(
+                "spatial.missing_stage", "Invalid Session mount Stage: " + mount.stage.text());
+        if ((mount.bounds && !valid_stage_mount_bounds(*mount.bounds)) ||
+            mount.during_modal_activity > StageDuringModalActivity::Visible)
+            return graph_error<FeatureContractGraph>(
+                "spatial.invalid_mount", "Invalid Session Stage mount: " + mount.slot.text());
+    }
     std::vector<std::pair<std::string, const std::vector<RoomStageMount>*>> room_stacks;
     for (const auto& [room, mounts] : definitions.room_mounts)
         room_stacks.emplace_back(room.text(), &mounts);

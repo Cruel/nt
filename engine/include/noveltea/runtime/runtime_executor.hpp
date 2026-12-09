@@ -128,7 +128,7 @@ struct PendingStageMotionOperation {
 
 // A cut has no finite visual operation. It still needs the same admission
 // transaction and source-state rollback as a finite presentation operation.
-struct PendingCompositionInputOperation {
+struct PendingSpatialCutOperation {
     std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
 };
 
@@ -160,7 +160,7 @@ using PendingPresentationOperation =
                  PendingBackgroundOperation, PendingActorOperation, PendingLayoutOperation,
                  PendingMaterialParameterOperation, PendingMotionOperation,
                  PendingWorldCameraPoseOperation, PendingStageMotionOperation,
-                 PendingCompositionInputOperation>;
+                 PendingSpatialCutOperation>;
 
 // Backend-neutral program executor for Scene, Dialogue, Interaction, and Room-transition frames.
 // External adapters remain outside this type and communicate through typed runtime ports.

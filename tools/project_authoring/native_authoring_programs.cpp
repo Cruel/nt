@@ -463,6 +463,11 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-layout") {
         result.update(fields(step, {"owner", "layout", "action", "scaleOverrides", "slot",
                                     "transition", "durationMs", "waitForCompletion", "skippable"}));
+    } else if (type == "mount-stage") {
+        result.update(fields(step, {"owner", "slotId", "stage", "order", "bounds", "visible",
+                                    "admitsInput", "duringModalActivity"}));
+    } else if (type == "unmount-stage") {
+        result.update(fields(step, {"owner", "slotId"}));
     } else if (type == "material-parameter") {
         result.update(
             fields(step, {"owner", "target", "material", "parameter", "transition", "durationMs",

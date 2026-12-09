@@ -931,11 +931,24 @@ Result<SessionState, Diagnostics> SessionState::create(const CompiledProject& pr
             definition.identity.id, definition.initial_world_state.location,
             definition.initial_world_state.enabled, definition.initial_world_state.visible});
     }
-    return Result<SessionState, Diagnostics>::success(
-        SessionState(FlowMode{}, std::move(*initial_stack), std::move(rooms),
-                     std::move(character_configurations), std::move(interactable_configurations),
-                     std::move(characters), std::move(interactables), 2, *presentation_session,
-                     *shell_presentation_scope));
+    SessionState state(FlowMode{}, std::move(*initial_stack), std::move(rooms),
+                       std::move(character_configurations), std::move(interactable_configurations),
+                       std::move(characters), std::move(interactables), 2, *presentation_session,
+                       *shell_presentation_scope);
+    if (const auto* spatial = project.spatial())
+        for (const auto& mount : spatial->session_stages) {
+            auto mounted = state.upsert_mounted_stage(
+                project, {{state.session_presentation_owner(), mount.slot},
+                          mount.stage,
+                          mount.order,
+                          mount.bounds,
+                          mount.visible,
+                          mount.admits_input,
+                          mount.during_modal_activity});
+            if (!mounted)
+                return Result<SessionState, Diagnostics>::failure(std::move(mounted).error());
+        }
+    return Result<SessionState, Diagnostics>::success(std::move(state));
 }
 
 Result<RoomVisitInstanceId, Diagnostics> SessionState::allocate_room_visit_instance_id()
@@ -1191,6 +1204,8 @@ SessionState::validate_presentation_owner(const CompiledProject& project,
 
 void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) noexcept
 {
+    std::erase_if(m_desired_mounted_stages,
+                  [&owner](const auto& mount) { return mount.key.owner == owner; });
     std::erase_if(m_stage_desired,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_motion,
@@ -1231,6 +1246,70 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
             slot.scope_owner);
     });
     std::erase_if(m_desired_audio, [&owner](const auto& value) { return value.owner == owner; });
+}
+
+const DesiredMountedStage* SessionState::mounted_stage(const StageMountKey& key) const
+{
+    const auto found = std::ranges::find(m_desired_mounted_stages, key, &DesiredMountedStage::key);
+    return found == m_desired_mounted_stages.end() ? nullptr : &*found;
+}
+
+Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey& key)
+{
+    if (!valid_dynamic_stage_owner(key.owner))
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.invalid_mounted_stage", "Invalid dynamic Stage mount owner"));
+    auto valid = validate_presentation_owner(key.owner);
+    if (!valid)
+        return valid;
+    if (!mounted_stage(key))
+        return Result<void, Diagnostics>::success();
+    std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
+    std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_composition_inputs,
+                  [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_features, [&](const auto& entry) { return entry.first.mount == key; });
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProject& project,
+                                                             DesiredMountedStage mount)
+{
+    auto valid = validate_presentation_owner(project, mount.key.owner);
+    if (!valid)
+        return valid;
+    const auto& owner = mount.key.owner;
+    const auto* spatial = project.spatial();
+    if (!valid_dynamic_stage_owner(owner) || !spatial ||
+        !valid_dynamic_stage_target(*spatial, mount.stage) ||
+        mount.during_modal_activity > StageDuringModalActivity::Visible ||
+        (mount.bounds && !valid_stage_mount_bounds(*mount.bounds)))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "runtime.invalid_mounted_stage", "Invalid Stage mount owner, target, or bounds"));
+    const auto found =
+        std::ranges::find(m_desired_mounted_stages, mount.key, &DesiredMountedStage::key);
+    if (found != m_desired_mounted_stages.end()) {
+        mount.mount_sequence = found->mount_sequence;
+        if (found->stage != mount.stage) {
+            const auto key = mount.key;
+            std::erase_if(m_stage_desired,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_motion,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_composition_inputs,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_features,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+        }
+        *found = std::move(mount);
+    } else {
+        mount.mount_sequence = m_desired_mounted_stages.empty()
+                                   ? 0
+                                   : m_desired_mounted_stages.back().mount_sequence + 1;
+        m_desired_mounted_stages.push_back(std::move(mount));
+    }
+    return Result<void, Diagnostics>::success();
 }
 
 void SessionState::reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,

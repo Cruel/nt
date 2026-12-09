@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1826,6 +1827,166 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
         });
     noveltea["layouts"] = layouts;
 
+    sol::table stages = lua.create_table();
+    stages.set_function(
+        "mount",
+        [binding](std::string slot_name, std::string stage_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
+            auto stage = parse_id<core::StageId>(std::move(stage_name));
+            auto owner = parse_presentation_owner_options(options);
+            if (!slot)
+                return mutation(view, Result::failure(slot.error()));
+            if (!stage)
+                return mutation(view, Result::failure(stage.error()));
+            if (!owner)
+                return mutation(view, Result::failure(owner.error()));
+            const auto invalid_options = [&]() {
+                return mutation(view, Result::failure(invalid("runtime.invalid_stage_mount_options",
+                                                              "Invalid Stage mount options")));
+            };
+            std::int32_t order = 0;
+            std::optional<core::compiled::NormalizedRect> bounds;
+            bool visible = true;
+            bool admits_input = true;
+            auto modal = core::StageDuringModalActivity::Hide;
+            if (options) {
+                for (const auto& [key, value] : *options) {
+                    if (!key.is<std::string>())
+                        return invalid_options();
+                    const auto name = key.as<std::string>();
+                    if (name == "owner" || name == "room") {
+                        if (!value.is<std::string>())
+                            return invalid_options();
+                    } else if (name == "order") {
+                        if (!value.is<double>())
+                            return invalid_options();
+                        const auto number = value.as<double>();
+                        if (!std::isfinite(number) || std::trunc(number) != number ||
+                            number < std::numeric_limits<std::int32_t>::min() ||
+                            number > std::numeric_limits<std::int32_t>::max())
+                            return invalid_options();
+                        order = static_cast<std::int32_t>(number);
+                    } else if (name == "visible" || name == "admits_input") {
+                        if (value.get_type() != sol::type::boolean)
+                            return invalid_options();
+                        (name == "visible" ? visible : admits_input) = value.as<bool>();
+                    } else if (name == "during_modal_activity") {
+                        if (!value.is<std::string>())
+                            return invalid_options();
+                        const auto policy = value.as<std::string>();
+                        if (policy != "hide" && policy != "visible")
+                            return invalid_options();
+                        modal = policy == "visible" ? core::StageDuringModalActivity::Visible
+                                                    : core::StageDuringModalActivity::Hide;
+                    } else if (name == "bounds") {
+                        if (!value.is<sol::table>())
+                            return invalid_options();
+                        const auto table = value.as<sol::table>();
+                        const auto x = table_option<double>(table, "x");
+                        const auto y = table_option<double>(table, "y");
+                        const auto width = table_option<double>(table, "width");
+                        const auto height = table_option<double>(table, "height");
+                        if (!x || !y || !width || !height)
+                            return invalid_options();
+                        for (const auto& [field, ignored] : table) {
+                            (void)ignored;
+                            if (!field.is<std::string>())
+                                return invalid_options();
+                            const auto field_name = field.as<std::string>();
+                            if (field_name != "x" && field_name != "y" && field_name != "width" &&
+                                field_name != "height")
+                                return invalid_options();
+                        }
+                        bounds = core::compiled::NormalizedRect{*x, *y, *width, *height};
+                        if (!core::valid_stage_mount_bounds(*bounds))
+                            return invalid_options();
+                    } else {
+                        return invalid_options();
+                    }
+                }
+            }
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved) {
+                                          return caps.upsert_mounted_stage(
+                                              {{std::move(resolved), *slot.value_if()},
+                                               *stage.value_if(),
+                                               order,
+                                               bounds,
+                                               visible,
+                                               admits_input,
+                                               modal});
+                                      }));
+        });
+    stages.set_function(
+        "unmount",
+        [binding](std::string slot_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
+            auto owner = parse_presentation_owner_options(options);
+            if (!slot)
+                return mutation(view, Result::failure(slot.error()));
+            if (!owner)
+                return mutation(view, Result::failure(owner.error()));
+            return mutation(view, with_presentation_command(
+                                      binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                      owner.value_if()->scope, std::move(owner.value_if()->room),
+                                      [&](const runtime::RuntimeCapabilitySet& caps,
+                                          core::PresentationOwner resolved) {
+                                          return caps.remove_mounted_stage(
+                                              {std::move(resolved), *slot.value_if()});
+                                      }));
+        });
+    stages.set_function(
+        "mounted",
+        [binding](std::string slot_name, sol::optional<sol::table> options,
+                  sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            auto slot = parse_id<core::StageMountSlotId>(std::move(slot_name));
+            auto owner = parse_presentation_owner_options(options);
+            if (!slot)
+                return failure(view, slot.error());
+            if (!owner)
+                return failure(view, owner.error());
+            auto result =
+                with_presentation_query(binding, runtime::RuntimeCapabilityGroup::Presentation,
+                                        owner.value_if()->scope, std::move(owner.value_if()->room),
+                                        [&](const runtime::RuntimeCapabilitySet& caps,
+                                            const core::PresentationOwner& resolved) {
+                                            return caps.mounted_stage({resolved, *slot.value_if()});
+                                        });
+            if (!result)
+                return failure(view, result.error());
+            if (!*result.value_if())
+                return {nil(view), nil(view)};
+            const auto& mount = **result.value_if();
+            sol::table object = view.create_table();
+            object["stage"] = mount.stage.text();
+            object["order"] = mount.order;
+            object["visible"] = mount.visible;
+            object["admits_input"] = mount.admits_input;
+            object["during_modal_activity"] =
+                mount.during_modal_activity == core::StageDuringModalActivity::Visible ? "visible"
+                                                                                       : "hide";
+            if (mount.bounds) {
+                sol::table bounds = view.create_table();
+                bounds["x"] = mount.bounds->x;
+                bounds["y"] = mount.bounds->y;
+                bounds["width"] = mount.bounds->width;
+                bounds["height"] = mount.bounds->height;
+                object["bounds"] = bounds;
+            }
+            return {sol::make_object(view, object), nil(view)};
+        });
+    noveltea["stages"] = stages;
+
     sol::table presentation = lua.create_table();
     sol::table cursor = lua.create_table();
     cursor.set_function(
@@ -3372,6 +3533,7 @@ void clear_runtime_capabilities(lua_State* state)
     noveltea["random"] = sol::lua_nil;
     noveltea["map"] = sol::lua_nil;
     noveltea["layouts"] = sol::lua_nil;
+    noveltea["stages"] = sol::lua_nil;
     noveltea["presentation"] = sol::lua_nil;
     noveltea["text_log"] = sol::lua_nil;
     lua["audio"] = sol::lua_nil;

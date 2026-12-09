@@ -557,6 +557,18 @@ export const compositionDataSchema = validateActivityScope(
     .strict(),
 );
 
+export const stageMountOptionsShape = {
+  order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  bounds: imageNormalizedRectSchema.optional(),
+  visible: z.boolean().optional(),
+  admitsInput: z.boolean().optional(),
+  duringModalActivity: z.enum(['hide', 'visible']).optional(),
+};
+
+export const sessionStageMountSchema = z
+  .object({ slotId: entityIdSchema, stage: stageRefSchema, ...stageMountOptionsShape })
+  .strict();
+
 export const roomStageMountSchema = z
   .object({
     slotId: entityIdSchema,

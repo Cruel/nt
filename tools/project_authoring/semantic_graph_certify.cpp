@@ -350,10 +350,12 @@ int main(int argc, char** argv)
         }
         require(found_room && found_layout && found_trait && found_nested && found_message,
                 "Native graph omitted record, trait, localized or nested identities.");
-        require(collections.size() == 16, "Native graph must enumerate all 16 record collections.");
+        require(collections.size() == 17 && collections.contains("stages"),
+                "Native graph must enumerate all 17 fixture record collections, including Stages.");
         bool room_asset = false, room_asset_repair = false, cursor = false;
         bool linked_stylesheet = false, linked_template = false, imported_module = false;
         bool focused_variable = false, lexical_variable_edge = false;
+        bool static_stage_mount = false, literal_stage_mount = false, computed_stage_mount = false;
         for (const auto& edge : base.at("edges").array_range()) {
             room_asset |= edge.at("role") == "stage-visual" &&
                           edge.at("source").at("kind") == "record" &&
@@ -379,6 +381,12 @@ int main(int argc, char** argv)
                         return true;
                 return false;
             };
+            if (target.at("kind") == "record" && target.at("collection") == "stages" &&
+                target.at("id") == "session-overlay-witness" && has_facet("resource")) {
+                static_stage_mount |= edge.at("role") == "stage-mount";
+                literal_stage_mount |= edge.at("role") == "lua-recognized-reference";
+                computed_stage_mount |= edge.at("role") == "lua-explicit-reference";
+            }
             if (source_edge && source_owner.at("kind") == "record" &&
                 source_owner.at("collection") == "layouts" &&
                 source_owner.at("id") == "flow-counter" && target.at("kind") == "record" &&
@@ -415,6 +423,9 @@ int main(int argc, char** argv)
             }
         }
         require(room_asset, "Native YAML scalar Asset roles are not indexed.");
+        require(static_stage_mount && literal_stage_mount && computed_stage_mount,
+                "Static, literal Lua, and explicitly declared computed Stage mounts must have "
+                "resource dependency edges.");
         require(room_asset_repair,
                 "Required inline Stage Visual references must reject unsafe automatic repair.");
         require(linked_stylesheet && linked_template && imported_module,

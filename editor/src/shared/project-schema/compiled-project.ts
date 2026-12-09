@@ -1062,6 +1062,15 @@ const normalizedRectSchema = strict({
       message: 'Rectangle exceeds image height.',
     });
 });
+const compiledStageMountShape = {
+  slotId: id,
+  stage: typedReference('stage'),
+  order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  bounds: normalizedRectSchema.optional(),
+  visible: z.boolean().optional(),
+  admitsInput: z.boolean().optional(),
+  duringModalActivity: z.enum(['hide', 'visible']).optional(),
+};
 const compiledHotspotMotionKeyframeSchema = strict({
   timeMs: z.number().int().nonnegative(),
   interpolation: z.enum(['hold', 'linear']),
@@ -1875,6 +1884,18 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     slot: z.enum(['hud', 'dialogue-box', 'overlay', 'custom']),
     transition: z.enum(['none', 'fade']),
     waitForCompletion: z.boolean(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('mount-stage'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    ...compiledStageMountShape,
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('unmount-stage'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    slotId: id,
   }),
   strict({
     ...sceneInstructionCommon,
@@ -2899,6 +2920,7 @@ const roomMountMappingSchema = z
 
 export const compiledProjectWireSchema = strict({
   typography: compiledTypographySchema.optional(),
+  sessionStages: z.array(strict(compiledStageMountShape)).optional(),
   stages: z
     .array(
       validateActivityScope(
@@ -3026,6 +3048,25 @@ export const compiledProjectWireSchema = strict({
       .map((stage) => stage.id),
   );
   const ownedInlineStages = new Set<string>();
+  const standaloneStages = new Set(
+    project.stages?.filter((stage) => !inlineStages.has(stage.id)).map((stage) => stage.id),
+  );
+  const sessionSlots = new Set<string>();
+  project.sessionStages?.forEach((mount, index) => {
+    if (sessionSlots.has(mount.slotId))
+      context.addIssue({
+        code: 'custom',
+        message: 'Duplicate Session Stage mount slot.',
+        path: ['sessionStages', index, 'slotId'],
+      });
+    sessionSlots.add(mount.slotId);
+    if (!standaloneStages.has(mount.stage.id))
+      context.addIssue({
+        code: 'custom',
+        message: 'Session mount must reference a standalone Stage.',
+        path: ['sessionStages', index, 'stage'],
+      });
+  });
   for (const [mapping, prefix, ids] of [
     ['roomStageMounts', 'room', project.definitions.rooms.map((room) => room.id)],
     [
@@ -3345,6 +3386,9 @@ export function computeCompiledProjectSaveContract(
       scripts: project.resources.scripts as CanonicalJson,
     },
     traits: project.traits as CanonicalJson,
+    ...(project.sessionStages?.length
+      ? { sessionStages: project.sessionStages as CanonicalJson }
+      : {}),
     ...(project.stages !== undefined
       ? {
           stages: project.stages.map(({ motionTracks, ...stage }) => ({

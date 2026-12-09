@@ -181,6 +181,8 @@ std::string compiled_project_save_contract(const nlohmann::json& compiled_projec
     }
     if (compiled_project.contains("motionTracks") && !compiled_project.at("motionTracks").empty())
         projection["motionTracks"] = compiled_project.at("motionTracks");
+    if (compiled_project.contains("sessionStages") && !compiled_project.at("sessionStages").empty())
+        projection["sessionStages"] = compiled_project.at("sessionStages");
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
             for (auto& record : projection[field]) {

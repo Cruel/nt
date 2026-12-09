@@ -1198,6 +1198,115 @@ TEST_CASE("invalid environment restoration is failure atomic")
     }
 }
 
+TEST_CASE(
+    "Session Stage mounts preserve canonical equal-order sequence across save and Room visits")
+{
+    const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {
+        auto stage = document["stages"][0];
+        stage["id"] = "compass";
+        const auto camera = std::ranges::find_if(
+            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].end());
+        const auto camera_node = *camera;
+        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage.erase("cast");
+        stage.erase("motionTracks");
+        document["stages"].push_back(std::move(stage));
+        document["sessionStages"] = nlohmann::json::parse(R"([
+            {"slotId":"z-first","stage":{"kind":"stage","id":"compass"},"order":4,
+             "bounds":{"x":0.75,"y":0,"width":0.25,"height":0.25}},
+            {"slotId":"a-second","stage":{"kind":"stage","id":"compass"},"order":4}
+        ])");
+    });
+    auto state = make_state(project);
+    FlowExecutor flow(project, state);
+    finish_initial_room_transition(flow);
+    REQUIRE(state.desired_mounted_stages().size() == 2);
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start")));
+    auto replacement = state.desired_mounted_stages().front();
+    replacement.admits_input = false;
+    REQUIRE(state.upsert_mounted_stage(project, replacement));
+    CHECK(state.desired_mounted_stages().size() == 2);
+    const RoomStageCatalog catalog{{1920, 1080}, {}, {}, {}};
+    StageOccurrences empty;
+    auto first = RoomStageProjection::prepare(empty, catalog, {}, *project.spatial(), {},
+                                              state.desired_mounted_stages());
+    REQUIRE(first);
+    const auto& before = first.value().snapshot();
+    REQUIRE(before.stages.size() == 2);
+    CHECK(before.stages[0].key.slot.text() == "z-first");
+    CHECK(before.stages[1].key.slot.text() == "a-second");
+    CHECK_FALSE(std::get<ViewportOutput>(before.outputs[0].target).admits_input);
+    CHECK(std::get<ViewportOutput>(before.outputs[0].target).bounds ==
+          noveltea::Rect{0.75f, 0, 0.25f, 0.25f});
+    const compiled::RoomExitRef exit{id<RoomId>("start"), id<RoomExitId>("north-exit")};
+    REQUIRE(flow.start_navigation(id<RoomId>("hall"), exit));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::ExitCondition));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::TargetCanEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::BeforeLeave));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::BeforeEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::CommitRoomSwitch));
+    const auto hall = id<RoomId>("hall");
+    const auto start = id<RoomId>("start");
+    const RoomPresentationResolution destination{
+        .presentation = {.visit = {hall, start, exit, RoomEntryCause::NavigationAttempt, 2, 1},
+                         .background = {},
+                         .actors = {},
+                         .interactables = {},
+                         .props = {},
+                         .environments = {},
+                         .overlays = {},
+                         .hotspots = {}},
+        .view = {hall, 1, "", TextMarkup::Plain, {}, {}, {}, {}, {}},
+        .eligible_subjects = {}};
+    REQUIRE(state.commit_room_navigation(project, destination));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::AfterLeave));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::AfterEnter));
+    REQUIRE(flow.advance_room_transition(RoomTransitionStage::Complete));
+    REQUIRE(flow.complete_room_transition());
+    auto next = RoomStageProjection::prepare(first.value(), catalog, {}, *project.spatial(), {},
+                                             state.desired_mounted_stages());
+    REQUIRE(next);
+    CHECK(next.value().snapshot().stages[0].nodes[0].occurrence ==
+          before.stages[0].nodes[0].occurrence);
+    CHECK(next.value().snapshot().stages[1].nodes[0].occurrence ==
+          before.stages[1].nodes[0].occurrence);
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    if (!encoded)
+        for (const auto& diagnostic : encoded.error())
+            WARN(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(encoded);
+    auto& mounts = encoded.value()["presentation"]["desiredMountedStages"];
+    REQUIRE(mounts.size() == 2);
+    CHECK(mounts[0].size() == 8);
+    CHECK(mounts[0]["slot"] == "z-first");
+    CHECK(mounts[1]["slot"] == "a-second");
+    auto missing = encoded.value();
+    missing["presentation"].erase("desiredMountedStages");
+    CHECK_FALSE(decode_save_state_wire(missing, "missing-mounts.json"));
+    auto unknown = encoded.value();
+    unknown["presentation"]["desiredMountedStages"][0]["mountSequence"] = 0;
+    CHECK_FALSE(decode_save_state_wire(unknown, "unknown-mount-field.json"));
+    auto duplicate = encoded.value();
+    duplicate["presentation"]["desiredMountedStages"].push_back(mounts[0]);
+    CHECK_FALSE(decode_save_state(project, duplicate, "duplicate-mount.json"));
+    auto decoded = decode_save_state(project, encoded.value(), "stage-mounts.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    const auto& restored_mounts = restored.value().desired_mounted_stages();
+    REQUIRE(restored_mounts.size() == 2);
+    CHECK(restored_mounts[0].mount_sequence == 0);
+    CHECK(restored_mounts[1].mount_sequence == 1);
+    auto loaded =
+        RoomStageProjection::prepare(empty, catalog, {}, *project.spatial(), {}, restored_mounts);
+    REQUIRE(loaded);
+    CHECK(loaded.value().snapshot().stages[0].key.slot == before.stages[0].key.slot);
+    CHECK(loaded.value().snapshot().stages[1].key.slot == before.stages[1].key.slot);
+}
+
 TEST_CASE("immutable Room loops and Character idles reconstruct after load without save records")
 {
     const auto project = load_fixture("comprehensive.json", [](nlohmann::json& document) {

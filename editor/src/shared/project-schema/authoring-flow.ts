@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { withSchemaDocumentation } from './schema-documentation';
 import { entityIdSchema } from './authoring-common';
-import { defaultedLuaExplicitDependenciesSchema } from './authoring-lua-analysis';
+import {
+  defaultedLuaExplicitDependenciesSchema,
+  luaExplicitDependenciesSchema,
+} from './authoring-lua-analysis';
 import { namedMessageKeySchema } from './authoring-localization';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
@@ -515,7 +518,12 @@ export type GameplayCommand =
   | { id: string; kind: 'call-scene'; scene: z.infer<typeof sceneRefSchema> }
   | { id: string; kind: 'call-dialogue'; dialogue: z.infer<typeof dialogueRefSchema> }
   | { id: string; kind: 'notify'; message: z.infer<typeof textContentSchema> }
-  | { id: string; kind: 'run-lua'; source: string }
+  | {
+      id: string;
+      kind: 'run-lua';
+      source: string;
+      additionalDependencies?: z.infer<typeof luaExplicitDependenciesSchema>;
+    }
   | {
       id: string;
       kind: 'if';
@@ -682,7 +690,12 @@ export const gameplayCommandSchema: z.ZodType<GameplayCommand> = z
       strict({ id: entityIdSchema, kind: z.literal('call-scene'), scene: sceneRefSchema }),
       strict({ id: entityIdSchema, kind: z.literal('call-dialogue'), dialogue: dialogueRefSchema }),
       strict({ id: entityIdSchema, kind: z.literal('notify'), message: textContentSchema }),
-      strict({ id: entityIdSchema, kind: z.literal('run-lua'), source: z.string().min(1) }),
+      strict({
+        id: entityIdSchema,
+        kind: z.literal('run-lua'),
+        source: z.string().min(1),
+        additionalDependencies: luaExplicitDependenciesSchema.optional(),
+      }),
       strict({
         id: entityIdSchema,
         kind: z.literal('if'),

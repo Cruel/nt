@@ -28,6 +28,7 @@ import {
   runtimeScalarSchema,
   sceneRefSchema,
   scriptRefSchema,
+  stageRefSchema,
   textContentSchema,
   textSourceSchema,
   variableRefSchema,
@@ -46,6 +47,8 @@ import { materialApplicationSchema } from './authoring-material-applications';
 import { withSchemaDocumentation } from './schema-documentation';
 import { resolvedMaterialUsesCustomShader, resolveMaterialData } from './authoring-materials';
 import { isUniformValueCompatible, shaderUniformValueSchema } from './authoring-shaders';
+import { stageMountOptionsShape } from './authoring-spatial';
+import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -69,6 +72,8 @@ export const sceneStepTypeValues = [
   'conditional-branch',
   'choice',
   'set-layout',
+  'mount-stage',
+  'unmount-stage',
   'material-parameter',
   'postprocess-effect',
   'stage-motion',
@@ -343,6 +348,7 @@ const runLuaStepSchema = strict({
   ...safePoint,
   type: z.literal('run-lua'),
   source: z.string().min(1),
+  additionalDependencies: luaExplicitDependenciesSchema.optional(),
   mayYield: z.boolean(),
 });
 const waitStepSchema = z.discriminatedUnion('waitKind', [
@@ -453,6 +459,20 @@ const setLayoutStepSchema = strict({
   durationMs: z.number().int().nonnegative(),
   waitForCompletion: z.boolean(),
   skippable: z.boolean(),
+});
+const mountStageStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('mount-stage'),
+  owner: z.enum(scenePresentationOwnerValues),
+  slotId: entityIdSchema,
+  stage: stageRefSchema,
+  ...stageMountOptionsShape,
+});
+const unmountStageStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('unmount-stage'),
+  owner: z.enum(scenePresentationOwnerValues),
+  slotId: entityIdSchema,
 });
 const materialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('background') }),
@@ -626,6 +646,8 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   conditionalBranchStepSchema,
   choiceStepSchema,
   setLayoutStepSchema,
+  mountStageStepSchema,
+  unmountStageStepSchema,
   materialParameterStepSchema,
   postprocessEffectStepSchema,
   stageMotionStepSchema,
@@ -870,6 +892,16 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         waitForCompletion: false,
         skippable: true,
       };
+    case 'mount-stage':
+      return {
+        ...common,
+        type,
+        owner: 'invocation',
+        slotId: 'overlay',
+        stage: { $ref: { collection: 'stages', id: 'stage' } },
+      };
+    case 'unmount-stage':
+      return { ...common, type, owner: 'invocation', slotId: 'overlay' };
     case 'material-parameter':
       return {
         ...common,

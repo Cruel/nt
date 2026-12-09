@@ -1782,12 +1782,75 @@ Transform decode_spatial_transform(Decoder& decoder, const Json& value, const st
     return transform(decoder, value, path);
 }
 
+std::optional<StageMountDeclaration>
+decode_stage_mount_declaration(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto* slot_value = decoder.member(value, "slotId", path);
+    auto slot = slot_value
+                    ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(path, "slotId"))
+                    : std::nullopt;
+    auto stage = room_mount_stage(decoder, value, path);
+    if (!slot || !stage)
+        return std::nullopt;
+    if (stage->text().starts_with("room:") || stage->text().starts_with("archetype:")) {
+        decoder.error("spatial.invalid_inline_stage_owner",
+                      "Dynamic Stage mounts require a standalone Stage.",
+                      pointer_child(path, "stage"));
+        return std::nullopt;
+    }
+    StageMountDeclaration result{.slot = *slot, .stage = *stage, .bounds = std::nullopt};
+    if (const auto* v = field(value, "order")) {
+        auto order = decoder.integer<std::int32_t>(*v, pointer_child(path, "order"));
+        if (!order)
+            return std::nullopt;
+        result.order = *order;
+    }
+    if (const auto* v = field(value, "bounds")) {
+        const auto p = pointer_child(path, "bounds");
+        if (!decoder.object(*v, p, {"x", "y", "width", "height"}))
+            return std::nullopt;
+        const auto coordinate = [&](const char* name) -> std::optional<double> {
+            const auto* item = decoder.member(*v, name, p);
+            return item ? decoder.finite_number(*item, pointer_child(p, name)) : std::nullopt;
+        };
+        auto x = coordinate("x"), y = coordinate("y"), width = coordinate("width"),
+             height = coordinate("height");
+        if (!x || !y || !width || !height)
+            return std::nullopt;
+        result.bounds = NormalizedRect{*x, *y, *width, *height};
+        if (!valid_stage_mount_bounds(*result.bounds)) {
+            decoder.error(k_code_number, "Expected normalized Stage viewport bounds.", p);
+            return std::nullopt;
+        }
+    }
+    for (const auto& [key, destination] :
+         {std::pair{"visible", &result.visible}, std::pair{"admitsInput", &result.admits_input}}) {
+        if (const auto* v = field(value, key)) {
+            auto flag = decoder.boolean(*v, pointer_child(path, key));
+            if (!flag)
+                return std::nullopt;
+            *destination = *flag;
+        }
+    }
+    if (const auto* v = field(value, "duringModalActivity")) {
+        auto modal = decoder.enumeration<StageDuringModalActivity>(
+            *v, pointer_child(path, "duringModalActivity"),
+            {{"hide", StageDuringModalActivity::Hide},
+             {"visible", StageDuringModalActivity::Visible}});
+        if (!modal)
+            return std::nullopt;
+        result.during_modal_activity = *modal;
+    }
+    return result;
+}
+
 std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& decoder,
                                                                      const Json& document)
 {
     if (!field(document, "stages") && !field(document, "compositions") &&
-        !field(document, "roomStageMounts") && !field(document, "roomDropSurfaces") &&
-        !field(document, "motionTracks") && !field(document, "roomArchetypeStageMounts") &&
+        !field(document, "sessionStages") && !field(document, "roomStageMounts") &&
+        !field(document, "roomDropSurfaces") && !field(document, "motionTracks") &&
+        !field(document, "roomArchetypeStageMounts") &&
         !field(document, "roomArchetypeDropSurfaces"))
         return {};
     auto definitions = std::make_shared<SpatialDefinitions>();
@@ -2179,6 +2242,28 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             decoder.error("spatial.invalid_inline_stage_owner",
                           "Inline Stage must be room-local and have its owning Room mount.",
                           "/stages");
+    }
+    if (const auto* values = field(document, "sessionStages")) {
+        auto mounts = decoder.array<StageMountDeclaration>(
+            *values, "/sessionStages",
+            [&](const Json& value,
+                const std::string& path) -> std::optional<StageMountDeclaration> {
+                if (!decoder.object(value, path,
+                                    {"slotId", "stage", "order", "bounds", "visible", "admitsInput",
+                                     "duringModalActivity"}))
+                    return std::nullopt;
+                auto mount = decode_stage_mount_declaration(decoder, value, path);
+                if (mount && !definitions->stages.contains(mount->stage)) {
+                    decoder.error("spatial.missing_stage", "Unknown Session Stage.", path);
+                    return std::nullopt;
+                }
+                return mount;
+            });
+        if (mounts) {
+            decoder.duplicate_ids(*mounts, "/sessionStages",
+                                  [](const auto& mount) { return mount.slot; });
+            definitions->session_stages = std::move(*mounts);
+        }
     }
     return definitions;
 }

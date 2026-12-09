@@ -315,6 +315,12 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     clear_layout(core::compiled::LayoutSlot slot) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    upsert_mounted_stage(core::DesiredMountedStage value) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    remove_mounted_stage(core::StageMountKey key) const;
+    [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+    mounted_stage(const core::StageMountKey& key) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     upsert_mounted_layout(core::DesiredMountedLayout value,
                           std::optional<LayoutFadeRequest> entrance = std::nullopt) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

@@ -1916,6 +1916,12 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         for (const auto& [id, record] : object(project, "archetypes").items())
             if (string(record.at("data"), "instanceKind") == "room")
                 lower_room_stack(id, true);
+    if (project.contains("sessionStages") && !project.at("sessionStages").empty()) {
+        auto mounts = project.at("sessionStages");
+        for (auto& mount : mounts)
+            mount["stage"] = reference(mount.at("stage"), "stage");
+        result["sessionStages"] = std::move(mounts);
+    }
     return result;
 }
 } // namespace noveltea::cli

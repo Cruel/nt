@@ -10,6 +10,24 @@ local function checked(ok, err)
   end
 end
 
+-- Computed target deliberately exercises the declared Stage dependency.
+local function show_session_overlay()
+  local stage = 'session-overlay-' .. 'witness'
+  checked(noveltea.stages.mount('session-overlay-witness', stage, {
+    owner = 'session', order = 10,
+    bounds = {x=0.75, y=0, width=0.25, height=0.25},
+    admits_input = false,
+  }))
+end
+
+local function hide_session_overlay()
+  checked(noveltea.stages.mount('session-overlay-witness', 'session-overlay-witness', {
+    owner = 'session', order = 10,
+    bounds = {x=0.75, y=0, width=0.25, height=0.25},
+    visible = false, admits_input = false,
+  }))
+end
+
 local function compose_world_lab(_, presentation)
   local enabled, _, err = Game.prop('world-composition-enabled')
   if err then
@@ -71,6 +89,8 @@ local function route_startup()
 end
 
 return {
+  show_session_overlay = show_session_overlay,
+  hide_session_overlay = hide_session_overlay,
   route_startup = route_startup,
   compose_world_lab = compose_world_lab,
   lifecycle_can_leave = lifecycle_can_leave,

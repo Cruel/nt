@@ -119,7 +119,9 @@ export function collectAuthoringLuaSources(
           : `project:/${parsed.source.path}`,
       inlineText: parsed.source.kind === 'inline-lua' ? parsed.source.source : undefined,
       focusedAdmission: false,
-      supportsExplicitFallback: false,
+      supportsExplicitFallback: true,
+      explicitDependenciesPath: `/scripts/${escapeJsonPointerSegment(id)}/data/additionalDependencies`,
+      explicitDependencies: parsed.additionalDependencies?.targets,
     });
   };
   const appendLayout = (id: string) => {

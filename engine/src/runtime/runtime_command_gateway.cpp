@@ -1262,6 +1262,40 @@ RuntimeCommandGateway::presentation_owner(RuntimePresentationOwnerScope scope,
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::upsert_mounted_stage(core::DesiredMountedStage value)
+{
+    auto owner = require_gameplay_owner(m_project, m_state, value.key.owner);
+    if (!owner)
+        return owner;
+    const auto* spatial = m_project.spatial();
+    if (!core::valid_dynamic_stage_owner(value.key.owner) || !spatial ||
+        !core::valid_dynamic_stage_target(*spatial, value.stage) ||
+        value.during_modal_activity > core::StageDuringModalActivity::Visible ||
+        (value.bounds && !core::valid_stage_mount_bounds(*value.bounds)))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_mounted_stage", "Invalid Stage mount target or bounds"));
+    return enqueue(UpsertMountedStageCommand{std::move(value)});
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::remove_mounted_stage(core::StageMountKey key)
+{
+    if (!core::valid_dynamic_stage_owner(key.owner))
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.invalid_mounted_stage", "Invalid dynamic Stage mount owner"));
+    auto valid = require_gameplay_owner(m_project, m_state, key.owner);
+    return valid ? enqueue(RemoveMountedStageCommand{std::move(key)}) : valid;
+}
+
+core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+RuntimeCommandGateway::mounted_stage(const core::StageMountKey& key) const
+{
+    const auto* found = m_state.mounted_stage(key);
+    return core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>::success(
+        found ? std::optional{*found} : std::nullopt);
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::upsert_mounted_layout(core::DesiredMountedLayout value,
                                              std::optional<LayoutFadeRequest> entrance)
 {

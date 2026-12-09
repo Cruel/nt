@@ -5708,6 +5708,94 @@ TEST_CASE("runtime Lua Material integers enforce the exact float-backed ABI boun
         "typed-material-integer-range"));
 }
 
+TEST_CASE("runtime Lua Stage mounts resolve computed targets and preserve typed mount options")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        auto stage = document["stages"][0];
+        stage["id"] = "compass";
+        const auto camera = std::ranges::find_if(
+            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].end());
+        const auto camera_node = *camera;
+        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage.erase("cast");
+        stage.erase("motionTracks");
+        document["stages"].push_back(std::move(stage));
+    });
+    auto started = fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto source_stages = started.publication->stages;
+    const auto advance = [&] {
+        return fixture.session->dispatch(
+            core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    };
+    fixture.presentation.defer_operation_publication = true;
+    REQUIRE(execute_session_lua(
+        fixture,
+        "local ok, err = noveltea.stages.mount('rejected', 'compass', {owner='session'}); "
+        "assert(ok and err == nil)",
+        "stage-mount-rejected-admission"));
+    const auto rejected = advance();
+    REQUIRE(rejected.diagnostics.empty());
+    REQUIRE(rejected.publication);
+    REQUIRE(rejected.publication->stages);
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().size() == 1);
+    CHECK(rejected.publication->revision != started.publication->revision);
+    CHECK(advance().disposition == runtime::RuntimeInputDisposition::Unhandled);
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+    fixture.presentation.defer_operation_publication = false;
+    REQUIRE(execute_session_lua(
+        fixture,
+        "local stage = 'com' .. 'pass'\n"
+        "local ok, err = noveltea.stages.mount('compass', stage, "
+        "{owner='session', order=3, bounds={x=0.75,y=0,width=0.25,height=0.25}, "
+        "admits_input=false, during_modal_activity='visible'}); assert(ok and err == nil)\n"
+        "ok, err = noveltea.stages.mount('temporary', stage, {owner='current-room'}); "
+        "assert(ok and err == nil)\n"
+        "ok, err = noveltea.stages.mount('invalid', stage, {owner='session', "
+        "bounds={x=0.9,y=0,width=0.2,height=1}}); assert(not ok and err ~= nil)\n"
+        "ok, err = noveltea.stages.mount('missing', 'missing-stage', {owner='session'}); "
+        "assert(not ok and err ~= nil)",
+        "typed-computed-stage-mount"));
+    auto flushed = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    REQUIRE(flushed.diagnostics.empty());
+    REQUIRE(flushed.publication);
+    REQUIRE(flushed.publication->stages);
+    for (const auto& stage : source_stages->stages) {
+        const auto retained = std::ranges::find(flushed.publication->stages->stages, stage.key,
+                                                &core::MountedStage::key);
+        REQUIRE(retained != flushed.publication->stages->stages.end());
+        REQUIRE(retained->nodes.size() == stage.nodes.size());
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i)
+            CHECK(retained->nodes[i].occurrence == stage.nodes[i].occurrence);
+    }
+    const auto& mounts = fixture.session->presentation_state().desired_mounted_stages();
+    REQUIRE(mounts.size() == 2);
+    CHECK(std::holds_alternative<core::SessionPresentationOwner>(mounts[0].key.owner));
+    CHECK(std::holds_alternative<core::CurrentRoomPresentationOwner>(mounts[1].key.owner));
+    REQUIRE(execute_session_lua(
+        fixture,
+        "local m, err = noveltea.stages.mounted('compass', {owner='session'}); "
+        "assert(err == nil and m.stage == 'compass' and m.order == 3 "
+        "and not m.admits_input and m.during_modal_activity == 'visible' "
+        "and m.bounds.x == 0.75)\n"
+        "local ok; ok, err = noveltea.stages.unmount('temporary', {owner='current-room'}); "
+        "assert(ok and err == nil)\n"
+        "ok, err = noveltea.stages.unmount('compass', {owner='session'}); "
+        "assert(ok and err == nil)",
+        "typed-stage-query-unmount"));
+    flushed = fixture.session->dispatch(
+        core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
+    REQUIRE(flushed.diagnostics.empty());
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+}
+
 TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner and identity")
 {
     Fixture fixture;

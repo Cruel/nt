@@ -213,6 +213,39 @@ The API cannot expose an RmlUi document, renderer object, backend handle, or arb
 completion-operation ID. Mounted intent is saved and reconstructed through the existing presentation
 snapshot path; transient fade progress is not.
 
+`noveltea.stages.mount(slot, stageId, options)` creates or replaces a standalone authored Stage
+at the selected owner and slot. The default owner is `current-room`; `session`, `scene`, and
+`room` (with a Room ID) are also supported. A Session-owned Stage remains mounted across Room
+changes. The optional policy fields are `order` (signed integer), `bounds` (normalized viewport
+rectangle with `x`, `y`, `width`, and `height`), `visible`, `admits_input`, and
+`during_modal_activity` (`hide` or `visible`, default `hide`). Equal-order mounts retain their
+original insertion order on replacement and after loading a Save.
+
+```lua
+local ok, err = noveltea.stages.mount('compass', 'compass-stage', {
+  owner = 'session',
+  order = 10,
+  bounds = {x = 0.75, y = 0, width = 0.25, height = 0.25},
+  admits_input = true,
+})
+assert(ok, err)
+```
+
+Mount and unmount queue gameplay commands; `noveltea.stages.mounted(slot, options)` reads the
+committed desired mount (or returns `nil, nil` when absent), and `noveltea.stages.unmount(slot,
+options)` removes it. The projection is admitted atomically with its resources. Session overlays
+sit above Room and Scene Stages but below Screen UI: an eligible overlay Region hit consumes
+the pointer, whereas a viewport miss continues to the Stages underneath. Declare literal Stage
+IDs directly as the second argument; computed Stage IDs must be listed as typed Stage record
+targets in the script record or gameplay Lua step's `additionalDependencies.targets`.
+
+The corresponding authored fields are `sessionStages` in `project.yaml` and `mount-stage` /
+`unmount-stage` Scene instructions. They use `slotId`, `stage`, `order`, `bounds`,
+`visible`, `admitsInput`, and `duringModalActivity`, with the ordinary Scene presentation
+owner vocabulary for instructions. A Save contains the required `presentation.desiredMountedStages`
+array, including when empty; the mount sequence is derived from the saved array, not persisted as
+an extra field.
+
 Background, scoped actor, prop, environment, custom Layout, and desired-audio calls all use the same
 typed owner model and `RuntimeCommandGateway`. `set_environment` additionally accepts an optional
 image Asset, deterministic `stop_key`, normalized bounds, world plane/order, gameplay or

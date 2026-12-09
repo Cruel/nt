@@ -2,6 +2,7 @@
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <set>
 #include <unordered_map>
 
 namespace noveltea::core::save_state_codec {
@@ -2568,6 +2569,21 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         error("save_codec.invalid_presentation_record",
               "Postprocess Effect stack exceeds the bounded per-scope limit.");
 
+    std::set<std::pair<SavedPresentationOwner, StageMountSlotId>> mounted_stage_keys;
+    for (const auto& mount : save.desired_mounted_stages) {
+        if (!mounted_stage_keys.emplace(mount.owner, mount.slot).second)
+            error("save_codec.duplicate_presentation_record",
+                  "Mounted Stage identity appears more than once.");
+        const auto* spatial = project.spatial();
+        if (!valid_saved_owner(project, save, mount.owner) ||
+            std::holds_alternative<SavedDialoguePresentationOwner>(mount.owner) ||
+            std::holds_alternative<SavedContinuousStagePresentationOwner>(mount.owner) ||
+            !spatial || !valid_dynamic_stage_target(*spatial, mount.stage) ||
+            mount.during_modal_activity > StageDuringModalActivity::Visible ||
+            (mount.bounds && !valid_stage_mount_bounds(*mount.bounds)))
+            error("save_codec.invalid_presentation_record",
+                  "Mounted Stage has an invalid owner, target, or bounds.");
+    }
     std::unordered_set<std::string> layout_keys;
     for (const auto& layout : save.mounted_layouts) {
         if (!layout_keys

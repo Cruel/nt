@@ -5559,9 +5559,9 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             add("editor", "/tags");
             add("editor", "/recordMetadata");
         } else if (unit == "project:settings") {
-            for (const auto* path :
-                 {"/project", "/settings", "/bootstrapModule", "/entrypoint",
-                  "/undefinedInteractionProgram", "/prefetchHints", "/export/assetMemoryPolicies"})
+            for (const auto* path : {"/project", "/settings", "/bootstrapModule", "/entrypoint",
+                                     "/undefinedInteractionProgram", "/prefetchHints",
+                                     "/sessionStages", "/export/assetMemoryPolicies"})
                 add("project", path);
             // Project Settings also owns the initial Project Inventory. A
             // location edit may move an Instance out of it, so include the

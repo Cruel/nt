@@ -616,7 +616,8 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
 Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
     const StageOccurrences& previous, const CompiledProject& project,
     const runtime::RuntimeWorld& world, const std::vector<RoomStageSource>& rooms,
-    const SpatialDefinitions& authored, const CompositionDesiredInputs& composition_inputs)
+    const SpatialDefinitions& authored, const CompositionDesiredInputs& composition_inputs,
+    std::span<const DesiredMountedStage> desired_mounts)
 {
     const auto& reference = project.settings().display.reference_resolution;
     const RoomStageCatalog catalog{
@@ -645,14 +646,15 @@ Result<StageOccurrences, Diagnostics> RoomStageProjection::prepare(
                 return &definition->presentation;
             return nullptr;
         }};
-    return prepare(previous, catalog, rooms, authored, composition_inputs);
+    return prepare(previous, catalog, rooms, authored, composition_inputs, desired_mounts);
 }
 
 Result<StageOccurrences, Diagnostics>
 RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCatalog& catalog,
                              const std::vector<RoomStageSource>& rooms,
                              const SpatialDefinitions& authored,
-                             const CompositionDesiredInputs& composition_inputs)
+                             const CompositionDesiredInputs& composition_inputs,
+                             std::span<const DesiredMountedStage> desired_mounts)
 {
     std::vector<StageMount> mounts;
     std::map<StageMountKey, Stage> resolved;
@@ -675,7 +677,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             (room.room && !room.definition && !room.bounded_geometry) ||
             (!current && !std::holds_alternative<ScenePresentationOwner>(room.owner) &&
              !std::holds_alternative<SessionPresentationOwner>(room.owner) &&
-             !(room.bounded_geometry &&
+             !((room.bounded_geometry || !room.room) &&
                std::holds_alternative<ShellPresentationOwner>(room.owner))))
             return Result<StageOccurrences, Diagnostics>::failure(
                 {Diagnostic{.code = "spatial.invalid_room_owner",
@@ -1441,6 +1443,53 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 }
             }
         }
+    }
+    std::vector<const DesiredMountedStage*> ordered;
+    for (const auto& mount : desired_mounts)
+        ordered.push_back(&mount);
+    std::ranges::sort(ordered, [](const auto* a, const auto* b) {
+        return std::tie(a->order, a->mount_sequence) < std::tie(b->order, b->mount_sequence);
+    });
+    // Insert room-local mounts before Scene mounts; Session overlays are always last.
+    const auto rank = [](const PresentationOwner& owner) {
+        if (std::holds_alternative<SessionPresentationOwner>(owner))
+            return 2;
+        if (std::holds_alternative<ScenePresentationOwner>(owner))
+            return 1;
+        return 0;
+    };
+    for (const auto* desired : ordered) {
+        const auto found = authored.stages.find(desired->stage);
+        if (found == authored.stages.end())
+            return Result<StageOccurrences, Diagnostics>::failure(
+                {Diagnostic{.code = "spatial.missing_stage",
+                            .message = "Unknown desired Stage: " + desired->stage.text()}});
+        if (std::ranges::find(mounts, desired->key, &StageMount::key) != mounts.end())
+            return Result<StageOccurrences, Diagnostics>::failure(
+                {Diagnostic{.code = "spatial.duplicate_mount",
+                            .message = "Desired Stage conflicts with an existing mount slot"}});
+        auto stage = found->second;
+        const bool session = std::holds_alternative<SessionPresentationOwner>(desired->key.owner);
+        for (auto& output : stage.outputs) {
+            auto* viewport = std::get_if<ViewportOutput>(&output.target);
+            if (!viewport)
+                continue;
+            if (desired->bounds) {
+                const auto& bounds = *desired->bounds;
+                viewport->bounds = {static_cast<float>(bounds.x), static_cast<float>(bounds.y),
+                                    static_cast<float>(bounds.width),
+                                    static_cast<float>(bounds.height)};
+            }
+            viewport->visible = viewport->visible && desired->visible;
+            viewport->admits_input =
+                viewport->admits_input && desired->visible && desired->admits_input;
+            viewport->miss_pass_through = session;
+        }
+        const auto before = std::ranges::find_if(mounts, [&](const auto& mount) {
+            return rank(mount.key.owner) > rank(desired->key.owner);
+        });
+        mounts.insert(before, {desired->key, desired->stage});
+        resolved.emplace(desired->key, std::move(stage));
     }
     CompositionDesiredInputs mounted_inputs;
     for (const auto& [key, inputs] : composition_inputs)

@@ -119,6 +119,7 @@ struct SavedPresentationRecords {
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;
     std::vector<SavedPostprocessEffect> postprocess_effects;
+    std::vector<SavedMountedStage> desired_mounted_stages;
     std::vector<SavedMountedLayout> layouts;
     std::vector<SavedLayoutStateSlot> layout_state_slots;
     std::vector<SavedDesiredAudio> desired_audio;

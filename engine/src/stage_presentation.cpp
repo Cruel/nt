@@ -2370,6 +2370,13 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
     for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
         if (!it->geometry.admits_input || !it->geometry.viewport.contains(point))
             continue;
+        const bool pass_through =
+            current->snapshot &&
+            std::ranges::any_of(current->snapshot->outputs, [&](const auto& output) {
+                const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                return output.stage == it->geometry.stage && viewport &&
+                       viewport->miss_pass_through;
+            });
         const auto mask_raster =
             [&](const core::InputRegion& region) -> std::optional<core::InputRegionRasterCoverage> {
             if (region.alpha_mask) {
@@ -2405,7 +2412,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
         };
         if (it->world) {
             const auto& world = it->world->geometry;
-            return core::pick_world_output(
+            auto hit = core::pick_world_output(
                 world, point,
                 [&](auto node,
                     const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
@@ -2427,6 +2434,9 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                     }
                     return std::nullopt;
                 });
+            if (hit || !pass_through)
+                return hit;
+            continue;
         }
         const auto& geometry = it->geometry;
         std::optional<core::CanvasStageOutputFrame> animated_geometry;
@@ -2460,7 +2470,7 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                 sample_canvas_region(target.region, shape->second, *draw, *current, *it);
             }
         }
-        return core::pick_canvas_output(
+        auto hit = core::pick_canvas_output(
             animated_geometry ? *animated_geometry : geometry, point,
             [&](auto node, const auto& region) -> std::optional<core::InputRegionRasterCoverage> {
                 if (region.sample_visual_alpha) {
@@ -2503,6 +2513,8 @@ StagePresentationBackend::pick(Vec2 point, core::LayoutInputMode screen_ui,
                 }
                 return mask_raster(region);
             });
+        if (hit || !pass_through)
+            return hit;
     }
     return std::nullopt;
 }

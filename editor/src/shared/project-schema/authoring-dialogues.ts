@@ -28,6 +28,7 @@ import type { AuthoringProject, AuthoringRecordBase } from './authoring-project'
 import { validateVariableRuntimeValue } from './authoring-variable-usage';
 import { validateCondition as validateSharedCondition } from './authoring-condition-validation';
 import { withSchemaDocumentation } from './schema-documentation';
+import { luaExplicitDependenciesSchema } from './authoring-lua-analysis';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -263,6 +264,7 @@ const runLuaSegmentSchema = strict({
   type: z.literal('run-lua'),
   condition: dialogueConditionDataSchema.optional(),
   source: z.string().min(1),
+  additionalDependencies: luaExplicitDependenciesSchema.optional(),
   mayYield: z.boolean(),
 });
 

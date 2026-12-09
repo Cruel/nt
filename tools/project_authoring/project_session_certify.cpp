@@ -2098,6 +2098,20 @@ local ignored = 'ctx:spawn_sprite({asset = "string"})'
                                                                   {"images", "cursor"},
                                                                   {"materials", "override"}},
             "Controller dependency inference recognizes only closed direct literal positions");
+    const auto stage_mounts =
+        analyze_project_text("scripts/stages.lua",
+                             "-- noveltea.stages.mount('slot', 'ignored')\n"
+                             "noveltea.stages.mount('slot', 'compass', {owner='session'})\n"
+                             "noveltea.stages.mount(slot_for('corner', 1), 'map')\n"
+                             "noveltea.stages.mount('slot', 'com' .. 'puted')\n"
+                             "other.noveltea.stages.mount('slot', 'not-api')\n",
+                             true);
+    require(stage_mounts.complete && stage_mounts.recognized_references.size() == 2 &&
+                stage_mounts.recognized_references[0].collection == "stages" &&
+                stage_mounts.recognized_references[0].id == "compass" &&
+                stage_mounts.recognized_references[0].recognized_by == "noveltea.stages.mount" &&
+                stage_mounts.recognized_references[1].id == "map",
+            "Stage mount analysis recognizes only direct literal second arguments");
     const auto lua = analyze_project_text("scripts/probe.lua",
                                           "-- Text.tr('ignored')\nlocal message = "
                                           "Text.tr('Hello'); local named = Text.msg([[notice]])\n");

@@ -178,6 +178,7 @@ protected:
     std::vector<DesiredMaterialParameter> m_material_parameters;
     std::vector<DesiredPostprocessEffect> m_postprocess_effects;
     std::vector<DesiredMountedLayout> m_mounted_layouts;
+    std::vector<DesiredMountedStage> m_desired_mounted_stages;
     std::vector<LayoutStateSlot> m_layout_state_slots;
     std::uint64_t m_next_layout_mount_occurrence = 1;
     std::vector<DesiredAudioInstance> m_desired_audio;
@@ -516,6 +517,15 @@ public:
     [[nodiscard]] Result<void, Diagnostics> append_text_log(const CompiledProject& project,
                                                             TextLogEntry entry);
     void clear_text_log() noexcept { m_text_log.clear(); }
+
+    [[nodiscard]] const std::vector<DesiredMountedStage>& desired_mounted_stages() const noexcept
+    {
+        return m_desired_mounted_stages;
+    }
+    [[nodiscard]] Result<void, Diagnostics> upsert_mounted_stage(const CompiledProject& project,
+                                                                 DesiredMountedStage mount);
+    [[nodiscard]] Result<void, Diagnostics> remove_mounted_stage(const StageMountKey& key);
+    [[nodiscard]] const DesiredMountedStage* mounted_stage(const StageMountKey& key) const;
 
     [[nodiscard]] const std::vector<DesiredMountedLayout>& mounted_layouts() const noexcept
     {

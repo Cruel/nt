@@ -215,6 +215,14 @@ struct LayoutFadeRequest {
     bool skippable = true;
     bool operator==(const LayoutFadeRequest&) const = default;
 };
+struct UpsertMountedStageCommand {
+    core::DesiredMountedStage value;
+    bool operator==(const UpsertMountedStageCommand&) const = default;
+};
+struct RemoveMountedStageCommand {
+    core::StageMountKey key;
+    bool operator==(const RemoveMountedStageCommand&) const = default;
+};
 struct UpsertMountedLayoutCommand {
     core::DesiredMountedLayout value;
     std::optional<LayoutFadeRequest> entrance;
@@ -253,7 +261,8 @@ using DeferredRuntimeCommandPayload = std::variant<
     UpsertMaterialParameterCommand, RemoveMaterialParameterCommand, UpsertPostprocessEffectCommand,
     RemovePostprocessEffectCommand, UpsertDesiredAudioCommand, RemoveDesiredAudioCommand,
     RemoveDesiredAudioPurposeCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
-    SetReservedLayoutCommand, SetStageNodeTransformCommand>;
+    SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
+    RemoveMountedStageCommand>;
 
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;

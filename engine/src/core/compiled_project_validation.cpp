@@ -5055,6 +5055,12 @@ private:
                             }
                             if (instruction.prompt)
                                 validate_text(*instruction.prompt, instruction_path + "/prompt");
+                        } else if constexpr (std::is_same_v<T, MountStageInstruction>) {
+                            const auto* spatial = m_input.spatial.get();
+                            if (!spatial ||
+                                !valid_dynamic_stage_target(*spatial, instruction.mount.stage))
+                                error("spatial.missing_stage", "Unknown Scene mount Stage.",
+                                      instruction_path + "/stage");
                         } else if constexpr (std::is_same_v<T, SetLayoutInstruction>) {
                             if (instruction.layout)
                                 require(m_layouts, *instruction.layout, "layout",

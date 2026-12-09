@@ -372,6 +372,17 @@ struct SavedPostprocessEffect {
     bool visible = true;
 };
 
+struct SavedMountedStage {
+    SavedPresentationOwner owner;
+    StageMountSlotId slot;
+    StageId stage;
+    std::int32_t order = 0;
+    std::optional<compiled::NormalizedRect> bounds;
+    bool visible = true;
+    bool admits_input = true;
+    StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
+};
+
 struct SavedMountedLayout {
     MountedLayoutPresentationKey key;
     SavedPresentationOwner owner;
@@ -451,6 +462,7 @@ struct SaveState {
     std::vector<SavedMaterialSelection> material_selections;
     std::vector<SavedMaterialParameter> material_parameters;
     std::vector<SavedPostprocessEffect> postprocess_effects;
+    std::vector<SavedMountedStage> desired_mounted_stages;
     std::vector<SavedMountedLayout> mounted_layouts;
     std::vector<SavedLayoutStateSlot> layout_state_slots;
     std::vector<SavedDesiredAudio> desired_audio;

@@ -252,7 +252,7 @@ bool pending_is_untimed_publication(const PendingPresentationOperation& operatio
 {
     if (const auto* room = std::get_if<PendingRoomNavigationOperation>(&operation))
         return room->kind == core::compiled::TransitionKind::Cut;
-    return std::holds_alternative<PendingCompositionInputOperation>(operation);
+    return std::holds_alternative<PendingSpatialCutOperation>(operation);
 }
 
 std::optional<core::PresentationOperation> materialize_operation(
@@ -263,7 +263,7 @@ std::optional<core::PresentationOperation> materialize_operation(
     return std::visit(
         [&](const auto& value) -> std::optional<core::PresentationOperation> {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, PendingCompositionInputOperation>) {
+            if constexpr (std::is_same_v<T, PendingSpatialCutOperation>) {
                 return std::nullopt;
             } else {
                 const core::FinitePresentationOperationCommon common{
@@ -1153,6 +1153,34 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                     m_kernel->state().remove_desired_audio_purpose(payload.purpose, payload.owner);
                 if (!changed)
                     diagnostics = std::move(changed).error();
+            } else if constexpr (std::is_same_v<T, runtime::UpsertMountedStageCommand> ||
+                                 std::is_same_v<T, runtime::RemoveMountedStageCommand>) {
+                const auto& pending = m_kernel->pending_presentation_operation();
+                if (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending)) {
+                    diagnostics.push_back(diagnostic(
+                        "runtime.presentation_operation_already_pending",
+                        "Cannot mount a Stage during an unsettled presentation operation"));
+                    return;
+                }
+                auto source_state = m_kernel->state();
+                auto changed = [&]() {
+                    if constexpr (std::is_same_v<T, runtime::UpsertMountedStageCommand>)
+                        return m_kernel->state().upsert_mounted_stage(m_project, payload.value);
+                    else
+                        return m_kernel->state().remove_mounted_stage(payload.key);
+                }();
+                if (!changed) {
+                    diagnostics = std::move(changed).error();
+                } else if (!pending && !m_kernel->room_precommit_active() &&
+                           source_state.desired_mounted_stages() !=
+                               m_kernel->state().desired_mounted_stages()) {
+                    std::optional<core::RoomPresentationResolution> source_room;
+                    if (m_kernel->room_presentation())
+                        source_room = *m_kernel->room_presentation();
+                    m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
+                                                         std::move(source_state),
+                                                         std::move(source_room));
+                }
             } else if constexpr (std::is_same_v<T, runtime::UpsertMountedLayoutCommand>) {
                 if (payload.entrance && m_kernel->pending_presentation_operation()) {
                     diagnostics.push_back(diagnostic(
@@ -1268,9 +1296,19 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
             core::append_diagnostics(diagnostics, std::move(executed));
             if (precommit)
                 m_kernel->rollback_room_precommit();
+            else if (m_kernel->pending_presentation_operation() &&
+                     std::holds_alternative<PendingSpatialCutOperation>(
+                         *m_kernel->pending_presentation_operation()))
+                m_kernel->rollback_pending_presentation();
             commands.clear();
             break;
         }
+        // Batch queued Stage changes into the same admission candidate. Do not
+        // advance gameplay past the cut before its assets have been admitted.
+        if (m_kernel->pending_presentation_operation() &&
+            std::holds_alternative<PendingSpatialCutOperation>(
+                *m_kernel->pending_presentation_operation()))
+            continue;
         if (!std::holds_alternative<runtime::RequestAutosaveCommand>(command->payload) &&
             (!precommit || commands.empty())) {
             auto continued = run_kernel_once(events, observations);
@@ -1293,6 +1331,10 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
                        "Deferred runtime commands exceeded the per-transaction command budget"));
         commands.clear();
         m_kernel->rollback_room_precommit();
+        if (m_kernel->pending_presentation_operation() &&
+            std::holds_alternative<PendingSpatialCutOperation>(
+                *m_kernel->pending_presentation_operation()))
+            m_kernel->rollback_pending_presentation();
     }
     m_draining_deferred_commands = false;
 }
@@ -1514,7 +1556,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             auto projected_source = m_presentation_model.project(
                 m_project, m_kernel->world(), *source_state,
                 source_room == nullptr ? nullptr : &source_room->presentation,
-                std::holds_alternative<PendingCompositionInputOperation>(*pending)
+                std::holds_alternative<PendingSpatialCutOperation>(*pending)
                     ? &m_kernel->scene_stage_presentations()
                     : nullptr,
                 &source_stages);

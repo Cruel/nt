@@ -1627,7 +1627,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
                              stage.motion_tracks, {},       mount.reset};
         const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
-        const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset;
+        const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset &&
+                                  prior->stage == mount.stage;
         const auto stage_index = next.stages.size();
         for (const auto& entry : expanded.value()) {
             if (const auto* comp_id = std::get_if<CompositionId>(&entry.authored.record)) {

@@ -571,6 +571,22 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
     }
     state->m_next_frame_id = next_frame_id;
 
+    state->m_desired_mounted_stages.clear();
+    for (const auto& saved : save.desired_mounted_stages) {
+        auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        auto restored = state->upsert_mounted_stage(
+            project, DesiredMountedStage{{*owner.value_if(), saved.slot},
+                                         saved.stage,
+                                         saved.order,
+                                         saved.bounds,
+                                         saved.visible,
+                                         saved.admits_input,
+                                         saved.during_modal_activity});
+        if (!restored)
+            return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
     state->m_stage_desired.clear();
     for (const auto& [key, value] : save.stage_desired) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

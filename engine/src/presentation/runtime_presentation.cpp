@@ -2337,7 +2337,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
     if (stages) {
         if (stage_drafts.empty())
             stage_drafts.push_back(
-                {state.session_presentation_owner(), std::nullopt, nullptr, {}, {}});
+                {state.shell_presentation_owner(), std::nullopt, nullptr, {}, {}});
         const auto foreground = stage_drafts.size() - 1;
         // Detached invocations own their resolved nodes, but may not replace or admit input
         // through the foreground world. Keep their outputs dormant until the branch ends.
@@ -2429,9 +2429,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         }
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();
-        auto candidate = RoomStageProjection::prepare(stages->previous, project, world, sources,
-                                                      authored ? *authored : empty_spatial,
-                                                      state.stage_composition_inputs());
+        std::vector<DesiredMountedStage> active_mounts;
+        for (const auto& mount : state.desired_mounted_stages())
+            if (state.presentation_owner_is_active(mount.key.owner))
+                active_mounts.push_back(mount);
+        auto candidate = RoomStageProjection::prepare(
+            stages->previous, project, world, sources, authored ? *authored : empty_spatial,
+            state.stage_composition_inputs(), active_mounts);
         if (!candidate)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(candidate.error());
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());

@@ -29,6 +29,7 @@ import { scriptRefSchema } from './authoring-flow';
 import { undefinedInteractionProgramSchema } from './authoring-interaction-programs';
 import { prefetchHintSchema } from './authoring-prefetch-hints';
 import { authoringTypographySchema } from './authoring-typography';
+import { sessionStageMountSchema } from './authoring-spatial';
 
 export { entityIdPattern, entityIdSchema, isValidEntityId } from './authoring-common';
 export type { EntityId } from './authoring-common';
@@ -57,6 +58,7 @@ export const authoringProjectSchema = z
     bootstrapModule: scriptRefSchema,
     undefinedInteractionProgram: undefinedInteractionProgramSchema.default(null),
     entrypoint: projectEntrypointSchema.nullable().default(null),
+    sessionStages: z.array(sessionStageMountSchema).optional(),
     prefetchHints: z.record(entityIdSchema, prefetchHintSchema).default({}),
     traits: z.record(entityIdSchema, traitDefinitionSchema).default({}),
     typography: authoringTypographySchema.optional(),

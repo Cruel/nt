@@ -88,6 +88,31 @@ it('isolates Room Archetype Stage ownership and hashes its mount configuration',
     expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
 });
 
+it('hashes Session Stage mounts without changing the contract of projects without them', () => {
+  const baseline = parseCompiledProjectWire({
+    ...representativeWireFixture(),
+    stages: [{ id: 'compass', space: 'canvas-2d', nodes: [] }],
+  });
+  const hash = computeCompiledProjectSaveContract(baseline);
+  expect(computeCompiledProjectSaveContract({ ...baseline, sessionStages: [] })).toBe(hash);
+  const mount = {
+    slotId: 'compass',
+    stage: { kind: 'stage' as const, id: 'compass' },
+    bounds: { x: 0.75, y: 0, width: 0.25, height: 0.25 },
+    order: 2,
+    admitsInput: false,
+  };
+  const mounted = parseCompiledProjectWire({ ...baseline, sessionStages: [mount] });
+  expect(computeCompiledProjectSaveContract(mounted)).not.toBe(hash);
+  for (const sessionStages of [
+    [mount, mount],
+    [{ ...mount, stage: { kind: 'stage', id: 'missing' } }],
+    [{ ...mount, bounds: { ...mount.bounds, width: 0.5 } }],
+    [{ ...mount, duringModalActivity: 'invalid' }],
+  ])
+    expect(compiledProjectWireSchema.safeParse({ ...baseline, sessionStages }).success).toBe(false);
+});
+
 it('hashes authored motion tracks and omits empty motion collections', () => {
   const baseline = parseCompiledProjectWire(representativeWireFixture());
   const hash = computeCompiledProjectSaveContract(baseline);

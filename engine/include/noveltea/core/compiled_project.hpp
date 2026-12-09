@@ -31,6 +31,10 @@ struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
+enum class StageDuringModalActivity : std::uint8_t {
+    Hide,
+    Visible
+};
 enum class InputMaskMode : std::uint8_t {
     Alpha,
     AlphaOrLuminance,
@@ -95,6 +99,16 @@ struct NormalizedRect {
     double width;
     double height;
     bool operator==(const NormalizedRect&) const = default;
+};
+
+struct StageMountDeclaration {
+    StageMountSlotId slot;
+    StageId stage;
+    std::int32_t order = 0;
+    std::optional<NormalizedRect> bounds;
+    bool visible = true;
+    bool admits_input = true;
+    StageDuringModalActivity during_modal_activity = StageDuringModalActivity::Hide;
 };
 
 struct ProjectIdentity {
@@ -1964,6 +1978,18 @@ struct TransitionGroupInstruction {
     bool skippable;
     std::vector<TransitionGroupMutation> children;
 };
+struct MountStageInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMountDeclaration mount;
+};
+struct UnmountStageInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMountSlotId slot;
+};
 using SceneInstruction =
     std::variant<SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
                  StartDetachedSceneInstruction, CallDialogueSceneInstruction,
@@ -1975,7 +2001,8 @@ using SceneInstruction =
                  WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
                  ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
-                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction>;
+                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
+                 MountStageInstruction, UnmountStageInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

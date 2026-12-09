@@ -408,6 +408,8 @@ struct ViewportOutput {
     Rect bounds{0, 0, 1, 1};
     bool admits_input = true;
     bool visible = true;
+    // Derived only for Session overlay mounts, not authored output data.
+    bool miss_pass_through = false;
     bool operator==(const ViewportOutput&) const = default;
 };
 
@@ -439,6 +441,11 @@ struct Stage {
     StageContinuity continuity = StageContinuity::RoomLocal;
     std::vector<StageCastEntry> cast = {};
 };
+
+[[nodiscard]] inline bool valid_dynamic_stage_target(const Stage& stage)
+{
+    return !stage.id.text().starts_with("room:") && !stage.id.text().starts_with("archetype:");
+}
 
 struct Composition {
     CompositionId id;
@@ -875,7 +882,15 @@ struct SpatialDefinitions {
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
     std::map<RoomId, std::vector<DropSurfaceClaim>> room_drop_surfaces = {};
     std::map<ArchetypeId, RoomSpatialConfiguration> room_archetypes = {};
+    std::vector<compiled::StageMountDeclaration> session_stages = {};
 };
+
+[[nodiscard]] inline bool valid_dynamic_stage_target(const SpatialDefinitions& spatial,
+                                                     const StageId& id)
+{
+    const auto stage = spatial.stages.find(id);
+    return stage != spatial.stages.end() && valid_dynamic_stage_target(stage->second);
+}
 
 [[nodiscard]] const std::vector<RoomStageMount>*
 room_configuration_mounts(const SpatialDefinitions& spatial, const RoomId& room,

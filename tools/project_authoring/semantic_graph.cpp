@@ -281,6 +281,10 @@ std::string reference_role(std::string_view path, std::string_view target_collec
         return "system-layout";
     if (has("/typography/fontFamilies/"))
         return "font-stack";
+    if (target_collection == "stages" &&
+        (path.starts_with("/sessionStages/") ||
+         (path.starts_with("/scenes/") && has("/data/events/") && path.ends_with("/stage/$ref"))))
+        return "stage-mount";
     if (target_collection == "variables")
         return "variable-ref";
     return "explicit-ref";
@@ -421,6 +425,15 @@ struct Builder {
             }
             if (source_kind == "lua-focused-query" || selected_role == "lua-explicit-reference")
                 item["facets"].push_back("preview-ui");
+            if (source_kind == "lua-stage-mount") {
+                item["facets"].push_back("resource");
+                item["facets"].push_back("preview-visual");
+                item["facets"].push_back("reference-integrity");
+            }
+        }
+        if (selected_role == "stage-mount") {
+            item["facets"].push_back("preview-visual");
+            item["facets"].push_back("resource");
         }
         if (selected_role == "localization-text") {
             item["facets"] = Json::array({"tooling-reference", "preview-ui", "validation"});
@@ -476,6 +489,8 @@ struct Builder {
                                 target_path + "/data/dependencies"};
             }
         }
+        if (source_kind == "lua-stage-mount" || selected_role == "stage-mount")
+            consumed = {target_path + "/@identity", target_path + "/data"};
         for (const auto& field : consumed)
             item["targetImpactPaths"].push_back(field);
         item["repair"] = Json::object();
@@ -673,7 +688,8 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
         }
         if (collection_known(family) && !id.empty())
             graph.edge(owner, record_key(family, id), path, "/" + family + "/" + escape_pointer(id),
-                       "lua-explicit-reference", "blocked", "lua-focused-query");
+                       "lua-explicit-reference", "blocked",
+                       family == "stages" ? "lua-stage-mount" : "lua-focused-query");
         return;
     }
     if (member_string(owner, "collection") == "tests" && value.contains("type") &&
@@ -1251,6 +1267,12 @@ ManifestGraphContribution manifest_contribution(const RoomSessionSnapshot& manif
                 walk(manifest_json.at("bootstrapModule"), "/bootstrapModule",
                      project_key("/bootstrapModule"), result.graph);
             }
+            if (manifest_json.contains("sessionStages")) {
+                result.graph.node(project_key("/sessionStages"), "/sessionStages",
+                                  "Session Stages");
+                walk(manifest_json.at("sessionStages"), "/sessionStages",
+                     project_key("/sessionStages"), result.graph);
+            }
         } catch (...) {
             result.valid = false;
         }
@@ -1433,9 +1455,11 @@ TextGraphContribution project_text_graph(const std::string& path, const SourceAn
             if (!environment.node_keys.contains(source_key.to_string()))
                 continue;
             recognized = true;
-            result.graph.edge(source_key, target, "/" + owner, target_path,
-                              "lua-recognized-reference", "blocked",
-                              imports ? "lua-import" : "lua-identity");
+            result.graph.edge(
+                source_key, target, "/" + owner, target_path, "lua-recognized-reference", "blocked",
+                imports                                              ? "lua-import"
+                : reference.recognized_by == "noveltea.stages.mount" ? "lua-stage-mount"
+                                                                     : "lua-identity");
             Json occurrence = Json::object();
             occurrence["ownerPath"] = "/" + owner;
             occurrence["sourceUrl"] = "project:/" + path;

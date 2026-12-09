@@ -141,30 +141,13 @@ function addTextContent(
   });
 }
 
-function addEffect(
-  output: RegisteredAuthoringLuaSource[],
-  value: unknown,
-  path: readonly string[],
-) {
-  if (!isObject(value) || value.kind !== 'run-lua-effect') return;
-  const source = sourceText(value.source);
-  if (source === undefined) return;
-  output.push({
-    surface: 'shared-run-lua-effect',
-    sourcePath: [...path, 'source'],
-    sourceText: source,
-    supportsExplicitFallback: false,
-    focusedAdmission: false,
-  });
-}
-
 function addGameplayCommand(
   output: RegisteredAuthoringLuaSource[],
   value: unknown,
   path: readonly string[],
 ) {
   if (!isObject(value)) return;
-  if (value.kind === 'run-lua') {
+  if (value.kind === 'run-lua-effect') {
     const source = sourceText(value.source);
     if (source !== undefined)
       output.push({
@@ -172,6 +155,21 @@ function addGameplayCommand(
         sourcePath: [...path, 'source'],
         sourceText: source,
         supportsExplicitFallback: false,
+        focusedAdmission: false,
+      });
+    return;
+  }
+  if (value.kind === 'run-lua') {
+    const source = sourceText(value.source);
+    if (source !== undefined)
+      output.push({
+        surface: 'shared-run-lua-effect',
+        sourcePath: [...path, 'source'],
+        sourceText: source,
+        explicitDependenciesPath: [...path, 'additionalDependencies'],
+        explicitDependencies: explicitTargets(value),
+        fallbackOwnerPath: path,
+        supportsExplicitFallback: true,
         focusedAdmission: false,
       });
     return;
@@ -230,7 +228,29 @@ function collectRoomSources(data: JsonObject): RegisteredAuthoringLuaSource[] {
     addCondition(output, data.lifecycle.canLeave, ['lifecycle', 'canLeave'], {
       supportsExplicitFallback: false,
     });
+    for (const family of [
+      'beforeEnter',
+      'afterEnter',
+      'beforeLeave',
+      'afterLeave',
+      'onEnterRejected',
+      'onLeaveRejected',
+    ] as const)
+      asArray(data.lifecycle[family]).forEach((command, index) =>
+        addGameplayCommand(output, command, ['lifecycle', family, String(index)]),
+      );
   }
+  asArray(data.exits).forEach((exit, exitIndex) => {
+    if (isObject(exit))
+      asArray(exit.onRejected).forEach((command, index) =>
+        addGameplayCommand(output, command, [
+          'exits',
+          String(exitIndex),
+          'onRejected',
+          String(index),
+        ]),
+      );
+  });
   return output;
 }
 
@@ -249,12 +269,19 @@ function collectSceneSources(data: JsonObject): RegisteredAuthoringLuaSource[] {
           surface: 'scene-run-lua-step',
           sourcePath: [...base, 'source'],
           sourceText: source,
-          supportsExplicitFallback: false,
+          explicitDependenciesPath: [...base, 'additionalDependencies'],
+          explicitDependencies: explicitTargets(step),
+          fallbackOwnerPath: base,
+          supportsExplicitFallback: true,
           focusedAdmission: false,
         });
     }
     if (step.type === 'show-text')
       addTextContent(output, step.text, [...base, 'text'], { supportsExplicitFallback: false });
+    if (step.type === 'gameplay-effect-batch')
+      asArray(step.operations).forEach((command, commandIndex) =>
+        addGameplayCommand(output, command, [...base, 'operations', String(commandIndex)]),
+      );
     if (step.type === 'conditional-branch')
       asArray(step.branches).forEach((branch, branchIndex) => {
         if (isObject(branch))
@@ -279,7 +306,7 @@ function collectSceneSources(data: JsonObject): RegisteredAuthoringLuaSource[] {
           supportsExplicitFallback: false,
         });
         asArray(option.effects).forEach((effect, effectIndex) =>
-          addEffect(output, effect, [...optionPath, 'effects', String(effectIndex)]),
+          addGameplayCommand(output, effect, [...optionPath, 'effects', String(effectIndex)]),
         );
       });
     }
@@ -312,7 +339,10 @@ function collectDialogueSources(data: JsonObject): RegisteredAuthoringLuaSource[
             surface: 'dialogue-run-lua-segment',
             sourcePath: [...base, 'source'],
             sourceText: source,
-            supportsExplicitFallback: false,
+            explicitDependenciesPath: [...base, 'additionalDependencies'],
+            explicitDependencies: explicitTargets(segment),
+            fallbackOwnerPath: base,
+            supportsExplicitFallback: true,
             focusedAdmission: false,
           });
       }
@@ -406,7 +436,9 @@ export function collectRegisteredAuthoringLuaSources(
   return Object.freeze(
     collector(parsedData)
       .map((source) =>
-        source.fallbackOwnerPath && (collection === 'rooms' || collection === 'layouts')
+        source.fallbackOwnerPath &&
+        (collection === 'rooms' || collection === 'layouts') &&
+        source.surface !== 'shared-run-lua-effect'
           ? {
               ...source,
               supportsExplicitFallback: supportsExplicitFallbackPath(
@@ -421,8 +453,54 @@ export function collectRegisteredAuthoringLuaSources(
 }
 
 function matchesFallbackOwnerPath(segments: readonly string[]): boolean {
-  if (segments.length < 4 || segments[2] !== 'data') return false;
+  if (segments.length < 3 || segments[2] !== 'data') return false;
   const collection = segments[0];
+  const relative = segments.slice(3);
+  if (collection === 'scripts') return relative.length === 0;
+  if (collection === 'scenes' && pathMatchesPattern(relative, ['events', ARRAY_INDEX])) return true;
+  if (
+    collection === 'dialogues' &&
+    pathMatchesPattern(relative, ['blocks', ARRAY_INDEX, 'segments', ARRAY_INDEX])
+  )
+    return true;
+  const commandOwners: Readonly<Record<string, readonly (readonly SourcePathPatternSegment[])[]>> =
+    {
+      rooms: [
+        ...[
+          'beforeEnter',
+          'afterEnter',
+          'beforeLeave',
+          'afterLeave',
+          'onEnterRejected',
+          'onLeaveRejected',
+        ].map((family) => ['lifecycle', family, ARRAY_INDEX]),
+        ['exits', ARRAY_INDEX, 'onRejected', ARRAY_INDEX],
+      ],
+      interactions: [['rules', ARRAY_INDEX, 'program', 'instructions', ARRAY_INDEX]],
+      verbs: [['defaultProgram', 'instructions', ARRAY_INDEX]],
+      scenes: [
+        ['events', ARRAY_INDEX, 'operations', ARRAY_INDEX],
+        ['events', ARRAY_INDEX, 'options', ARRAY_INDEX, 'effects', ARRAY_INDEX],
+      ],
+      dialogues: [
+        ['blocks', ARRAY_INDEX, 'segments', ARRAY_INDEX, 'effects', ARRAY_INDEX],
+        ['edges', ARRAY_INDEX, 'effects', ARRAY_INDEX],
+      ],
+    };
+  if (
+    collection &&
+    commandOwners[collection]?.some((prefix) => {
+      if (!pathMatchesPattern(relative.slice(0, prefix.length), prefix)) return false;
+      const suffix = relative.slice(prefix.length);
+      return (
+        suffix.length % 2 === 0 &&
+        suffix.every((segment, index) =>
+          index % 2 === 0 ? segment === 'then' || segment === 'else' : isArrayIndexSegment(segment),
+        )
+      );
+    })
+  )
+    return true;
   if (collection !== 'rooms' && collection !== 'layouts') return false;
   return supportsExplicitFallbackPath(collection, segments.slice(3));
 }

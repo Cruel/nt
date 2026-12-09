@@ -379,6 +379,7 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
         .material_selections = {},
         .material_parameters = {},
         .postprocess_effects = {},
+        .desired_mounted_stages = {},
         .mounted_layouts = {},
         .layout_state_slots = {},
         .desired_audio = {},
@@ -556,6 +557,15 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                 effect.instance, **owner.value_if(), effect.material, effect.scope, effect.order,
                 effect.clock, effect.material_parameters, effect.material_textures,
                 effect.visible});
+    }
+    for (const auto& mount : session.m_desired_mounted_stages) {
+        auto owner = save_presentation_owner(session, frame_ids, mount.key.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if())
+            save.desired_mounted_stages.push_back(
+                {**owner.value_if(), mount.key.slot, mount.stage, mount.order, mount.bounds,
+                 mount.visible, mount.admits_input, mount.during_modal_activity});
     }
     for (const auto& layout : session.m_mounted_layouts) {
         if (is_authored_room_layout_default(project, layout))

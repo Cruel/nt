@@ -890,6 +890,10 @@ const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& pr
     const auto* spatial = project.spatial();
     if (!spatial)
         return nullptr;
+    if (const auto* desired = state.mounted_stage({owner, slot})) {
+        const auto found = spatial->stages.find(desired->stage);
+        return found == spatial->stages.end() ? nullptr : &found->second;
+    }
     std::optional<core::RoomId> room_id;
     if (const auto* current = std::get_if<core::CurrentRoomPresentationOwner>(&owner)) {
         room_id = current->room;
@@ -2542,6 +2546,40 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!marked)
                         return fault(marked.error());
                     return core::FlowBlockedOutcome{*m_state.blocker()};
+                } else if constexpr (std::is_same_v<T, core::compiled::MountStageInstruction> ||
+                                     std::is_same_v<T, core::compiled::UnmountStageInstruction>) {
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto source_state = m_state;
+                    const auto source_room = m_room_presentation;
+                    auto changed = [&]() {
+                        if constexpr (std::is_same_v<T, core::compiled::MountStageInstruction>) {
+                            const auto& mount = value.mount;
+                            return m_state.upsert_mounted_stage(m_project,
+                                                                {{*owner.value_if(), mount.slot},
+                                                                 mount.stage,
+                                                                 mount.order,
+                                                                 mount.bounds,
+                                                                 mount.visible,
+                                                                 mount.admits_input,
+                                                                 mount.during_modal_activity});
+                        } else {
+                            return m_state.remove_mounted_stage({*owner.value_if(), value.slot});
+                        }
+                    }();
+                    if (!changed)
+                        return fault(changed.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}})) {
+                        m_state = source_state;
+                        return advanced;
+                    }
+                    if (m_state.desired_mounted_stages() == source_state.desired_mounted_stages())
+                        return std::nullopt;
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
+                                               source_room);
+                    return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::SetLayoutInstruction>) {
                     auto resolved_owner =
                         resolve_scene_presentation_owner(m_state, *frame, value.owner);
@@ -2788,7 +2826,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_state = source_state;
                         return advanced;
                     }
-                    stage_pending_presentation(PendingCompositionInputOperation{}, source_state,
+                    stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
                     return core::FlowPresentationBoundaryOutcome{};
                 } else if constexpr (std::is_same_v<T, core::compiled::StageMotionInstruction>) {

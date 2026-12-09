@@ -726,6 +726,44 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     backend.retain_only({});
     CHECK_FALSE(backend.frame(first));
     CHECK((*old_lease)->handle == 7);
+
+    // Only a Session overlay lets an eligible viewport miss reach lower Stages.
+    const PresentationOwner session =
+        SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    const StageMount overlay{{session, id<StageMountSlotId>("compass")}, upper.id};
+    auto overlay_definition = upper;
+    std::get<ViewportOutput>(overlay_definition.outputs.front().target).miss_pass_through = true;
+    auto composed = occurrences.prepare(definitions, {lower_mount, overlay},
+                                        {{overlay.key, overlay_definition}});
+    REQUIRE(composed);
+    const auto third = PresentationSnapshotRevision::from_number(3);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(composed.value().snapshot()),
+                              third, {100, 100}));
+    REQUIRE(backend.pick({10, 10}));
+    CHECK(backend.pick({10, 10})->node ==
+          composed.value().snapshot().stages.back().nodes[1].occurrence);
+    REQUIRE(backend.pick({30, 30}));
+    CHECK(backend.pick({30, 30})->node == hit->node);
+    const auto overlay_occurrence = composed.value().snapshot().stages.back().nodes[1].occurrence;
+    const StageSpriteKey overlay_sprite{overlay_occurrence, 0};
+    const auto overlay_resource = backend.frame()->sprites.find(overlay_sprite);
+    REQUIRE(overlay_resource != backend.frame()->sprites.end());
+    const auto overlay_lease = overlay_resource->second.displayed_lease;
+    REQUIRE(overlay_lease);
+    // Replacing the Room's base Stage must leave the Session overlay's
+    // occurrence and live texture lease intact.
+    const StageMount next_room{{owner, id<StageMountSlotId>("next-room")}, lower.id};
+    auto next = composed.value().prepare(definitions, {next_room, overlay},
+                                         {{overlay.key, overlay_definition}});
+    REQUIRE(next);
+    CHECK(next.value().snapshot().stages.back().nodes[1].occurrence == overlay_occurrence);
+    const auto fourth = PresentationSnapshotRevision::from_number(4);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(next.value().snapshot()),
+                              fourth, {100, 100}));
+    const auto retained_overlay = backend.frame()->sprites.find(overlay_sprite);
+    REQUIRE(retained_overlay != backend.frame()->sprites.end());
+    REQUIRE(retained_overlay->second.displayed_lease);
+    CHECK(&**retained_overlay->second.displayed_lease == &**overlay_lease);
 }
 
 TEST_CASE("Focused Stage transform delta retains leases and occurrence identity",

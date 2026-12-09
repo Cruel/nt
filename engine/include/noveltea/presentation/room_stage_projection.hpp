@@ -85,11 +85,13 @@ public:
     prepare(const StageOccurrences& previous, const CompiledProject& project,
             const runtime::RuntimeWorld& world, const std::vector<RoomStageSource>& rooms,
             const SpatialDefinitions& authored = {},
-            const CompositionDesiredInputs& composition_inputs = {});
+            const CompositionDesiredInputs& composition_inputs = {},
+            std::span<const DesiredMountedStage> desired_mounts = {});
     [[nodiscard]] static Result<StageOccurrences, Diagnostics>
     prepare(const StageOccurrences& previous, const RoomStageCatalog& catalog,
             const std::vector<RoomStageSource>& rooms, const SpatialDefinitions& authored = {},
-            const CompositionDesiredInputs& composition_inputs = {});
+            const CompositionDesiredInputs& composition_inputs = {},
+            std::span<const DesiredMountedStage> desired_mounts = {});
 
     // Resolve an admitted, live Region to the stable gameplay target. Disposable intersection
     // coordinates are deliberately not part of this boundary; replay uses the typed target.

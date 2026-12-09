@@ -413,6 +413,7 @@ export function lowerSpatialAuthoringProject(
 ): Pick<
   CompiledProjectWire,
   | 'stages'
+  | 'sessionStages'
   | 'compositions'
   | 'roomStageMounts'
   | 'roomDropSurfaces'
@@ -744,6 +745,14 @@ export function lowerSpatialAuthoringProject(
       lowerRoomStack(id, parseRoomData(configuration.data), true);
   }
   return {
+    ...(project.sessionStages?.length
+      ? {
+          sessionStages: project.sessionStages.map(({ stage, ...mount }) => ({
+            ...mount,
+            stage: { kind: 'stage' as const, id: stage.$ref.id },
+          })),
+        }
+      : {}),
     ...(stages.length ? { stages } : {}),
     ...(compositions.length ? { compositions } : {}),
     ...(motionTracks.length ? { motionTracks } : {}),

@@ -467,7 +467,15 @@ bool valid_scene_instruction(const compiled::SceneInstruction& instruction) noex
                 return true;
             else if constexpr (std::is_same_v<T, compiled::ChoiceSceneInstruction>)
                 return !value.options.empty();
-            else if constexpr (std::is_same_v<T, compiled::SetLayoutInstruction>) {
+            else if constexpr (std::is_same_v<T, compiled::MountStageInstruction>) {
+                return enum_at_most(value.owner,
+                                    compiled::ScenePresentationOwner::RuntimeSession) &&
+                       enum_at_most(value.mount.during_modal_activity,
+                                    StageDuringModalActivity::Visible) &&
+                       (!value.mount.bounds || valid_stage_mount_bounds(*value.mount.bounds));
+            } else if constexpr (std::is_same_v<T, compiled::UnmountStageInstruction>) {
+                return enum_at_most(value.owner, compiled::ScenePresentationOwner::RuntimeSession);
+            } else if constexpr (std::is_same_v<T, compiled::SetLayoutInstruction>) {
                 if (!enum_at_most(value.action, compiled::LayoutAction::Swap) ||
                     !valid_scale_overrides(value.scale_overrides) ||
                     !enum_at_most(value.slot, compiled::LayoutSlot::Custom) ||

@@ -736,6 +736,26 @@ function compileSceneStep(
         waitForCompletion: step.waitForCompletion,
         skippable: step.skippable,
       };
+    case 'mount-stage': {
+      return {
+        ...base,
+        kind: 'mount-stage',
+        owner: step.owner,
+        slotId: step.slotId,
+        stage: { kind: 'stage', id: step.stage.$ref.id },
+        ...(step.order === undefined ? {} : { order: step.order }),
+        ...(step.bounds === undefined ? {} : { bounds: step.bounds }),
+        ...(step.visible === undefined ? {} : { visible: step.visible }),
+        ...(step.admitsInput === undefined ? {} : { admitsInput: step.admitsInput }),
+        ...(step.duringModalActivity === undefined
+          ? {}
+          : {
+              duringModalActivity: step.duringModalActivity,
+            }),
+      };
+    }
+    case 'unmount-stage':
+      return { ...base, kind: 'unmount-stage', owner: step.owner, slotId: step.slotId };
     case 'material-parameter':
       return {
         ...base,

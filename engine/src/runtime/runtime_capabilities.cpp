@@ -572,6 +572,32 @@ RuntimeCapabilitySet::clear_layout(core::compiled::LayoutSlot slot) const
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::upsert_mounted_stage(core::DesiredMountedStage value) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage mount"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->upsert_mounted_stage(std::move(value));
+                          });
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::remove_mounted_stage(core::StageMountKey key) const
+{
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage unmount"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->remove_mounted_stage(std::move(key));
+                          });
+}
+
+core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
+RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
+{
+    return invoke_checked(
+        require_query(RuntimeCapabilityGroup::Presentation, "Stage mount query"),
+        [&](const RuntimeCommandGateway* gateway) { return gateway->mounted_stage(key); });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_mounted_layout(core::DesiredMountedLayout value,
                                             std::optional<LayoutFadeRequest> entrance) const
 {

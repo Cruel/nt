@@ -5,3 +5,8 @@ data:
   source:
     kind: project-file
     path: scripts/feature-lab-bootstrap.lua
+  additionalDependencies:
+    targets:
+      - kind: record
+        collection: stages
+        id: session-overlay-witness

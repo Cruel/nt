@@ -957,6 +957,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                          "typography",
                          "undefinedInteractionProgram",
                          "stages",
+                         "sessionStages",
                          "compositions",
                          "motionTracks",
                          "roomStageMounts",

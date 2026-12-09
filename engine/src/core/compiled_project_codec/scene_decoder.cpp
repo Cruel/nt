@@ -444,6 +444,32 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
     if (!kind || !id || !condition_ok)
         return std::nullopt;
 #define SCENE_FIELDS(...) decoder.object(value, pointer, {"condition", "id", "kind", __VA_ARGS__})
+    if (*kind == "mount-stage" || *kind == "unmount-stage") {
+        if (*kind == "mount-stage")
+            SCENE_FIELDS("owner", "slotId", "stage", "order", "bounds", "visible", "admitsInput",
+                         "duringModalActivity");
+        else
+            SCENE_FIELDS("owner", "slotId");
+        const auto* owner_value = decoder.member(value, "owner", pointer);
+        auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                                   pointer_child(pointer, "owner"))
+                                 : std::nullopt;
+        if (!owner)
+            return std::nullopt;
+        if (*kind == "mount-stage") {
+            auto mount = decode_stage_mount_declaration(decoder, value, std::string(pointer));
+            if (!mount)
+                return std::nullopt;
+            return MountStageInstruction{*id, std::move(condition), *owner, std::move(*mount)};
+        }
+        const auto* slot_value = decoder.member(value, "slotId", pointer);
+        auto slot =
+            slot_value ? decoder.id<StageMountSlotId>(*slot_value, pointer_child(pointer, "slotId"))
+                       : std::nullopt;
+        if (!slot)
+            return std::nullopt;
+        return UnmountStageInstruction{*id, std::move(condition), *owner, *slot};
+    }
     if (*kind == "set-background") {
         SCENE_FIELDS("asset", "color", "durationMs", "fit", "material", "materialParameters",
                      "materialTextures", "owner", "skippable", "transition", "waitForCompletion");

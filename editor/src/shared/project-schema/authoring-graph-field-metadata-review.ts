@@ -369,6 +369,22 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
+  // #750: Stage mount options affect the owning Scene or Project projection.
+  [/^\/sessionStages(?:\/|$)/, OWNER],
+  [/^\/scripts\/\*\/data\/additionalDependencies(?:\/|$)/, OWNER],
+  [
+    /^\/(?:scenes|dialogues|interactions|verbs)\/\*\/data\/(?:.*\/)?(?:steps|events|segments|operations|effects|instructions|then|else)\/\*\/additionalDependencies(?:\/|$)/,
+    OWNER,
+  ],
+  [/^\/undefinedInteractionProgram\/.*\/\*\/additionalDependencies(?:\/|$)/, OWNER],
+  [
+    /^\/rooms\/\*\/data\/(?:lifecycle\/[^/]+|exits\/\*\/onRejected)\/\*(?:(?:\/then|\/else)\/\*)*\/additionalDependencies(?:\/|$)/,
+    OWNER,
+  ],
+  [
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:stage|bounds|visible|admitsInput|duringModalActivity)(?:\/|$)/,
+    OWNER,
+  ],
   // #91 replaces the provisional Character pose/expression sprite pair with named Presentation
   // Profiles, ordered Layers, profile-local Poses, semantic Expression overrides, and optional
   // Appearance at the preserved authoring schema version. These fields all contribute to the
@@ -1840,12 +1856,12 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
     compositions: 'f67dc90c',
-    dialogues: 'af56cb29',
+    dialogues: '7ba0fd92',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     interactableInstances: '991618e4',
     interactables: '1285fa8a',
-    interactions: '649de751',
+    interactions: 'd1993a1d',
     inventories: 'a8c38dae',
     layouts: '6907146b',
     localization: '3cedd4cb',
@@ -1854,18 +1870,19 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     'motion-tracks': '92a7e956',
     prefetchHints: 'b985056c',
     project: 'da3be83d',
-    rooms: '84f2d9f7',
-    scenes: 'dab1c2d4',
+    rooms: '27a2ae70',
+    scenes: 'ea7192e2',
     schema: '63fb9bb9',
-    scripts: 'c85b2d0d',
+    scripts: '036db559',
+    sessionStages: '664fb502',
     settings: '2f074f5f',
     stages: '7b96d6a7',
     tests: '2e161d16',
     traits: '371bbceb',
     typography: '7fd73b83',
-    undefinedInteractionProgram: '232761a9',
+    undefinedInteractionProgram: 'e3b26e9c',
     variables: 'b023a11b',
-    verbs: '422234ec',
+    verbs: '966783fb',
   });
 
 function patternSegmentMatches(pattern: string, actual: string): boolean {

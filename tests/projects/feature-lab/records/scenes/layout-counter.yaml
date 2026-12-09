@@ -49,6 +49,16 @@ data:
         markup: plain
       speaker: null
       wait: input
+    - id: hide-session-stage
+      label: Hide Session Stage overlay
+      timeline:
+        trackId: main
+        startMs: 0
+        durationMs: 0
+      completionDependencies: [panel-boundary]
+      type: unmount-stage
+      owner: runtime-session
+      slotId: session-overlay-witness
   terminal:
     kind: return
     outcome: null
