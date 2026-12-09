@@ -1,6 +1,7 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/flow_executor.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -346,6 +347,82 @@ RuntimeCommandGateway::apply_controller_state_command(const core::CompiledProjec
             }
         },
         command);
+}
+
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_transition(
+    const core::ControllerTransition& transition) const
+{
+    auto candidate = m_state;
+    return apply_controller_transition(m_project, candidate, transition);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::apply_controller_transition(const core::CompiledProject& project,
+                                                   core::SessionState& state,
+                                                   const core::ControllerTransition& transition)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (state.gameplay_paused() || state.execution_fault() ||
+        (!state.flow_stack().empty() &&
+         std::holds_alternative<core::RoomTransitionFrame>(state.flow_stack().back())))
+        return Result::failure(
+            gateway_error("runtime.controller_transition_unavailable",
+                          "Controller transition requires settled, unpaused gameplay"));
+    RuntimeWorld world(project, state);
+    core::FlowExecutor flow(project, state, world);
+    auto changed = std::visit(
+        [&](const auto& item) -> Result {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, core::ControllerNavigate>) {
+                const auto* mode = std::get_if<core::RoomMode>(&state.mode());
+                const auto* room = mode && mode->room == item.exit.room
+                                       ? world.resolved_configuration(mode->room)
+                                       : nullptr;
+                if (room) {
+                    const auto selected = std::ranges::find(room->exits, item.exit.exit_id,
+                                                            &core::compiled::RoomExit::id);
+                    if (selected != room->exits.end())
+                        return flow.start_navigation(selected->target, item.exit);
+                }
+                return Result::failure(
+                    gateway_error("runtime.invalid_navigation",
+                                  "Controller navigation requires an exit from the active Room"));
+            } else if constexpr (std::is_same_v<T, core::ControllerStartTransient>) {
+                return std::visit([&](const auto& target) { return flow.start_transient(target); },
+                                  item.target);
+            } else if constexpr (std::is_same_v<T, core::ControllerCallChild>) {
+                if (state.flow_stack().empty() || state.blocker())
+                    return Result::failure(
+                        gateway_error("runtime.invalid_child_request",
+                                      "Controller child Flow requires an unblocked active frame"));
+                const auto position = core::flow_frame_position(state.flow_stack().back());
+                return std::visit(
+                    [&](const auto& target) -> Result {
+                        if constexpr (std::is_same_v<std::decay_t<decltype(target)>, core::SceneId>)
+                            return flow.call_child(target, position);
+                        else
+                            return flow.call_child(target, std::nullopt, position);
+                    },
+                    item.target);
+            } else {
+                // Replacing an active causal invocation would abandon its host-owned completion.
+                if (state.blocker() &&
+                    !std::holds_alternative<core::InputFlowBlocker>(*state.blocker()))
+                    return Result::failure(gateway_error(
+                        "runtime.controller_transition_unavailable",
+                        "Controller Flow replacement cannot abandon a causal blocker"));
+                return flow.apply_target(item.target);
+            }
+        },
+        transition);
+    if (!changed)
+        return changed;
+    // Admit initial Scene Stage resources before running the new Scene's instructions.
+    if (!state.flow_stack().empty())
+        if (const auto* scene = std::get_if<core::SceneFrame>(&state.flow_stack().back());
+            scene && !scene->position.stage_initialized)
+            return flow.mark_scene_stage_initialized(scene->scene);
+    return Result::success();
 }
 
 core::Result<void, core::Diagnostics>
@@ -1003,6 +1080,10 @@ core::Result<double, core::Diagnostics> RuntimeCommandGateway::random_unit()
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::require_services(std::string operation) const
 {
+    if (m_controller_precommit)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("runtime.room_precommit_service_forbidden",
+                          std::move(operation) + " requires committed Room presentation"));
     if (m_services != nullptr)
         return core::Result<void, core::Diagnostics>::success();
     return core::Result<void, core::Diagnostics>::failure(

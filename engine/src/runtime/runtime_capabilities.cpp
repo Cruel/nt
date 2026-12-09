@@ -55,6 +55,12 @@ ControllerCommandBatch::append(core::ControllerCommand command)
     using Result = core::Result<void, core::Diagnostics>;
     if (!m_input)
         return Result::failure(stale());
+    if (!m_input->commands.empty() &&
+        std::holds_alternative<core::ControllerTransition>(m_input->commands.back()))
+        return Result::failure({core::Diagnostic{
+            .code = "runtime.controller_transition_not_last",
+            .message =
+                "A Controller callback permits only one trailing Flow or navigation transition"}});
     if (m_input->commands.size() >= RuntimeBudgetConfiguration{}.command_limit)
         return Result::failure(
             {core::Diagnostic{.code = "runtime.command_budget_exhausted",
@@ -96,6 +102,24 @@ RuntimeCapabilitySet::buffer_controller_state(RuntimeCapabilityGroup group,
     if (!checked)
         return checked;
     return m_controller_batch->append(core::ControllerCommand{std::move(command)});
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_transition(RuntimeCapabilityGroup group,
+                                                   core::ControllerTransition transition) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(group))
+        return Result::failure(denied("Controller transition"));
+    const auto* gateway = command_gateway(group);
+    if (!gateway || !gateway->active(generation()))
+        return Result::failure(stale());
+    auto checked = gateway->validate_controller_transition(transition);
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(core::ControllerCommand{std::move(transition)});
 }
 
 core::Result<const RuntimeQueryProvider*, core::Diagnostics>
@@ -531,6 +555,9 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::move_interactable_of
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_navigation(core::compiled::RoomExitRef exit) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Room,
+                                            core::ControllerNavigate{std::move(exit)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Room, "Room navigation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_navigation(std::move(exit));
@@ -540,6 +567,9 @@ RuntimeCapabilitySet::request_navigation(core::compiled::RoomExitRef exit) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_transient(core::SceneId scene) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerStartTransient{std::move(scene)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "transient Scene start"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_transient(std::move(scene));
@@ -549,6 +579,9 @@ RuntimeCapabilitySet::request_transient(core::SceneId scene) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_transient(core::DialogueId dialogue) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerStartTransient{std::move(dialogue)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "transient Dialogue start"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_transient(std::move(dialogue));
@@ -557,6 +590,9 @@ RuntimeCapabilitySet::request_transient(core::DialogueId dialogue) const
 
 core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_child(core::SceneId scene) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerCallChild{std::move(scene)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Flow, "child Scene call"),
         [&](RuntimeCommandGateway* gateway) { return gateway->request_child(std::move(scene)); });
@@ -565,6 +601,9 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_child(core::
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_child(core::DialogueId dialogue) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerCallChild{std::move(dialogue)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "child Dialogue call"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_child(std::move(dialogue));
@@ -574,6 +613,9 @@ RuntimeCapabilitySet::request_child(core::DialogueId dialogue) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_tail_replacement(core::FlowTarget target) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_transition(RuntimeCapabilityGroup::Flow,
+                                            core::ControllerReplaceFlow{std::move(target)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "Flow tail replacement"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_tail_replacement(std::move(target));

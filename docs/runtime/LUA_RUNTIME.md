@@ -29,11 +29,22 @@ transaction path validates buffered Property writes, authored transforms, Charac
 location changes, Stage mounts and removals, immediate Layout mounts and removals (including reserved
 slots), and persistent desired audio changes against a candidate `SessionState` and the live Stage
 occurrence registry before publishing the candidate. An invalid later command cannot commit an
-earlier Property write. A batch changing dynamic Stage mounts retains its entire predecessor for
-mandatory asset admission rollback. Lua gameplay reads use the committed state throughout the
-callback. Callback failure discards the buffer rather than submitting it. Drop placement, quantity
-and instance operations, one-shot audio, finite Layout fades, Composition Signals, and Flow or
-navigation commands are not yet admitted by this partial transaction path.
+earlier Property write. A batch changing dynamic Stage mounts, Layout mounts or desired audio retains
+its entire predecessor for mandatory asset admission rollback. Lua gameplay reads use the committed
+state throughout the callback. Callback failure discards the buffer rather than submitting it.
+
+`noveltea.navigation.via_exit` and `noveltea.flow.*` admit one trailing transition per callback;
+any further authoritative command returns an error. Transitions are validated without running Flow
+code on the candidate. Room navigation (including a directed Room replacement) retains the entire
+pre-batch state through before-hooks and mandatory asset admission. A false navigation guard rejects
+the batch without running the ordinary navigation rejection program. Controller callbacks are
+suspended while speculative Room state or a presentation admission is pending. External session
+services and finite Layout fades are unavailable during Room precommit. Child Flow calls require an
+unblocked caller, and replacements may not abandon a causal blocker. Non-Room Flow transitions
+commit their initial Flow state through presentation admission before running the new Flow; subsequent
+Scene/Dialogue instructions are separate runtime work. Drop placement, quantity and instance
+operations, one-shot audio, finite Layout fades, and Composition Signals are not yet admitted by
+this partial transaction path.
 
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,

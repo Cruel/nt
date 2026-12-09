@@ -457,6 +457,7 @@ private:
         m_scene_event_audio_operation_checker;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
     std::optional<core::SessionState> m_room_precommit_state;
+    bool m_controller_room_precommit = false;
     std::vector<core::SceneStageRoomPresentation> m_scene_stage_presentations;
     core::Diagnostics m_room_lifecycle_diagnostics;
     core::Diagnostics m_room_presentation_diagnostics;

@@ -486,6 +486,9 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     buffer_controller_state(RuntimeCapabilityGroup group,
                             core::ControllerStateCommand command) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_transition(RuntimeCapabilityGroup group,
+                                 core::ControllerTransition transition) const;
     [[nodiscard]] core::Result<const RuntimeQueryProvider*, core::Diagnostics>
     require_provider(RuntimeCapabilityGroup group, std::string_view operation) const;
     [[nodiscard]] core::Result<const RuntimeCommandGateway*, core::Diagnostics>
@@ -577,7 +580,7 @@ describe(RuntimeCapabilityProfile profile) noexcept
                 expression_queries | capability_bit(G::Presentation) | capability_bit(G::Audio),
                 capability_bit(G::Properties) | capability_bit(G::Interactable) |
                     capability_bit(G::Character) | capability_bit(G::Presentation) |
-                    capability_bit(G::Audio),
+                    capability_bit(G::Audio) | capability_bit(G::Room) | capability_bit(G::Flow),
                 false, false};
     case RuntimeCapabilityProfile::RoomComposition:
         return {profile, expression_queries, 0, false, true};

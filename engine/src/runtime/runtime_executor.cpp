@@ -1045,10 +1045,13 @@ void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
 
 void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) noexcept
 {
-    const bool room_navigation = m_pending_presentation_source_state &&
-                                 !m_pending_presentation_source_state->flow_stack().empty() &&
-                                 std::holds_alternative<core::RoomTransitionFrame>(
-                                     m_pending_presentation_source_state->flow_stack().back());
+    const bool room_navigation =
+        m_pending_presentation_source_state &&
+        ((!m_pending_presentation_source_state->flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(
+              m_pending_presentation_source_state->flow_stack().back())) ||
+         (!m_state.flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(m_state.flow_stack().back())));
     if (m_pending_presentation_source_state) {
         auto preserved_flow =
             preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
@@ -1062,8 +1065,10 @@ void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) no
     m_room_presentation = std::move(m_pending_presentation_source_room);
     m_room_presentation_locale = std::move(m_pending_presentation_source_locale);
     m_room_presentation_dirty = m_pending_presentation_source_dirty;
-    if (room_navigation)
+    if (room_navigation) {
         m_gateway.clear_transient_state();
+        m_pending_audio_operations.clear();
+    }
     commit_pending_presentation();
 }
 
@@ -1073,8 +1078,11 @@ void RuntimeExecutor::rollback_room_precommit() noexcept
         return;
     m_state = std::move(*m_room_precommit_state);
     m_room_precommit_state.reset();
+    m_controller_room_precommit = false;
+    m_gateway.set_controller_precommit(false);
     m_flow.abort_unpublished_navigation();
     m_gateway.clear_transient_state();
+    m_pending_audio_operations.clear();
 }
 
 core::Result<void, core::Diagnostics>

@@ -217,8 +217,26 @@ using ControllerStateCommand =
                  ControllerUnmountStage, ControllerMountLayout, ControllerUnmountLayout,
                  ControllerReservedLayout, ControllerSetAudio, ControllerRemoveAudio,
                  ControllerRemoveAudioPurpose>;
-using ControllerCommand =
-    std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand>;
+struct ControllerNavigate {
+    compiled::RoomExitRef exit;
+    bool operator==(const ControllerNavigate&) const = default;
+};
+struct ControllerStartTransient {
+    std::variant<SceneId, DialogueId> target;
+    bool operator==(const ControllerStartTransient&) const = default;
+};
+struct ControllerCallChild {
+    std::variant<SceneId, DialogueId> target;
+    bool operator==(const ControllerCallChild&) const = default;
+};
+struct ControllerReplaceFlow {
+    FlowTarget target;
+    bool operator==(const ControllerReplaceFlow&) const = default;
+};
+using ControllerTransition = std::variant<ControllerNavigate, ControllerStartTransient,
+                                          ControllerCallChild, ControllerReplaceFlow>;
+using ControllerCommand = std::variant<ControllerPropertyCommand, ControllerTransformCommand,
+                                       ControllerStateCommand, ControllerTransition>;
 struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;

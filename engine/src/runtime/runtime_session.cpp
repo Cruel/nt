@@ -559,6 +559,13 @@ const core::SessionState& RuntimeSession::presentation_state() const noexcept
     return m_kernel->state();
 }
 
+bool RuntimeSession::controller_snapshot_settled() const noexcept
+{
+    assert_owner_thread();
+    return !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation() &&
+           !m_pending_operation_publication;
+}
+
 core::Diagnostics RuntimeSession::settle_transaction()
 {
     // The execution fault is already reported. Re-projecting the same unsaveable state every frame
@@ -1275,14 +1282,19 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
         if (precommit && std::visit(
                              [](const auto& payload) {
                                  using T = std::decay_t<decltype(payload)>;
-                                 return std::is_same_v<T, NavigateRoomCommand> ||
-                                        std::is_same_v<T, StartTransientSceneCommand> ||
-                                        std::is_same_v<T, StartTransientDialogueCommand> ||
-                                        std::is_same_v<T, CallChildSceneCommand> ||
-                                        std::is_same_v<T, StartDetachedSceneCommand> ||
-                                        std::is_same_v<T, CallChildDialogueCommand> ||
-                                        std::is_same_v<T, TailReplaceFlowCommand> ||
-                                        std::is_same_v<T, RequestAutosaveCommand>;
+                                 if constexpr (std::is_same_v<T, UpsertMountedLayoutCommand>)
+                                     return payload.entrance.has_value();
+                                 else if constexpr (std::is_same_v<T, RemoveMountedLayoutCommand>)
+                                     return payload.exit.has_value();
+                                 else
+                                     return std::is_same_v<T, NavigateRoomCommand> ||
+                                            std::is_same_v<T, StartTransientSceneCommand> ||
+                                            std::is_same_v<T, StartTransientDialogueCommand> ||
+                                            std::is_same_v<T, CallChildSceneCommand> ||
+                                            std::is_same_v<T, StartDetachedSceneCommand> ||
+                                            std::is_same_v<T, CallChildDialogueCommand> ||
+                                            std::is_same_v<T, TailReplaceFlowCommand> ||
+                                            std::is_same_v<T, RequestAutosaveCommand>;
                              },
                              command->payload)) {
             diagnostics.push_back(
@@ -2179,6 +2191,9 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         has_blocking_diagnostic(result.diagnostics)) {
         // A rejected batch must not drain unrelated work, publish state, or
         // advance the playback observation counter.
+        m_transaction_impacts.clear();
+        m_transaction_elapsed = std::chrono::milliseconds{0};
+        result.budget = m_transaction_budget_outcome;
         m_dispatch_active = false;
         return result;
     }
@@ -2277,6 +2292,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_force_publication = true;
                     result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::StopRuntimeInput>) {
+                    m_kernel->rollback_room_precommit();
                     if (m_pending_operation_publication)
                         settle_presentation_publication(m_pending_operation_publication->operation,
                                                         false);
@@ -2914,7 +2930,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     // Validate in order without touching live state or any external service.
                     auto candidate = m_kernel->state();
                     core::PropertyResolver resolver(m_project, candidate);
+                    bool has_transition = false;
                     for (const auto& command : value.commands) {
+                        if (has_transition) {
+                            result.diagnostics = {diagnostic(
+                                "runtime.controller_transition_not_last",
+                                "Controller transition must be the last command in the batch")};
+                            return;
+                        }
                         auto changed = std::visit(
                             [&](const auto& item) -> core::Result<void, core::Diagnostics> {
                                 using Command = std::decay_t<decltype(item)>;
@@ -2931,6 +2954,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerStateCommand>) {
                                     return RuntimeCommandGateway::apply_controller_state_command(
+                                        m_project, candidate, item);
+                                } else if constexpr (std::is_same_v<Command,
+                                                                    core::ControllerTransition>) {
+                                    has_transition = true;
+                                    if (m_effective_gameplay_pause.paused)
+                                        return core::Result<void, core::Diagnostics>::failure(
+                                            {diagnostic("runtime.controller_transition_unavailable",
+                                                        "Gameplay is paused")});
+                                    return RuntimeCommandGateway::apply_controller_transition(
                                         m_project, candidate, item);
                                 } else {
                                     const auto* node = m_stage_occurrences.resolve(item.occurrence);
@@ -2973,11 +3005,20 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             return;
                         }
                     }
-                    // Keep the whole batch predecessor for mandatory Stage admission,
-                    // including commands preceding the Stage mount or removal.
-                    const bool stages_changed = candidate.desired_mounted_stages() !=
-                                                m_kernel->state().desired_mounted_stages();
-                    if (stages_changed) {
+                    const bool navigation = has_transition && !candidate.flow_stack().empty() &&
+                                            std::holds_alternative<core::RoomTransitionFrame>(
+                                                candidate.flow_stack().back());
+                    if (navigation) {
+                        // Room guards and before-hooks run on the candidate. Preserve the
+                        // predecessor of the whole callback, not only the Room switch.
+                        m_kernel->m_room_precommit_state = m_kernel->state();
+                        m_kernel->m_controller_room_precommit = true;
+                        m_kernel->gateway().set_controller_precommit(true);
+                    } else if (has_transition ||
+                               candidate.desired_mounted_stages() !=
+                                   m_kernel->state().desired_mounted_stages() ||
+                               candidate.mounted_layouts() != m_kernel->state().mounted_layouts() ||
+                               candidate.desired_audio() != m_kernel->state().desired_audio()) {
                         std::optional<core::RoomPresentationResolution> source_room;
                         if (m_kernel->room_presentation())
                             source_room = *m_kernel->room_presentation();
@@ -2987,6 +3028,16 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     }
                     m_kernel->state() = std::move(candidate);
                     record_structural_mutation();
+                    if (navigation) {
+                        result.diagnostics = run_kernel(result.events, result.observations);
+                        if (has_blocking_diagnostic(result.diagnostics)) {
+                            m_kernel->rollback_room_precommit();
+                            if (m_kernel->pending_presentation_operation())
+                                m_kernel->rollback_pending_presentation();
+                            result.events.clear();
+                            result.observations.clear();
+                        }
+                    }
                 } else if constexpr (std::is_same_v<T, core::CompositionSignalInput>) {
                     if ((value.operation || value.marker_index) &&
                         !m_presentation.consume_composition_marker(value)) {

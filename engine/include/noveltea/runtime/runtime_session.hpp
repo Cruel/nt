@@ -94,6 +94,7 @@ public:
     [[nodiscard]] const RuntimeCommandGateway& gateway() const noexcept;
 
     [[nodiscard]] bool explicit_gameplay_paused() const noexcept;
+    [[nodiscard]] bool controller_snapshot_settled() const noexcept;
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:

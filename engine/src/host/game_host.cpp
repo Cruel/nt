@@ -1372,7 +1372,8 @@ bool GameHost::advance(GameHostAdvanceInput input)
     auto clock_advance = submit_runtime_input(core::RuntimeInputMessage{core::AdvanceTimeInput{
         input.frame_clock.gameplay_delta, input.frame_clock.unscaled_presentation_delta}});
     if (m_lifecycle_state == LoadedGameLifecycleState::Running && m_runtime_publication &&
-        m_runtime_publication->stages && !mandatory_assets_pending()) {
+        m_runtime_publication->stages && !mandatory_assets_pending() &&
+        m_running_game->session().controller_snapshot_settled()) {
         const auto snapshot = m_runtime_publication->stages;
         const bool has_controllers = std::ranges::any_of(snapshot->stages, [](const auto& stage) {
             return std::ranges::any_of(stage.nodes, [](const auto& node) {
@@ -1406,7 +1407,8 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 enqueue_runtime_input(std::move(batch));
             (void)dispatch_pending_runtime_inputs();
         }
-    }
+    } else if (m_stage_controllers)
+        m_stage_controllers->clear_input();
     m_defer_presentation_flush = previous_defer_presentation_flush;
     return clock_advance.accepted() && pending_accepted;
 }
@@ -1430,8 +1432,8 @@ bool GameHost::route_stage_controller_key(core::StageControllerKey key, bool dow
 {
     if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
         !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
-        mandatory_assets_pending() || m_dependencies.host_values.host_suspended ||
-        m_backend_reset_active) {
+        mandatory_assets_pending() || !m_running_game->session().controller_snapshot_settled() ||
+        m_dependencies.host_values.host_suspended || m_backend_reset_active) {
         clear_stage_controller_input();
         return false;
     }
@@ -1461,8 +1463,8 @@ bool GameHost::route_stage_controller_pointer(const WorldPointerEvent& event,
 {
     if (!m_stage_controllers || !m_running_game || !m_runtime_publication ||
         !m_runtime_publication->stages || m_lifecycle_state != LoadedGameLifecycleState::Running ||
-        mandatory_assets_pending() || m_dependencies.host_values.host_suspended ||
-        m_backend_reset_active) {
+        mandatory_assets_pending() || !m_running_game->session().controller_snapshot_settled() ||
+        m_dependencies.host_values.host_suspended || m_backend_reset_active) {
         clear_stage_controller_input();
         return false;
     }
@@ -1501,7 +1503,8 @@ bool GameHost::dispatch_pending_runtime_inputs()
         // cut awaits mandatory resources. Preserve their FIFO order and
         // delivery token until the candidate has settled.
         if (defer_remaining ||
-            (m_runtime_presentation.mandatory_assets_pending() &&
+            ((m_runtime_presentation.mandatory_assets_pending() ||
+              !m_running_game->session().controller_snapshot_settled()) &&
              (std::holds_alternative<core::CompositionSignalInput>(pending_input.input) ||
               std::holds_alternative<core::ControllerCommandBatchInput>(pending_input.input)))) {
             defer_remaining = true;

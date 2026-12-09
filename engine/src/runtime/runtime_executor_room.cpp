@@ -289,8 +289,10 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
     auto fault = [this](core::Diagnostics diagnostics) -> std::optional<core::FlowRunOutcome> {
         const auto copy = diagnostics;
         const bool precommit = room_precommit_active();
+        const bool controller_precommit = m_controller_room_precommit;
         rollback_room_precommit();
-        if (!precommit || !std::holds_alternative<core::RoomMode>(m_state.mode()))
+        if (!controller_precommit &&
+            (!precommit || !std::holds_alternative<core::RoomMode>(m_state.mode())))
             (void)m_flow.fault(std::move(diagnostics));
         return core::FlowFaultOutcome{copy};
     };
@@ -413,6 +415,9 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
     };
     auto reject_navigation =
         [&](core::RoomRejectionStage stage) -> std::optional<core::FlowRunOutcome> {
+        if (m_controller_room_precommit)
+            return fault(execution_error("runtime.controller_navigation_rejected",
+                                         "A Room guard rejected the Controller navigation batch"));
         auto finalized = m_flow.finalize_room_rejection(transition.position, stage);
         if (!finalized)
             return fault(finalized.error());
@@ -723,6 +728,8 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
                                                std::nullopt, false, std::nullopt},
                 source_state, source_room);
             m_room_precommit_state.reset();
+            m_controller_room_precommit = false;
+            m_gateway.set_controller_precommit(false);
             return core::FlowPresentationBoundaryOutcome{};
         }
 
@@ -757,6 +764,8 @@ std::optional<core::FlowRunOutcome> RuntimeExecutor::run_room_unit(std::string_v
                 policy.material, policy.camera_stage, policy.camera_track, policy.easing},
             source_state, source_room);
         m_room_precommit_state.reset();
+        m_controller_room_precommit = false;
+        m_gateway.set_controller_precommit(false);
         return core::FlowBlockedOutcome{*m_state.blocker()};
     }
     case core::RoomTransitionStage::Complete: {

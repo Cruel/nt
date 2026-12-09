@@ -58,6 +58,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
+    void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }
     void invalidate() noexcept { m_active = false; }
     [[nodiscard]] bool active(CapabilityGeneration generation) const noexcept override
     {
@@ -77,6 +78,11 @@ public:
     [[nodiscard]] static core::Result<void, core::Diagnostics>
     apply_controller_state_command(const core::CompiledProject& project, core::SessionState& state,
                                    const core::ControllerStateCommand& command);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_transition(const core::ControllerTransition& transition) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_transition(const core::CompiledProject& project, core::SessionState& state,
+                                const core::ControllerTransition& transition);
 
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;
@@ -373,6 +379,7 @@ private:
     MutationImpactJournal m_mutations;
     CapabilityGeneration m_generation;
     bool m_active = true;
+    bool m_controller_precommit = false;
 };
 
 } // namespace noveltea::runtime

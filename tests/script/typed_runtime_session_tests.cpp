@@ -1680,6 +1680,157 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     CHECK(fixture.session->presentation_state().desired_audio() != audio_before);
 }
 
+TEST_CASE("Stage Controller trailing navigation rolls back the entire callback on rejection")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        document["settings"]["roomNavigationTransition"] = {
+            {"kind", "cut"}, {"durationMs", 0}, {"color", nullptr}, {"skippable", true}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller-before-enter"},
+             {"source",
+              {{"kind", "inline-lua"},
+               {"source", "return {run=function() assert(Game.set_prop('ratio', 0.875)); "
+                          "assert(not audio.play('audio-voice', 'voice')) end}"}}}});
+        for (auto& room : document["definitions"]["rooms"])
+            if (room["id"] == "hall")
+                room["scriptHooks"].push_back(
+                    {{"hook", "before-enter"},
+                     {"handler",
+                      {{"module", {{"kind", "script"}, {"id", "controller-before-enter"}}},
+                       {"export", "run"}}}});
+        for (auto& stage : document["stages"])
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto flag = make_id<core::PropertyIdTag>("flag");
+    const auto ratio = make_id<core::PropertyIdTag>("ratio");
+    const auto start = make_id<core::RoomIdTag>("start");
+    const auto hall = make_id<core::RoomIdTag>("hall");
+    auto& gateway = fixture.session->gateway();
+    const auto count_before = gateway.global_property(count).value();
+    const auto flag_before = gateway.global_property(flag).value();
+    const auto ratio_before = gateway.global_property(ratio).value();
+    const auto audio_before = fixture.presentation.audio_operations.size();
+    const auto visits_before = fixture.session->presentation_state().room_visits(hall);
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    const auto invoke = [&](std::string source) {
+        return controllers.invoke_controller_callback(
+            environment.value(),
+            {.source = std::move(source), .chunk_name = "controller-navigation"}, issuer,
+            core::ControllerCommandBatchInput{camera.occurrence, camera.key, {}});
+    };
+    auto blocked = invoke(R"(
+        assert(Game.set_prop('count', 99))
+        assert(Game.set_prop('flag', false))
+        assert(noveltea.navigation.via_exit('start', 'north-exit'))
+        assert(not Game.set_prop('count', 100))
+        assert(not noveltea.navigation.via_exit('start', 'north-exit'))
+    )");
+    if (!blocked)
+        UNSCOPED_INFO(blocked.error().message);
+    REQUIRE(blocked);
+    REQUIRE(blocked.value().batch);
+    REQUIRE(blocked.value().batch->commands.size() == 3);
+    auto guard_rejected = fixture.session->dispatch(*blocked.value().batch);
+    CHECK(guard_rejected.disposition == runtime::RuntimeInputDisposition::Failed);
+    CHECK(diagnostics_have_code(guard_rejected.diagnostics,
+                                "runtime.controller_navigation_rejected"));
+    CHECK_FALSE(guard_rejected.publication);
+    CHECK(gateway.global_property(count).value() == count_before);
+    CHECK(gateway.global_property(flag).value() == flag_before);
+    REQUIRE(std::holds_alternative<core::RoomMode>(fixture.session->presentation_state().mode()));
+    CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == start);
+    auto transient = invoke("assert(Game.set_prop('count', 456)); "
+                            "assert(noveltea.flow.start_transient_scene('opening')); "
+                            "assert(not noveltea.navigation.via_exit('start', 'north-exit'))");
+    if (!transient)
+        UNSCOPED_INFO(transient.error().message);
+    REQUIRE(transient);
+    REQUIRE(transient.value().batch);
+    fixture.presentation.defer_operation_publication = true;
+    auto scene_candidate = fixture.session->dispatch(*transient.value().batch);
+    for (const auto& diagnostic : scene_candidate.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(scene_candidate.diagnostics.empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    REQUIRE_FALSE(fixture.session->presentation_state().flow_stack().empty());
+    const auto* scene =
+        std::get_if<core::SceneFrame>(&fixture.session->presentation_state().flow_stack().back());
+    REQUIRE(scene);
+    CHECK(scene->position.stage_initialized);
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{456}});
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->presentation_state().flow_stack().empty());
+    CHECK(gateway.global_property(count).value() == count_before);
+    CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == start);
+    fixture.presentation.defer_operation_publication = false;
+    auto buffered = invoke(R"(
+        local before = Game.prop('count')
+        assert(Game.set_prop('count', 123))
+        assert(Game.set_prop('flag', true))
+        assert(noveltea.navigation.via_exit('start', 'north-exit'))
+        assert(not noveltea.flow.start_transient_scene('opening'))
+        assert(not noveltea.stages.unmount('overlay', {owner='session'}))
+        assert(Game.prop('count') == before)
+    )");
+    if (!buffered)
+        UNSCOPED_INFO(buffered.error().message);
+    REQUIRE(buffered);
+    REQUIRE(buffered.value().batch);
+    REQUIRE(buffered.value().batch->commands.size() == 3);
+    auto invalid = *buffered.value().batch;
+    invalid.commands.emplace_back(core::ControllerPropertyCommand{
+        std::nullopt, count, core::RuntimeValue{std::int64_t{555}}});
+    auto rejected = fixture.session->dispatch(invalid);
+    CHECK(rejected.disposition == runtime::RuntimeInputDisposition::Failed);
+    CHECK(diagnostics_have_code(rejected.diagnostics, "runtime.controller_transition_not_last"));
+    CHECK(gateway.global_property(count).value() == count_before);
+    CHECK(gateway.global_property(flag).value() == flag_before);
+    fixture.presentation.defer_operation_publication = true;
+    auto pending = fixture.session->dispatch(*buffered.value().batch);
+    for (const auto& diagnostic : pending.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    CHECK_FALSE(fixture.session->controller_snapshot_settled());
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+    CHECK(gateway.global_property(ratio).value() == core::RuntimeValue{0.875});
+    CHECK(fixture.presentation.audio_operations.size() == audio_before);
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    CHECK(fixture.session->controller_snapshot_settled());
+    CHECK(gateway.global_property(count).value() == count_before);
+    CHECK(gateway.global_property(flag).value() == flag_before);
+    CHECK(gateway.global_property(ratio).value() == ratio_before);
+    CHECK(fixture.session->presentation_state().room_visits(hall) == visits_before);
+    CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == start);
+    fixture.presentation.defer_operation_publication = false;
+    auto accepted = fixture.session->dispatch(*buffered.value().batch);
+    REQUIRE(accepted.diagnostics.empty());
+    // The fixture's After Leave hook runs only after admission and writes count = 3.
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{3}});
+    CHECK(gateway.global_property(flag).value() == core::RuntimeValue{true});
+    CHECK(gateway.global_property(ratio).value() == core::RuntimeValue{0.875});
+    CHECK(fixture.presentation.audio_operations.size() == audio_before);
+    CHECK(fixture.session->presentation_state().room_visits(hall) == visits_before + 1);
+    CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == hall);
+}
+
 TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
