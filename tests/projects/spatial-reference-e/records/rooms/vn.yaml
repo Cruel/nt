@@ -46,6 +46,9 @@ data:
                 maskIndex: 80
                 highlight: {kind: material, materialApplication: {material: highlight, parameters: {}, textures: {}}}
               - {id: hidden-door, shape: bounds, hitTolerance: 6, alphaMask: mask, maskMode: indexed, maskIndex: 220}
+          - id: ornament
+            transform: {position: [1680, 80, 0]}
+            composition: ornament
         cast:
           - {id: guide, node: [guide], character: guide, condition: {kind: variable-comparison, variable: guide-visible, operator: truthy}}
   dropSurfaces:

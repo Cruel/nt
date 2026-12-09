@@ -34,6 +34,7 @@ POINTERS = {
     "e-continuity": [(frame + offset, action, 80, 500)
                      for frame in (35,)
                      for offset, action in ((0, "down"), (1, "up"))],
+    "e-track-pause": [(25, "down", 80, 500), (26, "up", 80, 500)],
     "e-drop": [(frame + offset, action, 80, 500)
                for frame in (25, 65)
                for offset, action in ((0, "down"), (1, "up"))],
@@ -84,6 +85,7 @@ POINTERS = {
 # Debug-player input schedule: each position goes through the normal queued
 # Stage transform command, not a renderer-side override.
 POSITIONS = {
+    "e-scenes": [(18, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
     "e-rollback": [(18, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
     "e-drop": [(15, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
     "e-continuity": [(18, "mansion-floor", "kitchen-box", -2, 0.5, 0),
@@ -104,11 +106,22 @@ VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures",
               "d-portrait-replay")
 E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
-              "e-rollback")
+              "e-rollback", "e-scenes", "e-track-pause")
 ACTIONS = {
     "e": [(119, "observe")],
     "e-navigate": [(119, "observe")],
     "e-mask-gap": [(119, "observe")],
+    "e-track-pause": [(5, "navigate:kitchen"), (15, "continue"), (20, "navigate:dining"),
+                      (35, "continue"), (40, "observe"), (45, "navigate:kitchen"),
+                      (60, "pause"), (62, "observe"), (75, "observe"), (90, "resume"),
+                      (100, "observe"), (140, "observe"), (145, "continue"), (150, "observe")],
+    "e-scenes": [(5, "navigate:kitchen"), (15, "continue"), (22, "observe-stages"),
+                 (25, "inspect-feature:kitchen:inherited"), (45, "observe-stages"),
+                 (50, "skip"), (60, "observe-stages"),
+                 (65, "inspect-feature:kitchen:staged"), (70, "observe-stages"),
+                 (75, "skip"), (85, "observe-stages"),
+                 (90, "inspect-feature:kitchen:blank"), (95, "observe-stages"),
+                 (100, "skip"), (110, "observe-stages")],
     "e-rollback": [(5, "navigate:kitchen"), (15, "continue"), (23, "observe-stages"),
                    (25, "save"), (30, "navigate:dining"), (45, "continue"),
                    (50, "observe-stages"), (52, "save-slot:2"),
@@ -179,6 +192,8 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "e-track-pause": (65, 80, 105, 155),
+    "e-scenes": (120,),
     "e-transitions": (180,),
     "e-continuity": (170,),
     "e-drop": (120,),
@@ -1061,8 +1076,100 @@ def verify_e_rollback(directory, log):
     print("e-rollback: Drop rollback, semantic Drop replay and Room rollback: pass")
 
 
+def verify_e_scenes(directory, log):
+    scopes = {}
+    mounts = {}
+    for frame, stage, owner, visible in re.findall(
+            r"NOVELTEA_SMOKE_MOUNT frame=(\d+) stage=(\S+) owner=(\S+) viewport=([01])\n", log):
+        mounts.setdefault(int(frame), []).append((stage, owner, int(visible)))
+    for frame, stage, owner, node, occurrence, visible, camera, position in re.findall(
+            r"NOVELTEA_SMOKE_SCOPE frame=(\d+) stage=(\S+) owner=(\S+) node=(\S+) "
+            r"occurrence=(\d+) visible=([01]) camera=([01]) position=(\S+)\n", log):
+        key = (int(frame), stage, owner, node)
+        if key in scopes:
+            raise RuntimeError(f"e-scenes: duplicate node {key}")
+        scopes[key] = (int(occurrence), int(visible), int(camera),
+                       tuple(map(float, position.split(","))))
+    def node(frame, name, owner="continuous"):
+        return scopes[(frame, "mansion-floor", owner, name)]
+    original = node(22, "kitchen-box")
+    if original[3] != (-2., .5, 0.):
+        raise RuntimeError("e-scenes: initial durable override missing")
+    for frame, scene in ((22, "-"), (45, "inherited"), (60, "-"), (70, "staged-room"),
+                         (85, "-"), (95, "blank"), (110, "-")):
+        if not re.search(rf"NOVELTEA_SMOKE_OBSERVE frame={frame} room=kitchen scene={scene} next=\S+\n", log):
+            raise RuntimeError(f"e-scenes: gameplay Room or scene changed unexpectedly at {frame}")
+        expected = [("mansion-floor", "continuous", int(scene not in ("staged-room", "blank"))),
+                    ("mansion-overlay", "continuous", int(scene not in ("staged-room", "blank")))]
+        actual = mounts[frame]
+        if scene == "staged-room":
+            expected += [("mansion-overlay", "scene:staged-room", 1),
+                         ("mansion-floor", "scene:staged-room", 1)]
+        if scene == "blank":
+            if len(actual) != 3 or actual[-1][1:] != ("scene:blank", 1):
+                raise RuntimeError("e-scenes: blank invocation did not isolate its own viewport")
+            expected.append(actual[-1])
+        if actual != expected:
+            raise RuntimeError(f"e-scenes: unexpected mounted stack at {frame}: {actual}")
+        box = node(frame, "kitchen-box")
+        if box[:3] != original[:3] or box[3] != ((2., .5, 0.) if frame == 45 else original[3]):
+            raise RuntimeError(f"e-scenes: inherited override leaked or remounted at {frame}")
+        if node(frame, "cam-kitchen")[2] != int(scene not in ("staged-room", "blank")):
+            raise RuntimeError(f"e-scenes: current Room camera visibility wrong at {frame}")
+        if node(frame, "resolve-marker")[1] != 0:
+            raise RuntimeError(f"e-scenes: staged Room resolve leaked at {frame}")
+    staged = node(70, "kitchen-box", "scene:staged-room")
+    if staged[0] == original[0] or staged[3] != (-1.5, 0., 0.):
+        raise RuntimeError("e-scenes: staged Room borrowed continuous override/occurrence")
+    if (node(70, "cam-dining", "scene:staged-room")[2] != 1
+            or node(70, "resolve-marker", "scene:staged-room")[1] != 1):
+        raise RuntimeError("e-scenes: staged Camera or Room resolve incorrect")
+    if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS['e-scenes'])}" not in log:
+        raise RuntimeError("e-scenes: incomplete scene schedule")
+    verify_regions(directory / "frame.ppm", [("restored Kitchen overlay", 160, 20, (67, 108, 157))])
+    print("e-scenes: inherited overlay, isolated staged Room and blank Stage, exact restoration: pass")
+
+
+def verify_e_track_pause(directory):
+    centers = {}
+    for frame in CAPTURE_FRAMES["e-track-pause"]:
+        log = verify_actions(directory, "e-track-pause", frame)
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room=kitchen scene=- next=-\n" not in log:
+            raise RuntimeError(f"e-track-pause: wrong destination at {frame}")
+        if frame != 155:
+            if f"NOVELTEA_SMOKE_CHECKPOINT_ISSUE frame={frame} code=checkpoint.flow_not_serializable\n" not in log:
+                raise RuntimeError(f"e-track-pause: transition settled prematurely at {frame}")
+        elif f"NOVELTEA_SMOKE_CHECKPOINT frame={frame} ready=1 distance=0\n" not in log:
+            raise RuntimeError("e-track-pause: transition did not settle after resume")
+        width, pixels = read_ppm(directory / f"frame-{frame}.ppm")
+        def center(y0, y1, color):
+            xs = [i % width for i in range(y0 * width, y1 * width)
+                  if tuple(pixels[3*i:3*i+3]) == color]
+            if len(xs) < 100:
+                raise RuntimeError(f"e-track-pause: missing landmark at {frame}")
+            return sum(xs) / len(xs)
+        # Fixed textured box and unscaled ambient white marker occupy disjoint
+        # vertical bands. The first measures the actual rendered Camera;
+        # the second measures ambient progression while that Camera is held.
+        centers[frame] = (center(260, 455, (230, 138, 40)),
+                          center(155, 250, (255, 255, 255)))
+    held, later, resumed, settled = (centers[n] for n in (65, 80, 105, 155))
+    if abs(held[0] - later[0]) > 1 or abs(held[1] - later[1]) < 10:
+        raise RuntimeError(f"e-track-pause: clock domains not independent: {centers}")
+    # 15 gameplay frames after resume at 60 Hz advance the linear Camera
+    # track by roughly half a world unit. A catch-up dt spike would jump to
+    # the endpoint instead of taking the next quarter-second sample.
+    if not 55 <= resumed[0] - held[0] <= 85 or abs(settled[0] - 569.5) > 3:
+        raise RuntimeError(f"e-track-pause: resumed Camera pose or endpoint wrong: {centers}")
+    (directory / "pause-clock-samples.json").write_text(json.dumps(centers, indent=2) + "\n")
+    print("e-track-pause: CameraTrack held, unscaled ambient advanced, no resume spike, endpoint settled: pass")
+
+
 def verify(output, variant):
     directory = output / variant
+    if variant == "e-track-pause":
+        verify_e_track_pause(directory)
+        return
     if variant in E_VARIANTS:
         log = (directory / "player-stderr.log").read_text()
         if "ERROR: [runtime:update-presentation]" in log:
@@ -1075,6 +1182,9 @@ def verify(output, variant):
             return
         if variant == "e-rollback":
             verify_e_rollback(directory, log)
+            return
+        if variant == "e-scenes":
+            verify_e_scenes(directory, log)
             return
         if variant == "e-transitions":
             expected = {40: "dining", 80: "kitchen", 100: "dining",

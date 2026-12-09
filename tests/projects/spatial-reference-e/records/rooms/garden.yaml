@@ -13,5 +13,6 @@ data:
             bounds: {x: 0, "y": 0, width: 1920, height: 1080}
             visualColor: "#318354"
   exits:
+    - {id: scrub, label: Camera scrub gallery, direction: north, target: scrub-gallery}
     - {id: kitchen, label: Remount mansion, direction: south, target: kitchen}
     - {id: vn, label: Return to novel, direction: west, target: vn}

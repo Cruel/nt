@@ -1,0 +1,9 @@
+id: scrub-gallery
+label: Camera scrub gallery
+data:
+  displayName: Camera scrub gallery
+  description: {source: {kind: inline, text: "Standalone CameraTrack demonstration."}}
+  stages:
+    - {slotId: world, stage: camera-scrub}
+  exits:
+    - {id: garden, label: Return to garden, direction: south, target: garden}

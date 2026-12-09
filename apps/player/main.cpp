@@ -215,10 +215,18 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         const auto& snapshot = *publication->stages;
         for (std::size_t index = 0; index < snapshot.stages.size(); ++index) {
             const auto& stage = snapshot.stages[index];
-            if (!std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner))
-                continue;
-            std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE frame=%u index=%zu stage=%s\n", action.frame,
-                         index, stage.stage.text().c_str());
+            const auto* scene_owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);
+            const bool continuous =
+                std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner);
+            const auto owner = scene_owner  ? "scene:" + scene_owner->scene.text()
+                               : continuous ? std::string("continuous")
+                                            : std::string("other");
+            std::fprintf(stderr, "NOVELTEA_SMOKE_MOUNT frame=%u stage=%s owner=%s viewport=%d\n",
+                         action.frame, stage.stage.text().c_str(), owner.c_str(),
+                         core::stage_has_visible_viewport(stage) ? 1 : 0);
+            if (continuous)
+                std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE frame=%u index=%zu stage=%s\n",
+                             action.frame, index, stage.stage.text().c_str());
             for (const auto& node : stage.nodes) {
                 if (node.parent || node.key.address.terminal.size() != 1)
                     continue;
@@ -229,6 +237,22 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
                 const bool camera = std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
                     return output.stage == stage.key && output.camera == node.occurrence;
                 });
+                const bool visible_camera =
+                    std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                        return output.stage == stage.key && output.camera == node.occurrence &&
+                               viewport && viewport->visible;
+                    });
+                const auto effective = position.value_or(node.authored_transform.position);
+                std::fprintf(stderr,
+                             "NOVELTEA_SMOKE_SCOPE frame=%u stage=%s owner=%s node=%s "
+                             "occurrence=%llu visible=%d camera=%d position=%.9g,%.9g,%.9g\n",
+                             action.frame, stage.stage.text().c_str(), owner.c_str(), id.c_str(),
+                             static_cast<unsigned long long>(node.occurrence.number()),
+                             core::stage_node_visible(stage, node) ? 1 : 0, visible_camera ? 1 : 0,
+                             effective.x, effective.y, effective.z);
+                if (!continuous)
+                    continue;
                 std::fprintf(stderr,
                              "NOVELTEA_SMOKE_NODE frame=%u stage=%s node=%s occurrence=%llu "
                              "visible=%d camera=%d override=%d position=%.9g,%.9g,%.9g\n",

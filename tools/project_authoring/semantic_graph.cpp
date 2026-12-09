@@ -3180,14 +3180,20 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 if (query_records.erase(owner))
                     pending.push_back(owner);
             }
-            // Static Stage previews never dispatch Input Regions. The target
-            // identity must exist, but its Room's exits, mounts, and gameplay
-            // references do not become part of the presentation closure.
+            // Static Stage previews never dispatch Input Regions or evaluate
+            // Character world locations. A cast Character's initial Room
+            // is an identity dependency, not a presentation dependency:
+            // following it would pull unrelated Rooms and their Stages into
+            // the single-Stage document (and can cycle back to its owner).
+            // Focused Room documents still admit the world state below.
             if (subject != "room" && owner.starts_with("rooms/") &&
                 (member_string(edge, "sourcePath").find("/inputRegion/target") !=
                      std::string::npos ||
                  (member_string(edge, "sourcePath").find("/inputRegions/") != std::string::npos &&
-                  member_string(edge, "sourcePath").find("/target") != std::string::npos))) {
+                  member_string(edge, "sourcePath").find("/target") != std::string::npos) ||
+                 (member_string(edge, "sourcePath").starts_with("/characters/") &&
+                  member_string(edge, "sourcePath").find("/initialWorldState/location/room") !=
+                      std::string::npos))) {
                 identity_owners.insert(owner);
                 return true;
             }

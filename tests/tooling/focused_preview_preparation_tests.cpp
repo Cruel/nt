@@ -391,10 +391,6 @@ traits: []
 localProperties: []
 data:
   displayName: Room hall
-  presentationSpace:
-    size: {width: 1920, height: 1080}
-    defaultView:
-      center: {x: 960, "y": 540}
   stages:
     - inline:
         id: foreground

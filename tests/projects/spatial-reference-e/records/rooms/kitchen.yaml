@@ -14,6 +14,9 @@ data:
     - {slotId: world, node: {compositionInstances: [], terminal: [input-box]}, regionId: inspect, target: {kind: owner-feature, featureId: stove}}
   features:
     - {id: stove, label: Stove, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: inherited, label: Inherited Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: staged, label: Staged Room Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: blank, label: Blank Scene, traits: [], localProperties: [], defaultProperties: [], inventories: []}
   exits:
     - id: dining
       label: Blend to dining

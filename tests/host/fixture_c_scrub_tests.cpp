@@ -241,6 +241,74 @@ TEST_CASE("Fixture C focused presenter random access pixel readback", "[fixture-
     }
 }
 
+TEST_CASE("Fixture E inline and standalone Stage absolute scrub", "[.][fixture-e][gpu]")
+{
+    const auto* directory = std::getenv("NOVELTEA_FIXTURE_E_FOCUSED");
+    const auto* output = std::getenv("NOVELTEA_FIXTURE_E_SAMPLES");
+    REQUIRE(directory);
+    REQUIRE(output);
+    const std::filesystem::path root(directory);
+    auto decoded = core::editor::decode_focused_editor_document_request_text(
+        load_json(root / "focused-document.json").dump());
+    REQUIRE(decoded);
+    auto request = std::move(decoded).value();
+    REQUIRE_FALSE(request.static_only);
+    REQUIRE_FALSE(request.room_adapter);
+    const auto generation = request.apply_sequence;
+    Engine engine;
+    EngineShutdown shutdown{engine};
+    const std::filesystem::path runtime_assets{NOVELTEA_TEST_RUNTIME_ASSET_ROOT};
+    REQUIRE(EngineTooling::initialize(engine,
+                                      {.title = "Fixture E focused scrub",
+                                       .width = 1280,
+                                       .height = 720,
+                                       .resizable = false,
+                                       .vsync = false},
+                                      {.system_asset_root = runtime_assets / "system",
+                                       .project_asset_root = root,
+                                       .load_title_screen = false,
+                                       .enable_audio = false},
+                                      {.fixed_delta_seconds = 1.0 / 60.0, .preview_widget = true}));
+    auto& preview = EngineTooling::preview(engine);
+    REQUIRE(preview.apply_focused_editor_document(std::move(request)));
+    for (int frame = 0; frame < 240 && !EngineTooling::focused_stage_view(engine); ++frame)
+        REQUIRE(engine.tick());
+    for (const auto& diagnostic : preview.preview_diagnostics())
+        INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(EngineTooling::focused_stage_view(engine));
+    SDL_Event pointer{};
+    pointer.type = SDL_EVENT_MOUSE_MOTION;
+    pointer.motion.x = 1200;
+    pointer.motion.y = 80;
+    REQUIRE(SDL_PushEvent(&pointer));
+    const std::array<std::uint64_t, 4> times{0, 1000, 500, 1000};
+    std::optional<RendererScreenshotCapture> endpoint;
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        REQUIRE(
+            EngineTooling::set_focused_preview_sample_time(engine, {generation, i + 1, times[i]}));
+        REQUIRE(engine.tick());
+        const auto image = capture(engine, i + 1);
+        REQUIRE(EngineTooling::focused_stage_sampled_frame(engine));
+        for (const auto& sampled : EngineTooling::focused_stage_sampled_frame(engine)->outputs)
+            CHECK_FALSE(sampled.reactive_visual_only);
+        CHECK(preview.events().empty());
+        if (times[i] == 1000) {
+            if (endpoint)
+                CHECK(image.pixels == endpoint->pixels);
+            else
+                endpoint = image;
+        }
+        std::ofstream file(std::filesystem::path(output) / (std::to_string(i) + ".rgba"),
+                           std::ios::binary);
+        for (std::uint32_t row = 0; row < image.height; ++row) {
+            const auto source = image.yflip ? image.height - 1 - row : row;
+            file.write(reinterpret_cast<const char*>(image.pixels.data() + source * image.pitch),
+                       image.width * 4);
+        }
+        REQUIRE(file.good());
+    }
+}
+
 TEST_CASE("Focused Typography playback uses native page and hard-wait state",
           "[.][typography-preview][gpu]")
 {

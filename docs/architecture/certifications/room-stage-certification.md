@@ -17,7 +17,7 @@ The authored cases include:
 | Shared continuous World3D and Canvas2D stack, reordered mounts, camera inheritance, reset and unmount | Rooms `kitchen`, `dining`, `landing`, `garden` | Development: live identity, order, selected Camera, reset, unmount and durable override restoration passed |
 | Reachability and shared scenery | Kitchen/dining/landing, `scenery` instance | Development: sibling Drop presence passed; reachability and relocation witnesses incomplete |
 | Stage then Room resolve | `resolve-hooks.lua` | Development: live visibility precedence passed |
-| Isolated Scene Stage modes | `inherited`, `staged-room`, `blank` | Authored; invocation and isolation witnesses incomplete |
+| Isolated Scene Stage modes | `inherited`, `staged-room`, `blank` | Development: `e-scenes` verifies invocation-local override, independent staged occurrence, hidden blank viewport, and restoration of the original continuous Stage |
 | Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Development: typed navigation, in-flight barriers and settled checkpoints after host Skip passed; mid-flight pixels, cancellation and lease witnesses incomplete |
 | Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Development: semantic UV and slot Drops passed; 3D picking witnesses incomplete |
 
@@ -61,13 +61,46 @@ inventory, not a passing test result or proof that behavior is preserved.
 | --- | --- | --- |
 | Save/load | `e-continuity`, `e-drop`: durable continuous owner/transform, fresh occurrences, exact placement, RNG and Room visits restored | Exact-revision domain/player qualification; explicit lifecycle hook count |
 | Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Exact-revision runtime suite |
-| Preview scrub | Static CLI Room and Stage renders succeeded | Deterministic focused scrub, CameraTrack motion and mid-flight samples, neutral drivers and signal checks |
+| Preview scrub | `room_stage_scrub.py`: actual focused presenter and static CLI absolute-time landmark samples, repeat equality, neutral drivers, no gameplay events, exact standalone Stage pixel parity; Composition render | Exact-revision qualification |
 | Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | Exact completion/lease/camera endpoint comparison, cancellation |
 | Deterministic replay | Authored `drop-route` and `e-rollback`: semantic Drop repeated after checkpoint restoration, exact saved state | Click, distant interaction and off-screen relocation replay |
-| Pause clocks | Authored Gameplay and Unscaled tracks | Live pause/resume witness |
+| Pause clocks | `e-track-pause`: live CameraTrack freezes during Gameplay pause, Unscaled ambient motion advances, resume progresses without catch-up and settles | Exact-revision qualification |
 
 Development evidence is not final qualification. Static CLI rendering cannot
 prove a live Room transition or GPU lease retention.
+
+The focused scrub witness uses an admitted native prepared document and the
+actual focused presenter, not a substitute renderer:
+
+```sh
+xvfb-run -a python3 tests/native_cli/room_stage_scrub.py \
+  --cli build/issue-736-linux/tools/editor_tool/native-cli/noveltea \
+  --preparation build/issue-736-linux/tools/editor_tool/noveltea-focused-preparation-certify \
+  --harness build/issue-736-linux/tests/noveltea_fixture_c_scrub_tests \
+  --project tests/projects/spatial-reference-e \
+  --output build/reports/spatial-727-focused-scrub
+```
+
+Development report `build/reports/spatial-736-focused-scrub-development-2`
+contains `samples.json`, exact RGBA digests and prepared resources. Samples
+at 0, 1000, 500, 1000 ms give inline marker x positions 572.5, 772.5,
+672.5, 772.5 and standalone Camera landmark x positions 511, 768, 639.5,
+768. The standalone Stage CLI and focused images are byte-identical. Cast
+Character initial Room references are admitted as identities rather than
+following unrelated Room presentation dependencies into the Stage document.
+
+Development reports `build/reports/spatial-736-scenes-development` and
+`build/reports/spatial-736-pause-development` use package SHA-256
+`1fb492b5665146e122a3c056fb6f6c81a666827a06f78ef2c632d23d5337d7f0`.
+The Scene witness verifies retained occurrence identity, a temporary inherited
+transform, isolated staged Room Camera/occurrence and resolve state, and
+blank Scene visibility without destroying the Room Stage. The pause witness
+measures the fixed box at x=373.8838 at frames 65 and 80 while the ambient
+marker moves from x=665.4478 to 642.9682; after resume the box reaches
+x=443.2868 at frame 105 and x=569.5 at frame 155 with a settled checkpoint.
+These reports were produced during development, not from a clean exact-revision
+qualification build. Nonfatal RmlUI exit-array diagnostics during navigation
+remain to be investigated.
 
 ## Qualification record
 

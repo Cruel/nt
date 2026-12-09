@@ -1,0 +1,7 @@
+id: ornament
+label: Composed Canvas ornament
+data:
+  nodes:
+    - id: tile
+      bounds: {x: 0, "y": 0, width: 120, height: 120}
+      visualColor: "#83d7c0"
