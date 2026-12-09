@@ -26,6 +26,20 @@ POINTERS = {
                    (82, "up", 700, 200)],
     "e-mask-gap": [(80, "move", 590, 200), (81, "down", 590, 200),
                    (82, "up", 590, 200)],
+    # Skip through the ordinary host input router, which completes the
+    # presentation operation before delivering its typed runtime completion.
+    "e-transitions": [(frame + offset, action, 80, 500)
+                      for frame in (25, 65, 110, 130, 155)
+                      for offset, action in ((0, "down"), (1, "up"))],
+    "e-continuity": [(frame + offset, action, 80, 500)
+                     for frame in (35,)
+                     for offset, action in ((0, "down"), (1, "up"))],
+    "e-drop": [(frame + offset, action, 80, 500)
+               for frame in (25, 65)
+               for offset, action in ((0, "down"), (1, "up"))],
+    "e-rollback": [(frame + offset, action, 80, 500)
+                   for frame in (35,)
+                   for offset, action in ((0, "down"), (1, "up"))],
     "d-dialogue": [(10, "move", 320, 662), (11, "down", 320, 662),
                    (12, "up", 320, 662), (16, "down", 320, 662), (17, "up", 320, 662)],
     "d-portrait": [(20, "move", 380, 662), (21, "down", 380, 662), (22, "up", 380, 662),
@@ -70,6 +84,10 @@ POINTERS = {
 # Debug-player input schedule: each position goes through the normal queued
 # Stage transform command, not a renderer-side override.
 POSITIONS = {
+    "e-rollback": [(18, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
+    "e-drop": [(15, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
+    "e-continuity": [(18, "mansion-floor", "kitchen-box", -2, 0.5, 0),
+                     (105, "mansion-floor", "kitchen-box", -2, 0.5, 0)],
     "a-dolly": [(80 + i, "layered", "camera", 6 * i, 0, 0) for i in range(1, 21)],
     "b-cross": [(80 + i, "world", "billboard-behind", -1, 0, -1.5 + 0.15 * i)
                 for i in range(1, 21)],
@@ -85,8 +103,45 @@ C_VARIANTS = ("c-base", "c-scene-override", "c-scene-restore", "c-additive-move"
 VARIANTS = PHASE1_VARIANTS + C_VARIANTS
 D_VARIANTS = ("d", "d-world", "d-dialogue", "d-perf", "d-portrait", "d-textures",
               "d-portrait-replay")
-E_VARIANTS = ("e", "e-navigate", "e-mask-gap")
+E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", "e-drop",
+              "e-rollback")
 ACTIONS = {
+    "e": [(119, "observe")],
+    "e-navigate": [(119, "observe")],
+    "e-mask-gap": [(119, "observe")],
+    "e-rollback": [(5, "navigate:kitchen"), (15, "continue"), (23, "observe-stages"),
+                   (25, "save"), (30, "navigate:dining"), (45, "continue"),
+                   (50, "observe-stages"), (52, "save-slot:2"),
+                   (55, "inspect-feature:dining:table"), (60, "observe-stages"),
+                   (62, "save-slot:3"), (65, "load-slot:2"), (75, "continue"),
+                   (80, "observe-stages"), (82, "save-slot:4"),
+                   (85, "inspect-feature:dining:table"), (90, "observe-stages"),
+                   (92, "save-slot:5"), (95, "load"), (105, "continue"),
+                   (110, "observe-stages"), (112, "save-slot:6")],
+    "e-drop": [(5, "navigate:kitchen"), (20, "navigate:dining"),
+               (35, "continue"), (38, "observe-stages"),
+               (40, "inspect-feature:dining:table"), (45, "observe-stages"),
+               (50, "save"), (60, "navigate:kitchen"), (75, "continue"),
+               (80, "observe-stages"), (85, "load"), (95, "continue"),
+               (100, "observe-stages"), (105, "save-slot:2")],
+    "e-continuity": [
+        (5, "navigate:kitchen"), (15, "observe-stages"), (22, "observe-stages"),
+        (30, "navigate:dining"), (45, "continue"), (50, "observe-stages"),
+        (52, "save"), (55, "navigate:reenter"), (65, "observe-stages"),
+        (70, "navigate:inherit"), (80, "observe-stages"),
+        (85, "navigate:kitchen"), (95, "observe-stages"),
+        (98, "navigate:reset"), (103, "observe-stages"), (109, "observe-stages"),
+        (115, "navigate:garden"), (125, "observe-stages"),
+        (130, "navigate:kitchen"), (140, "observe-stages"),
+        (145, "load"), (155, "continue"), (160, "observe-stages"),
+    ],
+    "e-transitions": [(5, "navigate:kitchen"), (20, "navigate:dining"),
+                      (24, "observe"), (35, "continue"), (40, "observe"), (45, "save"),
+                      (60, "navigate:kitchen"), (64, "observe"), (75, "continue"), (80, "observe"),
+                      (85, "load"), (95, "continue"), (100, "observe"), (105, "navigate:kitchen"),
+                      (109, "observe"), (125, "navigate:wipe"), (129, "observe"),
+                      (140, "continue"), (145, "observe"), (150, "navigate:garden"), (154, "observe"),
+                      (165, "continue"), (170, "observe")],
     "d-dialogue": [(9, "observe"), (13, "observe"), (18, "observe"),
                    (20, "pause"), (21, "observe"), (59, "observe"), (60, "resume"),
                    (61, "observe"), (65, "save"), (70, "load"), (71, "observe"),
@@ -124,6 +179,10 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "e-transitions": (180,),
+    "e-continuity": (170,),
+    "e-drop": (120,),
+    "e-rollback": (120,),
     "d-dialogue": (95,),
     "d-portrait": (240,),
     "d-portrait-replay": (240,),
@@ -476,7 +535,7 @@ def capture_at(directory, player, variant, frame_limit, multiple):
         )
     if not screenshot.is_file():
         raise RuntimeError(f"{variant}: no player readback")
-    if variant in D_VARIANTS:
+    if variant in D_VARIANTS + E_VARIANTS:
         # Capture identity is not a claim that an arbitrary binary was built
         # from HEAD. The clean-revision qualification driver supplies that proof.
         def digest(path):
@@ -844,12 +903,200 @@ def verify_portrait_semantic_replay(directory):
             "repeatSemanticAndPixelsEqual": True, "observations": traces[1]}
 
 
+def verify_e_continuity(directory, log):
+    # Read committed runtime publications, not an independently re-lowered
+    # Stage or the ephemeral renderer representation.
+    nodes = {}
+    stages = {}
+    for frame, index, stage in re.findall(
+            r"NOVELTEA_SMOKE_STAGE frame=(\d+) index=(\d+) stage=(\S+)\n", log):
+        stages.setdefault(int(frame), []).append((int(index), stage))
+    for frame, stage, node, occurrence, visible, camera, override, position in re.findall(
+            r"NOVELTEA_SMOKE_NODE frame=(\d+) stage=(\S+) node=(\S+) occurrence=(\d+) "
+            r"visible=([01]) camera=([01]) override=([01]) position=(\S+)\n", log):
+        key = (int(frame), stage, node)
+        if key in nodes:
+            raise RuntimeError(f"e-continuity: duplicate runtime node {key}")
+        nodes[key] = (int(occurrence), int(visible), int(camera), int(override),
+                      tuple(map(float, position.split(","))))
+    rooms = {15: "kitchen", 22: "kitchen", 50: "dining", 65: "dining",
+             80: "landing", 95: "kitchen", 103: "kitchen", 109: "kitchen",
+             125: "garden", 140: "kitchen", 160: "dining"}
+    previous = None
+    for frame, room in rooms.items():
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room={room} scene=- next=-\n" not in log:
+            raise RuntimeError(f"e-continuity: expected {room} at {frame}")
+        if frame == 125:
+            if frame in stages:
+                raise RuntimeError("e-continuity: mansion did not unmount")
+            continue
+        order = ["mansion-floor", "mansion-overlay"]
+        if room == "dining":
+            order.reverse()
+        if stages.get(frame) != list(enumerate(order)):
+            raise RuntimeError(f"e-continuity: incorrect mount order at {frame}")
+        def node(name):
+            return nodes[(frame, "mansion-floor", name)]
+        box = node("kitchen-box")
+        active_camera = "cam-dining" if room in ("dining", "landing") else "cam-kitchen"
+        for name in ("cam-kitchen", "cam-dining"):
+            if node(name)[2] != int(name == active_camera):
+                raise RuntimeError(f"e-continuity: incorrect camera at {frame}")
+        if node("resolve-marker")[1] != int(room == "dining"):
+            raise RuntimeError(f"e-continuity: Stage/Room resolve precedence at {frame}")
+        moved = frame in (22, 50, 65, 80, 95, 109, 160)
+        if box[3:] != (int(moved), (-2.0, 0.5, 0.0) if moved else (0., 0., 0.)):
+            raise RuntimeError(f"e-continuity: incorrect desired transform at {frame}")
+        # All root nodes of both continuous Stages must retain identity until
+        # explicit reset/unmount. Compare complete (stage,node)->occurrence maps.
+        current = {(stage, name): value[0] for (when, stage, name), value in nodes.items()
+                   if when == frame}
+        if frame in (15, 103, 140, 160):
+            if previous is not None and set(previous.values()) & set(current.values()):
+                raise RuntimeError(f"e-continuity: occurrence reused across reset/remount at {frame}")
+        elif current != previous:
+            raise RuntimeError(f"e-continuity: continuous occurrence churn at {frame}")
+        previous = current
+    for event in ("frame=52 status=0 autosave=0", "frame=145 status=1 autosave=0"):
+        if f"NOVELTEA_SMOKE_SAVE {event}\n" not in log:
+            raise RuntimeError("e-continuity: missing save/load success")
+    for frame in (50, 160):
+        if f"NOVELTEA_SMOKE_CHECKPOINT frame={frame} ready=1 distance=0\n" not in log:
+            raise RuntimeError(f"e-continuity: checkpoint not settled at {frame}")
+    save = read_fixture_c_save(directory, "slot-1.ntsav")
+    rows = save["presentation"]["stageNodes"]
+    if (len(rows) != 1 or rows[0]["owner"] != {"kind": "continuous-stage", "stage": "mansion-floor"}
+            or rows[0]["slot"] != "continuous"
+            or rows[0]["address"] != {"compositionInstances": [], "terminal": ["kitchen-box"]}
+            or rows[0]["transform"]["position"] != [-2, 0.5, 0]):
+        raise RuntimeError("e-continuity: incorrect durable continuous owner/transform")
+    if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS['e-continuity'])}" not in log:
+        raise RuntimeError("e-continuity: incomplete runtime action schedule")
+    if f"NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED={len(POSITIONS['e-continuity'])}" not in log:
+        raise RuntimeError("e-continuity: incomplete transform schedule")
+    print("e-continuity: retained Stage identity, order, cameras, resolve, reset, unmount, save/load: pass")
+
+
+def verify_e_drop(directory, log):
+    samples = {}
+    for frame, occurrence, visible, position, scale in re.findall(
+            r"NOVELTEA_SMOKE_INTERACTABLE frame=(\d+) stage=mansion-floor instance=parcel "
+            r"occurrence=(\d+) visible=([01]) position=(\S+) scale=(\S+)\n", log):
+        frame = int(frame)
+        if frame in samples:
+            raise RuntimeError(f"e-drop: duplicate parcel at frame {frame}")
+        samples[frame] = (int(occurrence), int(visible),
+                          tuple(map(float, position.split(","))),
+                          tuple(map(float, scale.split(","))))
+    if set(samples) != {45, 80, 100}:
+        raise RuntimeError(f"e-drop: unexpected parcel visibility samples: {samples}")
+    before, sibling, restored = (samples[frame] for frame in (45, 80, 100))
+    if (before != sibling or before[0] == restored[0] or before[1:] != restored[1:]
+            or before[1:] != (1, (1.5, 0., 0.), (1., 1., 1.))):
+        raise RuntimeError("e-drop: committed placement or occurrence changed unexpectedly")
+    for frame, room in ((45, "dining"), (80, "kitchen"), (100, "dining")):
+        if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room={room} scene=- next=-\n" not in log:
+            raise RuntimeError(f"e-drop: incorrect Room at {frame}")
+    for event in ("frame=50 status=0 autosave=0", "frame=85 status=1 autosave=0",
+                  "frame=105 status=0 autosave=0"):
+        if f"NOVELTEA_SMOKE_SAVE {event}\n" not in log:
+            raise RuntimeError(f"e-drop: missing save/load outcome {event}")
+    saved = read_fixture_c_save(directory, "slot-1.ntsav")
+    loaded = read_fixture_c_save(directory, "slot-2.ntsav")
+    for field in ("interactables", "randomState", "activeRoomVisit", "roomVisits", "mode"):
+        if saved[field] != loaded[field]:
+            raise RuntimeError(f"e-drop: restored {field} differs from committed state")
+    parcel = next(item for item in saved["interactables"] if item["id"] == "parcel")
+    placement = parcel["dynamicRoomOccurrence"]
+    if (parcel["location"] != {"kind": "room", "room": "dining"}
+            or placement["kind"] != "stage-root" or placement["room"] != "dining"
+            or placement["mountKey"] != {"owner": {"kind": "continuous-stage",
+                                                   "stage": "mansion-floor"},
+                                         "slot": "continuous"}
+            or placement["stagePosition"] != [1.5, 0, 0]):
+        raise RuntimeError("e-drop: incorrect durable drop placement")
+    rows = saved["presentation"]["stageNodes"]
+    if (rows != loaded["presentation"]["stageNodes"] or len(rows) != 1
+            or rows[0]["owner"] != {"kind": "continuous-stage", "stage": "mansion-floor"}
+            or rows[0]["transform"]["position"] != [-2, 0.5, 0]):
+        raise RuntimeError("e-drop: durable override did not survive save/load with drop")
+    if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS['e-drop'])}" not in log:
+        raise RuntimeError("e-drop: incomplete runtime action schedule")
+    print("e-drop: inventory-to-room placement, sibling visibility, exact SaveState restore: pass")
+
+
+def verify_e_rollback(directory, log):
+    states = [read_fixture_c_save(directory, f"slot-{slot}.ntsav") for slot in range(1, 7)]
+    # Use actual checkpoint replacement to roll back state; the debug recording
+    # step counter is not a world-state undo API.
+    for source, restored in ((0, 5), (1, 3), (2, 4)):
+        for field in ("mode", "activeRoomVisit", "roomVisits", "interactables",
+                      "randomState", "propertyOverrides", "flowStack", "presentation"):
+            if states[source][field] != states[restored][field]:
+                raise RuntimeError(f"e-rollback: {field} differs in slots {source+1}/{restored+1}")
+    for index, state in enumerate(states):
+        expected_room = "kitchen" if index in (0, 5) else "dining"
+        if state["mode"] != {"kind": "room", "room": expected_room}:
+            raise RuntimeError("e-rollback: incorrect Room predecessor")
+        parcel = next(item for item in state["interactables"] if item["id"] == "parcel")
+        if index in (2, 4):
+            if (parcel["location"] != {"kind": "room", "room": "dining"} or
+                    parcel["dynamicRoomOccurrence"]["stagePosition"] != [1.5, 0, 0]):
+                raise RuntimeError("e-rollback: deterministic Drop not committed")
+        elif parcel["location"]["kind"] != "inventory" or parcel["dynamicRoomOccurrence"] is not None:
+            raise RuntimeError("e-rollback: Inventory/Location not restored atomically")
+        if state["presentation"]["stageNodes"][0]["transform"]["position"] != [-2, 0.5, 0]:
+            raise RuntimeError("e-rollback: continuous override lost")
+    samples = re.findall(
+        r"NOVELTEA_SMOKE_INTERACTABLE frame=(\d+) stage=mansion-floor instance=parcel "
+        r"occurrence=(\d+) visible=1 position=1\.5,0,0 scale=1,1,1\n", log)
+    if len(samples) != 2 or [frame for frame, _ in samples] != ["60", "90"] or samples[0][1] == samples[1][1]:
+        raise RuntimeError("e-rollback: stale or missing live Drop occurrence")
+    for frame, status in ((25, 0), (52, 0), (62, 0), (65, 1), (82, 0),
+                          (92, 0), (95, 1), (112, 0)):
+        if f"NOVELTEA_SMOKE_SAVE frame={frame} status={status} autosave=0\n" not in log:
+            raise RuntimeError(f"e-rollback: missing checkpoint outcome at {frame}")
+    if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS['e-rollback'])}" not in log:
+        raise RuntimeError("e-rollback: incomplete runtime action schedule")
+    print("e-rollback: Drop rollback, semantic Drop replay and Room rollback: pass")
+
+
 def verify(output, variant):
     directory = output / variant
     if variant in E_VARIANTS:
         log = (directory / "player-stderr.log").read_text()
         if "ERROR: [runtime:update-presentation]" in log:
             raise RuntimeError(f"{variant}: runtime presentation failed; see player-stderr.log")
+        if variant == "e-continuity":
+            verify_e_continuity(directory, log)
+            return
+        if variant == "e-drop":
+            verify_e_drop(directory, log)
+            return
+        if variant == "e-rollback":
+            verify_e_rollback(directory, log)
+            return
+        if variant == "e-transitions":
+            expected = {40: "dining", 80: "kitchen", 100: "dining",
+                        145: "dining", 170: "garden", 180: "garden"}
+            for frame, room in expected.items():
+                if f"NOVELTEA_SMOKE_OBSERVE frame={frame} room={room} scene=- next=-\n" not in log:
+                    raise RuntimeError(f"{variant}: expected {room} at frame {frame}")
+                if not re.search(rf"NOVELTEA_SMOKE_CHECKPOINT frame={frame} ready=1 distance=\d+\n", log):
+                    raise RuntimeError(f"{variant}: checkpoint not settled at frame {frame}")
+            for frame in (24, 64, 109, 129, 154):
+                if f"NOVELTEA_SMOKE_CHECKPOINT_ISSUE frame={frame} code=checkpoint.presentation_barrier_active\n" not in log:
+                    raise RuntimeError(f"{variant}: missing live transition barrier at frame {frame}")
+            if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
+                raise RuntimeError(f"{variant}: incomplete runtime action schedule")
+            for event in ("frame=45 status=0 autosave=0", "frame=85 status=1 autosave=0"):
+                if f"NOVELTEA_SMOKE_SAVE {event}\n" not in log:
+                    raise RuntimeError(f"{variant}: missing explicit save/load success")
+            verify_regions(directory / "frame.ppm", [("unmounted mansion", 160, 200, (49, 131, 84))])
+            return
+        room = "kitchen" if variant == "e-navigate" else "vn"
+        if f"NOVELTEA_SMOKE_OBSERVE frame=120 room={room} scene=- next=-\n" not in log:
+            raise RuntimeError(f"{variant}: expected settled Room {room}")
         if variant == "e-navigate":
             verify_regions(directory / "frame.ppm", [("retained mansion overlay", 160, 20, (67, 108, 157))])
         else:

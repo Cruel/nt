@@ -8,6 +8,7 @@
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
 #if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
+#include <noveltea/core/spatial_stage.hpp>
 #include <noveltea/runtime_preview_controller.hpp>
 #endif
 #include <noveltea/platform.hpp>
@@ -88,9 +89,11 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
             action.action != "skip" && action.action != "observe" &&
-            action.action != "capture-signal" && action.action != "replay-signal" &&
-            action.action != "capture-dialogue-advance" &&
-            action.action != "replay-dialogue-advance")
+            action.action != "observe-stages" && action.action != "capture-signal" &&
+            action.action != "replay-signal" && action.action != "capture-dialogue-advance" &&
+            action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
+            !action.action.starts_with("inspect-feature:") &&
+            !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:"))
             return std::nullopt;
         actions.push_back(std::move(action));
     }
@@ -148,15 +151,25 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
     const auto dispatch = [&](core::RuntimeInputMessage input) {
         return preview.dispatch(preview.runtime_handle(), std::move(input));
     };
-    const auto slot = core::TypedSaveSlotId::manual(1);
+    auto slot = core::TypedSaveSlotId::manual(1);
+    if (action.action.starts_with("save-slot:") || action.action.starts_with("load-slot:")) {
+        // Debug witness schedules use one-digit manual slots only.
+        const auto number = action.action.substr(10);
+        if (number.size() != 1 || number[0] < '1' || number[0] > '9')
+            return false;
+        slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number[0] - '0'));
+    }
     bool ok = true;
     if (action.action == "pause" || action.action == "resume")
         ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
-    else if (action.action == "save" || action.action == "autosave")
+    else if (action.action == "save" || action.action == "autosave" ||
+             action.action.starts_with("save-slot:"))
         ok = dispatch(core::SaveRuntimeInput{
-            action.action == "save" ? slot : core::TypedSaveSlotId::autosave()});
-    else if (action.action == "load" || action.action == "load-autosave") {
-        const auto selected = action.action == "load" ? slot : core::TypedSaveSlotId::autosave();
+            action.action == "autosave" ? core::TypedSaveSlotId::autosave() : slot});
+    else if (action.action == "load" || action.action == "load-autosave" ||
+             action.action.starts_with("load-slot:")) {
+        const auto selected =
+            action.action == "load-autosave" ? core::TypedSaveSlotId::autosave() : slot;
         const auto previous = preview.runtime_handle();
         (void)dispatch(core::LoadRuntimeInput{selected});
         // Replacement returns its own dispatch disposition. The committed
@@ -171,7 +184,23 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         ok = preview.continue_dialogue();
     else if (action.action == "skip")
         ok = dispatch(core::FastForwardInput{});
-    else if (action.action == "capture-signal")
+    else if (action.action.starts_with("navigate:")) {
+        const auto exit = core::RoomExitId::create(action.action.substr(9));
+        ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});
+    } else if (action.action.starts_with("inspect-feature:")) {
+        const auto target = action.action.substr(16);
+        const auto separator = target.find(':');
+        if (separator == std::string::npos)
+            return false;
+        const auto room = core::RoomId::create(target.substr(0, separator));
+        const auto feature = core::FeatureId::create(target.substr(separator + 1));
+        const auto slot_id = core::VerbSlotId::create("target");
+        ok = room && feature && slot_id &&
+             preview.run_interaction(
+                 "inspect", {{*slot_id.value_if(),
+                              core::compiled::FeatureInteractionSubject{
+                                  core::RoomFeatureRef{*room.value_if(), *feature.value_if()}}}});
+    } else if (action.action == "capture-signal")
         EngineTooling::arm_smoke_composition_signal_capture(engine);
     else if (action.action == "replay-signal")
         ok = EngineTooling::replay_smoke_composition_signal(engine);
@@ -179,6 +208,56 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         EngineTooling::arm_smoke_dialogue_advance_capture(engine);
     else if (action.action == "replay-dialogue-advance")
         ok = EngineTooling::replay_smoke_dialogue_advance(engine);
+    else if (action.action == "observe-stages") {
+        const auto& publication = preview.publication();
+        if (!publication || !publication->stages)
+            return false;
+        const auto& snapshot = *publication->stages;
+        for (std::size_t index = 0; index < snapshot.stages.size(); ++index) {
+            const auto& stage = snapshot.stages[index];
+            if (!std::holds_alternative<core::ContinuousStagePresentationOwner>(stage.key.owner))
+                continue;
+            std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE frame=%u index=%zu stage=%s\n", action.frame,
+                         index, stage.stage.text().c_str());
+            for (const auto& node : stage.nodes) {
+                if (node.parent || node.key.address.terminal.size() != 1)
+                    continue;
+                const auto desired = snapshot.desired.find(node.key);
+                const auto position =
+                    desired == snapshot.desired.end() ? std::nullopt : desired->second.position;
+                const auto& id = node.key.address.terminal.front().text();
+                const bool camera = std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+                    return output.stage == stage.key && output.camera == node.occurrence;
+                });
+                std::fprintf(stderr,
+                             "NOVELTEA_SMOKE_NODE frame=%u stage=%s node=%s occurrence=%llu "
+                             "visible=%d camera=%d override=%d position=%.9g,%.9g,%.9g\n",
+                             action.frame, stage.stage.text().c_str(), id.c_str(),
+                             static_cast<unsigned long long>(node.occurrence.number()),
+                             core::stage_node_visible(stage, node) ? 1 : 0, camera ? 1 : 0,
+                             position ? 1 : 0, position ? position->x : 0,
+                             position ? position->y : 0, position ? position->z : 0);
+                const auto semantic = snapshot.semantic_bindings.find(node.key);
+                if (semantic != snapshot.semantic_bindings.end()) {
+                    if (const auto* binding =
+                            std::get_if<core::StageInteractableBinding>(&semantic->second)) {
+                        const auto& transform = node.authored_transform;
+                        std::fprintf(stderr,
+                                     "NOVELTEA_SMOKE_INTERACTABLE frame=%u stage=%s instance=%s "
+                                     "occurrence=%llu visible=%d position=%.9g,%.9g,%.9g "
+                                     "scale=%.9g,%.9g,%.9g\n",
+                                     action.frame, stage.stage.text().c_str(),
+                                     binding->interactable.text().c_str(),
+                                     static_cast<unsigned long long>(node.occurrence.number()),
+                                     core::stage_node_visible(stage, node) ? 1 : 0,
+                                     transform.position.x, transform.position.y,
+                                     transform.position.z, transform.scale.x, transform.scale.y,
+                                     transform.scale.z);
+                    }
+                }
+            }
+        }
+    }
     smoke_observe(preview, action.frame);
     std::fprintf(stderr, "NOVELTEA_SMOKE_ACTION frame=%u action=%s accepted=%d\n", action.frame,
                  action.action.c_str(), ok ? 1 : 0);

@@ -1,0 +1,39 @@
+id: drop-geometries
+label: Canvas depth and World slot Drop
+data:
+  displayName: Canvas depth and World slot Drop
+  steps:
+    - id: start
+      label: Drop onto depth-masked Canvas table
+      input: run-interaction
+      runInteraction:
+        verb: inspect
+        bindings:
+          - slotId: target
+            subject: {kind: feature, feature: {ownerKind: room, room: vn, featureId: painting}}
+      expectations:
+        - id: canvas
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: room, roomId: vn}
+    - id: kitchen
+      label: Enter mansion
+      input: navigate
+      navigate: {exitId: kitchen}
+    - id: dining
+      label: Enter Dining
+      input: navigate
+      navigate: {exitId: dining}
+    - id: slot
+      label: Relocate parcel into a World3D slot
+      input: run-interaction
+      runInteraction:
+        verb: inspect
+        bindings:
+          - slotId: target
+            subject: {kind: feature, feature: {ownerKind: room, room: dining, featureId: shelf}}
+      expectations:
+        - id: world
+          type: location
+          operator: eq
+          location: {entityKind: interactable, entityId: parcel, locationKind: room, roomId: dining}

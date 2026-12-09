@@ -13,13 +13,13 @@ The authored cases include:
 
 | Case | Source | Evidence status |
 | --- | --- | --- |
-| Inline VN, cast, feature, indexed masks, custom highlight and depth-masked drop | Room `vn` | Authored; pixel witnesses pending execution |
-| Shared continuous World3D and Canvas2D stack, reordered mounts, camera inheritance, reset and unmount | Rooms `kitchen`, `dining`, `landing`, `garden` | Authored; navigation test and archive witnesses pending execution |
-| Reachability and shared scenery | Kitchen/dining/landing, `scenery` instance | Authored rules; interaction and relocation witnesses incomplete |
-| Stage then Room resolve | `resolve-hooks.lua` | Authored; ordering witness pending |
+| Inline VN, cast, feature, indexed masks, custom highlight and depth-masked drop | Room `vn` | Development: pixels, indexed exit and mask gap, semantic depth Drop passed; cast/hover witnesses incomplete |
+| Shared continuous World3D and Canvas2D stack, reordered mounts, camera inheritance, reset and unmount | Rooms `kitchen`, `dining`, `landing`, `garden` | Development: live identity, order, selected Camera, reset, unmount and durable override restoration passed |
+| Reachability and shared scenery | Kitchen/dining/landing, `scenery` instance | Development: sibling Drop presence passed; reachability and relocation witnesses incomplete |
+| Stage then Room resolve | `resolve-hooks.lua` | Development: live visibility precedence passed |
 | Isolated Scene Stage modes | `inherited`, `staged-room`, `blank` | Authored; invocation and isolation witnesses incomplete |
-| Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Authored; live endpoint, skip and cancellation witnesses incomplete |
-| Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Authored; picking/drop witnesses incomplete |
+| Cut, Fade, Material, CameraBlend, CameraTrack | Room exits and `wipe` Material | Development: typed navigation, in-flight barriers and settled checkpoints after host Skip passed; mid-flight pixels, cancellation and lease witnesses incomplete |
+| Box, plane, InputBox, UV mask, drop plane and slot pool | `mansion-floor` | Development: semantic UV and slot Drops passed; 3D picking witnesses incomplete |
 
 Run the initial archive and pixel witnesses using exact-revision binaries:
 
@@ -30,9 +30,13 @@ xvfb-run -a python3 scripts/spatial-reference-fixtures.py capture --fixture room
 python3 scripts/spatial-reference-fixtures.py verify --fixture room-stage --output build/reports/spatial-727-fixture-e
 ```
 
-These initial witnesses check reachable asset retention, stack order, inline
-VN pixels, indexed exit selection and rejection in the mask gap. They do not
-establish all six invariance axes.
+These witnesses check reachable asset retention, stack order, inline VN
+pixels, indexed exit selection and rejection in the mask gap. The
+`e-continuity`, `e-transitions`, `e-drop` and `e-rollback` variants also
+read committed runtime publications and manual save files. They verify actual
+Stage occurrence identity, selected Cameras, resolve precedence, barriers,
+restore outcomes and deterministic committed Drop coordinates rather than
+re-lowering a separate Stage or comparing renderer-only state.
 
 ## Feature Lab coverage inventory
 
@@ -53,10 +57,17 @@ inventory, not a passing test result or proof that behavior is preserved.
 
 ## Six-axis matrix
 
-Save/load, rollback, focused preview and live camera scrub, semantic skip,
-deterministic replay, and pause clocks are all **pending**. In particular,
-navigation assertions do not prove occurrence identity or GPU lease retention,
-and static CLI rendering cannot prove a live Room transition.
+| Axis | Development evidence | Outstanding |
+| --- | --- | --- |
+| Save/load | `e-continuity`, `e-drop`: durable continuous owner/transform, fresh occurrences, exact placement, RNG and Room visits restored | Exact-revision domain/player qualification; explicit lifecycle hook count |
+| Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Exact-revision runtime suite |
+| Preview scrub | Static CLI Room and Stage renders succeeded | Deterministic focused scrub, CameraTrack motion and mid-flight samples, neutral drivers and signal checks |
+| Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | Exact completion/lease/camera endpoint comparison, cancellation |
+| Deterministic replay | Authored `drop-route` and `e-rollback`: semantic Drop repeated after checkpoint restoration, exact saved state | Click, distant interaction and off-screen relocation replay |
+| Pause clocks | Authored Gameplay and Unscaled tracks | Live pause/resume witness |
+
+Development evidence is not final qualification. Static CLI rendering cannot
+prove a live Room transition or GPU lease retention.
 
 ## Qualification record
 
@@ -70,10 +81,10 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | `git diff --check` | Passed during development |
 | Repository C++ format check | Failed on pre-existing `engine/src/engine.cpp` formatting |
 | Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build; remaining exact-revision verification pending |
-| Graphics-free ordinary CLI link closure and Release viewport exclusion | Pending |
-| CLI validate/export/test/render, A–E and Feature Lab | Pending exact-revision verification |
-| Legacy-only and mixed-shape rejection | Both rejected by preliminary older CLI; exact-revision repeat pending |
-| Real-player Xvfb readbacks, A–E | Pending |
+| Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and `ldd` passed; Release viewport exclusion pending |
+| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 3/3 tests passed; Room/Stage render succeeded. Remaining targets and exact-revision verification pending |
+| Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
+| Real-player Xvfb readbacks, A–E | All seven E variants passed development verification; A–D and exact-revision verification pending |
 | Electron Vitest and WASM preview build | Pending |
 | Matched-host historical/candidate performance | Pending; no new package hashes or timing/counter results yet |
 
@@ -83,6 +94,26 @@ semantic validator treated `camera: inherit` as a named Camera. The native
 and TypeScript validators now exempt the reserved policy, with a native
 regression witness for both inheritance and an invalid named Camera.
 The old binary is not certification evidence for the corrected source.
+
+The headless semantic Drop test initially failed even though the same masked
+World3D Drop succeeded in the real player: the headless presentation port
+did not expose source mask texels. The corrected port resolves localized
+Image Asset paths within the admitted project, decodes RGBA8 with bimg and
+uses the shared CPU region-mask coverage/luminance decoder. It does not link
+player graphics. The three authored tests cover navigation, masked plane
+Drop/rollback/replay, Canvas depth masking and World3D slot relocation.
+
+Development report: `build/reports/spatial-736-e-development`. Base revision
+`c1dd966f21912cb140199fc8df05b4b13a47e050`; the capture metadata explicitly
+records a dirty checkout, so these hashes are provenance, not exact-revision
+qualification:
+
+- All seven E packages:
+  `6f58a6d3dd100b6ca6a6d3f805d847ca355cb8845503010d061ea7068f73f0d5`.
+- Debug player:
+  `4c20859f4e4f9993b09ecb14defe66734c2966405bef1a25a75cb83cd8c7ab29`.
+- Development CLI:
+  `97674ff0affab0560d3e0c21661148dfb03d35512ceff1efcbbb561ffa8aa221`.
 
 The disposable Feature Lab cutover witness can be repeated with
 `python3 scripts/check-room-stage-cutover.py --cli build/cli/linux/noveltea`.

@@ -1,0 +1,57 @@
+id: drops
+label: Explicit spatial Drop witness
+data:
+  rules:
+    - id: canvas-depth
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: vn, featureId: painting}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: drop
+            kind: run-lua
+            source: |
+              assert(noveltea.interactables.drop('parcel', 'vn', {
+                  claimIndex = 0, target = {kind = 'uv', u = 0.5, v = 0.5}
+              }))
+    - id: world-slot
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: dining, featureId: shelf}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: drop
+            kind: run-lua
+            source: |
+              assert(noveltea.interactables.drop('parcel', 'dining', {
+                  claimIndex = 1, target = {kind = 'slot', index = 1, offsetX = 0, offsetY = 0}
+              }))
+    - id: drop-parcel
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: dining, featureId: table}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: drop
+            kind: run-lua
+            source: |
+              local before = assert(noveltea.interactables.location('parcel'))
+              assert(before.kind == 'inventory')
+              assert(noveltea.interactables.drop('parcel', 'dining', {
+                  claimIndex = 0, target = {kind = 'uv', u = 0.5, v = 0.5}
+              }))

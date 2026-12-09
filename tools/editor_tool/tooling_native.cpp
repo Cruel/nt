@@ -11,6 +11,9 @@
 #include <noveltea/runtime/runtime_ports.hpp>
 #include <noveltea/script/script_runtime.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <noveltea/assets/region_mask_coverage.hpp>
+#include <bimg/decode.h>
+#include <bx/allocator.h>
 #include <noveltea/render/shader_compiler.hpp>
 #include <noveltea/render/material_codec.hpp>
 
@@ -92,6 +95,68 @@ std::filesystem::path filesystem_path_from_utf8(std::string_view value)
 
 class HeadlessPresentationRuntime final : public noveltea::runtime::PresentationRuntimePort {
 public:
+    void bind_drop_sources(const CompiledProject& project, std::string_view locale,
+                           const noveltea::runtime::ScriptSourcePort& sources)
+    {
+        m_sources = &sources;
+        m_image_paths.clear();
+        m_masks.clear();
+        for (const auto& asset : project.assets()) {
+            const auto* resolved = project.resolve_asset(asset.id, locale);
+            if (resolved && resolved->kind == compiled::AssetKind::Image) {
+                // Compiled asset paths are package-relative, while the source
+                // port requires an explicit project namespace.
+                m_image_paths.emplace(asset.id, resolved->path.starts_with("project:/")
+                                                    ? resolved->path
+                                                    : "project:/" + resolved->path);
+            }
+        }
+    }
+
+    [[nodiscard]] DropMaskLookup drop_masks(const StageSnapshot&) const override
+    {
+        return [this](const AssetId& asset, bool luminance) -> std::optional<DropMaskView> {
+            const auto path = m_image_paths.find(asset);
+            if (!m_sources || path == m_image_paths.end())
+                return std::nullopt;
+            // Cache only within this admitted headless run. Both localized aliases
+            // and repeated Drops share the same immutable source raster.
+            auto [entry, inserted] = m_masks.try_emplace(path->second);
+            if (inserted) {
+                auto bytes = m_sources->read_script_source(path->second);
+                if (bytes && !bytes.value_if()->empty() && bytes.value_if()->size() <= UINT32_MAX) {
+                    const auto& source = *bytes.value_if();
+                    bx::DefaultAllocator allocator;
+                    auto* image = bimg::imageParse(&allocator, source.data(),
+                                                   static_cast<std::uint32_t>(source.size()),
+                                                   bimg::TextureFormat::RGBA8);
+                    if (image) {
+                        bimg::ImageMip mip{};
+                        if (image->m_numLayers == 1 && bimg::imageGetNumSlices(*image) == 1 &&
+                            bimg::imageGetRawData(*image, 0, 0, image->m_data, image->m_size,
+                                                  mip) &&
+                            mip.m_format == bimg::TextureFormat::RGBA8 && mip.m_width > 0 &&
+                            mip.m_height > 0 && mip.m_width <= UINT16_MAX &&
+                            mip.m_height <= UINT16_MAX &&
+                            std::uint64_t{mip.m_width} * mip.m_height * 4 == mip.m_size) {
+                            entry->second = noveltea::assets::decode_region_mask_coverage(
+                                std::span<const std::uint8_t>{mip.m_data, mip.m_size},
+                                static_cast<std::uint16_t>(mip.m_width),
+                                static_cast<std::uint16_t>(mip.m_height), false);
+                        }
+                        bimg::imageFree(image);
+                    }
+                }
+            }
+            if (!entry->second || !entry->second->valid())
+                return std::nullopt;
+            const auto& mask = *entry->second;
+            return DropMaskView{mask.width, mask.height,
+                                luminance ? std::span<const std::uint8_t>{mask.luminance}
+                                          : std::span<const std::uint8_t>{mask.coverage}};
+        };
+    }
+
     [[nodiscard]] Result<void, Diagnostics>
     reconcile_snapshot(const RuntimePresentationSnapshot&) override
     {
@@ -139,6 +204,9 @@ public:
     }
 
 private:
+    const noveltea::runtime::ScriptSourcePort* m_sources = nullptr;
+    std::map<AssetId, std::string> m_image_paths;
+    mutable std::map<std::string, std::optional<noveltea::assets::RegionMaskCoverage>> m_masks;
     PresentationCheckpointStatus status{CheckpointStatusRevision::from_number(1), {}, std::nullopt};
     std::vector<CompletePresentationInput> m_completions;
 };
@@ -428,9 +496,11 @@ private:
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
 load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& scripts,
                            HeadlessPresentationRuntime& presentation,
-                           TypedMemorySaveSlotStore& saves)
+                           TypedMemorySaveSlotStore& saves,
+                           const noveltea::runtime::ScriptSourcePort& sources)
 {
     static noveltea::presentation::RuntimePresentationModel presentation_model;
+    presentation.bind_drop_sources(input.package.project(), input.runtime_locale, sources);
     return noveltea::runtime::RunningGame::create(std::move(input.package), scripts, scripts,
                                                   presentation_model, presentation, saves,
                                                   std::move(input.runtime_locale));
@@ -640,8 +710,8 @@ Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
                                          options.shader_variants, std::move(prepared_media));
     if (!input)
         return Result<void, Diagnostics>::failure(std::move(input).error());
-    auto runtime =
-        load_headless_running_game(std::move(*input.value_if()), scripts, presentation, saves);
+    auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, presentation,
+                                              saves, source);
     if (!runtime)
         return Result<void, Diagnostics>::failure(std::move(runtime).error());
     return Result<void, Diagnostics>::success();
@@ -755,8 +825,8 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   compiled_diagnostics_to_json(input.error()));
     std::unique_ptr<noveltea::script::ScriptRuntime> replacement_scripts;
-    auto runtime =
-        load_headless_running_game(std::move(*input.value_if()), scripts, presentation, saves);
+    auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, presentation,
+                                              saves, sources);
     if (!runtime)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   compiled_diagnostics_to_json(runtime.error()));

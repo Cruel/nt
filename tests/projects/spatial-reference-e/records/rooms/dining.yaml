@@ -24,6 +24,7 @@ data:
     - {slotId: world, node: {compositionInstances: [], terminal: [dining-plane]}, regionId: inspect, target: {kind: owner-feature, featureId: table}}
   features:
     - {id: table, label: Dining table, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: shelf, label: Slot pool, traits: [], localProperties: [], defaultProperties: [], inventories: []}
   exits:
     - {id: kitchen, label: Track back to kitchen, direction: west, target: kitchen, transition: {kind: camera-track, durationMs: 1000, color: null, skippable: true, stage: mansion-floor, track: camera-track}}
     - {id: garden, label: Fade to garden, direction: north, target: garden, transition: {kind: fade, durationMs: 500, color: "#000000", skippable: true}}
