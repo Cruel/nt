@@ -170,13 +170,25 @@ public:
             control->retain_pin_on_owner();
             lease = assets::AssetLease<assets::TextureAsset>::adopt_existing_pin_on_owner(control);
         }
-        return Result<PreparedRegionHighlight, Diagnostics>::success(
-            {noveltea::MaterialId(custom ? custom->material.text()
-                                         : std::string(builtin_hotspot_custom_material_id)),
-             std::nullopt,
-             std::move(lease),
-             {},
-             {}});
+        PreparedRegionHighlight result{
+            noveltea::MaterialId(custom ? custom->material.text()
+                                        : std::string(builtin_hotspot_custom_material_id)),
+            std::nullopt,
+            std::move(lease),
+            {},
+            {}};
+        if (custom)
+            for (const auto& binding : custom->material_textures) {
+                auto resolved = resolve(binding.source, std::nullopt, context);
+                if (!resolved)
+                    return Result<PreparedRegionHighlight, Diagnostics>::failure(
+                        std::move(resolved).error());
+                REQUIRE(resolved.value().texture);
+                REQUIRE(resolved.value().texture_lease);
+                result.texture_bindings.push_back({binding.name, resolved.value().texture->path});
+                result.texture_leases.push_back(*resolved.value().texture_lease);
+            }
+        return Result<PreparedRegionHighlight, Diagnostics>::success(std::move(result));
     }
 
     void fail_asset(const char* asset) { m_failed_asset = asset; }
@@ -279,8 +291,9 @@ public:
         if (!second_prepared)
             return second_prepared;
         result.animation_frames = {
-            {50, first->second, first_prepared.value_if()->texture_lease},
-            {100, second->second, second_prepared.value_if()->texture_lease}};
+            {50, first->second, first_prepared.value_if()->texture_lease, id<AssetId>("rain-a")},
+            {100, second->second, second_prepared.value_if()->texture_lease,
+             id<AssetId>("rain-b")}};
         result.texture = first->second;
         result.texture_lease = result.animation_frames.front().texture_lease;
         return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
@@ -525,18 +538,25 @@ CompiledProject placement_independent_order_project(bool move_lower_occurrence)
     const std::string source((std::istreambuf_iterator<char>(input)), {});
     auto document = nlohmann::json::parse(source);
 
-    auto& rooms = document["definitions"]["rooms"];
-    auto room = std::find_if(rooms.begin(), rooms.end(),
-                             [](const nlohmann::json& value) { return value["id"] == "start"; });
-    REQUIRE(room != rooms.end());
-    REQUIRE((*room)["interactables"].size() == 1);
-    REQUIRE((*room)["placements"].size() == 1);
-
-    (*room)["interactables"][0]["order"] = 20;
-    (*room)["placements"].push_back(
-        {{"bounds", {{"x", 0.7}, {"y", 0.1}, {"width", 0.15}, {"height", 0.15}}},
-         {"id", "alternate-placement"},
-         {"presentation", {{"label", nullptr}, {"layout", nullptr}, {"layoutOrder", nullptr}}}});
+    auto& stage_defs = document["stages"];
+    auto stage = std::ranges::find_if(
+        stage_defs, [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != stage_defs.end());
+    auto& nodes = (*stage)["nodes"];
+    auto slot = std::ranges::find_if(
+        nodes, [](const auto& value) { return value["id"] == "key-placement"; });
+    REQUIRE(slot != nodes.end());
+    (*slot)["painterOrder"] = 20;
+    auto second_slot = *slot;
+    second_slot["id"] = "alternate-placement";
+    second_slot["painterOrder"] = 10;
+    second_slot.erase("canvasLayout");
+    if (move_lower_occurrence)
+        second_slot["transform"]["position"] = {1344, 108, 0};
+    nodes.push_back(std::move(second_slot));
+    auto& claims = document["roomStageMounts"]["start"][0]["slotClaims"];
+    REQUIRE(claims.size() == 1);
+    REQUIRE(claims[0]["occupants"].size() == 1);
 
     auto& instances = document["interactableInstances"];
     const auto original =
@@ -547,13 +567,14 @@ CompiledProject placement_independent_order_project(bool move_lower_occurrence)
     second["id"] = "key-2";
     instances.push_back(std::move(second));
 
-    (*room)["interactables"].push_back(
-        {{"condition", {{"kind", "always"}}},
-         {"id", "key-2"},
-         {"interactable", {{"id", "key-2"}, {"kind", "interactable"}}},
-         {"order", 10},
-         {"placementId", move_lower_occurrence ? "alternate-placement" : "key-placement"},
-         {"visible", true}});
+    claims.push_back(
+        {{"node", nlohmann::json::array({"alternate-placement"})},
+         {"placementId", "alternate-placement"},
+         {"occupants",
+          nlohmann::json::array({{{"condition", {{"kind", "always"}}},
+                                  {"id", "key-2"},
+                                  {"interactable", {{"id", "key-2"}, {"kind", "interactable"}}},
+                                  {"visible", true}}})}});
 
     auto decoded = decode_compiled_project(document, "placement-independent-order.json");
     REQUIRE(decoded);
@@ -2072,7 +2093,7 @@ TEST_CASE("world backend interleaves WorldContent families by authored order")
     check(9, stage_actor_layer_address(snapshot.actors[0].key, snapshot.actors[0].layers[0].id));
 }
 
-TEST_CASE("world rendering keeps Interactable stacking occurrence-owned across placements")
+TEST_CASE("world rendering keeps Stage slot painter ordering independent of slot geometry")
 {
     const auto render_interactables = [](const CompiledProject& project) {
         auto created = SessionState::create(project);
@@ -3049,6 +3070,8 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
                                           .height = 200,
                                           .row_stride_bytes = 50,
                                           .occupancy_bits = std::vector<std::uint8_t>(10000, 255)});
+    resources.add_texture("noise", 24, 4, 4, MaterialTextureSampler::ClampLinear,
+                          "project:/assets/noise.png");
     StagePresentationBackend backend(resources);
     StageOccurrences occurrences;
     auto snapshot = room_draft();
@@ -3067,15 +3090,14 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
         id<InteractableInstanceId>("key"), id<HotspotId>("inspect")};
     snapshot.publication.hotspots.push_back(
         {hotspot_ref, "Inspect", true, true, semantic_target("inspect"), AlphaHotspotShape{}, 0,
-         compiled::MaterialHotspotHighlight{id<core::MaterialId>("custom-highlight")},
+         compiled::MaterialHotspotHighlight{
+             id<core::MaterialId>("custom-highlight"),
+             {{"u_glow", compiled::MaterialParameterType::Float,
+               compiled::MaterialApplicationLiteralSource{compiled::MaterialParameterValue{0.75}}}},
+             {{"s_noise", id<AssetId>("noise")}}},
          id<AssetId>("item"), 400, 200,
          compiled::RoomPlacementRef{id<RoomId>("room"), id<RoomPlacementId>("table")},
          compiled::NormalizedRect{0.25, 0.4, 0.3, 0.2}, PresentationPlane::WorldContent, 12});
-    snapshot.publication.hotspots.back().material_parameters.push_back(
-        {"u_glow", compiled::MaterialParameterValue{0.75}, std::nullopt,
-         MaterialClockPolicy::Gameplay});
-    snapshot.publication.hotspots.back().material_texture_overrides.push_back(
-        {"s_noise", "project:/assets/noise.png"});
 
     REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
     REQUIRE(backend.frame());
@@ -3696,11 +3718,11 @@ TEST_CASE(
     snapshot.interactables.front().visual = compiled::ImageVisual{id<AssetId>("item")};
     snapshot.publication.hotspots.front().shape = compiled::NormalizedRect{0, 0, 1, 1};
     SECTION("custom rectangles do not require alpha coverage") {}
-    SECTION("highlight source capability does not gate custom hit geometry")
+    SECTION("material-only custom geometry remains usable without a raster highlight")
     {
         snapshot.interactables.front().visual.reset();
         snapshot.interactables.front().material = id<core::MaterialId>("panel");
-        snapshot.publication.hotspots.front().highlight = compiled::DefaultHotspotHighlight{};
+        snapshot.publication.hotspots.front().highlight = compiled::NoHotspotHighlight{};
     }
     REQUIRE(publish_room(backend, resources, occurrences, snapshot, {100, 100}));
     StageInputController controller(backend);
