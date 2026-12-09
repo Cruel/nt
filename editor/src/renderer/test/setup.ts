@@ -109,6 +109,7 @@ Object.defineProperty(window, 'noveltea', {
     completeAppWindowExit: vi.fn().mockResolvedValue(undefined),
     onAppWindowBeforeClose: vi.fn().mockReturnValue(() => {}),
     onEditorShortcut: vi.fn().mockReturnValue(() => {}),
+    onNativeProjectValidation: vi.fn().mockReturnValue(() => {}),
     isAppWindowMaximized: vi.fn().mockResolvedValue(false),
     setNativeWindowFrame: vi.fn().mockImplementation((nativeFrame: boolean) =>
       Promise.resolve({

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProjectSettingsEditor } from '@/editors/project/ProjectSettingsEditor';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
 import { useCommandStore } from '@/commands/command-store';
 import {
   configurationTabShowsDirty,
@@ -355,9 +356,8 @@ describe('ProjectSettingsEditor', () => {
     const validate = vi
       .spyOn(settings, 'validateProjectSettingsAuthoringState')
       .mockImplementation(poison);
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn().mockResolvedValue({
+    installNativeValidationFixture(
+      vi.fn().mockResolvedValue({
         ok: true,
         success: false,
         diagnostics: [
@@ -369,7 +369,7 @@ describe('ProjectSettingsEditor', () => {
           },
         ],
       }),
-    });
+    );
     const view = render(<ProjectSettingsEditor tab={tab} />);
     await waitFor(() =>
       expect(screen.getByLabelText('Version')).toHaveAttribute('aria-invalid', 'true'),
@@ -746,9 +746,8 @@ describe('ProjectSettingsEditor', () => {
 
   it('keeps representable semantic errors authoritative and visible through field diagnostics', async () => {
     admitNativeRendererCommandFixture(project());
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn(async (_session: string, revision: number) => ({
+    installNativeValidationFixture(
+      vi.fn(async (_session: string, revision: number) => ({
         ok: true,
         success: true,
         diagnostics:
@@ -766,7 +765,7 @@ describe('ProjectSettingsEditor', () => {
                 message: 'Native settings validation failed.',
               })),
       })),
-    });
+    );
     render(<ProjectSettingsEditor tab={tab} />);
 
     fireEvent.change(screen.getByLabelText('Version'), { target: { value: '' } });
@@ -799,9 +798,8 @@ describe('ProjectSettingsEditor', () => {
 
   it('preserves exact pending numeric text through recovery and clears it on a valid commit', async () => {
     admitNativeRendererCommandFixture(project());
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn(async (_session: string, revision: number) => ({
+    installNativeValidationFixture(
+      vi.fn(async (_session: string, revision: number) => ({
         ok: true,
         success: true,
         diagnostics:
@@ -816,7 +814,7 @@ describe('ProjectSettingsEditor', () => {
               ]
             : [],
       })),
-    });
+    );
     const firstRender = render(<ProjectSettingsEditor tab={tab} />);
     selectProjectSettingsCategory('Display');
 

@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import type { ToolDiagnostic } from '../../shared/editor-tooling';
+import type {
+  NativeProjectValidationResponse,
+  NativeValidationStatus,
+  ToolDiagnostic,
+} from '../../shared/editor-tooling';
+import { mergeEditorValidationDiagnostics } from '../diagnostics/validation-diagnostic-merge';
 import { useCommandStore } from '../commands/command-store';
 import { useProjectStore } from './project-store';
 
@@ -28,11 +33,16 @@ function identity() {
 const EMPTY_DIAGNOSTICS: ToolDiagnostic[] = [];
 let requested = '';
 let diagnostics: ToolDiagnostic[] = [];
-let visibleSession: string | null = null;
-let completed = false;
+let visibleInstance: string | null = null;
+let validationStatus: NativeValidationStatus = 'superseded';
+let stage1: ToolDiagnostic[] = [];
+let downstream: ToolDiagnostic[] = [];
+let checking = false;
+const explicitChecks = new Map<symbol, string | null>();
+let checkingTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let version = 0;
-let pending: Promise<void> | null = null;
+let pending: Promise<NativeValidationStatus> | null = null;
 const listeners = new Set<() => void>();
 function notify() {
   version++;
@@ -44,27 +54,137 @@ export function currentNativeProjectDiagnostics(): ToolDiagnostic[] {
   const commands = useCommandStore.getState();
   // A pending revision keeps the last completed findings. A fatal mutation
   // instead shows its own diagnostic once refresh has observed the failure.
-  if (!project.nativeSession) return EMPTY_DIAGNOSTICS;
-  if (commands.nativeMutationFailure) return requested === 'null' ? diagnostics : EMPTY_DIAGNOSTICS;
-  return project.projectSessionId === visibleSession ? diagnostics : EMPTY_DIAGNOSTICS;
+  if (!project.projectInstanceId || project.projectInstanceId !== visibleInstance)
+    return EMPTY_DIAGNOSTICS;
+  if (commands.nativeMutationFailure && requested !== 'null') return EMPTY_DIAGNOSTICS;
+  return diagnostics;
 }
 
 export function nativeProjectDiagnosticsReady(): boolean {
-  return completed && identity() !== null && requested === JSON.stringify(identity());
+  return currentNativeValidationStatus() === 'complete';
+}
+
+export function currentNativeValidationStatus(): NativeValidationStatus {
+  return identity() !== null && requested === JSON.stringify(identity())
+    ? validationStatus
+    : 'superseded';
+}
+
+export function nativeProjectDiagnosticsSettled(): boolean {
+  const status = currentNativeValidationStatus();
+  return status === 'complete' || status === 'skipped-stage1' || status === 'failed';
+}
+
+function stopChecking() {
+  clearTimeout(checkingTimer);
+  checkingTimer = undefined;
+  checking = false;
+}
+
+export function beginExplicitNativeValidation(): () => void {
+  const token = Symbol();
+  explicitChecks.set(token, useProjectStore.getState().projectInstanceId);
+  notify();
+  return () => {
+    explicitChecks.delete(token);
+    notify();
+  };
+}
+
+export function useNativeValidationChecking(): boolean {
+  useSyncExternalStore(
+    subscribe,
+    () => version,
+    () => version,
+  );
+  const instance = useProjectStore.getState().projectInstanceId;
+  return checking || (instance !== null && [...explicitChecks.values()].includes(instance));
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function workingFindings(reply: NativeProjectValidationResponse): ToolDiagnostic[] {
+  return reply.diagnostics.map((diagnostic) => ({
+    ...diagnostic,
+    observedAgainst: 'working' as const,
+  }));
+}
+
+function matches(
+  reply: NativeProjectValidationResponse,
+  current: NonNullable<ReturnType<typeof identity>>,
+) {
+  return (
+    reply.projectSessionId === current.session &&
+    reply.workingRevision === current.revision &&
+    reply.projectionRevision === current.projection
+  );
+}
+
+function publishStage1(reply: NativeProjectValidationResponse) {
+  const current = identity();
+  if (
+    !current ||
+    requested !== JSON.stringify(current) ||
+    !matches(reply, current) ||
+    validationStatus !== 'pending' ||
+    reply.validationStatus !== 'pending'
+  )
+    return;
+  stage1 = workingFindings(reply);
+  diagnostics = mergeEditorValidationDiagnostics(stage1, downstream);
+  visibleInstance = current.instance;
+  // A null projection is the initial Stage 1 publication, before the settle delay.
+  if (reply.projectionId !== null && !checkingTimer && !checking) {
+    checkingTimer = setTimeout(() => {
+      checkingTimer = undefined;
+      if (validationStatus !== 'pending' || requested !== JSON.stringify(identity())) return;
+      checking = true;
+      notify();
+    }, 400);
+  }
+  notify();
+}
+
+export function failNativeProjectValidation(message: string): void {
+  generation++;
+  requested = JSON.stringify(identity());
+  validationStatus = 'failed';
+  pending = null;
+  stopChecking();
+  visibleInstance = useProjectStore.getState().projectInstanceId;
+  stage1 = [];
+  downstream = [];
+  diagnostics = [
+    {
+      code: 'editor.native-validation.failed',
+      severity: 'error',
+      path: '/',
+      category: 'Native authoring validation',
+      message,
+    },
+  ];
+  notify();
 }
 
 /** Native validation is read-only and pinned to both session and renderer projection. */
-export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
+export function refreshNativeProjectDiagnostics(force = false): Promise<NativeValidationStatus> {
   const current = identity();
   const key = JSON.stringify(current);
-  if (!force && key === requested) return pending ?? Promise.resolve();
+  if (!force && key === requested) return pending ?? Promise.resolve(validationStatus);
   requested = key;
-  completed = false;
-  if (!current || current.session !== visibleSession) {
-    if (useProjectStore.getState().projectSessionId !== visibleSession) {
-      diagnostics = [];
-      visibleSession = null;
-    }
+  validationStatus = current ? 'pending' : 'superseded';
+  stopChecking();
+  stage1 = [];
+  if (useProjectStore.getState().projectInstanceId !== visibleInstance) {
+    diagnostics = [];
+    downstream = [];
+    visibleInstance = null;
   }
   const token = ++generation;
   if (
@@ -72,22 +192,13 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
     useProjectStore.getState().nativeSession &&
     useCommandStore.getState().nativeMutationFailure
   ) {
-    diagnostics = [
-      {
-        code: 'editor.native-validation.failed',
-        severity: 'error',
-        path: '/',
-        category: 'Native authoring validation',
-        message:
-          useCommandStore.getState().nativeMutationFailure ??
-          'Native Project revision is not available for validation.',
-      },
-    ];
+    failNativeProjectValidation(useCommandStore.getState().nativeMutationFailure!);
+    return Promise.resolve('failed');
   }
   notify();
   if (!current) {
     pending = null;
-    return Promise.resolve();
+    return Promise.resolve(validationStatus);
   }
   pending = Promise.resolve()
     .then(() =>
@@ -99,42 +210,52 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
       ),
     )
     .then((reply) => {
-      if (token !== generation || key !== JSON.stringify(identity())) return;
+      if (token !== generation || key !== JSON.stringify(identity())) return 'superseded' as const;
+      stopChecking();
+      pending = null;
       if (
-        reply.projectSessionId !== undefined &&
-        (reply.projectSessionId !== current.session ||
-          reply.workingRevision !== current.revision ||
-          reply.projectionRevision !== current.projection)
-      )
-        return;
-      if (reply.validationStatus === 'superseded') {
-        completed = false;
+        !matches(reply, current) ||
+        reply.validationStatus === 'pending' ||
+        !reply.validationStatus
+      ) {
+        validationStatus = 'superseded';
         notify();
-        return;
+        return validationStatus;
+      }
+      if (reply.validationStatus === 'superseded') {
+        validationStatus = 'superseded';
+        notify();
+        return validationStatus;
       }
       // These findings describe native acknowledged *working* authoring state.
       // They are not evidence that any particular unsaved edit caused the issue.
-      diagnostics = reply.diagnostics.map((diagnostic) => ({
-        ...diagnostic,
-        observedAgainst: 'working' as const,
-      }));
-      visibleSession = current.session;
-      completed = reply.validationStatus === undefined || reply.validationStatus === 'complete';
+      diagnostics = workingFindings(reply);
+      downstream =
+        reply.validationStatus === 'complete'
+          ? diagnostics.filter(
+              (item) =>
+                !stage1.some(
+                  (prior) =>
+                    prior.code === item.code &&
+                    prior.path === item.path &&
+                    prior.severity === item.severity &&
+                    prior.message === item.message,
+                ),
+            )
+          : [];
+      stage1 =
+        reply.validationStatus === 'complete'
+          ? diagnostics.filter((item) => !downstream.includes(item))
+          : diagnostics;
+      visibleInstance = current.instance;
+      validationStatus = reply.validationStatus;
       notify();
+      return validationStatus;
     })
     .catch((error: unknown) => {
-      if (token !== generation || key !== JSON.stringify(identity())) return;
-      diagnostics = [
-        {
-          code: 'editor.native-validation.failed',
-          severity: 'error',
-          path: '/',
-          category: 'Native authoring validation',
-          message: error instanceof Error ? error.message : String(error),
-        },
-      ];
-      visibleSession = current.session;
-      notify();
+      if (token !== generation || key !== JSON.stringify(identity())) return 'superseded' as const;
+      failNativeProjectValidation(error instanceof Error ? error.message : String(error));
+      return 'failed' as const;
     });
   return pending;
 }
@@ -142,7 +263,7 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<void> {
 /** Physical byte changes can invalidate downstream evidence without changing
  * a structured working revision. Use the ordinary settle path, not explicit
  * Validate's immediate scheduling. */
-export function invalidateNativeProjectDiagnostics(): Promise<void> {
+export function invalidateNativeProjectDiagnostics(): Promise<NativeValidationStatus> {
   requested = '';
   return refreshNativeProjectDiagnostics();
 }
@@ -151,12 +272,7 @@ let consumers = 0;
 let stop: (() => void) | null = null;
 export function useNativeProjectDiagnostics(ownerPath?: string) {
   useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe,
     () => version,
     () => version,
   );
@@ -167,9 +283,11 @@ export function useNativeProjectDiagnostics(ownerPath?: string) {
       };
       const project = useProjectStore.subscribe(synchronize);
       const commands = useCommandStore.subscribe(synchronize);
+      const validation = window.noveltea.onNativeProjectValidation?.(publishStage1);
       stop = () => {
         project();
         commands();
+        validation?.();
       };
       synchronize();
     }
@@ -179,7 +297,12 @@ export function useNativeProjectDiagnostics(ownerPath?: string) {
         stop = null;
         requested = '';
         diagnostics = [];
-        visibleSession = null;
+        stage1 = [];
+        downstream = [];
+        stopChecking();
+        validationStatus = 'superseded';
+        pending = null;
+        visibleInstance = null;
         generation++;
       }
     };

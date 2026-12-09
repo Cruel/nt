@@ -75,7 +75,16 @@ Ordinary project validation warnings and errors belong in the Problems panel, no
 
 Problems displays active-Project and candidate diagnostics by severity (Error, Warning, Info),
 preserving source order within each severity. This is presentation-only: native diagnostic order
-and Fix/agent prompt targeting remain unchanged. Rejected Save operation errors are shown in
+and Fix/agent prompt targeting remain unchanged. The Problems toolbar persists Project severity
+filters locally (Errors and Warnings enabled, Info disabled by default). Its tab badge and bulk
+repair scopes always count/use all actionable Project findings; candidate rows remain unfiltered.
+Native validation publishes Stage 1 immediately for the acknowledged session, working revision,
+and renderer projection; previous downstream findings remain visible until the current pass
+settles. Only a complete pass enables downstream-dependent actions. A skipped or failed pass is
+settled but not action-ready. Checking appears after 400 ms of downstream work (not the settle
+debounce), or during explicit Validate. Validate drains pending fields and text before requesting
+the acknowledged revision, and records its terminal outcome in Activity.
+Rejected Save operation errors are shown in
 status and Activity without temporarily replacing the last native validation findings; persistent
 recovery conflicts remain actionable in Problems until reconciled.
 

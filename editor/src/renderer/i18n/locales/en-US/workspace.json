@@ -578,6 +578,13 @@
     }
   },
   "bottomPanel": {
+    "problemsFilters": {
+      "error": "Errors",
+      "warning": "Warnings",
+      "info": "Info",
+      "checking": "Checking…",
+      "noMatches": "No validation diagnostics match the filters."
+    },
     "empty": {
       "commandHistory": "No project commands yet.",
       "output": "No activity entries yet.",

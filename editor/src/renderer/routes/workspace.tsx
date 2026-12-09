@@ -48,7 +48,9 @@ import {
   projectNativeExternalResult,
 } from '@/project/native-external-projection';
 import {
+  beginExplicitNativeValidation,
   currentNativeProjectDiagnostics,
+  failNativeProjectValidation,
   invalidateNativeProjectDiagnostics,
   refreshNativeProjectDiagnostics,
   useNativeProjectDiagnostics,
@@ -312,6 +314,11 @@ export function WorkspacePage() {
   const externalSourceDiagnosticsRef = useRef<ToolDiagnostic[]>([]);
   const externalPhysicalSourceDiagnosticsRef = useRef<ToolDiagnostic[]>([]);
   const externalAssetDiagnosticsRef = useRef<ToolDiagnostic[]>([]);
+  const validationReconciliationRef = useRef<Promise<{
+    instance: string | null;
+    revision: number | null;
+    projection: number;
+  } | null> | null>(null);
   const metadataFlushPromiseRef = useRef<Promise<boolean>>(Promise.resolve(true));
   const metadataFlushTimerRef = useRef<number | null>(null);
   const previewLocaleMetadataRef = useRef<{
@@ -934,6 +941,7 @@ export function WorkspacePage() {
     setProjectPath(null);
     setProjectFilePath(null);
     setProject(null);
+    validationReconciliationRef.current = null;
     externalSourceDiagnosticsRef.current = [];
     externalAssetDiagnosticsRef.current = [];
     setDiagnostics([]);
@@ -1037,6 +1045,7 @@ export function WorkspacePage() {
         throw new Error(
           'Native edit certification cannot open a Project with unreplayed unsaved recovery. Reopen without native-edit certification to recover it.',
         );
+      validationReconciliationRef.current = null;
       externalSourceDiagnosticsRef.current = [];
       externalAssetDiagnosticsRef.current = [];
       persistentRecoveryDiagnosticsRef.current = [
@@ -1424,15 +1433,23 @@ export function WorkspacePage() {
             }),
           ];
           if (owners.length) {
-            void useCommandStore
+            const instance = useProjectStore.getState().projectInstanceId;
+            validationReconciliationRef.current = useCommandStore
               .getState()
               .reconcileNativeExternalAsync(owners, (result) => {
-                if (useProjectStore.getState().projectSessionId !== latestProjectSessionId)
+                if (
+                  useProjectStore.getState().projectSessionId !== latestProjectSessionId ||
+                  useProjectStore.getState().projectInstanceId !== instance
+                )
                   throw new Error('External reconciliation completed for a superseded Project.');
                 publishNativeExternalResult(result);
               })
               .then((result) => {
-                if (useProjectStore.getState().projectSessionId !== latestProjectSessionId) return;
+                if (
+                  useProjectStore.getState().projectSessionId !== latestProjectSessionId ||
+                  useProjectStore.getState().projectInstanceId !== instance
+                )
+                  return null;
                 if (!result.ok) {
                   externalSourceDiagnosticsRef.current = [
                     createProjectValidationDiagnostic({
@@ -1486,6 +1503,13 @@ export function WorkspacePage() {
                   if (current) void runAssetAudit(current as AuthoringProject);
                 }
                 if (result.ok) void invalidateNativeProjectDiagnostics();
+                return result.ok
+                  ? {
+                      instance,
+                      revision: useCommandStore.getState().nativeWorkingRevision,
+                      projection: useProjectStore.getState().projectRevision,
+                    }
+                  : null;
               });
           } else if (event.assetChangedPaths.length) {
             void runAssetAudit(latestProject);
@@ -2389,67 +2413,93 @@ export function WorkspacePage() {
 
   async function validate() {
     if (!project || !projectSessionId) return;
-    const nativeMode = useCommandStore.getState().nativeWorkingRevision !== null;
-    let preparationFailure: string | null = null;
-    if (nativeMode) {
-      try {
-        await flushNativeProjectSources();
-      } catch (error) {
-        preparationFailure = error instanceof Error ? error.message : String(error);
-      }
-    }
-    if (nativeMode) {
-      const instance = useProjectStore.getState().projectInstanceId;
-      await refreshNativeProjectDiagnostics(true);
-      if (
-        useProjectStore.getState().projectSessionId !== projectSessionId ||
-        useProjectStore.getState().projectInstanceId !== instance
-      )
-        return;
-      const diagnostics = collectWorkspaceProjectDiagnostics(
-        useProjectStore.getState().document,
-        persistentRecoveryDiagnosticsRef.current,
-      );
-      if (preparationFailure)
-        diagnostics.push({
-          code: 'editor.native-validation.failed',
-          severity: 'error',
-          path: '/',
-          category: 'Native authoring validation',
-          message: preparationFailure,
-        });
-      setDiagnostics(diagnostics);
+    const instance = useProjectStore.getState().projectInstanceId;
+    const sameProject = () =>
+      useProjectStore.getState().projectSessionId === projectSessionId &&
+      useProjectStore.getState().projectInstanceId === instance;
+    const finishChecking = beginExplicitNativeValidation();
+    let unsubscribeClose = () => {};
+    const closed = new Promise<'closed'>((resolve) => {
+      unsubscribeClose = useProjectStore.subscribe(() => {
+        if (!sameProject()) resolve('closed');
+      });
+    });
+    try {
+      const run = async (): Promise<
+        Awaited<ReturnType<typeof refreshNativeProjectDiagnostics>> | 'closed'
+      > => {
+        try {
+          if (useCommandStore.getState().nativeWorkingRevision === null)
+            throw new Error(
+              'Native Project validation is unavailable until admission or recovery completes.',
+            );
+          if (!(await flushNativeFields()))
+            throw new Error('Validation could not flush pending form edits.');
+          if (!sameProject()) return 'closed';
+          await flushNativeProjectSources();
+          const pendingReconciliation = validationReconciliationRef.current;
+          const reconciled = await pendingReconciliation;
+          if (!sameProject()) return 'closed';
+          if (pendingReconciliation && !reconciled)
+            throw new Error('Validation could not reconcile external Project changes.');
+          const revision = useCommandStore.getState().nativeWorkingRevision;
+          const reconciliation = validationReconciliationRef.current;
+          const outcome = await refreshNativeProjectDiagnostics(true);
+          // Validation can discover a disk change itself. Retry only an exact
+          // newly acknowledged reconciliation, not an arbitrary intervening edit.
+          if (
+            outcome === 'superseded' &&
+            sameProject() &&
+            reconciliation !== validationReconciliationRef.current
+          ) {
+            const acknowledged = await validationReconciliationRef.current;
+            if (
+              sameProject() &&
+              acknowledged?.instance === instance &&
+              acknowledged.revision !== revision &&
+              acknowledged.revision === useCommandStore.getState().nativeWorkingRevision &&
+              acknowledged.projection === useProjectStore.getState().projectRevision
+            )
+              return refreshNativeProjectDiagnostics(true);
+          }
+          return outcome;
+        } catch (error) {
+          if (!sameProject()) return 'closed';
+          failNativeProjectValidation(error instanceof Error ? error.message : String(error));
+          return 'failed';
+        }
+      };
+      let outcome = await Promise.race([run(), closed]);
+      if (!sameProject()) outcome = 'closed';
+      const diagnostics =
+        outcome === 'closed' || outcome === 'superseded'
+          ? []
+          : collectWorkspaceProjectDiagnostics(
+              useProjectStore.getState().document,
+              persistentRecoveryDiagnosticsRef.current,
+            );
+      if (outcome !== 'closed' && outcome !== 'superseded') setDiagnostics(diagnostics);
+      const message =
+        outcome === 'complete'
+          ? authoringValidationSucceeded(diagnostics)
+            ? 'Validation passed'
+            : 'Validation reported issues'
+          : outcome === 'skipped-stage1'
+            ? 'Validation reported issues; downstream checks skipped'
+            : outcome === 'closed'
+              ? 'Validation cancelled: Project closed'
+              : outcome === 'superseded'
+                ? 'Validation superseded by a newer Project revision'
+                : 'Validation failed';
       addTimelineEntry({
         source: 'validation',
-        message: authoringValidationSucceeded(diagnostics)
-          ? 'Validation passed'
-          : 'Validation reported issues',
-        detail: diagnostics,
+        message,
+        detail: { validationStatus: outcome, diagnostics },
       });
-      return;
+    } finally {
+      unsubscribeClose();
+      finishChecking();
     }
-    // Native admission is the only production authority. During an Open,
-    // close or failed recovery the editor may temporarily have a document but
-    // no acknowledged native revision; do not call the removed TS validator.
-    const diagnostics = collectWorkspaceProjectDiagnostics(
-      project,
-      persistentRecoveryDiagnosticsRef.current,
-    );
-    diagnostics.push({
-      code: 'editor.native-validation.unavailable',
-      severity: 'error',
-      category: 'Native authoring validation',
-      path: '/',
-      message: 'Native Project validation is unavailable until admission or recovery completes.',
-    });
-    setDiagnostics(diagnostics);
-    addTimelineEntry({
-      source: 'validation',
-      message: authoringValidationSucceeded(diagnostics)
-        ? 'Validation passed'
-        : 'Validation reported issues',
-      detail: diagnostics,
-    });
   }
 
   async function importUntrackedAssets(projectRelativePaths: string[]) {

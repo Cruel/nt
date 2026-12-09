@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { I18nextProvider } from 'react-i18next';
 import userEvent from '@testing-library/user-event';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
 import {
   currentNativeProjectDiagnostics,
   refreshNativeProjectDiagnostics,
@@ -74,10 +75,7 @@ describe('Typography workspace', () => {
       message: 'A project validation witness.',
     };
     const previous = Object.getOwnPropertyDescriptor(window.noveltea, 'nativeProjectValidate');
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn().mockResolvedValue({ diagnostics: [finding] }),
-    });
+    installNativeValidationFixture(vi.fn().mockResolvedValue({ diagnostics: [finding] }));
     try {
       await act(async () => {
         await refreshNativeProjectDiagnostics(true);

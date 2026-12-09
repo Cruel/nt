@@ -10,13 +10,18 @@ import {
   resolveRepairDiagnosticTarget,
 } from '@/diagnostics/diagnostic-navigation';
 import { useProjectStore } from '@/project/project-store';
+import { useNativeValidationChecking } from '@/project/native-project-diagnostics';
 import {
   candidateVisibleDiagnostics,
   candidateReadyToOpen,
   useCandidateRepairStore,
 } from '@/project/candidate-repair-store';
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
-import { repairDiagnosticKey, repairDiagnosticOwnerIsDirty } from '@/project/repair-prompt';
+import {
+  repairDiagnosticKey,
+  repairDiagnosticOwnerIsDirty,
+  selectedRepairDiagnostics,
+} from '@/project/repair-prompt';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
@@ -61,7 +66,13 @@ function sortProblemsBySeverity<T extends { severity: keyof typeof diagnosticSev
 function ProblemsPanel() {
   const { t } = useTranslation('workspace');
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
-  const orderedDiagnostics = useMemo(() => sortProblemsBySeverity(diagnostics), [diagnostics]);
+  const filters = usePreferencesStore((state) => state.problemsSeverityFilters);
+  const toggleSeverity = usePreferencesStore((state) => state.toggleProblemsSeverity);
+  const checking = useNativeValidationChecking();
+  const orderedDiagnostics = useMemo(
+    () => sortProblemsBySeverity(diagnostics.filter((item) => filters[item.severity])),
+    [diagnostics, filters],
+  );
   const candidateEntries = useCandidateRepairStore((state) => state.entries);
   const candidates = Object.values(candidateEntries);
   const developerMode = usePreferencesStore((state) => state.developerMode);
@@ -106,11 +117,35 @@ function ProblemsPanel() {
   const requestPrompt = useRepairPromptStore((state) => state.request);
   const errors = diagnostics.some((item) => item.severity === 'error');
   const actionable = diagnostics.some((item) => item.severity !== 'info');
-  if (diagnostics.length === 0 && candidates.length === 0) {
-    return <p className="p-3 text-xs text-muted-foreground">{t('bottomPanel.empty.problems')}</p>;
-  }
   return (
     <div className="space-y-3 p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-1">
+        {(['error', 'warning', 'info'] as const).map((severity) => (
+          <Button
+            key={severity}
+            size="sm"
+            variant={filters[severity] ? 'secondary' : 'outline'}
+            aria-pressed={filters[severity]}
+            onClick={() => toggleSeverity(severity)}
+          >
+            {t(`bottomPanel.problemsFilters.${severity}`)}
+          </Button>
+        ))}
+        {checking ? (
+          <span role="status" className="text-muted-foreground">
+            {t('bottomPanel.problemsFilters.checking')}
+          </span>
+        ) : null}
+      </div>
+      {orderedDiagnostics.length === 0 && candidates.length === 0 ? (
+        <p className="text-muted-foreground">
+          {t(
+            diagnostics.length
+              ? 'bottomPanel.problemsFilters.noMatches'
+              : 'bottomPanel.empty.problems',
+          )}
+        </p>
+      ) : null}
       {projectSessionId && actionable ? (
         <div className="flex flex-wrap gap-1">
           <Button
@@ -185,6 +220,7 @@ function ProblemsPanel() {
               <span className="min-w-0 flex-1 truncate font-medium" title={candidate.root}>
                 {candidate.root}
               </span>
+              <Badge variant="secondary">{candidateDiagnostics.length}</Badge>
               <Button
                 size="sm"
                 variant="outline"
@@ -750,6 +786,7 @@ export function BottomPanel() {
   const setVisible = useBottomPanelStore((state) => state.setVisible);
   const toggleVisible = useBottomPanelStore((state) => state.toggleVisible);
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
+  const actionableCount = selectedRepairDiagnostics(diagnostics, 'all').length;
   const hasPlaybackReport = useWorkspaceStore((state) => state.lastPlaybackReport !== null);
   const hasRetainedPackageExport = useWorkspaceStore((state) => state.lastExportResult !== null);
   const hasProject = useProjectStore((state) => state.document !== null);
@@ -865,13 +902,13 @@ export function BottomPanel() {
         } ${selected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
       >
         {t(panel.labelKey)}
-        {panel.id === 'problems' && diagnostics.length > 0 ? (
+        {panel.id === 'problems' && actionableCount > 0 ? (
           <span
             className={`ml-1 rounded px-1 font-mono text-[10px] ${
               selected ? 'bg-background text-foreground' : 'bg-muted text-muted-foreground'
             }`}
           >
-            {diagnostics.length}
+            {actionableCount}
           </span>
         ) : null}
         {panel.id === 'preview-diagnostics' && previewErrorCount > 0 ? (

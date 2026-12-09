@@ -42,7 +42,8 @@ describe('shader include absence proofs', () => {
     const root = await mkdtemp(path.join(tmpdir(), 'noveltea-shader-absence-'));
     try {
       await mkdir(path.join(root, 'shaders'));
-      const read = createNodeRuntimeArtifactPaths().readProjectTextSources!;
+      const paths = createNodeRuntimeArtifactPaths();
+      const read = paths.readProjectTextSources!.bind(paths);
       const entry = (projectRelativePath: string) => ({
         assetId: 'include',
         projectRelativePath,

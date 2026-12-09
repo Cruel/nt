@@ -7,6 +7,7 @@ import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
 import { currentRecoveryDirtySaveUnitIds } from '@/workbench/project-editor-state';
 import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
+import { installNativeValidationFixture } from '../test-support/native-validation-fixture';
 import {
   createAuthoringProject,
   type AuthoringProject,
@@ -51,10 +52,7 @@ beforeEach(() => {
   });
   useProjectStore.getState().clearProject();
   useCommandStore.getState().resetCommandHistory();
-  Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-    configurable: true,
-    value: vi.fn(async () => ({ ok: true, success: true, diagnostics: [] })),
-  });
+  installNativeValidationFixture(vi.fn(async () => ({ ok: true, success: true, diagnostics: [] })));
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -920,21 +918,37 @@ describe('LocalizationEditor', () => {
         },
       ],
     });
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: native,
-    });
+    installNativeValidationFixture(native);
     render(<LocalizationEditor tab={tab} />);
     await user.click(screen.getByRole('button', { name: 'Translations' }));
-    await waitFor(() => expect(native).toHaveBeenCalledWith('native-localization', 0, false));
+    await waitFor(() =>
+      expect(native).toHaveBeenCalledWith('native-localization', 0, false, expect.any(Number)),
+    );
     await user.click(screen.getByRole('button', { name: 'Expand ui.greeting' }));
     expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
-    native.mockResolvedValue({ diagnostics: [] });
+    native.mockResolvedValue({
+      validationStatus: 'skipped-stage1',
+      semanticValid: false,
+      diagnostics: [
+        {
+          code: 'room.invalid',
+          severity: 'error',
+          path: '/rooms/hall',
+          message: 'Unrelated Room error',
+        },
+      ],
+    });
     act(() => useCommandStore.setState({ nativeWorkingRevision: 1 }));
+    await waitFor(() =>
+      expect(native).toHaveBeenLastCalledWith('native-localization', 1, false, expect.any(Number)),
+    );
+    expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
+    native.mockResolvedValue({ diagnostics: [] });
+    act(() => useCommandStore.setState({ nativeWorkingRevision: 2 }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeEnabled(),
     );
-    expect(native).toHaveBeenLastCalledWith('native-localization', 1, false);
+    expect(native).toHaveBeenLastCalledWith('native-localization', 2, false, expect.any(Number));
     Reflect.deleteProperty(window.noveltea, 'nativeProjectValidate');
   });
 
@@ -954,19 +968,18 @@ describe('LocalizationEditor', () => {
       [messageId]: createLocalizationTranslation(view, 'Bonjour {missing}'),
     };
     admitNativeRendererCommandFixture(project);
-    Object.defineProperty(window.noveltea, 'nativeProjectValidate', {
-      configurable: true,
-      value: vi.fn(async () => ({
+    installNativeValidationFixture(
+      vi.fn(async () => ({
         diagnostics: [
           {
             code: 'localization.translation.arguments',
-            severity: 'error',
+            severity: 'error' as const,
             path: `/localization/translations/fr/${messageId}`,
             message: 'Translation contains an undeclared argument.',
           },
         ],
       })),
-    });
+    );
 
     render(<LocalizationEditor tab={tab} />);
     await user.click(screen.getByRole('button', { name: 'Translations' }));

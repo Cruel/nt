@@ -35,6 +35,12 @@ import {
 } from '../../shared/repair-harness';
 
 export type Theme = 'system' | 'light' | 'dark';
+export type ProblemsSeverityFilters = Record<'error' | 'warning' | 'info', boolean>;
+export const DEFAULT_PROBLEMS_SEVERITY_FILTERS: ProblemsSeverityFilters = {
+  error: true,
+  warning: true,
+  info: false,
+};
 
 export interface ExportPreferences {
   defaultOutputDirectory: string;
@@ -233,6 +239,7 @@ export interface ResettableEditorPreferences {
   showCategorizedEditorHeaders: boolean;
   materialLibraryLivePreviews: boolean;
   editorPreviewSplitSizes: EditorPreviewSplitSizes;
+  problemsSeverityFilters: ProblemsSeverityFilters;
   terminal: TerminalPreferences;
   repair: RepairPreferences;
   exportPreferences: ExportPreferences;
@@ -242,6 +249,7 @@ interface PreferencesState extends ResettableEditorPreferences {
   lastProjectPath: string | null;
   categorizedEditorSidebarCollapsed: boolean;
   setTheme: (theme: Theme) => void;
+  toggleProblemsSeverity: (severity: keyof ProblemsSeverityFilters) => void;
   setLanguage: (language: EditorLanguage) => void;
   setCodeEditorTheme: (theme: CodeEditorThemeId) => void;
   setDeveloperMode: (enabled: boolean) => void;
@@ -293,6 +301,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     showCategorizedEditorHeaders: true,
     materialLibraryLivePreviews: true,
     editorPreviewSplitSizes: { ...DEFAULT_EDITOR_PREVIEW_SPLIT_SIZES },
+    problemsSeverityFilters: { ...DEFAULT_PROBLEMS_SEVERITY_FILTERS },
     terminal: { ...DEFAULT_TERMINAL_PREFERENCES },
     repair: normalizeRepairPreferences(DEFAULT_REPAIR_PREFERENCES),
     exportPreferences: normalizeExportPreferences(DEFAULT_EXPORT_PREFERENCES),
@@ -321,6 +330,8 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     JSON.stringify(state.previewDisplay) === JSON.stringify(defaults.previewDisplay) &&
     JSON.stringify(state.editorPreviewSplitSizes) ===
       JSON.stringify(defaults.editorPreviewSplitSizes) &&
+    JSON.stringify(state.problemsSeverityFilters) ===
+      JSON.stringify(defaults.problemsSeverityFilters) &&
     JSON.stringify(state.terminal) === JSON.stringify(defaults.terminal) &&
     JSON.stringify(state.repair) === JSON.stringify(defaults.repair) &&
     JSON.stringify(state.exportPreferences) === JSON.stringify(defaults.exportPreferences)
@@ -334,6 +345,13 @@ export const usePreferencesStore = create<PreferencesState>()(
       lastProjectPath: null,
       categorizedEditorSidebarCollapsed: false,
       setTheme: (theme) => set({ theme }),
+      toggleProblemsSeverity: (severity) =>
+        set((state) => ({
+          problemsSeverityFilters: {
+            ...state.problemsSeverityFilters,
+            [severity]: !state.problemsSeverityFilters[severity],
+          },
+        })),
       setLanguage: (language) => set({ language }),
       setCodeEditorTheme: (codeEditorTheme) => set({ codeEditorTheme }),
       setDeveloperMode: (developerMode) => set({ developerMode }),
@@ -416,6 +434,7 @@ export const usePreferencesStore = create<PreferencesState>()(
         lastProjectPath: state.lastProjectPath,
         categorizedEditorSidebarCollapsed: state.categorizedEditorSidebarCollapsed,
         editorPreviewSplitSizes: state.editorPreviewSplitSizes,
+        problemsSeverityFilters: state.problemsSeverityFilters,
       }),
       merge: (persisted, current) => {
         const persistedState =
@@ -436,6 +455,20 @@ export const usePreferencesStore = create<PreferencesState>()(
           editorPreviewSplitSizes: normalizeEditorPreviewSplitSizes(
             persistedState.editorPreviewSplitSizes,
           ),
+          problemsSeverityFilters: {
+            error:
+              typeof persistedState.problemsSeverityFilters?.error === 'boolean'
+                ? persistedState.problemsSeverityFilters.error
+                : true,
+            warning:
+              typeof persistedState.problemsSeverityFilters?.warning === 'boolean'
+                ? persistedState.problemsSeverityFilters.warning
+                : true,
+            info:
+              typeof persistedState.problemsSeverityFilters?.info === 'boolean'
+                ? persistedState.problemsSeverityFilters.info
+                : false,
+          },
         };
       },
     },
