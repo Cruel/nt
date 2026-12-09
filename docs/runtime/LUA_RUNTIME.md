@@ -39,12 +39,23 @@ code on the candidate. Room navigation (including a directed Room replacement) r
 pre-batch state through before-hooks and mandatory asset admission. A false navigation guard rejects
 the batch without running the ordinary navigation rejection program. Controller callbacks are
 suspended while speculative Room state or a presentation admission is pending. External session
-services and finite Layout fades are unavailable during Room precommit. Child Flow calls require an
+services are unavailable during controller-originated Room precommit; finite Layout fades are
+unavailable during Room precommit. Child Flow calls require an
 unblocked caller, and replacements may not abandon a causal blocker. Non-Room Flow transitions
 commit their initial Flow state through presentation admission before running the new Flow; subsequent
 Scene/Dialogue instructions are separate runtime work. Drop placement, quantity and instance
-operations, one-shot audio, finite Layout fades, and Composition Signals are not yet admitted by
-this partial transaction path.
+operations, one-shot audio, and finite Layout fades are not yet admitted by this partial transaction
+path.
+
+`ctx:emit_signal(name, payload)` buffers a typed Composition Signal from the controller's own
+mounted Composition instance. A controller on a Composition mount uses that mount; a controller
+inside a Composition uses its innermost containing instance. The payload table must match the
+declared field names and types exactly (resource IDs are strings; vectors and RGBA colors are
+numeric arrays). Read-only callbacks cannot buffer authoritative signals. Dispatch revalidates the
+instance identity and contract, and resolves Scene signal waits on the candidate state. An exit
+binding starts navigation through the same pre-batch rollback boundary, and cannot be combined
+with another transition. Room Feature signal bindings fail closed until transactional interaction
+admission is implemented.
 
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,

@@ -1831,6 +1831,169 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == hall);
 }
 
+TEST_CASE("Stage Controller signals validate their own Composition and roll back with navigation")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        document["compositions"] = nlohmann::json::parse(R"json([{
+            "id":"badge", "inputs":{"count":{"type":"integer","default":1}},
+            "signals":{"selected":{"count":{"type":"integer"}}},
+            "nodes":[{"id":"button","controller":{"script":{"kind":"script","id":"controller"}}}]
+        }])json");
+        for (auto& stage : document["stages"])
+            if (stage["id"] == "room:start:default") {
+                stage["nodes"].push_back(
+                    {{"id", "badge-a"},
+                     {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
+                stage["nodes"].push_back(
+                    {{"id", "badge-b"},
+                     {"composition", {{"kind", "composition"}, {"id", "badge"}}}});
+            }
+        document["roomStageMounts"]["start"][0]["signalBindings"] = nlohmann::json::parse(R"json([
+            {"instance":{"compositionInstances":[],"terminal":["badge-a"]},
+             "signalId":"selected","target":{"kind":"exit","id":"north-exit"}}
+        ])json");
+        for (auto& scene : document["definitions"]["scenes"])
+            if (scene["id"] == "opening") {
+                scene["stage"] = {{"kind", "inherited"}};
+                scene["terminal"] = {{"kind", "return"}, {"outcome", nullptr}};
+                scene["program"]["events"] = nlohmann::json::parse(R"json([
+                    {"id":"wait","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
+                     "instruction":{"id":"wait","kind":"wait-composition-signal","owner":"active-room",
+                     "target":{"kind":"instance","slotId":"default","address":{"compositionInstances":[],"terminal":["badge-a"]}},
+                     "signalId":"selected","skippable":false}},
+                    {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},"completionDependencies":[],
+                     "instruction":{"id":"after","kind":"wait-input","skippable":false}}
+                ])json");
+            }
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& snapshot = *started.publication->stages;
+    const core::MountedStageNode* a = nullptr;
+    const core::MountedStageNode* b = nullptr;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (!node.key.address.composition_instances.empty()) {
+                const auto& instance = node.key.address.composition_instances.back().back().text();
+                if (instance == "badge-a")
+                    a = &node;
+                if (instance == "badge-b")
+                    b = &node;
+            }
+    REQUIRE(a);
+    REQUIRE(b);
+    auto context = std::make_shared<StageControllerContext>(a->occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    auto& gateway = fixture.session->gateway();
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto before = gateway.global_property(count).value();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    const auto invoke = [&](std::string source, bool ambient) {
+        return controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "controller-signal"},
+            issuer,
+            ambient ? std::optional{core::ControllerCommandBatchInput{a->occurrence, a->key, {}}}
+                    : std::nullopt,
+            context, &snapshot, &samples);
+    };
+    REQUIRE(invoke("assert(not __nt_controller_ctx:emit_signal('selected', {count=2}))", false));
+    auto emitted = invoke(R"(
+        local ctx = __nt_controller_ctx
+        assert(not ctx:emit_signal('unknown', {}))
+        assert(not ctx:emit_signal('selected', {}))
+        assert(not ctx:emit_signal('selected', {count='2'}))
+        assert(not ctx:emit_signal('selected', {count=2, extra=true}))
+        assert(Game.set_prop('count', 123))
+        assert(ctx:emit_signal('selected', {count=42}))
+    )",
+                          true);
+    if (!emitted)
+        UNSCOPED_INFO(emitted.error().message);
+    REQUIRE(emitted);
+    REQUIRE(emitted.value().batch);
+    REQUIRE(emitted.value().batch->commands.size() == 2);
+    const auto& signal =
+        std::get<core::MountedCompositionSignal>(emitted.value().batch->commands.back());
+    CHECK(signal.payload.at("count") == core::CompositionValue{std::int64_t{42}});
+    CHECK(gateway.global_property(count).value() == before);
+    auto forged = *emitted.value().batch;
+    auto sibling = core::resolve_mounted_composition_signal(
+        snapshot, b->key,
+        core::CompositionSignalEmission{"selected",
+                                        {{"count", core::CompositionValue{std::int64_t{42}}}}},
+        false);
+    REQUIRE(sibling);
+    forged.commands.back() = *sibling;
+    auto rejected = fixture.session->dispatch(forged);
+    CHECK(rejected.disposition == runtime::RuntimeInputDisposition::Failed);
+    CHECK(diagnostics_have_code(rejected.diagnostics, "composition.controller_signal_owner"));
+    CHECK(gateway.global_property(count).value() == before);
+    auto invalid = *emitted.value().batch;
+    invalid.commands.emplace_back(core::ControllerTransformCommand{
+        core::StageOccurrenceId::from_number(a->occurrence.number() + 10000), a->key, {}});
+    CHECK(fixture.session->dispatch(invalid).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(gateway.global_property(count).value() == before);
+    SECTION("Scene semantic wait takes precedence over a Room exit binding")
+    {
+        const auto enter_scene =
+            invoke("assert(noveltea.flow.start_transient_scene('opening'))", true);
+        REQUIRE(enter_scene);
+        REQUIRE(enter_scene.value().batch);
+        const auto entered = fixture.session->dispatch(*enter_scene.value().batch);
+        for (const auto& diagnostic : entered.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(entered.diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+        const auto waiting = [&] {
+            return std::get<core::SceneFrame>(
+                       fixture.session->presentation_state().flow_stack().back())
+                .position.next_step;
+        };
+        CHECK(waiting() == core::SceneStepId::create("wait").value());
+        CHECK(fixture.session->dispatch(invalid).disposition ==
+              runtime::RuntimeInputDisposition::Failed);
+        CHECK(waiting() == core::SceneStepId::create("wait").value());
+        CHECK(gateway.global_property(count).value() == before);
+        REQUIRE(fixture.session->dispatch(*emitted.value().batch).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+        CHECK(waiting() == core::SceneStepId::create("after").value());
+        CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+        CHECK(fixture.session->presentation_state().room_visit()->room ==
+              make_id<core::RoomIdTag>("start"));
+    }
+    SECTION("Room exit binding uses the pre-batch rollback boundary")
+    {
+        fixture.presentation.defer_operation_publication = true;
+        const auto pending = fixture.session->dispatch(*emitted.value().batch);
+        for (const auto& diagnostic : pending.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(pending.diagnostics.empty());
+        REQUIRE(fixture.presentation.last_candidate_operation);
+        CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+        REQUIRE(fixture.session->settle_presentation_publication(
+            *fixture.presentation.last_candidate_operation, false));
+        CHECK(gateway.global_property(count).value() == before);
+        CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room ==
+              make_id<core::RoomIdTag>("start"));
+        fixture.presentation.defer_operation_publication = false;
+        REQUIRE(fixture.session->dispatch(*emitted.value().batch).diagnostics.empty());
+        CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room ==
+              make_id<core::RoomIdTag>("hall"));
+        CHECK(fixture.session->dispatch(*emitted.value().batch).disposition ==
+              runtime::RuntimeInputDisposition::Failed);
+    }
+}
+
 TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

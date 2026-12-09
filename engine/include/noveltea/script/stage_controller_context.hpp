@@ -55,6 +55,8 @@ public:
     [[nodiscard]] bool set_region_admission(core::StageOccurrenceId id, std::string_view region,
                                             bool value);
     [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
+    [[nodiscard]] const core::CompositionSignal* signal_contract(std::string_view name) const;
+    [[nodiscard]] bool emit_signal(std::string name, core::CompositionInputs payload);
     void clear_input() noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
     void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }

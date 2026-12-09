@@ -247,6 +247,9 @@ public:
     consume_layout_signal_wait(const core::LayoutSignalInput& input);
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     consume_composition_signal_wait(const core::MountedCompositionSignal& signal);
+    [[nodiscard]] static core::Result<bool, core::Diagnostics>
+    consume_composition_signal_wait(const core::CompiledProject& project, core::SessionState& state,
+                                    const core::MountedCompositionSignal& signal);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     choose_scene_option(const core::FlowFrameId& owner, const core::InputFlowBlockerHandle& handle,
                         const core::SceneChoiceOptionId& option);

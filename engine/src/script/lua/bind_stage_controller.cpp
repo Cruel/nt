@@ -507,6 +507,117 @@ int commit_transform(lua_State* state)
     return 1;
 }
 
+std::optional<std::string> signal_string(lua_State* state, int index)
+{
+    if (lua_type(state, index) != LUA_TSTRING)
+        return std::nullopt;
+    std::size_t size = 0;
+    const auto* value = lua_tolstring(state, index, &size);
+    if (size > 16384 || !valid_text_utf8({value, size}))
+        return std::nullopt;
+    return std::string(value, size);
+}
+
+template<class Id> std::optional<core::CompositionValue> signal_id(lua_State* state, int index)
+{
+    auto text = signal_string(state, index);
+    if (!text)
+        return std::nullopt;
+    auto id = Id::create(std::move(*text));
+    return id ? std::optional<core::CompositionValue>{std::move(id).value()} : std::nullopt;
+}
+
+std::optional<core::CompositionValue> signal_value(lua_State* state, int index,
+                                                   core::CompositionInputKind kind)
+{
+    using K = core::CompositionInputKind;
+    using V = core::CompositionValue;
+    index = lua_absindex(state, index);
+    switch (kind) {
+    case K::Boolean:
+        if (lua_isboolean(state, index))
+            return V{lua_toboolean(state, index) != 0};
+        break;
+    case K::Integer:
+        if (lua_isinteger(state, index))
+            return V{static_cast<std::int64_t>(lua_tointeger(state, index))};
+        break;
+    case K::Number:
+        if (lua_type(state, index) == LUA_TNUMBER) {
+            const auto value = static_cast<double>(lua_tonumber(state, index));
+            if (std::isfinite(value))
+                return V{value};
+        }
+        break;
+    case K::String:
+    case K::Enum:
+        if (auto value = signal_string(state, index))
+            return V{std::move(*value)};
+        break;
+    case K::Asset:
+        return signal_id<core::AssetId>(state, index);
+    case K::Animation:
+        return signal_id<core::AnimationId>(state, index);
+    case K::Material:
+        return signal_id<core::MaterialId>(state, index);
+    case K::MotionTrack:
+        return signal_id<core::MotionTrackId>(state, index);
+    case K::TextStyle:
+        return signal_id<core::TextStyleId>(state, index);
+    case K::Vec2:
+    case K::Vec3:
+    case K::Color: {
+        const std::size_t size = kind == K::Vec2 ? 2 : kind == K::Vec3 ? 3 : 4;
+        if (!lua_istable(state, index) || lua_rawlen(state, index) != size)
+            break;
+        std::array<float, 4> values{};
+        for (std::size_t i = 0; i < size; ++i) {
+            lua_rawgeti(state, index, static_cast<lua_Integer>(i + 1));
+            const auto value = number(state, -1);
+            lua_pop(state, 1);
+            if (!value)
+                return std::nullopt;
+            values[i] = *value;
+        }
+        if (kind == K::Vec2)
+            return V{Vec2{values[0], values[1]}};
+        if (kind == K::Vec3)
+            return V{Vec3{values[0], values[1], values[2]}};
+        return V{Color{values[0], values[1], values[2], values[3]}};
+    }
+    }
+    return std::nullopt;
+}
+
+int emit_signal(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    auto name = signal_string(state, 2);
+    const auto* contract = handle && name ? handle->context->signal_contract(*name) : nullptr;
+    if (!contract || (!lua_istable(state, 3) && !(lua_isnoneornil(state, 3) && contract->empty())))
+        return rejected(state, "composition.invalid_controller_signal");
+    core::CompositionInputs payload;
+    if (lua_istable(state, 3)) {
+        lua_pushnil(state);
+        while (lua_next(state, 3) != 0) {
+            auto key = signal_string(state, -2);
+            const auto field = key ? contract->find(*key) : contract->end();
+            auto value = field != contract->end() ? signal_value(state, -1, field->second.kind)
+                                                  : std::nullopt;
+            if (!value) {
+                lua_pop(state, 2);
+                return rejected(state, "composition.invalid_controller_signal_payload");
+            }
+            payload.emplace(std::move(*key), std::move(*value));
+            lua_pop(state, 1);
+        }
+    }
+    if (!handle->context->emit_signal(std::move(*name), std::move(payload)))
+        return rejected(state, "composition.controller_signal_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 core::StageControllerKey input_key(lua_State* state, int index)
 {
     std::size_t size = 0;
@@ -977,12 +1088,52 @@ bool StageControllerContext::commit_transform(core::StageOccurrenceId id)
         {pose->position, pose->rotation, pose->scale, pose->pivot, pose->billboard}}));
 }
 
+const core::CompositionSignal* StageControllerContext::signal_contract(std::string_view name) const
+{
+    const auto* owner = resolve(m_owner);
+    if (!owner || !m_project || !m_project->spatial())
+        return nullptr;
+    auto key = owner->key;
+    if (!owner->composition) {
+        if (key.address.composition_instances.empty())
+            return nullptr;
+        key.address.terminal = std::move(key.address.composition_instances.back());
+        key.address.composition_instances.pop_back();
+    }
+    const auto* mount = core::mounted_stage_node(*m_snapshot, key);
+    if (!mount || !mount->composition)
+        return nullptr;
+    const auto& definitions = m_project->spatial()->compositions;
+    const auto composition = definitions.find(*mount->composition);
+    if (composition == definitions.end())
+        return nullptr;
+    const auto& signals = composition->second.contract.signals;
+    const auto signal = signals.find(std::string(name));
+    return signal == signals.end() ? nullptr : &signal->second;
+}
+
+bool StageControllerContext::emit_signal(std::string name, core::CompositionInputs payload)
+{
+    const auto* owner = resolve(m_owner);
+    if (!owner || !m_batch || !m_project)
+        return false;
+    core::CompositionSignalEmission emission{std::move(name), {}};
+    for (auto& [key, value] : payload)
+        emission.payload.emplace(key, std::move(value));
+    auto mounted = core::resolve_mounted_composition_signal(*m_snapshot, owner->key, emission,
+                                                            owner->composition.has_value());
+    if (!mounted || !core::validate_mounted_composition_signal(*m_project, *m_snapshot, *mounted))
+        return false;
+    return static_cast<bool>(m_batch->append(std::move(*mounted)));
+}
+
 void bind_stage_controller_context(lua_State* state, int environment,
                                    const std::shared_ptr<StageControllerContext>& context)
 {
     static const luaL_Reg context_methods[] = {{"root", root},       {"node", node},
                                                {"is_down", is_down}, {"axis", axis},
-                                               {"pointer", pointer}, {nullptr, nullptr}};
+                                               {"pointer", pointer}, {"emit_signal", emit_signal},
+                                               {nullptr, nullptr}};
     static const luaL_Reg node_methods[] = {
         {"position", read_vector<&core::Transform::position>},
         {"set_position", write_vector<&core::TransformOverride::position>},

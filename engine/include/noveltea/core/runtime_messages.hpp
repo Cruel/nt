@@ -235,8 +235,9 @@ struct ControllerReplaceFlow {
 };
 using ControllerTransition = std::variant<ControllerNavigate, ControllerStartTransient,
                                           ControllerCallChild, ControllerReplaceFlow>;
-using ControllerCommand = std::variant<ControllerPropertyCommand, ControllerTransformCommand,
-                                       ControllerStateCommand, ControllerTransition>;
+using ControllerCommand =
+    std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand,
+                 ControllerTransition, MountedCompositionSignal>;
 struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;

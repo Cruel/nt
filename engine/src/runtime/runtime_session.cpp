@@ -2931,6 +2931,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     auto candidate = m_kernel->state();
                     core::PropertyResolver resolver(m_project, candidate);
                     bool has_transition = false;
+                    bool signal_consumed = false;
+                    std::optional<core::compiled::RoomExitRef> signal_navigation;
                     for (const auto& command : value.commands) {
                         if (has_transition) {
                             result.diagnostics = {diagnostic(
@@ -2958,12 +2960,87 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerTransition>) {
                                     has_transition = true;
+                                    if (signal_navigation)
+                                        return core::Result<void, core::Diagnostics>::failure(
+                                            {diagnostic(
+                                                "runtime.controller_transition_not_last",
+                                                "Controller batch requests multiple transitions")});
                                     if (m_effective_gameplay_pause.paused)
                                         return core::Result<void, core::Diagnostics>::failure(
                                             {diagnostic("runtime.controller_transition_unavailable",
                                                         "Gameplay is paused")});
                                     return RuntimeCommandGateway::apply_controller_transition(
                                         m_project, candidate, item);
+                                } else if constexpr (std::is_same_v<
+                                                         Command, core::MountedCompositionSignal>) {
+                                    using Result = core::Result<void, core::Diagnostics>;
+                                    const auto& snapshot = m_stage_occurrences.snapshot();
+                                    auto valid = core::validate_mounted_composition_signal(
+                                        m_project, snapshot, item);
+                                    if (!valid)
+                                        return valid;
+                                    const auto expected = core::resolve_mounted_composition_signal(
+                                        snapshot, controller->key,
+                                        core::CompositionSignalEmission{item.signal, {}},
+                                        controller->composition.has_value());
+                                    if (!expected || expected->occurrence != item.occurrence ||
+                                        expected->instance != item.instance)
+                                        return Result::failure(
+                                            {diagnostic("composition.controller_signal_owner",
+                                                        "Controller can emit only from its own "
+                                                        "Composition instance")});
+                                    const auto* original_mount =
+                                        m_kernel->state().mounted_stage(item.instance.mount);
+                                    const auto* candidate_mount =
+                                        candidate.mounted_stage(item.instance.mount);
+                                    if (original_mount &&
+                                        (!candidate_mount ||
+                                         candidate_mount->stage != original_mount->stage))
+                                        return Result::failure({diagnostic(
+                                            "composition.stale_signal",
+                                            "Controller batch removed the signal owner")});
+                                    if (candidate.gameplay_paused() ||
+                                        m_effective_gameplay_pause.paused)
+                                        return Result::failure(
+                                            {diagnostic("composition.controller_signal_paused",
+                                                        "Gameplay is paused")});
+                                    auto consumed =
+                                        RuntimeExecutor::consume_composition_signal_wait(
+                                            m_project, candidate, item);
+                                    if (!consumed)
+                                        return Result::failure(std::move(consumed).error());
+                                    signal_consumed = signal_consumed || *consumed.value_if();
+                                    if (!*consumed.value_if() &&
+                                        std::holds_alternative<core::RoomMode>(candidate.mode())) {
+                                        RuntimeWorld world(m_project, candidate);
+                                        if (const auto current =
+                                                candidate.current_room_presentation_owner()) {
+                                            if (const auto target =
+                                                    core::room_composition_signal_target(
+                                                        m_project, item, *current,
+                                                        world.resolved_configuration(
+                                                            current->room))) {
+                                                if (const auto* exit =
+                                                        std::get_if<core::compiled::RoomExitRef>(
+                                                            &*target)) {
+                                                    if (signal_navigation)
+                                                        return Result::failure(
+                                                            {diagnostic("runtime.controller_"
+                                                                        "transition_not_last",
+                                                                        "Controller batch requests "
+                                                                        "multiple transitions")});
+                                                    signal_navigation = *exit;
+                                                } else {
+                                                    return Result::failure({diagnostic(
+                                                        "composition.controller_feature_route_"
+                                                        "unavailable",
+                                                        "Room Feature signal routing requires "
+                                                        "transactional interaction admission")});
+                                                }
+                                            }
+                                        }
+                                    }
+                                    return Result::success();
                                 } else {
                                     const auto* node = m_stage_occurrences.resolve(item.occurrence);
                                     if (!node || node->key != item.key ||
@@ -3005,6 +3082,15 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             return;
                         }
                     }
+                    if (signal_navigation) {
+                        auto changed = RuntimeCommandGateway::apply_controller_transition(
+                            m_project, candidate, core::ControllerNavigate{*signal_navigation});
+                        if (!changed) {
+                            result.diagnostics = std::move(changed).error();
+                            return;
+                        }
+                        has_transition = true;
+                    }
                     const bool navigation = has_transition && !candidate.flow_stack().empty() &&
                                             std::holds_alternative<core::RoomTransitionFrame>(
                                                 candidate.flow_stack().back());
@@ -3014,7 +3100,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_kernel->m_room_precommit_state = m_kernel->state();
                         m_kernel->m_controller_room_precommit = true;
                         m_kernel->gateway().set_controller_precommit(true);
-                    } else if (has_transition ||
+                    } else if (has_transition || signal_consumed ||
                                candidate.desired_mounted_stages() !=
                                    m_kernel->state().desired_mounted_stages() ||
                                candidate.mounted_layouts() != m_kernel->state().mounted_layouts() ||
