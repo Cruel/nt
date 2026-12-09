@@ -48,6 +48,7 @@ add_library(noveltea_tooling_native STATIC
     tooling_daemon_broker.cpp
     tooling_daemon_broker.hpp
     tooling_native_project_validation.cpp
+    tooling_native_project_downstream_validation.cpp
     "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project_save_contract.cpp"
     "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_compiled_project.cpp"
     "${CMAKE_SOURCE_DIR}/tools/project_authoring/native_flow_prediction.cpp"

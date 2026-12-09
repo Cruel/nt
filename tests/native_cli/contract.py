@@ -936,6 +936,27 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert uncovered == json.loads(reference.stdout)
     print('Native CLI font coverage validation matches production.')
 
+    # Portable-source and entrypoint failures must not suppress font coverage.
+    coverage_manifest = coverage_root / 'project.yaml'
+    coverage_text = coverage_manifest.read_text()
+    missing_portable = coverage_text.replace(
+        'distributionNotices: []',
+        'distributionNotices:\n    - path: notes/DOESNOTEXIST.md')
+    assert missing_portable != coverage_text
+    for manifest_text, has_entrypoint in (
+            (missing_portable, True),
+            (missing_portable.replace('\nentrypoint:\n  kind: room\n  id: sample-room\n', ''),
+             False)):
+        coverage_manifest.write_text(manifest_text)
+        mixed = envelope('--project', str(coverage_root), 'validate', code=6)
+        mixed_codes = {d['code'] for d in mixed['diagnostics']}
+        assert {'WORKSPACE_SOURCE_READ', 'authoring.distribution-notice.invalid',
+                'localization.font_coverage'} <= mixed_codes, mixed
+        assert ('COMPILER_ENTRYPOINT_REQUIRED' not in mixed_codes) == has_entrypoint, mixed
+        assert envelope('--no-daemon', '--project', str(coverage_root),
+                        'validate', code=6) == mixed
+    coverage_manifest.write_text(coverage_text)
+
     notices = root / 'missing-notice'
     shutil.copytree(created, notices, ignore=shutil.ignore_patterns('.noveltea'))
     manifest = notices / 'project.yaml'
@@ -943,9 +964,12 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         'distributionNotices: []',
         'distributionNotices:\n    - path: notes/DOESNOTEXIST.md'))
     missing_notice = envelope('--project', str(notices), 'validate', code=4)
-    assert missing_notice['diagnostics'][0]['code'] == 'WORKSPACE_SOURCE_READ'
+    assert any(d['code'] == 'authoring.distribution-notice.invalid'
+               for d in missing_notice['diagnostics']), missing_notice
+    portable = next(d for d in missing_notice['diagnostics']
+                    if d['code'] == 'WORKSPACE_SOURCE_READ')
     assert 'Portable Project source is missing: notes/DOESNOTEXIST.md' in (
-        missing_notice['diagnostics'][0]['message'])
+        portable['message'])
     if len(sys.argv) > 3:
         reference = subprocess.run(
             [str(Path(sys.argv[3]).resolve()), '--json', '--project', str(notices), 'validate'],
@@ -1031,6 +1055,15 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert reference.returncode == 6
         assert invalid_shader == json.loads(reference.stdout)
     print('Native CLI shader-compiler error parity and strict JSON passed.')
+
+    shader_manifest = shader_root / 'project.yaml'
+    shader_manifest.write_text(shader_manifest.read_text().replace(
+        'distributionNotices: []',
+        'distributionNotices:\n    - path: notes/DOESNOTEXIST.md'))
+    mixed_shader = envelope('--project', str(shader_root), 'validate', code=6, timeout=180)
+    assert {'WORKSPACE_SOURCE_READ', 'authoring.distribution-notice.invalid',
+            'native.shader.contract_violation'} <= {
+                d['code'] for d in mixed_shader['diagnostics']}, mixed_shader
 
     # A successful compile can still change a Material's reflected interface.
     # The same shared program may belong to several Materials with distinct

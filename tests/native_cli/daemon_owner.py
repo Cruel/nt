@@ -297,6 +297,16 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         hits_before = daemon_status()['engineeringCounters']['exactResultHits']
         assert project_command('validate', expected=4) == invalid
         assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        missing_notice_source = invalid_source.replace(
+            'distributionNotices: []', 'distributionNotices:\n    - path: notes/DOESNOTEXIST.md')
+        assert missing_notice_source != invalid_source
+        config.write_text(missing_notice_source, encoding='utf-8')
+        mixed = project_command('validate', expected=4)
+        assert {'COMPILER_ENTRYPOINT_REQUIRED', 'WORKSPACE_SOURCE_READ',
+                'authoring.distribution-notice.invalid'} <= {
+                    d['code'] for d in mixed['diagnostics']}, mixed
+        assert mixed == project_command('validate', local=True, expected=4)
+        assert project_command('validate', expected=4) == mixed
         config.write_text(authored, encoding='utf-8')
         assert project_command('validate') == project_command('validate', local=True)
 
