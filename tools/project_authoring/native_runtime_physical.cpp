@@ -120,6 +120,37 @@ struct PreparationError : std::runtime_error {
     return sha256(bytes);
 }
 
+// The compiler records missing higher-priority Project include candidates
+// as negative dependencies. They must remain absent, not be admitted or
+// packaged as physical files. A new candidate or an unsafe traversal would
+// change include resolution and invalidate the compiled output.
+void check_absent_shader_dependency(const fs::path& root, const Json& revisions,
+                                    const std::string& relative)
+{
+    if (!relative.starts_with("shaders/") || !safe_relative(relative))
+        throw PreparationError("runtime-artifact.physical-source.unsafe", "/sourceRevisions",
+                               "Unsafe shader include candidate: '" + relative + "'.");
+    const auto stale = [&] {
+        throw PreparationError("runtime-artifact.shader-source-revision-stale", "/materials",
+                               "Shader include candidate changed while compiling: '" + relative +
+                                   "'.");
+    };
+    if (revisions.contains(relative) && revisions.at(relative) != "absent")
+        stale();
+    auto cursor = root;
+    for (const auto& part : fs::path(relative)) {
+        cursor /= part;
+        std::error_code ec;
+        const auto status = fs::symlink_status(cursor, ec);
+        if (status.type() == fs::file_type::not_found &&
+            (!ec || ec == std::errc::no_such_file_or_directory))
+            return;
+        if (ec || !fs::is_directory(status))
+            stale();
+    }
+    stale();
+}
+
 [[nodiscard]] std::string relative_source(const fs::path& root, const std::string& value)
 {
     const fs::path path{value};
@@ -490,6 +521,11 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                     if (!revision.identity.starts_with("project:/"))
                         continue;
                     const auto relative = revision.identity.substr(9);
+                    if (revision.content_hash == "absent") {
+                        check_absent_shader_dependency(root, admitted.at("sourceRevisions"),
+                                                       relative);
+                        continue;
+                    }
                     const auto actual =
                         check_revision(root, admitted.at("sourceRevisions"), relative);
                     if (actual != revision.content_hash)

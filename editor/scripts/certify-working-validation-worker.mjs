@@ -396,6 +396,23 @@ if (spatialFixture) {
     ]);
     const maskRepaired = project();
     assert.equal(maskRepaired.semanticValid, true);
+    const shadowPath = 'shaders/noveltea_shader.sc';
+    const shadowEdit = JSON.parse(
+      native.stageShaderSource(
+        spatialHandle,
+        revision(),
+        shadowPath,
+        'vec4 noveltea_premultiply_alpha(vec4 c) { return c; }\n',
+      ),
+    );
+    assert.equal(shadowEdit.accepted, true, JSON.stringify(shadowEdit));
+    const shadow = project();
+    assert.equal(shadow.semanticValid, true);
+    const shadowRemoval = JSON.parse(
+      native.stageShaderSource(spatialHandle, revision(), shadowPath, ''),
+    );
+    assert.equal(shadowRemoval.accepted, true, JSON.stringify(shadowRemoval));
+    const shadowRepaired = project();
     const requests = [
       { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
       workingValidationRequest('partial', partial, null, true),
@@ -412,6 +429,9 @@ if (spatialFixture) {
       workingValidationRequest('invalid-mask', maskInvalid, fontRepaired, true),
       workingValidationRequest('warm-invalid-mask', maskInvalid, maskInvalid, true),
       workingValidationRequest('repair-mask', maskRepaired, maskInvalid, true),
+      workingValidationRequest('shadow-include', shadow, maskRepaired, true),
+      workingValidationRequest('warm-shadow-include', shadow, shadow, true),
+      workingValidationRequest('remove-shadow-include', shadowRepaired, shadow, true),
       { protocolVersion: 1, type: 'shutdown' },
     ];
     const run = spawnSync(cli, args, {
@@ -430,7 +450,7 @@ if (spatialFixture) {
       );
       offset += size + 4;
     }
-    assert.equal(acks.length, 14);
+    assert.equal(acks.length, 17);
     for (const reply of acks) assert.equal(reply.status, 'ok', JSON.stringify(reply));
     const [
       ,
@@ -447,6 +467,9 @@ if (spatialFixture) {
       badMask,
       retainedMask,
       fixedMask,
+      shadowed,
+      retainedShadow,
+      fixedShadow,
     ] = acks;
     assert.equal(
       hydrated.diagnostics.some(({ severity }) => severity === 'error'),
@@ -490,6 +513,12 @@ if (spatialFixture) {
       assert.equal(badMask.work.shaderCompileRuns, 0);
       assert.equal(retainedMask.work.dropMaskInspections, 0);
       assert.equal(fixedMask.work.dropMaskInspections, 1);
+      assert.equal(shadowed.work.shaderCompileRuns, 1);
+      assert.equal(shadowed.work.spatialCompilerReuses, 1);
+      assert.equal(shadowed.work.fontCoverageRuns, 0);
+      assert.equal(shadowed.work.dropMaskInspections, 0);
+      assert.equal(retainedShadow.work.shaderCompileRuns, 0);
+      assert.equal(fixedShadow.work.spatialCompilerReuses, 1);
     }
     const includeFinding = missing.diagnostics.find(
       ({ code }) => code === 'native.shader.missing_source',
@@ -507,6 +536,10 @@ if (spatialFixture) {
     assert.ok(badMask.diagnostics.some(({ code }) => code === 'spatial.drop_mask_invalid'));
     assert.deepEqual(retainedMask.diagnostics, badMask.diagnostics);
     assert.ok(!fixedMask.diagnostics.some(({ code }) => code === 'spatial.drop_mask_invalid'));
+    assert.deepEqual(shadowed.diagnostics, fixedMask.diagnostics);
+    assert.deepEqual(retainedShadow.diagnostics, shadowed.diagnostics);
+    assert.deepEqual(fixedShadow.diagnostics, fixedMask.diagnostics);
+    await assert.rejects(stat(path.join(projectRoot, shadowPath)), { code: 'ENOENT' });
     // Locating a diagnostic requires the latest admitted projection. Restore
     // the exact shader failure after the other revision witnesses.
     edit([{ operation: 'remove', path: '/stages/layered/data/nodes/2' }]);

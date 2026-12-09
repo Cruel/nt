@@ -194,10 +194,11 @@ with tempfile.TemporaryDirectory(prefix="nt-600-") as directory:
         assert missing_notice != authored
         before = publications()
         config.write_text(missing_notice, encoding="utf-8")
+        notice_changed_at = time.monotonic()
         direct, _ = validate(expected=4, local=True)
         assert {"WORKSPACE_SOURCE_READ", "authoring.distribution-notice.invalid"} <= {
             item["code"] for item in direct["diagnostics"]}
-        await_publication(before, since=time.monotonic())
+        await_publication(before, since=notice_changed_at)
         assert validate(expected=4)[0] == direct
         before = publications()
         config.write_text(authored, encoding="utf-8")
