@@ -260,7 +260,12 @@ sessionStages:
         collection: stages
         id: session-overlay-witness
     order: 10
-    bounds: {x: 0.75, "y": 0, width: 0.25, height: 0.25}
+    bounds: {
+        x: 0.75,
+        "y": 0,
+        width: 0.25,
+        height: 0.25
+      }
     visible: false
     admitsInput: false
 inventories:

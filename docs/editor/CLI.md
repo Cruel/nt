@@ -45,7 +45,7 @@ is a development-only forwarder to an installed, authenticated C++ binary.
 Neither the public CLI nor resident workers require Node at runtime.
 Editor-only native tooling calls use the same installed executable through
 the private `__editor-native <operation>` entry point: bounded JSON stdin,
-native operation dispatch and JSON stdout. This is not part of the 51-path
+native operation dispatch and JSON stdout. This is not part of the
 public CLI inventory and does not start a ScriptC host or JavaScript runtime.
 
 ## Completed migration history
@@ -54,9 +54,11 @@ The pre-#551 direct-C++ candidate, partial compiler parity, native mutation tria
 ScriptC/QuickJS cutover gates, and dated certification notes are preserved in the
 [Native CLI cutover archive](../archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md).
 Those candidate-only switches and historical acceptance states are not supported
-production operation. The current 51-path public command contract is verified by
+production operation. The current public command contract is verified by
 `node editor/scripts/certify-native-cli-inventory.mjs`, sourcing the canonical C++ help
-contract at `tools/editor_tool/native_cli_help.txt`. The obsolete `editor/src/cli`
+contract at `tools/editor_tool/native_cli_help.txt`. Editor checks and CLI builds run
+the source-only inventory preflight before native compilation; pass the installed
+CLI path to additionally verify its embedded help. The obsolete `editor/src/cli`
 TypeScript command engine and its differential CI oracle are retired; Electron
 TypeScript UI and build-time Agent Kit/schema generation remain supported. Production qualification
 runs `pnpm -C editor run noveltea:certify` with the real native authoring addon.

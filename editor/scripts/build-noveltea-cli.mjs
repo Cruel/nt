@@ -96,6 +96,11 @@ run(
     cwd: editorRoot,
   },
 );
+// Fail on source inventory drift before investing in the native build.
+run(process.execPath, [
+  path.join(editorRoot, 'scripts/certify-native-cli-inventory.mjs'),
+  '--source-only',
+]);
 
 const prebuiltShadercRoot = process.env.NOVELTEA_PREBUILT_SHADERC_ROOT;
 if (prebuiltShadercRoot && process.platform !== 'linux')
