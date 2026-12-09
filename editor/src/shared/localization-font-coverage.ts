@@ -33,6 +33,7 @@ export interface LocalizationFontCoverageDiagnostic {
   readonly messageId: string;
   readonly locale: string;
   readonly cluster: string;
+  readonly occurrenceCount?: number;
   readonly fontStack: readonly string[];
   readonly message: string;
 }

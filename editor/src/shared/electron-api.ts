@@ -153,6 +153,7 @@ interface NovelTeaElectronApiContract {
     expectedRevision: number,
     fullStages?: boolean,
     projectionRevision?: number,
+    knownDiagnosticsId?: string,
   ): Promise<import('./editor-tooling').NativeProjectValidationResponse>;
   onNativeProjectValidation(
     callback: (result: import('./editor-tooling').NativeProjectValidationResponse) => void,

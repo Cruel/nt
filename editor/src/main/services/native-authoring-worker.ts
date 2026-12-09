@@ -27,6 +27,7 @@ interface NativeBinding {
   snapshot(handle: unknown): string;
   validateClean(handle: unknown): string;
   validateWorking(handle: unknown, revision: number): string;
+  validateWorkingDetached(handle: unknown, revision: number): string | Promise<string>;
   workingValidationProjection(handle: unknown, revision: number): string;
   locateWorkingDiagnostics(
     handle: unknown,
@@ -121,6 +122,7 @@ let binding: NativeBinding | undefined;
 let stopped = false;
 let sequence = 0;
 let lastStatus: string | null = null;
+let validationQueue: Promise<unknown> = Promise.resolve();
 
 function fail(error: unknown) {
   if (stopped) return;
@@ -203,7 +205,7 @@ try {
   fail(error);
 }
 
-parent.on('message', (raw: unknown) => {
+parent.on('message', async (raw: unknown) => {
   // Process shutdown after the current synchronous native operation, instead
   // of forcibly terminating a worker inside the C++ addon on Windows.
   if (raw && typeof raw === 'object' && 'type' in raw && raw.type === 'shutdown') {
@@ -249,16 +251,23 @@ parent.on('message', (raw: unknown) => {
         };
         break;
       }
-      case 'validateWorking':
+      case 'validateWorking': {
+        const validate = validationQueue.then(() => {
+          if (stopped || !binding || handle === undefined)
+            throw new Error('Native authoring session closed.');
+          return binding.validateWorkingDetached(handle, command.expectedRevision);
+        });
+        validationQueue = validate.catch(() => undefined);
+        const response = await validate;
+        if (stopped) return;
         result = {
           ...identity,
           type: 'response',
           requestId: command.requestId,
-          result: nativeAuthoringWorkingValidationSchema.parse(
-            JSON.parse(binding.validateWorking(handle, command.expectedRevision)),
-          ),
+          result: nativeAuthoringWorkingValidationSchema.parse(JSON.parse(response)),
         };
         break;
+      }
       case 'workingValidationProjection':
         result = {
           ...identity,
@@ -606,6 +615,7 @@ parent.on('message', (raw: unknown) => {
     }
     send(result);
   } catch (error) {
+    if (stopped) return;
     if (validationRequestId !== undefined) {
       send({
         ...identity,

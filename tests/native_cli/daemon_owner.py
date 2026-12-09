@@ -310,6 +310,33 @@ with tempfile.TemporaryDirectory(prefix='nt-549-') as temporary:
         config.write_text(authored, encoding='utf-8')
         assert project_command('validate') == project_command('validate', local=True)
 
+        # Reproducible downstream glyph failures use the same exact-generation
+        # result cache, including coordinates. A text edit must revoke it.
+        messages = project / 'i18n/messages.yaml'
+        original_messages = messages.read_text(encoding='utf-8')
+        uncovered_messages = original_messages.replace(
+            'messages: {}',
+            'messages:\n  17111111-1111-4111-8111-111111111111:\n'
+            '    kind: named\n    key: coverage.test\n    source: "珍"')
+        assert uncovered_messages != original_messages
+        messages.write_text(uncovered_messages, encoding='utf-8')
+        uncovered = project_command('validate', expected=6)
+        assert uncovered == project_command('validate', local=True, expected=6)
+        assert any(d['code'] == 'localization.font_coverage'
+                   for d in uncovered['diagnostics']), uncovered
+        hits_before = daemon_status()['engineeringCounters']['exactResultHits']
+        assert project_command('validate', expected=6) == uncovered
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        messages.write_text('# Source coordinate shift\n' + uncovered_messages, encoding='utf-8')
+        shifted = project_command('validate', expected=6)
+        assert shifted != uncovered
+        assert shifted == project_command('validate', local=True, expected=6)
+        hits_before = daemon_status()['engineeringCounters']['exactResultHits']
+        assert project_command('validate', expected=6) == shifted
+        assert daemon_status()['engineeringCounters']['exactResultHits'] > hits_before
+        messages.write_text(original_messages, encoding='utf-8')
+        assert project_command('validate') == project_command('validate', local=True)
+
         stopped = invoke('daemon', 'stop')['daemon']
         assert not stopped['running']
         assert not daemon_status()['running']

@@ -15,7 +15,6 @@ struct ProjectSession::CompleteProjectCache {
         std::string source_json;
     };
     std::string base_project_json;
-    std::string override_json;
     bool only_test_errors = false;
     bool editor_projection = false;
     jsoncons::ojson complete;
@@ -420,7 +419,6 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         const bool reuse_assembly =
             complete_project_cache_ &&
             complete_project_cache_->base_project_json == prepared.project_json &&
-            complete_project_cache_->override_json == prepared.record_overrides_json &&
             complete_project_cache_->only_test_errors == only_test_errors &&
             complete_project_cache_->editor_projection == editor_projection;
         auto cache =
@@ -428,9 +426,8 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         cache->reused = 0;
         cache->projected = 0;
         cache->snapshot_reads = 0;
-        if (!reuse_assembly || cache->projected != 0) {
+        if (!reuse_assembly) {
             cache->base_project_json = prepared.project_json;
-            cache->override_json = prepared.record_overrides_json;
             cache->only_test_errors = only_test_errors;
             cache->editor_projection = editor_projection;
             cache->complete = Json::parse(prepared.project_json);
@@ -537,8 +534,15 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         }
         // Overlay only validated native dirty values (including Layout companion
         // source text). They have precedence over saved validation contributors.
-        if (!reuse_assembly) {
-            const auto overrides = Json::parse(prepared.record_overrides_json);
+        // Retain the contributor assembly independently of working overlays.
+        // Apply the current overlays to a disposable projection, so a changed
+        // or removed overlay does not force every unrelated contributor to
+        // be normalized and decoded again.
+        const auto overrides = Json::parse(prepared.record_overrides_json);
+        std::optional<Json> overlaid;
+        if (!overrides.empty()) {
+            overlaid = complete;
+            auto& complete = *overlaid;
             for (const auto& family : overrides.object_range()) {
                 if (family.key() == "typography" && family.value().is_null()) {
                     complete.erase("typography");
@@ -609,12 +613,13 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
         for (const auto& [relative, revision] : *physical)
             prepared.source_revisions.insert_or_assign(relative, revision);
         std::set<std::string> runtime_assets;
-        collect_runtime_asset_references(complete, "", runtime_assets);
+        const auto& projected = overlaid ? *overlaid : complete;
+        collect_runtime_asset_references(projected, "", runtime_assets);
         prepared.referenced_asset_ids = std::move(runtime_assets);
         count_validation_work<WorkCounter::FullResultAssemblies>();
         {
             ScopedValidationStageTime<WorkCounter::CompleteProjectSerializationMicros> timed;
-            prepared.complete_project_json = complete.to_string();
+            prepared.complete_project_json = projected.to_string();
         }
         count_validation_work<WorkCounter::CompleteProjectBytesSerialized>(
             prepared.complete_project_json.size());

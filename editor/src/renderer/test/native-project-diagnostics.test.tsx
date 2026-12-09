@@ -52,6 +52,70 @@ describe('native validation findings during edits', () => {
     expect(currentNativeProjectDiagnostics()).toEqual([]);
   });
 
+  it('retains complete findings when the main process acknowledges their identity', async () => {
+    const project = toJsonValue(createAuthoringProject());
+    useProjectStore.getState().loadProjectDocument({
+      document: project,
+      savedDocument: project,
+      projectPath: '/tmp/retained-validation',
+      projectFilePath: '/tmp/retained-validation/project.yaml',
+      projectSessionId: session,
+      nativeSession: true,
+    });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    const projection = useProjectStore.getState().projectRevision;
+    const findings: ToolDiagnostic[] = [
+      {
+        code: 'font.gap',
+        path: '/text',
+        severity: 'error',
+        message: 'Missing glyph',
+      },
+    ];
+    const validate = vi
+      .fn()
+      .mockResolvedValueOnce(
+        nativeValidationReply(session, 0, projection, {
+          diagnosticsId: 'batch-1',
+          diagnostics: findings,
+        }),
+      )
+      .mockResolvedValueOnce(
+        nativeValidationReply(session, 0, projection, {
+          diagnosticsId: 'batch-1',
+          diagnosticsUnchanged: true,
+          diagnostics: [],
+        }),
+      )
+      .mockResolvedValueOnce(
+        nativeValidationReply(session, 0, projection, {
+          diagnosticsId: 'unknown',
+          diagnosticsUnchanged: true,
+          diagnostics: [],
+        }),
+      );
+    installNativeValidationFixture(validate);
+    const { result, unmount } = renderHook(() => useNativeProjectDiagnostics());
+    try {
+      await waitFor(() => expect(nativeProjectDiagnosticsReady()).toBe(true));
+      const first = result.current;
+      expect(first).toEqual([{ ...findings[0], observedAgainst: 'working' }]);
+      await act(async () => {
+        await refreshNativeProjectDiagnostics(true);
+      });
+      expect(validate).toHaveBeenLastCalledWith(session, 0, true, projection, 'batch-1');
+      expect(result.current).toBe(first);
+      expect(nativeProjectDiagnosticsReady()).toBe(true);
+      await act(async () => {
+        await refreshNativeProjectDiagnostics(true);
+      });
+      expect(currentNativeValidationStatus()).toBe('failed');
+      expect(result.current[0]?.message).toContain('diagnostic identity mismatch');
+    } finally {
+      unmount();
+    }
+  });
+
   it('publishes acknowledged Stage 1, retains only old downstream findings, and checks quietly', async () => {
     const project = toJsonValue(createAuthoringProject());
     useProjectStore.getState().loadProjectDocument({

@@ -1816,7 +1816,7 @@ int inspect(const Arguments& args)
         if (errors.empty())
             errors.push_back(
                 diagnostic(missing ? "authoring.entity.not_found" : "WORKSPACE_SOURCE_READ",
-                           diagnostic_path, malformed ? "Record is malformed." : message));
+                           diagnostic_path, message));
         for (const auto& item : diagnostics)
             errors.push_back(item);
         int code = response.value("exitCode", 0);
@@ -1971,7 +1971,7 @@ int project_read(const Arguments& args, std::string action,
                 return failure(args.json, 70, "NATIVE_PROJECT_VALIDATION_UNAVAILABLE", "/",
                                "Native validation omitted downstream or generation authority.",
                                "Native validation omitted downstream or generation authority.");
-            for (auto item : response.at("downstreamDiagnostics")) {
+            for (auto& item : response.at("downstreamDiagnostics")) {
                 if (item.value("code", std::string{}) == "source.portable")
                     item["code"] = "WORKSPACE_SOURCE_READ";
                 // A downstream compiler can already know the physical source
@@ -2018,30 +2018,50 @@ int project_read(const Arguments& args, std::string action,
                                                .count());
 #endif
             Json paths = Json::array();
-            std::vector<std::size_t> indices;
+            std::map<std::string, std::size_t, std::less<>> path_indices;
+            std::vector<std::pair<std::size_t, std::size_t>> indices;
             for (std::size_t i = 0; i < diagnostics.size(); ++i) {
                 const auto source_url = diagnostics[i].value("sourceUrl", std::string{});
                 if (source_url.empty() ||
                     (!diagnostics[i].contains("line") && source_url.ends_with(".yaml"))) {
-                    indices.push_back(i);
-                    paths.push_back(diagnostics[i].at("path"));
+                    const auto& pointer = diagnostics[i].at("path").get_ref<const std::string&>();
+                    const auto [entry, inserted] = path_indices.try_emplace(pointer, paths.size());
+                    if (inserted)
+                        paths.push_back(pointer);
+                    indices.emplace_back(i, entry->second);
                 }
             }
             if (!indices.empty()) {
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+                const auto locations_started = std::chrono::steady_clock::now();
+#endif
                 const auto locations =
                     native_request({{"action", "project-diagnostic-locations"},
                                     {"projectRoot", root_text},
                                     {"expectedSourceGeneration", response.at("sourceGeneration")},
-                                    {"paths", paths}});
+                                    {"paths", paths},
+                                    {"profileWork", profile_work}});
                 if (!locations.value("ok", false) || !locations.contains("locations") ||
-                    locations.at("locations").size() != indices.size())
+                    locations.at("locations").size() != paths.size())
                     return failure(args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/",
                                    "Project sources changed during diagnostic source lookup.",
                                    "Project sources changed during diagnostic source lookup.");
-                for (std::size_t i = 0; i < indices.size(); ++i)
+                for (const auto& [diagnostic_index, location_index] : indices)
                     for (const auto* field : {"sourceUrl", "line", "column"})
-                        if (locations.at("locations")[i].contains(field))
-                            diagnostics[indices[i]][field] = locations.at("locations")[i].at(field);
+                        if (locations.at("locations")[location_index].contains(field))
+                            diagnostics[diagnostic_index][field] =
+                                locations.at("locations")[location_index].at(field);
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+                if (profile_work) {
+                    auto work = locations.value("work", Json::object());
+                    work["findings"] = indices.size();
+                    work["uniquePaths"] = paths.size();
+                    work["micros"] = std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - locations_started)
+                                         .count();
+                    work_profile["diagnosticLocations"] = std::move(work);
+                }
+#endif
             }
         }
         const bool errors =
@@ -2079,7 +2099,7 @@ int project_read(const Arguments& args, std::string action,
                          : workspace    ? 3
                          : native_error ? 6
                                         : 4},
-            {"diagnostics", diagnostics},
+            {"diagnostics", std::move(diagnostics)},
             {"projectRoot", working_view ? path_text(working_view->original_root) : root_text}};
         if (working_view)
             output["working"] = true;

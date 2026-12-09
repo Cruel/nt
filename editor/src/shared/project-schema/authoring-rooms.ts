@@ -154,10 +154,28 @@ const reachabilityRuleSchema = z.union([
     approachExit: entityIdSchema,
   }),
 ]);
-export const roomRegionBindingSchema = roomDropSurfaceClaimSchema.extend({
-  regionId: entityIdSchema,
-  target: roomHotspotTargetSchema,
-});
+export const roomRegionBindingSchema = withSchemaDocumentation(
+  roomDropSurfaceClaimSchema.extend({
+    regionId: entityIdSchema,
+    target: roomHotspotTargetSchema,
+  }),
+  {
+    notes: [
+      'The target is Room-local; the Node and Input Region are Stage-owned. An empty compositionInstances path addresses a direct Stage Node.',
+    ],
+    examples: [
+      {
+        title: 'Bind a scenic door region to a Room Exit',
+        value: {
+          slotId: 'default',
+          node: { compositionInstances: [], terminal: ['door'] },
+          regionId: 'enter',
+          target: { kind: 'exit', exitId: 'kitchen' },
+        },
+      },
+    ],
+  },
+);
 export const roomDataSchema = strict({
   kind: z.literal('room'),
   stages: z.array(roomStageEntrySchema),

@@ -27,7 +27,7 @@ of this concept layer.
 ## Assets, shaders, and Materials have different identities
 
 An **Asset** is imported media/resource identity such as an image, audio file, video, or font. An
-Asset does not become a Room Prop or Interactable merely because it can be rendered.
+Asset does not become a Stage Node or Interactable merely because it can be rendered.
 
 A **Material** is reusable semantic rendering appearance rooted in an engine Material Preset or
 another Material. Gameplay/presentation records apply Materials and may supply the admitted parameter

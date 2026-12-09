@@ -78,6 +78,34 @@ TEST_CASE("font coverage sharing preserves per-message and per-locale results")
     CHECK(all.at("diagnostics") == expected);
 }
 
+TEST_CASE("font coverage groups identical cluster findings without losing occurrences")
+{
+    auto request = coverage_request();
+    auto& messages = request["locales"][0]["messages"];
+    messages[0]["text"] = "珍珍珍";
+    messages.push_back(messages[0]);
+    messages[1]["text"] = "珍珍";
+    messages.push_back(messages[0]);
+    messages[2]["sourcePath"] = "/other";
+    messages[2]["text"] = "珍";
+    messages.push_back(messages[0]);
+    messages[3]["textStyle"] = "caption";
+    const auto result = nlohmann::json::parse(
+        noveltea::tooling::validate_font_coverage(request.dump()).response_json);
+    REQUIRE(result.at("ok") == true);
+    const auto& findings = result.at("diagnostics");
+    REQUIRE(findings.size() == 3);
+    CHECK(findings[0]["occurrenceCount"] == 5);
+    CHECK(findings[0]["message"].get<std::string>().find("(5 occurrences)") != std::string::npos);
+    CHECK(findings[1]["path"] == "/other");
+    CHECK(findings[1]["occurrenceCount"] == 1);
+    CHECK(findings[2]["textStyle"] == "caption");
+    CHECK(findings[2]["occurrenceCount"] == 3);
+    const auto retained = nlohmann::json::parse(
+        noveltea::tooling::validate_font_coverage(request.dump()).response_json);
+    CHECK(retained.at("diagnostics") == findings);
+}
+
 TEST_CASE("font coverage retains exact per-locale text, including deterministic missing glyphs")
 {
     auto request = coverage_request();

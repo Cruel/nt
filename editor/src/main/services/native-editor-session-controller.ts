@@ -38,7 +38,7 @@ import type { ProjectSourceStructuralRequest } from '../../shared/project-source
 import { planNativeProjectSourceTransaction } from './native-project-source-transactions';
 import { projectSourceUsages } from './project-source-usage-reader';
 import { diffJsonDocuments } from '../../renderer/project/project-external-reconciliation';
-import type { JsonValue } from '../../renderer/project/json-value';
+import { jsonValuesEqual, type JsonValue } from '../../renderer/project/json-value';
 import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-authoring-source-proof';
 import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
 import { NativeWorkingValidationWorker } from './native-working-validation-worker';
@@ -96,6 +96,15 @@ export class NativeEditorSessionController {
   private readonly workingSourcePublisher: NativeWorkingSourcePublisher;
   private validationWorker: NativeWorkingValidationWorker | null = null;
   private validationSequence = 0;
+  private validationDiagnosticSequence = 0;
+  private retainedValidationDiagnostics: {
+    projection: WorkingValidationProjection;
+    physicalSequence: number;
+    stage1: WorkingValidationDiagnostic[];
+    downstream: WorkingValidationDiagnostic[];
+    diagnostics: NativeProjectValidationResponse['diagnostics'];
+    id: string;
+  } | null = null;
   private validationPhysicalSequence = 0;
   private readonly validationSourceOwners = new Map<string, number>();
   private readonly validationSourceFailures = new Map<string, string>();
@@ -166,6 +175,7 @@ export class NativeEditorSessionController {
       this.notifyValidationSourceWaiters();
       const validationDrain = this.validationWorker?.close();
       this.validationWorker = null;
+      this.retainedValidationDiagnostics = null;
       this.publicationDrain = Promise.all([this.publicationDrain, validationDrain]).then(
         () => undefined,
       );
@@ -613,6 +623,7 @@ export class NativeEditorSessionController {
   close(): void {
     const validationDrain = this.validationWorker?.close();
     this.validationWorker = null;
+    this.retainedValidationDiagnostics = null;
     this.validationSequence++;
     this.validationSourceOwners.clear();
     this.validationSourceFailures.clear();
@@ -1139,7 +1150,10 @@ export class NativeEditorSessionController {
     profileProjectEdit('worker-roundtrip-and-main-merge', workerStarted);
     if (generation !== this.generation || !this.isAdmitted(projectSessionId))
       throw new Error('Native Project mutation completed for a superseded session.');
-    if (result.accepted) await this.persistAcknowledged(projectSessionId, generation);
+    if (result.accepted) {
+      if (this.working.workingRevision() !== expectedRevision) this.validationWorker?.supersede();
+      await this.persistAcknowledged(projectSessionId, generation);
+    }
     return result;
   }
 
@@ -1367,7 +1381,7 @@ export class NativeEditorSessionController {
       throw new Error('Stale native validation working revision.');
     const sequence = ++this.validationSequence;
     this.notifyValidationSourceWaiters();
-    this.validationWorker?.cancelPending();
+    this.validationWorker?.supersede();
     let projectionId: string | null = null;
     let semanticValid = false;
     let entrypointConfigured = false;
@@ -1379,18 +1393,21 @@ export class NativeEditorSessionController {
     const result = (
       validationStatus: NativeValidationStatus,
       entries: WorkingValidationDiagnostic[],
+      retained?: NonNullable<NativeEditorSessionController['retainedValidationDiagnostics']>,
     ): NativeProjectValidationResponse => {
-      const diagnostics = classifyProjectValidationDiagnostics(
-        entries
-          .filter((entry) => entry.code !== 'AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE')
-          .map((entry) => ({
-            ...entry,
-            ...(entry.sourcePath?.startsWith('project:/')
-              ? { sourcePath: entry.sourcePath.slice('project:/'.length) }
-              : {}),
-          })),
-        { producer: 'authoring' },
-      );
+      const diagnostics =
+        retained?.diagnostics ??
+        classifyProjectValidationDiagnostics(
+          entries
+            .filter((entry) => entry.code !== 'AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE')
+            .map((entry) => ({
+              ...entry,
+              ...(entry.sourcePath?.startsWith('project:/')
+                ? { sourcePath: entry.sourcePath.slice('project:/'.length) }
+                : {}),
+            })),
+          { producer: 'authoring' },
+        );
       const success =
         validationStatus === 'complete' &&
         semanticValid &&
@@ -1406,6 +1423,9 @@ export class NativeEditorSessionController {
         projectionRevision,
         projectionId,
         diagnostics,
+        ...(validationStatus === 'complete'
+          ? { diagnosticsId: retained?.id ?? String(++this.validationDiagnosticSequence) }
+          : {}),
       };
       if (current() && validationStatus !== 'superseded') publish?.(response);
       return response;
@@ -1434,7 +1454,37 @@ export class NativeEditorSessionController {
           } else return result('superseded', []);
         }
         const physicalSequence = this.validationPhysicalSequence;
-        const validated = await this.working.validateWorking();
+        let reuse = this.retainedValidationDiagnostics;
+        if (
+          !reuse ||
+          reuse.projection.workingRevision !== expectedRevision ||
+          reuse.physicalSequence !== physicalSequence ||
+          !this.working.locateWorkingDiagnostics
+        ) {
+          reuse = null;
+        } else {
+          // The retained projection is not authority on its own. Native
+          // admission verifies the exact saved revisions and watcher epoch
+          // before we reuse Stage 1 or avoid assembling a full projection.
+          try {
+            await this.working.locateWorkingDiagnostics(reuse.projection, []);
+            await this.fenceValidationObservation(physicalSequence, true);
+          } catch {
+            // The native admission may have been revoked by another operation.
+            // Fresh Stage 1 and projection admission remain the fallback.
+            reuse = null;
+            this.retainedValidationDiagnostics = null;
+          }
+          if (!current()) return result('superseded', []);
+        }
+        const validated = reuse
+          ? {
+              semanticValid: true,
+              entrypointConfigured: reuse.projection.entrypointConfigured,
+              workingRevision: expectedRevision,
+              diagnostics: reuse.stage1,
+            }
+          : await this.working.validateWorking();
         if (!current() || validated.workingRevision !== expectedRevision)
           return result('superseded', []);
         semanticValid = validated.semanticValid;
@@ -1473,7 +1523,8 @@ export class NativeEditorSessionController {
         const downstream = await this.validationWorker
           .validate(async () => {
             if (!current()) return null;
-            const projection = await this.working.workingValidationProjection!();
+            const projection =
+              reuse?.projection ?? (await this.working.workingValidationProjection!());
             if (!current() || projection.workingRevision !== expectedRevision) return null;
             if (
               !projection.semanticValid ||
@@ -1506,19 +1557,46 @@ export class NativeEditorSessionController {
             throw error;
           });
         if (!current() || downstream.status === 'superseded') return result('superseded', []);
-        const located = await this.working.locateWorkingDiagnostics(downstream.projection, [
-          ...validated.diagnostics,
-          ...downstream.ack.diagnostics,
-        ]);
+        // The detached process resolves its own potentially large diagnostic
+        // batch. The mutable authoring owner only enriches Stage 1 and proves
+        // the admitted source generation before publication.
+        const newlyLocated = await this.working.locateWorkingDiagnostics(
+          downstream.projection,
+          reuse ? [] : validated.diagnostics,
+        );
+        const locatedStage1 = reuse?.stage1 ?? newlyLocated;
         await this.fenceValidationObservation(physicalSequence, true);
         if (!current()) return result('superseded', []);
-        return result('complete', located);
+        const prior = this.retainedValidationDiagnostics;
+        if (
+          prior?.downstream === downstream.ack.diagnostics &&
+          jsonValuesEqual(prior.stage1, locatedStage1)
+        ) {
+          this.retainedValidationDiagnostics = {
+            ...prior,
+            projection: downstream.projection,
+            physicalSequence,
+          };
+          return result('complete', [], prior);
+        }
+        const complete = result('complete', [...locatedStage1, ...downstream.ack.diagnostics]);
+        const retained = {
+          projection: downstream.projection,
+          physicalSequence,
+          stage1: locatedStage1,
+          downstream: downstream.ack.diagnostics,
+          diagnostics: complete.diagnostics,
+          id: complete.diagnosticsId!,
+        };
+        this.retainedValidationDiagnostics = retained;
+        return complete;
       } catch (error) {
         if (!current()) return result('superseded', []);
         const message = error instanceof Error ? error.message : String(error);
         const code = workingValidationFailureCode(error);
         const drift = code === 'editor.native-validation.source-conflict';
         if (drift && attempt === 0) {
+          this.retainedValidationDiagnostics = null;
           projectionId = null;
           semanticValid = false;
           entrypointConfigured = false;

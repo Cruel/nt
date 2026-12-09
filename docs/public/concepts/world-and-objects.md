@@ -6,25 +6,18 @@ description: How Rooms, Interactables, Features, Inventories, Locations, and Map
 The explorable world is built from authoritative **Rooms** and exact semantic subjects. Presentation
 geometry and navigation affordances point at that model; they do not create a parallel world graph.
 
-## Rooms and Room-local composition
+## Rooms and Stage mounts
 
-A **Room** is an explorable location with background presentation, Exits, Placements, Props,
-Features, Interactable occurrences, Character cast presentation, Hotspots, and lifecycle behavior.
-Room Exits are the authoritative authored navigation edges between Rooms.
+A **Room** is a semantic location owning Exits, Features, lifecycle, Reachability and an ordered
+Stage stack. Exits are the authoritative navigation edges. Spatial geometry belongs to Stages;
+see **Stages and spatial presentation**.
 
-A **Placement** is reusable Room-local presentation geometry. A **Prop** is presentation-only content
-placed in a Room; use it for visual objects that do not need semantic gameplay identity. A **Feature**
-is a stable semantic sub-part of a Room or Interactable that can own admitted Traits/Properties and
-participate in Interactions.
+A **Feature** is a stable semantic sub-part of a Room or Interactable that can own Traits/Properties
+and participate in Interactions. Room region bindings connect Stage Input Regions to semantic
+subjects or Exits without giving the Stage ownership of gameplay behavior.
 
-A **Hotspot** is pointer geometry plus a semantic target. Room Hotspots can select an owner Feature,
-an admitted exact subject, or an owner-local Exit. Interactable Hotspots can select the owning
-Interactable or one of its Features. Hotspots do not own Verbs or gameplay programs; pointer input and
-non-pointer input converge on the same semantic subjects and navigation actions.
-
-Room lifecycle Conditions and programs govern ordinary exploration entry/exit and rejection. A
-directed story/scripted Room change remains a distinct operation; do not model navigation policy by
-moving logic into Hotspot geometry.
+Room lifecycle Conditions and programs govern ordinary exploration entry/exit and rejection.
+A directed story/scripted Room change remains a distinct operation.
 
 ## Interactable Definitions and exact Instances
 
@@ -38,9 +31,10 @@ Instances of the same Definition remain different semantic subjects until an exp
 as Merge ends one identity. Quantity is part of the Interactable model; do not duplicate it with an
 unrelated count Property.
 
-When an Instance is visible in a Room, the Room occurrence points at that exact Instance and supplies
-Room-local placement/presentation linkage. The occurrence does not copy or own the Instance's live
-state.
+A Room mount claims a Stage Node as a placement slot and declares exact Instance occupants.
+Location controls semantic presence; the claim supplies geometry, not another copy of live state.
+A Drop Surface claim allows the Room to commit a dynamic Stage-root placement when an Instance is
+dropped. A shared continuous Stage can show occupants of several Rooms without merging Locations.
 
 ## Inventories and containment
 

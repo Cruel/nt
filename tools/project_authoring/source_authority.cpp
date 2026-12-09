@@ -1012,6 +1012,32 @@ std::optional<std::filesystem::file_time_type> SourceAuthority::material_directo
 }
 #endif
 
+std::unique_ptr<SourceAuthority> SourceAuthority::fork_for_validation()
+{
+    if (!watcher_proof_available() || !fence(false))
+        return nullptr;
+    auto fork = std::make_unique<SourceAuthority>(root_);
+    fork->baseline_ = baseline_;
+    fork->watched_directories_ = watched_directories_;
+    fork->directory_members_ = directory_members_;
+    fork->asset_references_ = asset_references_;
+    fork->symlink_revisions_ = symlink_revisions_;
+    fork->invalid_sources_ = invalid_sources_;
+    fork->sources_ = sources_; // immutable, reference-counted source bytes
+    fork->initialized_ = true;
+    fork->uncertain_ = false;
+    fork->revision_generation_ = revision_generation_;
+    fork->watch_epoch_ = watch_epoch_;
+#ifdef __linux__
+    fork->material_directory_stamp_ = material_directory_stamp_;
+#endif
+    fork->arm(watched_directories_);
+    fork->native_->protect_sources(fork->baseline_);
+    if (!fork->watcher_proof_available() || !fork->fence(false) || !fence(false))
+        return nullptr;
+    return fork;
+}
+
 bool SourceAuthority::initialize(std::string& error, bool allow_invalid_sources)
 {
     try {

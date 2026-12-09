@@ -865,7 +865,7 @@ void certify(const std::filesystem::path& source)
         const auto saved_room = read(room);
         {
             std::ofstream output(room, std::ios::binary | std::ios::trunc);
-            output << "broken: [\n";
+            output << "id: active-text-finish\ndata:\n  bounds:\n    y: 1\n";
         }
         const auto scoped_audit = command({{"action", "asset-audit"}, {"projectRoot", root}});
         require(scoped_audit.value("ok", false) &&
@@ -881,8 +881,11 @@ void certify(const std::filesystem::path& source)
                                                "WORKSPACE_SOURCE_READ" &&
                                            issue.value("path", std::string{}) ==
                                                "/records/rooms/active-text-finish.yaml" &&
-                                           issue.value("message", std::string{}) ==
-                                               "Record is malformed.";
+                                           issue.value("message", std::string{}).find(
+                                               "Quote numeric or ambiguous YAML mapping keys.") !=
+                                               std::string::npos &&
+                                           issue.value("line", 0) == 4 &&
+                                           issue.value("column", 0) == 5;
                                 }),
                 "Native public validation reports invalid Room YAML as a physical workspace "
                 "read failure, not a semantic record finding.");

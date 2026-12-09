@@ -10,7 +10,7 @@ their responsibilities.
 
 ## Characters are persistent semantic identities
 
-A **Character** represents one person or actor identity that can be referenced by Room cast,
+A **Character** represents one person or actor identity that can be referenced by Stage cast,
 Dialogue speakers, Scene actors, Traits, Properties, and world Location.
 
 Character presentation is reusable configuration layered around that identity. Presentation Profiles
@@ -19,6 +19,7 @@ override parts of that composition; Gestures name semantic presentation actions 
 profile-specific animation. Automatic speaking/blink/idle presentation is presentation state, not
 gameplay logic.
 
+A Stage cast entry names a Character, a Node path and optional presentation selectors and condition.
 A visual occurrence never creates or moves the Character. Showing a Character in a Dialogue Stage
 Slot or Scene actor slot does not change the Character's world Location. Story logic that should move
 the Character must author an explicit gameplay/world-state change.

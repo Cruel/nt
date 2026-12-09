@@ -21,10 +21,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
 import { useOptionalMaterialPreviewProjectResources } from '@/material-preview/material-preview-provider';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { useEffect, useState } from 'react';
@@ -324,8 +322,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   const [scrubMs, setScrubMs] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
   const selected = data.events.find((step) => step.id === selectedId) ?? data.events[0] ?? null;
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/scenes/${sceneId}`);
-  const diagnostics = nativeDiagnostics;
   useEffect(() => {
     let active = true;
     if (!project || !materialPreviewResources) {
@@ -609,7 +605,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     revision,
     data: buildScenePreviewDocumentData(project, sceneId, selected?.id),
   };
-  const diagnosticItems = diagnostics.map((item) => ({ ...item, target: null }));
 
   return (
     <div className="grid h-full min-h-0 grid-cols-[minmax(240px,0.7fr)_minmax(360px,1.3fr)_minmax(320px,1fr)]">
@@ -3632,9 +3627,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             )}
           </div>
         )}
-        <div className="mt-6">
-          <DiagnosticList items={diagnosticItems} emptyMessage="No scene diagnostics." />
-        </div>
       </section>
 
       <DerivedPreviewPane

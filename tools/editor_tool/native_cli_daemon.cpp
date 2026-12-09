@@ -3,6 +3,7 @@
 
 #include "native_cli_contract.hpp"
 #include "tooling_daemon_broker.hpp"
+#include "tooling_validation_result_reuse.hpp"
 #include "tooling_native_c.h"
 #include "tooling_native_project_asset.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
@@ -368,7 +369,7 @@ std::optional<Json> exact_public_validation_result(const Json& result)
         !structured["success"].is_boolean() || !structured.contains("diagnostics") ||
         !structured["diagnostics"].is_array() ||
         result[0].get<int>() != structured.value("exitCode", -1) ||
-        (structured.value("exitCode", -1) != 0 && structured.value("exitCode", -1) != 4))
+        !noveltea::tooling::exact_validation_result_reusable(structured))
         return std::nullopt;
     return Json{{"success", structured.at("success")},
                 {"exitCode", structured.at("exitCode")},
@@ -775,7 +776,8 @@ int owner_process(const Json& context, std::uint64_t worker_id,
             }
             // The broker only retains a result when two authoritative observations
             // bracket the validated source generation with no physical changes.
-            if (validation && before && after && before->at("manifest") == after->at("manifest") &&
+            if (validation && !profile_work && before && after &&
+                before->at("manifest") == after->at("manifest") &&
                 before->at("watcherEpoch") == after->at("watcherEpoch")) {
                 if (const auto public_result =
                         exact_public_validation_result(completion.at("result"))) {

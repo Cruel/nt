@@ -120,6 +120,33 @@ describe('native worker session bridge (main-owned authority)', () => {
     await bridge.closeAndWait();
   });
 
+  it('allows an ordinary command response to overtake detached validation', async () => {
+    const worker = new FakeWorker();
+    const bridge = new NativeAuthoringSessionBridge(
+      { requireActiveProjectRoot: () => '/trusted/project', isCurrent: () => true },
+      { addonPath: '/trusted/addon.node', createWorker: () => worker },
+    );
+    const opening = bridge.open('A');
+    const envelope = { sessionId: 'A', generation: 1 };
+    worker.emit('message', { ...envelope, type: 'snapshot', sequence: 0, snapshot: initial });
+    await opening;
+    const validation = bridge.request({ operation: 'validateWorking', expectedRevision: 0 });
+    const rejected = expect(validation).rejects.toThrow('obsolete validation');
+    const observed = bridge.request({ operation: 'observe' });
+    worker.emit('message', { ...envelope, type: 'response', requestId: 2, result: observation });
+    await expect(observed).resolves.toMatchObject(observation);
+    worker.emit('message', {
+      ...envelope,
+      type: 'requestFailure',
+      requestId: 1,
+      code: 'editor.native-validation.source-conflict',
+      error: 'obsolete validation',
+    });
+    await rejected;
+    expect(worker.terminated).toBe(false);
+    await bridge.closeAndWait();
+  });
+
   it('requests cooperative shutdown and waits for worker exit before cleanup', async () => {
     const worker = new FakeWorker();
     let forced = false;

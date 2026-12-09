@@ -108,8 +108,9 @@ bool can_reuse_font_result(const NativeDownstreamValidationCache& state,
                            const NativeDownstreamValidationSource& source)
 {
     if (!state.certified_font_result || !state.certified_font_inputs || !state.font_inputs ||
-        *state.certified_font_inputs != *state.font_inputs || !source.watcher_proven() ||
-        !noveltea::tooling::retained_font_system_sources_current())
+        (state.certified_font_inputs != state.font_inputs &&
+         *state.certified_font_inputs != *state.font_inputs) ||
+        !source.watcher_proven() || !noveltea::tooling::retained_font_system_sources_current())
         return false;
     const auto* current = source.revisions();
     if (!current)
@@ -180,7 +181,7 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
             if (!prove_fonts(message))
                 return;
     }
-    state.certified_font_inputs = *state.font_inputs;
+    state.certified_font_inputs = state.font_inputs;
     state.certified_font_result = result["fontCoverageResult"];
 }
 
@@ -392,7 +393,7 @@ bool restore_stages(NativeDownstreamValidationCache& state,
             state.material_sources = sources;
             state.material_programs = projection.at("materialCompilerPrograms");
             state.material_effective = projection.at("materialEffectiveInputs");
-            state.font_inputs = projection.at("fontCoverageInputs");
+            state.font_inputs = std::make_shared<const Json>(projection.at("fontCoverageInputs"));
             state.stage_text_projection_sources = text_sources;
             // Import semantic compiler evidence only for its exact verified
             // source set. Never stamp stale diagnostics with a new generation.
@@ -1403,20 +1404,24 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             // effective Message/translation source projection. Other changes
             // must rebuild it; font face bytes are proved separately below.
             const bool retain_inputs =
-                state.font_inputs && work.localization_rebuilds == 0 && projection_current &&
-                (options.font_independent_source_change ||
-                 (work.global_stage_executions == 0 &&
-                  (work.global_stage_reuses == 1 ||
-                   (work.rechecked_records == 0 && work.rechecked_contributions == 0 &&
-                    work.reference_indexed_records == 0))));
+                state.font_inputs &&
+                (options.working_font_inputs_unchanged ||
+                 (work.localization_rebuilds == 0 && projection_current &&
+                  (options.font_independent_source_change ||
+                   (work.global_stage_executions == 0 &&
+                    (work.global_stage_reuses == 1 ||
+                     (work.rechecked_records == 0 && work.rechecked_contributions == 0 &&
+                      work.reference_indexed_records == 0))))));
             if (retain_inputs) {
                 result["fontCoverageInputs"] = *state.font_inputs;
                 result["work"]["fontInputReuses"] = 1;
+                state.stage_text_projection_sources =
+                    stage_text_projection_revisions(source.revisions());
             } else {
                 noveltea::authoring::count_validation_work<
                     noveltea::authoring::WorkCounter::FontPreparations>();
                 result["fontCoverageInputs"] = native_font_coverage_inputs(source, admitted);
-                state.font_inputs = result["fontCoverageInputs"];
+                state.font_inputs = std::make_shared<const Json>(result["fontCoverageInputs"]);
                 state.stage_text_projection_sources =
                     stage_text_projection_revisions(source.revisions());
                 result["work"]["fontInputReuses"] = 0;

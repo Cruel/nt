@@ -2,18 +2,11 @@
 
 ## Contract
 
-A `RoomDefinition` is immutable compiled gameplay content. It owns its background, owner-local
-Features, image-relative Hotspots, conditional world-overlay Layout mounts, declarative cast, props,
-and reconstructible environment loops, an optional typed composition Script hook, description,
-ordered declarative enter/leave effect programs, direct Script Hook mappings, exits, and generic
-`RoomPlacement` anchors. Room is a Property-bearing identity and may declare an ordered set of
-owner-local typed Properties directly on the Room authoring record. Those Properties belong to the
-exact Room identity, carry their own type/nullability/enum contract plus concrete authored Value,
-and do not require a project-wide identity Property declaration. The same Property key may therefore
-mean something unrelated on another Room. Rooms may also attach compatible Traits; Trait-backed
-Properties derive their typed schema directly from those Trait contracts and compile as exact-owner
-Property declarations for the Room runtime identity
-slice and do not merge Features, exits, placements, overlays, resources, or programs.
+A `RoomDefinition` is immutable compiled gameplay content. It owns its Stage mounts, owner-local
+Features, semantic spatial claims, Reachability, description, lifecycle programs, Script Hook
+mappings and Exits. Visual geometry, cameras, cast and input regions belong to mounted Stages,
+including Room-owned Inline Stages. Rooms can declare owner-local typed Properties and compatible
+Traits; neither merges spatial or behavior declarations.
 
 A declared Room authoring record may attach one same-kind Archetype. The editor resolves the complete
 single-base Archetype chain for editing and preview, stores instance edits as explicit overrides, and
@@ -28,7 +21,7 @@ tags, selections, graph coordinates, and preview state are editor-only metadata.
 
 A continuous Stage is a shared spatial presentation, not a shared Room identity. Mounts on
 participating Rooms may declare `slotClaims`: each claim contains a public Stage Node `node`
-path, an owner-local `placementId`, and an optional `group`. This additive bridge uses the
+path, an owner-local `placementId`, and an optional `group`. This link uses the
 Stage Node for the entity's authored visual bounds and spatial anchor; the Room owns only
 the semantic slot identity and occupants. Different Rooms cannot claim the same node on one continuous Stage. The Stage's
 mounted occurrence persists when navigation changes the Current Room; visible Interactables
@@ -86,17 +79,10 @@ compatible Traits and Properties and may appear as an exact Interaction subject 
 owner-qualified `(RoomId, FeatureId)` identity. Features are nested content, not a top-level
 collection.
 
-Room Hotspots have stable IDs within their Room, normalized rectangular image bounds, a condition,
-signed input priority, highlight policy, one target, and an optional cursor target. A cursor
-target may select a system semantic cursor, a Project named cursor, or `none`; direct cursor images are
-not part of the Hotspot contract. Unset uses the Project Hotspot default, which inherits the Project
-Pointer default unless explicitly changed. A Room Hotspot may select `none`, an owner-local Feature,
-another exact admitted subject, or one of the Room's exits. `none` preserves valid editor-visible
-geometry but makes that Hotspot inert: it is omitted from runtime hit testing and semantic/navigation
-dispatch. Validation reports this as informational rather than rejecting the content. Hotspots own no Verb or Interaction behavior. Exit
-targets reuse the selected-exit navigation path above; subject targets reuse ordinary semantic subject
-selection. Different Hotspots may intentionally select the same Feature and therefore produce the
-same runtime subject identity.
+Stage Input Regions own geometry, priority, highlight and cursor; Room region bindings select
+owner-local Features, exact admitted subjects or Exits. An inert `none` target is valid, omitted
+from runtime semantic dispatch, and reported informationally. See
+[Spatial Stage Contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md) for spatial realization.
 
 The final animated request contract is `RoomNavigationTransitionOperation`. It is deliberately
 distinct from `SceneTransitionGroupOperation`, but both embed the same
@@ -114,29 +100,13 @@ successful completion.
 
 ## Placements and view
 
-Each Room also owns a logical `WorldPresentationSpace`. Its authored size defines camera coordinates,
-its optional world-space bounds constrain framing, and its edge policy is either `contain` or
-`overscan`. `contain` clamps the effective Camera View so rotated/zoomed framing remains inside the
-authored bounds when possible; `overscan` allows the camera to reveal space outside them. The Room
-owns one reconstructible default `CameraView { center, zoom, rotationDegrees }` plus zero or more
-stable named Camera Views. These are presentation data only: changing camera coordinates never changes
-Character or Interactable Location.
+Canvas Stage Cameras own framing and reference size; their Nodes own the pose. Rooms select the
+camera on each mount. Stage Nodes marked `anchor: true` expose stable Anchor identities for framing
+or attachment. Captured Focus resolves an occurrence or Anchor once at operation acceptance.
 
-A Room exposes stable Anchor identities from bounded Canvas Stage nodes marked `anchor: true`.
-Their geometry is owned by the mounted Stage, and IDs must be unique within the Room. Captured Focus resolves an occurrence or Anchor once at
-operation acceptance and stores those captured world bounds in the finite operation; it does not track
-the source live while the effect is running.
-
-A `RoomPlacement` is an occupant-free anchor with stable nested identity, normalized bounds, and
-presentation metadata. Placement geometry has no stacking order. Character and Interactable
-presentation occurrences may reference the same valid anchor, while each authored presentation
-occurrence owns its own order. A placement may also attach one Layout; that attachment owns a separate
-`layoutOrder` in `WorldOverlay` rather than borrowing order from the placement. The attached Layout is
-spatially realized at the placement's projected bounds and follows the same active Room Camera
-translation, zoom, and rotation as world content. Interactable semantic
-Location, enabled state, and visible state remain in `SessionState`; a Room occurrence is a separate
-presentation identity that references one exact Interactable Instance. One Instance may therefore
-have zero, one, or multiple authored occurrences without duplicating the gameplay object.
+Slot claims associate a stable Room-local placement ID with a Stage Node path and optional occupants.
+Node bounds and transform own geometry, and Nodes own painter order and Layout attachments. Exact
+Interactable Instance Location, enabled and visible state remain in `SessionState`.
 
 Runtime-created or dynamically moved Interactables may own at most one current dynamic occurrence in
 addition to authored occurrences. Placement resolution uses the current dynamic slot or the authored
@@ -185,33 +155,10 @@ Stage records do not name their claiming Rooms. See
 [Spatial Stage Contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md#drop-surface-domain-contract-730)
 for the sampling and persistence contract.
 
-Character and declarative Room-cast occupants are resolved through the same Room-presentation
-resolver, but Interactable occurrence identity remains distinct from semantic Instance identity.
-
-Room-authored world presentation uses one total authored order per Presentation Plane, not one tier per
-object family. Cast/Character occurrences, Props, and authored Interactable occurrences all occupy
-`WorldContent` and may interleave there by their signed integer `order`. Environment occurrences use
-their admitted `WorldBackground`, `WorldContent`, or `WorldOverlay` plane and participate in the same
-order namespace for that plane. Room overlay Layouts and placement-attached Layouts share the
-`WorldOverlay` order namespace. The Room's primary background remains the structural floor of
-`WorldBackground`; it is not an authored occurrence slot. Internal sublayers of a single actor or
-other occurrence remain contiguous within that occurrence and do not consume additional authored
-slots. Authored order values must be unique within each Room/plane pair. The editor normally allocates
-sparse values and only deterministically rebalances a plane when the requested move cannot fit between
-existing values.
-
-`RoomView` publishes visit count, resolved description text/markup, background, overlays, placement
-bounds and labels, live Interactable state, and resolved exits. RmlUi and other presentation code
-consume this value view only; they do not own navigation, flow, or saves.
-
-Room environment records are immutable definition-derived desired presentation. Each record has a
-stable nested `RoomEnvironmentId`, condition, optional image/Animation Visual, required material, normalized bounds,
-world plane/order, clock domain, UV scroll rate, opacity, and visibility. Room resolution derives
-these records after load; they are not duplicated in save bytes. Runtime-selected environment records
-with explicit presentation owners use the scoped desired-state path and are persisted separately.
-Authored Environments use only the canonical `visual` field; the Phase 1 temporary image `asset`
-field is rejected by authoring, compiled-project, and focused-preview contracts. Animation backend-local
-phase is not persisted.
+Stage cast entries present Characters independently of their semantic Location. Room resolution
+derives the presentation from mounted Stages, semantic state and desired presentation overrides.
+Node planes and painter order control Canvas compositing. Runtime-selected presentation remains
+scoped desired state; derived geometry is not an independent gameplay identity or save authority.
 
 ## Authoring and validation
 
@@ -220,11 +167,9 @@ optional transition overrides, lifecycle hooks, and an explicit stack of mounted
 claims refer to Stage-owned geometry, including slots, Drop Surfaces, and input regions. Room-owned
 presentation is authored through Inline Stages; shared Stages retain their own record identity.
 The retired generic fallback placement is not accepted by the Room schema. Validation
-rejects duplicate nested IDs, duplicate authored presentation orders within a Presentation Plane,
-stale Room/Character/Interactable/Feature/Layout/resource/Script
-references, incompatible Feature Trait/Property assignments, invalid owner-local Feature or Exit
-Hotspot targets, invalid placement ownership, invalid pose/expression/idle combinations, invalid
-environment resources/opacity/planes, invalid transitions, bounds, direct Script Hook module references/exports, and hook data. The compiled
+rejects retired or mixed Room spatial shapes, stale references, duplicate identities, incompatible
+Feature Trait/Property assignments, invalid slot and region binding ownership, invalid cast
+selectors, transitions, and Script Hook module references/exports. The compiled
 transition precedence contract is explicit request, selected exit override, then project default.
 Live realization uses the final revision-bound Room-navigation operation contract described above.
 
@@ -244,33 +189,12 @@ input regions, and runtime effects. There is no separate browser-native Room geo
 
 ## Editor preview
 
-Derived Room preview is graph-backed and does not compile or load a complete project or runtime
-package. The editor queries the current Room closure, including incoming Character and Interactable
-placement relationships, and builds one strict `noveltea.room-preview` document plus an explicit
-hash-verified resource manifest. The document carries deterministic preview query state, resolved
-non-Lua text, deferred condition/text expressions, composition source, exact material metadata,
-World Presentation Space, current Camera View, Anchors, mounted Layout definitions, Game HUD state,
-and the native display environment.
-
-The native `FocusedPreviewPresenter` prepares typed asset leases, an isolated Lua environment,
-focused query capabilities, Layout realizations, RuntimeUI values, passive input, and a complete
-`RuntimePresentationSnapshot`. Mounted authored Layouts receive their normal Mount Contract in the
-Room preview. Room overlays use `RoomOverlayLayoutMountKey`; placement-attached Layouts use
-`RoomPlacementLayoutMountKey`. Both are Room-owned `WorldOverlay` semantic Mounts with preview-local
-`room` and `session` Layout State, and both preserve their authored order relative to the rest of the
-plane. Placement-attached Layouts additionally receive the exact placement bounds plus Room Camera and
-are positioned, sized, and rotated to that projected footprint. RuntimeUI retains that normalized
-Room geometry as the Mount Contract authority and reprojects the document root whenever the owning
-RmlUi context metrics change, including host resize, reference/environment replacement, and UI-scale
-reconfiguration. Focused Room candidates stage their semantic geometry before publication; committing
-the candidate environment runs that same retained-geometry refresh before the staged Layout becomes
-the committed visible owner, so it cannot retain pixels from the previous preview environment. State
-commits survive ordinary same-Mount preview rebuilds without becoming runtime save state.
-Gameplay actions emitted by Layout Lua remain passive in focused preview. World, Layout, UI,
-environment, and resource ownership commit as one focused-owner swap. A failed or superseded
-candidate releases its temporary state and cannot disturb the prior same-root visual.
-Room-to-Room and Room-to-Layout/Shader changes use the same pooled-host generation and freshness rules
-as other focused previews.
+Focused Room preview prepares the Room's mounted Stage stack and reachable resources, including
+cast, slot occupants, region bindings, Layouts and pure resolve hooks, without entering the Room
+or executing its gameplay lifecycle. The native focused presenter owns the display and input
+projection. A prepared candidate publishes atomically; failure or supersession preserves the
+previous committed visual. Gameplay actions emitted by Layout Lua remain passive in focused
+preview. See [Native viewport authority](../adr/0004-native-editor-viewport-authority.md).
 
 The Room editor presents exit destinations through the shared searchable record selector filtered to
 Rooms, so large projects can find targets by room name, ID, or tag without rendering every Room in a

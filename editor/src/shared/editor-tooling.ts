@@ -89,6 +89,8 @@ export interface NativeProjectValidationResponse extends ValidationResponse {
   semanticValid: boolean;
   compiledEligible: boolean;
   validationStatus: NativeValidationStatus;
+  diagnosticsId?: string;
+  diagnosticsUnchanged?: true;
 }
 
 export interface PlaybackTestSummary {

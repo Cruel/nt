@@ -112,9 +112,11 @@ std::vector<FontCoverageCacheEntry> font_coverage_failures;
 // Individual shaping results survive edits to unrelated Messages in a locale.
 // The persisted locale ledger remains the coarse fast path. These bounded
 // resident entries use content proofs and exclude Message identity/path.
-using ShapeCache = std::map<std::string, std::vector<std::string>>;
+using ClusterCounts = std::vector<std::pair<std::string, std::size_t>>;
+using ShapeCache = std::map<std::string, ClusterCounts>;
+constexpr std::string_view legacy_shape_ledger_prefix = "typography-shape-v1:";
 ShapeCache retained_shape_results;
-constexpr std::string_view shape_ledger_prefix = "typography-shape-v1:";
+constexpr std::string_view shape_ledger_prefix = "typography-shape-v2:";
 constexpr std::size_t shape_ledger_limit = 512;
 constexpr std::size_t shape_ledger_byte_limit = 512 * 1024;
 
@@ -569,7 +571,12 @@ validate_font_coverage_request(const nlohmann::json& request,
     std::map<std::string, std::optional<std::string>> shared_font_aliases;
     using CoverageKey =
         std::tuple<std::string, std::vector<std::string>, std::string, float, std::string>;
-    std::map<CoverageKey, std::vector<std::string>> shaped_text_cache;
+    std::map<CoverageKey, ClusterCounts> shaped_text_cache;
+    // Group only identical actionable findings. Preserve first occurrence
+    // order and distinguish source, Message, locale, stack, style and severity.
+    using FindingKey = std::tuple<std::string, std::string, std::string, std::vector<std::string>,
+                                  std::string, bool>;
+    std::map<FindingKey, std::map<std::string, std::size_t>> finding_indices;
     for (const auto& locale_request : *locales) {
         if (!locale_request.is_object())
             continue;
@@ -687,14 +694,14 @@ validate_font_coverage_request(const nlohmann::json& request,
                                                               spacing, features, revisions})
                                            .dump();
                 }
-                std::optional<std::vector<std::string>> retained;
+                std::optional<ClusterCounts> retained;
                 if (!retained_key.empty()) {
                     std::scoped_lock lock(font_coverage_cache_mutex);
                     if (const auto prior = retained_shape_results.find(retained_key);
                         prior != retained_shape_results.end())
                         retained = prior->second;
                 }
-                std::vector<std::string> gaps;
+                ClusterCounts gaps;
                 if (retained) {
                     gaps = std::move(*retained);
                     if (reused_shapes)
@@ -702,27 +709,46 @@ validate_font_coverage_request(const nlohmann::json& request,
                 } else {
                     if (executed_shapes)
                         ++*executed_shapes;
-                    for (const auto& gap : engine.unresolved_clusters(styled))
-                        gaps.push_back(gap.text);
+                    std::map<std::string, std::size_t> indices;
+                    for (const auto& gap : engine.unresolved_clusters(styled)) {
+                        const auto [found, inserted] = indices.try_emplace(gap.text, gaps.size());
+                        if (inserted)
+                            gaps.emplace_back(gap.text, 1);
+                        else
+                            ++gaps[found->second].second;
+                    }
                     if (!retained_key.empty() && retained_key.size() <= 16384 &&
                         pending_shapes->size() < 2048)
                         pending_shapes->emplace(std::move(retained_key), gaps);
                 }
                 shaped = shaped_text_cache.emplace(coverage_key, std::move(gaps)).first;
             }
-            for (const auto& gap : shaped->second) {
+            if (shaped->second.empty())
+                continue;
+            const auto style = string_value(message, "textStyle");
+            const auto supported = bool_value(locale_request, "supported");
+            auto& clusters = finding_indices[{source_path, message_id, locale, effective_stack,
+                                              style, supported}];
+            for (const auto& [gap, occurrences] : shaped->second) {
+                const auto [position, inserted] = clusters.try_emplace(gap, diagnostics.size());
+                if (!inserted) {
+                    auto& count = diagnostics.at(position->second).at("occurrenceCount");
+                    count = count.get<std::size_t>() + occurrences;
+                    continue;
+                }
                 auto diagnostic = nlohmann::json::object({
                     {"code", "localization.font_coverage"},
-                    {"severity", bool_value(locale_request, "supported") ? "error" : "warning"},
+                    {"severity", supported ? "error" : "warning"},
                     {"path", source_path},
                     {"messageId", message_id},
                     {"locale", locale},
                     {"cluster", gap},
+                    {"occurrenceCount", occurrences},
                     {"fontStack", coverage_context.effective_font_stack},
                     {"message", "Locale '" + locale + "' cannot shape cluster '" + gap +
                                     "' with its effective font stack."},
                 });
-                if (const auto style = string_value(message, "textStyle"); !style.empty()) {
+                if (!style.empty()) {
                     diagnostic["textStyle"] = style;
                     diagnostic["message"] =
                         diagnostic.at("message").get<std::string>() + " Text Style: " + style + ".";
@@ -733,6 +759,12 @@ validate_font_coverage_request(const nlohmann::json& request,
     }
     if (source.source_drifted)
         return failure("Font sources changed during coverage validation.");
+    for (auto& diagnostic : diagnostics) {
+        const auto count = diagnostic.at("occurrenceCount").get<std::size_t>();
+        if (count > 1)
+            diagnostic["message"] = diagnostic.at("message").get<std::string>() + " (" +
+                                    std::to_string(count) + " occurrences).";
+    }
     return {
         {"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}};
 }
@@ -827,8 +859,10 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
             entry.response_json = item.at("response").get<std::string>();
             const auto response = nlohmann::json::parse(entry.response_json);
             const bool failure = item.at("failure").get<bool>();
-            if (entry.request.starts_with(shape_ledger_prefix)) {
-                const auto key = entry.request.substr(shape_ledger_prefix.size());
+            const bool legacy_shape = entry.request.starts_with(legacy_shape_ledger_prefix);
+            if (legacy_shape || entry.request.starts_with(shape_ledger_prefix)) {
+                const auto key = entry.request.substr(
+                    legacy_shape ? legacy_shape_ledger_prefix.size() : shape_ledger_prefix.size());
                 const auto parts = nlohmann::json::parse(key, nullptr, false);
                 shape_bytes += key.size() + entry.response_json.size();
                 if (failure || entry.exit_code != 0 || !item.at("fingerprints").empty() ||
@@ -837,11 +871,33 @@ bool restore_font_coverage_ledger(std::string_view snapshot)
                     parts.size() != 7 || !parts[0].is_string() || !parts[1].is_string() ||
                     !parts[2].is_number() || !parts[3].is_string() || !parts[4].is_number() ||
                     !parts[5].is_object() || !parts[6].is_array() || !response.is_array() ||
-                    response.size() > 10000 ||
-                    !std::all_of(response.begin(), response.end(),
-                                 [](const auto& gap) { return gap.is_string(); }))
+                    response.size() > 10000)
                     return false;
-                if (!shapes.emplace(key, response.get<std::vector<std::string>>()).second)
+                ClusterCounts gaps;
+                std::map<std::string, std::size_t> indices;
+                std::size_t occurrences = 0;
+                for (const auto& item : response) {
+                    if (legacy_shape ? !item.is_string()
+                                     : (!item.is_array() || item.size() != 2 ||
+                                        !item[0].is_string() || !item[1].is_number_unsigned()))
+                        return false;
+                    const auto gap = (legacy_shape ? item : item[0]).get<std::string>();
+                    const auto count = legacy_shape ? std::size_t{1} : item[1].get<std::size_t>();
+                    // A shaping result cannot contain more nonempty cluster
+                    // occurrences than source bytes. Bound untrusted ledger counts.
+                    const auto text_bytes = parts[1].get_ref<const std::string&>().size();
+                    if (count == 0 || count > text_bytes || occurrences > text_bytes - count)
+                        return false;
+                    occurrences += count;
+                    const auto [found, inserted] = indices.try_emplace(gap, gaps.size());
+                    if (inserted)
+                        gaps.emplace_back(gap, count);
+                    else if (legacy_shape)
+                        gaps[found->second].second += count;
+                    else
+                        return false;
+                }
+                if (!shapes.emplace(key, std::move(gaps)).second)
                     return false;
                 continue;
             }
@@ -935,7 +991,8 @@ validate_font_coverage(std::string_view request_json,
             return font.error == "font source changed after working admission";
         }))
         return {.exit_code = 1,
-                .response_json = failure("Font sources changed during coverage validation.").dump()};
+                .response_json =
+                    failure("Font sources changed during coverage validation.").dump()};
     const bool whole_proven =
         std::all_of(whole_fonts.begin(), whole_fonts.end(), [](const auto& value) {
             return value.error.empty() && !value.source_identity.empty() &&
@@ -962,7 +1019,7 @@ validate_font_coverage(std::string_view request_json,
         auto single = request_header;
         single["locales"] = nlohmann::json::array({locale});
         LocaleResult item;
-        item.key = single.dump();
+        item.key = "font-coverage-groups-v1:" + single.dump();
         // Proof all distinct font sources once for the complete request,
         // then select only those each locale consumes. Do not repeatedly
         // hash and canonicalize the same system fallback for every locale.

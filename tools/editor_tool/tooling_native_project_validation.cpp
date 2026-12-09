@@ -7,6 +7,7 @@
 #include "tooling_native_project_downstream_validation.hpp"
 
 #include "../project_authoring/room_session.hpp"
+#include "../project_authoring/diagnostic_location_index.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
 #include <nlohmann/json.hpp>
@@ -23,6 +24,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <regex>
+#include <cctype>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -30,7 +33,10 @@
 
 namespace {
 using Json = nlohmann::json;
+using noveltea::authoring::DiagnosticLocationIndex;
+using noveltea::authoring::DiagnosticLocationPolicy;
 using noveltea::authoring::ProjectSession;
+using noveltea::authoring::YamlSourceResult;
 
 using noveltea::tooling::complete_project_source_revisions;
 using noveltea::tooling::material_source_revisions;
@@ -115,6 +121,10 @@ struct OwnerValidation {
     std::string pending_generation;
     std::map<std::string, std::string> pending_exact_revisions;
     std::uint64_t session_admissions = 0;
+    // Retain coordinates only for the last exact admitted generation. The
+    // resident source authority already owns the immutable decoded YAML.
+    std::string location_generation;
+    std::map<std::string, Json, std::less<>> diagnostic_locations;
     noveltea::tooling::NativeDownstreamValidationCache stages;
 };
 
@@ -215,10 +225,7 @@ Json response_for(const noveltea::authoring::RoomSessionSnapshot& snapshot, bool
                        {"path", invalid_manifest_yaml ? "/project.yaml"
                                 : invalid_record_yaml ? "/" + diagnostic.source_path
                                                       : diagnostic.path},
-                       {"message", invalid_manifest_yaml
-                                       ? "project.yaml is not valid restricted YAML."
-                                   : invalid_record_yaml ? "Record is malformed."
-                                                         : diagnostic.message}};
+                       {"message", diagnostic.message}};
         if (!diagnostic.source_path.empty())
             projected["sourceUrl"] = "project:/" + diagnostic.source_path;
         if (diagnostic.line)
@@ -321,6 +328,8 @@ Json validate(std::string_view request_text)
             state.stages.clear_preparations();
             state.root.clear();
             state.pending_generation.clear();
+            state.location_generation.clear();
+            state.diagnostic_locations.clear();
         }
         return {{"ok", true}};
     }
@@ -332,6 +341,8 @@ Json validate(std::string_view request_text)
             state.session.reset();
             state.stages.clear_preparations();
             state.root = root;
+            state.location_generation.clear();
+            state.diagnostic_locations.clear();
         }
         if (!state.session) {
             std::string error;
@@ -344,6 +355,136 @@ Json validate(std::string_view request_text)
         const bool ready = state.session->maintain_clean_cache();
         return {
             {"ok", true}, {"writer", state.session->owns_clean_cache_lease()}, {"ready", ready}};
+    }
+    if (request.value("action", std::string("validate")) == "diagnostic-locations") {
+        if (!request.contains("expectedSourceGeneration") ||
+            !request.at("expectedSourceGeneration").is_string() || !request.contains("paths") ||
+            !request.at("paths").is_array())
+            return {
+                {"ok", false},
+                {"error", "Native diagnostic locations require a source generation and paths."}};
+        const auto expected = request.at("expectedSourceGeneration").get<std::string>();
+        const auto conflict = [&]() -> Json {
+            state.session.reset();
+            state.stages.clear_preparations(false, false);
+            state.pending_generation.clear();
+            state.pending_exact_revisions.clear();
+            state.location_generation.clear();
+            state.diagnostic_locations.clear();
+            return {{"ok", false},
+                    {"kind", "conflict"},
+                    {"error", "Project sources changed during diagnostic source lookup."}};
+        };
+        if (state.root != root || !final_source_generation_matches(state, root, expected))
+            return conflict();
+        if (state.location_generation != expected) {
+            state.location_generation = expected;
+            state.diagnostic_locations.clear();
+        }
+        auto& resolved = state.diagnostic_locations;
+        std::map<std::string, DiagnosticLocationIndex, std::less<>> sources;
+        std::size_t reused = 0;
+        const auto present = [&](const std::string& relative) {
+            const auto revision = state.pending_exact_revisions.find(relative);
+            return revision != state.pending_exact_revisions.end() && revision->second != "absent";
+        };
+        Json located = Json::array();
+        for (const auto& item : request.at("paths")) {
+            if (!item.is_string())
+                return {{"ok", false},
+                        {"error", "Native diagnostic location path must be a string."}};
+            const auto& pointer = item.get_ref<const std::string&>();
+            if (const auto cached = resolved.find(pointer); cached != resolved.end()) {
+                ++reused;
+                located.push_back(cached->second);
+                continue;
+            }
+            std::string relative = "project.yaml";
+            std::string local = pointer;
+            if (!pointer.empty() && pointer.front() == '/') {
+                const auto first_end = pointer.find('/', 1);
+                const auto family = pointer.substr(1, first_end - 1);
+                if (family == "editor") {
+                    relative = "editor.yaml";
+                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                } else if (family == "traits") {
+                    relative = "traits.yaml";
+                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                } else if (family == "typography") {
+                    relative = "typography.yaml";
+                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                } else if (family == "localization") {
+                    relative = "i18n/project.yaml";
+                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
+                    if (local.starts_with("/messages/") ||
+                        local.starts_with("/structuredMessageIds/")) {
+                        relative = "i18n/messages.yaml";
+                    } else if (local.starts_with("/translations/")) {
+                        const auto begin = sizeof("/translations/") - 1;
+                        const auto end = local.find('/', begin);
+                        const auto locale = local.substr(begin, end - begin);
+                        static const std::regex safe_locale(R"([A-Za-z0-9]+(-[A-Za-z0-9]+)*)");
+                        if (std::regex_match(locale, safe_locale)) {
+                            relative = "i18n/locales/" + locale + ".yaml";
+                            local = end == std::string::npos ? "" : local.substr(end);
+                        }
+                    }
+                } else if (first_end != std::string::npos) {
+                    const auto id_end = pointer.find('/', first_end + 1);
+                    const auto id = pointer.substr(first_end + 1, id_end - first_end - 1);
+                    // Source identities are derived from known Project record
+                    // paths, never arbitrary relative locations from callers.
+                    if (!family.empty() && !id.empty() &&
+                        std::all_of(family.begin(), family.end(),
+                                    [](unsigned char c) { return std::isalnum(c) || c == '-'; }) &&
+                        std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                            return std::isalnum(c) || c == '-' || c == '_';
+                        })) {
+                        const auto candidate = "records/" + family + "/" + id + ".yaml";
+                        if (present(candidate)) {
+                            relative = candidate;
+                            local = id_end == std::string::npos ? "" : pointer.substr(id_end);
+                        }
+                    }
+                }
+            }
+            Json position{{"sourceUrl", "project:/" + relative}};
+            auto indexed = sources.find(relative);
+            if (indexed == sources.end()) {
+                // SourceAuthority decoded these bytes during the exact source
+                // observation. Never open another Project or reread its YAML.
+                const auto* observed = state.session->verified_observed_source(relative);
+                const auto revision = state.pending_exact_revisions.find(relative);
+                const auto available = observed && observed->yaml &&
+                                       revision != state.pending_exact_revisions.end() &&
+                                       observed->revision == revision->second &&
+                                       observed->bytes.size() < 8 * 1024 * 1024;
+                indexed =
+                    sources
+                        .try_emplace(relative, available ? *observed->yaml : YamlSourceResult{},
+                                     DiagnosticLocationPolicy::Saved)
+                        .first;
+            }
+            if (const auto coordinates = indexed->second.resolve(local)) {
+                position["line"] = coordinates->line;
+                position["column"] = coordinates->column;
+            }
+            if (!position.contains("line")) {
+                position["line"] = 1;
+                position["column"] = 1;
+            }
+            resolved.emplace(pointer, position);
+            located.push_back(std::move(position));
+        }
+        if (!final_source_generation_matches(state, root, expected))
+            return conflict();
+        Json result{{"ok", true}, {"locations", std::move(located)}};
+        if (request.value("profileWork", false))
+            result["work"] = {{"sources", sources.size()},
+                              {"sourceReads", 0},
+                              {"yamlDecodes", 0},
+                              {"reusedPaths", reused}};
+        return result;
     }
     if (request.value("action", std::string("validate")) == "source-generation-proof") {
         const auto conflict = [&]() -> Json {
@@ -379,6 +520,8 @@ Json validate(std::string_view request_text)
         state.session.reset();
         state.stages.clear_preparations();
         state.root = root;
+        state.location_generation.clear();
+        state.diagnostic_locations.clear();
     }
     auto captures_before = state.session ? state.session->source_capture_count() : 0;
     auto record_hits_before = state.session ? state.session->localization_record_cache_hits() : 0;
@@ -882,6 +1025,8 @@ void release_native_disk_validation_owner() noexcept
         owner->stages.clear_preparations();
         owner->root.clear();
         owner->pending_generation.clear();
+        owner->location_generation.clear();
+        owner->diagnostic_locations.clear();
     } catch (...) {
         // The optional ledger must not prevent a CLI process from exiting.
     }

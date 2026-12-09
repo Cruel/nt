@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <regex>
@@ -30,36 +31,6 @@
 namespace {
 using Json = nlohmann::json;
 using namespace noveltea::authoring;
-
-// Structured Message paths address array entries by stable ID. YAML source
-// locations address physical sequence indices, so resolve against that source.
-std::string physical_diagnostic_pointer(const Json& source, const std::string& path)
-{
-    const Json* value = &source;
-    std::string physical;
-    for (std::size_t start = 0; start < path.size();) {
-        const auto end = path.find('/', start + 1);
-        auto token = path.substr(start + 1, end - start - 1);
-        if (value->is_array() && token.starts_with('@')) {
-            const auto found = std::find_if(value->begin(), value->end(), [&](const Json& item) {
-                return item.is_object() && item.contains("id") && item.at("id").is_string() &&
-                       item.at("id") == token.substr(1);
-            });
-            if (found == value->end())
-                return physical;
-            token = std::to_string(std::distance(value->begin(), found));
-        }
-        const auto pointer = Json::json_pointer("/" + token);
-        if (!value->contains(pointer))
-            return physical;
-        value = &value->at(pointer);
-        physical += "/" + token;
-        if (end == std::string::npos)
-            break;
-        start = end;
-    }
-    return physical;
-}
 
 Json provenance(const Json& effective, const Json* explicit_source)
 {
@@ -199,119 +170,14 @@ Json operate(const Json& request)
         return failure("Native CLI Project operation requires an absolute root.");
     const auto root = std::filesystem::canonical(requested);
     const auto action = request.at("action").get<std::string>();
-    if (action == "project-diagnostic-locations") {
-        if (!request.contains("expectedSourceGeneration") ||
-            !request.at("expectedSourceGeneration").is_string() || !request.contains("paths") ||
-            !request.at("paths").is_array())
-            return failure("Native diagnostic locations require a source generation and paths.");
-        if (!native_project_source_generation_is_current(
-                root, request.at("expectedSourceGeneration").get<std::string>()))
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed before diagnostic locations."}};
-        Json located = Json::array();
-        for (const auto& item : request.at("paths")) {
-            if (!item.is_string())
-                return failure("Native diagnostic location path must be a string.");
-            const auto pointer = item.get<std::string>();
-            std::string relative = "project.yaml";
-            std::string local = pointer;
-            if (!pointer.empty() && pointer.front() == '/') {
-                const auto first_end = pointer.find('/', 1);
-                const auto family = pointer.substr(1, first_end - 1);
-                if (family == "editor") {
-                    relative = "editor.yaml";
-                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
-                } else if (family == "traits") {
-                    relative = "traits.yaml";
-                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
-                } else if (family == "typography") {
-                    relative = "typography.yaml";
-                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
-                } else if (family == "localization") {
-                    relative = "i18n/project.yaml";
-                    local = first_end == std::string::npos ? "" : pointer.substr(first_end);
-                    if (local.starts_with("/messages/") ||
-                        local.starts_with("/structuredMessageIds/")) {
-                        relative = "i18n/messages.yaml";
-                    } else if (local.starts_with("/translations/")) {
-                        const auto begin = sizeof("/translations/") - 1;
-                        const auto end = local.find('/', begin);
-                        const auto locale = local.substr(begin, end - begin);
-                        static const std::regex safe_locale(R"([A-Za-z0-9]+(-[A-Za-z0-9]+)*)");
-                        if (std::regex_match(locale, safe_locale)) {
-                            relative = "i18n/locales/" + locale + ".yaml";
-                            local = end == std::string::npos ? "" : local.substr(end);
-                        }
-                    }
-                } else if (first_end != std::string::npos) {
-                    const auto id_end = pointer.find('/', first_end + 1);
-                    const auto id = pointer.substr(first_end + 1, id_end - first_end - 1);
-                    // Source identities are derived from known Project record
-                    // paths, never arbitrary relative locations from callers.
-                    if (!family.empty() && !id.empty() &&
-                        std::all_of(family.begin(), family.end(),
-                                    [](unsigned char c) { return std::isalnum(c) || c == '-'; }) &&
-                        std::all_of(id.begin(), id.end(), [](unsigned char c) {
-                            return std::isalnum(c) || c == '-' || c == '_';
-                        })) {
-                        const auto candidate = "records/" + family + "/" + id + ".yaml";
-                        if (std::filesystem::is_regular_file(root / candidate)) {
-                            relative = candidate;
-                            local = id_end == std::string::npos ? "" : pointer.substr(id_end);
-                        }
-                    }
-                }
-            }
-            Json position{{"sourceUrl", "project:/" + relative}};
-            const auto source = root / relative;
-            if (!std::filesystem::is_symlink(source) && std::filesystem::is_regular_file(source) &&
-                std::filesystem::file_size(source) < 8 * 1024 * 1024) {
-                std::ifstream input(source, std::ios::binary);
-                std::string bytes{std::istreambuf_iterator<char>{input},
-                                  std::istreambuf_iterator<char>{}};
-                if (input && !input.bad()) {
-                    const auto opened = open_yaml_source(bytes);
-                    if (opened.accepted) {
-                        auto nearest = local.find("/@") != std::string::npos
-                                           ? physical_diagnostic_pointer(
-                                                 Json::parse(opened.source_json), local)
-                                           : local;
-                        for (;;) {
-                            const auto found =
-                                std::find_if(opened.locations.begin(), opened.locations.end(),
-                                             [&](const auto& loc) { return loc.path == nearest; });
-                            if (found != opened.locations.end() && found->line) {
-                                position["line"] = found->line;
-                                position["column"] = found->column;
-                                break;
-                            }
-                            if (nearest.empty())
-                                break;
-                            const auto slash = nearest.rfind('/');
-                            nearest = slash == std::string::npos ? "" : nearest.substr(0, slash);
-                        }
-                    }
-                }
-            }
-            if (!position.contains("line")) {
-                position["line"] = 1;
-                position["column"] = 1;
-            }
-            located.push_back(std::move(position));
-        }
-        if (!native_project_source_generation_is_current(
-                root, request.at("expectedSourceGeneration").get<std::string>()))
-            return {{"ok", false},
-                    {"kind", "conflict"},
-                    {"error", "Project sources changed during diagnostic source lookup."}};
-        return {{"ok", true}, {"locations", std::move(located)}};
-    }
-    if (action == "project-validate" || action == "validation-source-generation-proof") {
+    if (action == "project-validate" || action == "validation-source-generation-proof" ||
+        action == "project-diagnostic-locations") {
         auto validation_request = request;
         validation_request["projectRoot"] = root_utf8;
-        validation_request["action"] =
-            action == "project-validate" ? "validate" : "source-generation-proof";
+        validation_request["action"] = action == "project-validate" ? "validate"
+                                       : action == "project-diagnostic-locations"
+                                           ? "diagnostic-locations"
+                                           : "source-generation-proof";
         const auto serialized = validation_request.dump();
         const auto* bytes = reinterpret_cast<const std::uint8_t*>(serialized.data());
         // Validation retains a warm owner cache. A length probe would execute
@@ -432,14 +298,16 @@ Json operate(const Json& request)
         }
         constexpr std::string_view malformed_prefix = "Invalid record YAML: ";
         if (error.starts_with(malformed_prefix)) {
-            const auto source = error.substr(malformed_prefix.size());
-            // An independently opened record editor may report its semantic
-            // owner (rooms/id) instead of the tracked on-disk YAML source.
-            // Public CLI admission failures always point at the actual file.
-            std::string source_path = source;
-            if (!source.starts_with("records/") && action == "entity-inspect" &&
-                request.contains("collection") && request.at("collection").is_string() &&
-                request.contains("id") && request.at("id").is_string()) {
+            const auto detail = error.substr(malformed_prefix.size());
+            // Full Project admission reports the tracked path followed by the
+            // parser's reason. A scoped record read reports only the reason.
+            const auto separator = detail.find(": ");
+            std::string source_path;
+            if (detail.starts_with("records/") && separator != std::string::npos)
+                source_path = detail.substr(0, separator);
+            else if (action == "entity-inspect" && request.contains("collection") &&
+                     request.at("collection").is_string() && request.contains("id") &&
+                     request.at("id").is_string()) {
                 const auto collection = request.at("collection").get<std::string>();
                 const auto id = request.at("id").get<std::string>();
                 source_path = collection == "layouts"
@@ -447,12 +315,12 @@ Json operate(const Json& request)
                                   : "records/" + collection + "/" + id + ".yaml";
             }
             return {{"ok", false},
-                    {"error", "Record is malformed."},
+                    {"error", error},
                     {"exitCode", 3},
                     {"diagnostics", Json::array({{{"code", "WORKSPACE_SOURCE_READ"},
                                                   {"severity", "error"},
                                                   {"path", "/" + source_path},
-                                                  {"message", "Record is malformed."}}})}};
+                                                  {"message", error}}})}};
         }
         if (action == "project-export")
             return {{"ok", false}, {"error", error}, {"kind", "invalid-project"}};
@@ -632,8 +500,7 @@ Json operate(const Json& request)
                     {"referencedAssetIds", referenced_assets}};
         if (action == "runtime-package-preparation" || action == "platform-export-preparation") {
             auto masks = native_project_drop_mask_diagnostics(
-                prepared_project, root,
-                source_revisions.get<std::map<std::string, std::string>>());
+                prepared_project, root, source_revisions.get<std::map<std::string, std::string>>());
             if (!masks.empty()) {
                 auto blocked = with_diagnostics(failure("Drop Surface mask validation failed."));
                 blocked["projectDiagnostics"] = std::move(masks);

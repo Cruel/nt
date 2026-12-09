@@ -2335,6 +2335,124 @@ reuse a binary Asset digest across the shader/compiler boundary. This is a
 a 25% expected wall-clock reduction. On a resident warm owner, cache-admission
 is normally skipped; the pre, preparation and final passes remain independent.
 
+#### Diagnostic-heavy validation (2026-12-09)
+
+Location enrichment must scale with distinct physical YAML sources and semantic
+pointers, not with the number of findings. The saved CLI batches distinct
+pointers before dispatch; both saved and working validation reuse a decoded
+source, parsed JSON, indexed YAML coordinates, and memoized pointer resolution
+within one admitted source generation. The saved validation owner reuses
+its already-decoded SourceAuthority evidence and retains resolved coordinates
+for the last exact source generation. No extra Project admission or YAML
+read/decode is needed. The working subprocess still uses publication-local
+indexes. Neither bypasses the generation checks before and after enrichment.
+The saved CLI preserves the existing root fallback; working diagnostics
+continue to require an actual authored field origin.
+
+When `NOVELTEA_VALIDATION_WORK_PROFILE=1`, a nonempty location batch reports
+`validationWork.diagnosticLocations` with `findings`, `uniquePaths`, `sources`,
+`sourceReads`, `yamlDecodes`, `reusedPaths`, and `micros`. The read/decode counts cover only
+the location enrichment batch, not the independent source-generation proofs.
+This makes the scaling invariant observable without brittle wall-clock gates.
+
+A disposable Feature Lab with system-only font selection and multilingual
+stress text produced 23,968 findings (106 distinct paths). Before the change,
+GDB measured 49.30 s in saved location lookup out of 52.07 s total; native
+validation itself took 2.06 s. The final build took 3.20 s with identical
+diagnostic content, order, and source coordinates. Location enrichment took
+261 ms for 23,965 findings, 104 distinct unresolved paths and five source
+reads/decodes. The native working-session addon located the 23,850 stress
+Dialogue findings in 132 ms, including its JSON round-trip, with the same
+coordinates as the saved CLI. Reusing the resident saved owner subsequently
+reduced location enrichment to approximately 8 ms with zero additional YAML
+reads/decodes, preserving every finding and coordinate.
+
+Normal daemon-backed JSON validation now admits completed glyph-coverage
+failures (exit 6) to the existing exact-result cache. Eligibility requires
+actual missing-cluster errors and excludes other downstream errors and
+font-coverage execution failures. Existing exact-generation proof and
+invalidation rules are unchanged; profiling requests deliberately bypass this
+shortcut. The 23,968-finding stress Project returned the full 9,392,010-byte
+response in 258–267 ms on unchanged requests, compared with approximately
+1.20 s before exact-result reuse. A comment that shifted Dialogue coordinates
+invalidated the result; the next unchanged validation reused the corrected
+locations. No findings were aggregated or omitted.
+
+The editor's separate downstream subprocess now negotiates diagnostic-batch
+reuse. A disposable failing Feature Lab produced 23,965 downstream findings
+in a 9,415,608-byte initial response (1,801 ms). Three unchanged requests
+returned only 626 bytes including work counters, in 127–143 ms, with zero
+font-coverage executions. An unknown batch identity forces a full response;
+a source-coordinate change invalidates the batch and re-resolves all
+locations. These are subprocess round-trip timings, not end-to-end Electron
+validation timings. Main-process Stage 1 and projection reuse requires fresh
+native admission proof, and the renderer can reuse its complete classified
+findings without another large IPC transfer.
+
+Font coverage now groups identical findings by source pointer, Message,
+locale, effective font stack, Text Style, severity and unresolved cluster.
+First-occurrence order is retained; the native coverage response supplies
+`occurrenceCount`, and public diagnostics include the count in the message
+when it exceeds one. The locale-result cache key is versioned independently
+of reusable shaping proofs. On the same failing Feature Lab, grouping reduced
+23,968 findings to 4,909 rows (2,006,773 bytes of public JSON), with 2.15 s
+cold direct validation and 1.27 s in a fresh process reusing the durable ledger.
+Expanding the counts reproduced the original full diagnostic multiset,
+including paths, severities, messages and coordinates. The staged editor
+validation subprocess returned 4,906 downstream findings in 1,073 ms
+(2,011,312 bytes); unchanged requests returned 626-byte acknowledgments
+in 66–67 ms, with no font-coverage execution.
+
+A separate native addon timing on a disposable copy measured 298 ms for
+initial Stage 1, 40 ms for the initial detached projection, 0.6–1.7 ms for
+Stage 1 after Room label edits and 31–32 ms for changed projection assembly.
+These are narrow label-edit measurements, not worst-case semantic validation
+or end-to-end Electron responsiveness. At this measurement point,
+changed/cold Stage 1 still ran on the serialized authoring owner. The
+subsequent editor optimization detaches semantic work on an independently
+watched read-only native fork; only capture and proven cache adoption need
+the live lane. A disposable Feature Lab run measured initial capture below
+1 ms, 304 ms total semantic work, and 2–5 ms capture for later label edits.
+A concurrent edit succeeded while validation was pending; obsolete evidence
+was rejected and the subsequent revision validated. Without independent
+watcher authority, the exact serialized path remains the correctness fallback.
+
+Representative incremental edits were also measured using a detached worker
+and native addon against a disposable copy of the same failing Project. The
+worker now retains a diagnostic batch across unrelated edits when the raw
+findings and all source-location evidence (including negative membership
+queries, tombstones and exact source revisions) agree under the same proven
+watcher epoch. A changed diagnostic source, unknown result identity, or
+revoked watcher proof requires a new location pass and full result. Native
+publication fences and downstream external-input checks remain mandatory.
+
+| Edit | Stage 1 (ms) | Projection (ms) | Downstream before (ms) | Downstream after (ms) | Response after |
+|---|---:|---:|---:|---:|---:|
+| Room label | 0.71 | 29.04 | 133 | 104 | 626 bytes |
+| Stage transform | 29.40 | 29.91 | 329 | 290 | 628 bytes |
+| Large Dialogue text | 6.83 | 46.36 | 655 | 625 | 2.01 MB |
+| Stage text | 32.49 | 40.79 | 598 | 520 | 2.02 MB |
+| Asset label | 5.00 | 41.38 | 340 | 282 | 628 bytes |
+| Typography fallback | 0.76 | 42.51 | 747 | 686 | 0.67 MB |
+| Room label, with dirty Dialogue | 1.88 | 43.48 | 141 | 115 | 627 bytes |
+| Stage transform, with dirty Stage text | 30.42 | 49.00 | 343 | 354 | 2.02 MB |
+
+These are single-run diagnostic measurements, not performance gates.
+Edits accumulate in the same working Project. The final transform edits a
+Stage that now owns missing-glyph findings, so its changed source revision
+conservatively revokes location reuse. The original worker rebuilt font-input projections after Stage-transform
+and Asset-label changes despite reusing shaping evidence. It now proves
+unchanged font inputs from the normalized Project under the same watcher
+epoch, ignoring only typed node transforms and Asset labels. Measured
+downstream times fell from 290 to 222 ms for a Stage transform and from
+282 to 202 ms for an Asset-label edit. The worker retains compact exact
+diagnostic JSON rather than a duplicate DOM, shares immutable certified
+font inputs, and caches shaping cluster counts instead of repeated
+occurrence strings. Working YAML projections are cached by source revision,
+working JSON and complete patch/comment dispositions; the contributor
+assembly is retained independently of the temporary working overlays. Dialogue and Typography edits can change
+the actual font-coverage result and require fresh stage work.
+
 #### Additional valid cache-hit consolidation
 
 A further check of the same Release direct-route binary found that a fresh

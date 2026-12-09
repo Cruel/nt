@@ -1,10 +1,10 @@
 import { ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCommandStore } from '@/commands/command-store';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
+import { DiagnosticList, type EditorDiagnosticItem } from '@/diagnostics/DiagnosticList';
 import {
   resolveProjectDiagnosticTarget,
   resolveRepairDiagnosticTarget,
@@ -20,6 +20,7 @@ import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import {
   repairDiagnosticKey,
   repairDiagnosticOwnerIsDirty,
+  repairDiagnosticOwnerPath,
   selectedRepairDiagnostics,
 } from '@/project/repair-prompt';
 import { useProjectSourceStore } from '@/project/project-source-store';
@@ -81,17 +82,30 @@ function ProblemsPanel() {
   const sourceFiles = useProjectSourceStore((state) => state.files);
   const sourceBuffers = useProjectSourceStore((state) => state.buffersById);
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
-  const diagnosticItems = useMemo(
+  const dirtyOwners = useMemo(() => new Map<string, boolean>(), [savedDocument, projectDocument]);
+  const dirtySourcePaths = useMemo(
     () =>
-      orderedDiagnostics.map((diagnostic) => ({
+      new Set(
+        sourceFiles
+          .filter((file) => sourceBuffers[file.id]?.dirty === true)
+          .map((file) => file.projectRelativePath),
+      ),
+    [sourceFiles, sourceBuffers],
+  );
+  const prepareDiagnostic = useCallback(
+    (_item: EditorDiagnosticItem, index: number) => {
+      const diagnostic = orderedDiagnostics[index]!;
+      const owner = repairDiagnosticOwnerPath(diagnostic);
+      let dirtyOwner = dirtyOwners.get(owner);
+      if (dirtyOwner === undefined) {
+        dirtyOwner = repairDiagnosticOwnerIsDirty(diagnostic, savedDocument, projectDocument);
+        dirtyOwners.set(owner, dirtyOwner);
+      }
+      return {
         ...diagnostic,
         dirtyOwner:
-          repairDiagnosticOwnerIsDirty(diagnostic, savedDocument, projectDocument) ||
-          sourceFiles.some(
-            (file) =>
-              file.projectRelativePath === diagnostic.sourcePath &&
-              sourceBuffers[file.id]?.dirty === true,
-          ),
+          dirtyOwner ||
+          (diagnostic.sourcePath !== undefined && dirtySourcePaths.has(diagnostic.sourcePath)),
         // Normal native findings describe semantic records, even when the diagnostic
         // also includes a physical YAML source path. Prefer the record's current
         // label/editor. Exact source-location and malformed-source findings still
@@ -108,8 +122,17 @@ function ProblemsPanel() {
                   ? resolveProjectDiagnosticTarget(project, diagnostic.path)
                   : null) ?? resolveProjectDiagnosticTarget(project, diagnostic, sourceFiles))
               : null,
-      })),
-    [orderedDiagnostics, project, sourceFiles, sourceBuffers, savedDocument, projectDocument],
+      };
+    },
+    [
+      orderedDiagnostics,
+      project,
+      sourceFiles,
+      dirtyOwners,
+      dirtySourcePaths,
+      savedDocument,
+      projectDocument,
+    ],
   );
   const projectSessionId = useProjectStore(
     (state) => state.projectSessionId ?? state.projectInstanceId,
@@ -166,9 +189,11 @@ function ProblemsPanel() {
         </div>
       ) : null}
       <DiagnosticList
-        items={diagnosticItems}
+        items={orderedDiagnostics}
+        prepareItem={prepareDiagnostic}
         showPath={developerMode}
         compact
+        virtualize
         onExplain={
           projectSessionId
             ? (_item, index) => {
@@ -283,6 +308,7 @@ function ProblemsPanel() {
                       },
               }))}
               compact
+              virtualize
               showPath={developerMode}
             />
           </div>
@@ -786,7 +812,10 @@ export function BottomPanel() {
   const setVisible = useBottomPanelStore((state) => state.setVisible);
   const toggleVisible = useBottomPanelStore((state) => state.toggleVisible);
   const diagnostics = useWorkspaceStore((state) => state.diagnostics);
-  const actionableCount = selectedRepairDiagnostics(diagnostics, 'all').length;
+  const actionableCount = useMemo(
+    () => selectedRepairDiagnostics(diagnostics, 'all').length,
+    [diagnostics],
+  );
   const hasPlaybackReport = useWorkspaceStore((state) => state.lastPlaybackReport !== null);
   const hasRetainedPackageExport = useWorkspaceStore((state) => state.lastExportResult !== null);
   const hasProject = useProjectStore((state) => state.document !== null);
@@ -961,6 +990,7 @@ export function BottomPanel() {
       </div>
       {visible && resolvedActivePanelId ? (
         <div
+          data-bottom-panel-scroll
           className={`min-h-0 flex-1 ${resolvedActivePanelId === 'tooling' ? 'overflow-hidden' : 'overflow-auto'}`}
         >
           <PanelContent panelId={resolvedActivePanelId} />

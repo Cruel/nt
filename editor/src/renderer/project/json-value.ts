@@ -15,10 +15,8 @@ export function cloneJsonValue<T extends JsonValue>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-export function jsonValuesEqual(
-  left: JsonValue | undefined,
-  right: JsonValue | undefined,
-): boolean {
+/** Compare immutable JSON-shaped data directly, without cloning or sorting keys. */
+export function jsonValuesEqual(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   if (left === null || right === null) return left === right;
@@ -32,11 +30,10 @@ export function jsonValuesEqual(
 
   const leftObject = left as Record<string, JsonValue>;
   const rightObject = right as Record<string, JsonValue>;
-  const leftKeys = Object.keys(leftObject).sort();
-  const rightKeys = Object.keys(rightObject).sort();
-  if (leftKeys.length !== rightKeys.length) return false;
+  const leftKeys = Object.keys(leftObject);
+  if (leftKeys.length !== Object.keys(rightObject).length) return false;
   return leftKeys.every(
-    (key, index) => key === rightKeys[index] && jsonValuesEqual(leftObject[key], rightObject[key]),
+    (key) => Object.hasOwn(rightObject, key) && jsonValuesEqual(leftObject[key], rightObject[key]),
   );
 }
 

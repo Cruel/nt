@@ -86,6 +86,9 @@ public:
     // Establish a baseline. This is separate from observe so initial sources do
     // not appear as externally added files.
     bool initialize(std::string& error, bool allow_invalid_sources = false);
+    // Independent observer over the same immutable admitted bytes. The
+    // originating owner must still fence its own epoch before publication.
+    std::unique_ptr<SourceAuthority> fork_for_validation();
     SourceObservation observe();
     // Publication fence for one already observed resident generation. Drains
     // native events without capturing source bytes or walking the inventory.

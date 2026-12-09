@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
 import { WorkingValidationError } from './working-validation-error';
 import {
@@ -22,12 +23,14 @@ type Job = {
   projection: ProjectionPreparation;
   resolve: (result: Outcome) => void;
   reject: (error: Error) => void;
+  superseded?: boolean;
 };
 type Connection = {
   child: ChildProcessWithoutNullStreams;
   exited: Promise<void>;
   exchange?: { resolve: (ack: WorkingValidationAck) => void; reject: (error: Error) => void };
   acknowledged: WorkingValidationProjection | null;
+  retainedDiagnostics?: Pick<WorkingValidationAck, 'diagnosticsId' | 'diagnostics'>;
   failure?: Error;
   termination?: Promise<void>;
 };
@@ -43,6 +46,7 @@ function delay(ms: number): Promise<void> {
 export class NativeWorkingValidationWorker {
   private connection: Connection | null = null;
   private running = false;
+  private active: Job | null = null;
   private pending: Job | null = null;
   private settle: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -84,30 +88,47 @@ export class NativeWorkingValidationWorker {
     this.pending = null;
   }
 
+  /** The authoring revision no longer needs this result. Do not leave a
+   * slow obsolete computation ahead of the next admitted validation. */
+  supersede(): void {
+    this.cancelPending();
+    const job = this.active;
+    if (!job || job.superseded) return;
+    job.superseded = true;
+    job.resolve({ status: 'superseded' });
+    // A preparation still in the authoring queue cannot be interrupted;
+    // its eventual return must not dispatch work for the superseded job.
+    if (this.connection?.exchange) void this.terminate(this.connection, false);
+  }
+
   private pump(): void {
     if (this.running || this.closed || this.settle || !this.pending) return;
     const job = this.pending;
     this.pending = null;
     this.running = true;
+    this.active = job;
     this.drain = Promise.resolve()
       .then(async () => {
         // Preparing a complete native projection is itself potentially
         // expensive. Only the actual scheduled pass should materialize it.
         const projection =
           typeof job.projection === 'function' ? await job.projection() : job.projection;
-        if (!projection || this.closed) {
+        if (!projection || this.closed || job.superseded) {
           job.resolve({ status: 'superseded' });
           return;
         }
-        const ack = await this.run(projection);
+        const ack = await this.run(projection, job);
         job.resolve(
-          this.closed ? { status: 'superseded' } : { status: 'complete', ack, projection },
+          this.closed || job.superseded || !ack
+            ? { status: 'superseded' }
+            : { status: 'complete', ack, projection },
         );
       })
-      .catch((error: unknown) =>
-        job.reject(error instanceof Error ? error : new Error(String(error))),
-      )
+      .catch((error: unknown) => {
+        if (!job.superseded) job.reject(error instanceof Error ? error : new Error(String(error)));
+      })
       .finally(() => {
+        this.active = null;
         this.running = false;
         this.pump();
       });
@@ -119,6 +140,15 @@ export class NativeWorkingValidationWorker {
       this.options.args ?? ['__editor-native', 'working-validation-worker'],
       { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    // A CPU-intensive validation pass must compete below interactive editor
+    // work. Restricted hosts may reject priority changes; isolation still holds.
+    if (child.pid !== undefined) {
+      try {
+        setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
+      } catch {
+        // Scheduling policy is best effort, never a validation requirement.
+      }
+    }
     let exited!: () => void;
     const connection: Connection = {
       child,
@@ -127,7 +157,13 @@ export class NativeWorkingValidationWorker {
       }),
       acknowledged: null,
     };
-    let buffer = Buffer.alloc(0);
+    // A response may be megabytes long and arrive in many small pipe
+    // chunks. Allocate the bounded frame once instead of copying its entire
+    // accumulated prefix for every chunk.
+    const header = Buffer.allocUnsafe(4);
+    let headerBytes = 0;
+    let frame: Buffer | null = null;
+    let frameBytes = 0;
     let stderr = '';
     const fail = (error: Error) => {
       connection.failure ??= error;
@@ -150,20 +186,33 @@ export class NativeWorkingValidationWorker {
     child.stdout.on('data', (chunk: Buffer) => {
       if (connection.failure) return;
       try {
-        buffer = Buffer.concat([buffer, chunk]);
-        while (buffer.length >= 4) {
-          const size = buffer.readUInt32BE();
-          if (size > WORKING_VALIDATION_MAX_RESPONSE_BYTES)
-            throw new WorkingValidationError(
-              'editor.native-validation.payload-too-large',
-              'Working validation response exceeds the protocol size limit.',
-            );
-          if (size === 0) throw new Error('Invalid working validation response frame size.');
-          if (buffer.length < 4 + size) return;
-          const payload = new TextDecoder('utf-8', { fatal: true }).decode(
-            buffer.subarray(4, 4 + size),
-          );
-          buffer = buffer.subarray(4 + size);
+        let offset = 0;
+        while (offset < chunk.length) {
+          if (!frame) {
+            const copied = Math.min(4 - headerBytes, chunk.length - offset);
+            chunk.copy(header, headerBytes, offset, offset + copied);
+            offset += copied;
+            headerBytes += copied;
+            if (headerBytes !== 4) continue;
+            const size = header.readUInt32BE();
+            if (size > WORKING_VALIDATION_MAX_RESPONSE_BYTES)
+              throw new WorkingValidationError(
+                'editor.native-validation.payload-too-large',
+                'Working validation response exceeds the protocol size limit.',
+              );
+            if (size === 0) throw new Error('Invalid working validation response frame size.');
+            frame = Buffer.allocUnsafe(size);
+            frameBytes = 0;
+            headerBytes = 0;
+          }
+          const copied = Math.min(frame.length - frameBytes, chunk.length - offset);
+          chunk.copy(frame, frameBytes, offset, offset + copied);
+          frameBytes += copied;
+          offset += copied;
+          if (frameBytes !== frame.length) continue;
+          const payload = new TextDecoder('utf-8', { fatal: true }).decode(frame);
+          frame = null;
+          frameBytes = 0;
           const ack = workingValidationAckSchema.parse(JSON.parse(payload));
           const exchange = connection.exchange;
           if (!exchange) throw new Error('Unexpected working validation response.');
@@ -212,7 +261,10 @@ export class NativeWorkingValidationWorker {
     }
   }
 
-  private async run(projection: WorkingValidationProjection): Promise<WorkingValidationAck> {
+  private async run(
+    projection: WorkingValidationProjection,
+    job: Job,
+  ): Promise<WorkingValidationAck | null> {
     let connection = this.connection;
     try {
       if (connection?.failure) {
@@ -220,6 +272,7 @@ export class NativeWorkingValidationWorker {
         connection = null;
       }
       if (this.closed) throw new Error('Working validation Project closed.');
+      if (job.superseded) return null;
       if (!connection) {
         connection = this.createConnection();
         const init = await this.exchange(connection, {
@@ -233,15 +286,23 @@ export class NativeWorkingValidationWorker {
       }
       for (let attempt = 0; attempt < 2; attempt++) {
         if (this.closed) throw new Error('Working validation Project closed.');
+        if (job.superseded) return null;
         const id = String(++this.requestId);
         const ack = await this.exchange(
           connection,
-          workingValidationRequest(id, projection, connection.acknowledged),
+          workingValidationRequest(
+            id,
+            projection,
+            connection.acknowledged,
+            false,
+            connection.retainedDiagnostics?.diagnosticsId ?? null,
+          ),
         );
         if (ack.requestId !== id)
           throw new Error('Working validation response request identity mismatch.');
         if (ack.status === 'resync-required' && attempt === 0) {
           connection.acknowledged = null;
+          connection.retainedDiagnostics = undefined;
           continue;
         }
         if (ack.status === 'error') {
@@ -258,6 +319,19 @@ export class NativeWorkingValidationWorker {
         }
         if (ack.status !== 'ok' || ack.acknowledgedProjectionId !== projection.projectionId)
           throw new Error(ack.error ?? 'Working validation response projection identity mismatch.');
+        if (ack.diagnosticsUnchanged) {
+          const retained = connection.retainedDiagnostics;
+          if (
+            !retained?.diagnosticsId ||
+            ack.diagnosticsId !== retained.diagnosticsId ||
+            ack.diagnostics.length !== 0
+          )
+            throw new Error('Working validation diagnostic identity mismatch.');
+          ack.diagnostics = retained.diagnostics;
+        }
+        connection.retainedDiagnostics = ack.diagnosticsId
+          ? { diagnosticsId: ack.diagnosticsId, diagnostics: ack.diagnostics }
+          : undefined;
         connection.acknowledged = projection;
         return ack;
       }
@@ -290,7 +364,7 @@ export class NativeWorkingValidationWorker {
 
   async close(): Promise<void> {
     this.closed = true;
-    this.cancelPending();
+    this.supersede();
     if (this.connection) await this.terminate(this.connection, true);
     await this.drain;
   }

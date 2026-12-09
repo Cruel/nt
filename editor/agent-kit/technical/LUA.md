@@ -70,7 +70,7 @@ Lua VM/coroutine state is not save-game state. Do not use globals as durable gam
 
 Unless a signature explicitly says otherwise, an `*_id` argument is the stable ID from the corresponding NovelTea record or nested authored object. Pass IDs, not display labels, editor names, file paths, resource URLs, array positions, or generic JSON objects.
 
-Nested IDs are also stable authoring identities: Room exit IDs, Room placement IDs, hotspot IDs, map location/connection IDs, Character pose/expression/idle IDs, and similar arguments must come from the owning record's authored IDs.
+Nested IDs are also stable authoring identities: Room exit IDs, slot-claim placement IDs, Input Region IDs, map location/connection IDs, Character pose/expression/idle IDs, and similar arguments must come from the owning record's authored IDs.
 
 Several presentation APIs also accept an author-chosen stable `instance` ID. Reusing the same owner + instance identifies the same desired record for replace/query/clear behavior. Treat these as semantic IDs, not transient counters.
 
@@ -108,7 +108,7 @@ NovelTea selects capabilities from the invocation site. Code must not assume tha
 | Gameplay Script        | All normal gameplay queries and mutations below; definition lookup remains query-only.                                | Yes, when the invocation itself is yield-capable. |
 | On Game Ready          | All normal gameplay queries, but no gameplay mutation; intended for rebuilding transient/module-local Lua state.      | No.                                               |
 | Synchronous expression | Query-only access to definitions, Properties, Room/Character/Interactable state, Game state, and Text Log state.      | No.                                               |
-| Room composition       | Same query surface as a synchronous expression plus the two `noveltea.room_presentation.*` draft visibility commands. | No.                                               |
+| Stage/Room resolution  | Same query surface as a synchronous expression plus admitted presentation-draft commands. | No.                                               |
 | Gameplay Layout event  | Normal gameplay queries/mutations plus current `Game.ui.*` Layout input helpers.                                      | No.                                               |
 | Shell Layout event     | Narrow runtime capability surface for Save/Game operations plus current `Game.shell.*` shell helpers.                 | No.                                               |
 | Tooling/preview host   | Engine/editor-owned tooling profile.                                                                                  | Do not depend on it in shipped game code.         |
@@ -172,7 +172,7 @@ All Character/Interactable `set_location` forms are request-style mutations. A s
 Variable is the editor-facing name for a Global Property. At runtime there is one Property system; globals are addressed through `Game` and identity-scoped Properties use the owner-qualified API.
 
 ```text
-Game.prop(property_id) -> value, error
+Game.prop(property_id) -> value, present, error
 Game.set_prop(property_id, value) -> ok, error
 Game.unset_prop(property_id) -> ok, error
 ```
@@ -261,7 +261,7 @@ Inventory IDs are local to their owner. The complete owner vocabulary is:
 { kind = "interactable-feature", interactable = "interactable-id", feature = "feature-id" }
 ```
 
-Moving an Interactable into an Inventory derives membership from Location; there is no separate pickup/drop membership state. Room Location does not select a Room placement. Characters render through explicit Room cast entries and Interactables through explicit Room occurrences, so presentation placement can vary or repeat without changing semantic identity Location.
+Moving an Interactable into an Inventory derives membership from Location; there is no separate pickup/drop membership state. Room Location does not select a placement slot. Characters render through Stage cast entries and Interactables through Room mount slot claims or committed dynamic placements, so presentation placement can vary or repeat without changing semantic identity Location.
 
 Every live Interactable has a positive integer quantity. Non-stackable definitions always use
 quantity `1`; stackable definitions may impose a Stack limit. Quantity mutations return a table with
@@ -299,24 +299,26 @@ For simple user-facing runtime communication:
 noveltea.notify(message) -> ok, error
 ```
 
-## Room composition-only visibility
+## Room resolution-only visibility
 
-These two commands are for Room composition Lua only:
+These two commands are for Room resolution Lua only:
 
 ```text
 noveltea.room_presentation.set_character_visible(character_id, visible) -> ok, error
 noveltea.room_presentation.set_interactable_visible(interactable_id, visible) -> ok, error
 ```
 
-They mutate only the admitted Room composition draft. Do not use them as a general runtime visibility API; ordinary gameplay scripts should use the appropriate persistent/runtime presentation model instead.
+They mutate only the admitted Room resolution draft. Do not use them as a general runtime visibility API; ordinary gameplay scripts should use the appropriate persistent/runtime presentation model instead.
 
-## Stage resolution
+## Stage and Room resolution
+
+Register Room resolvers with `hooks.register('room', 'resolve', selector, module_id, export_name)`.
 
 Bootstrap registers a pure Stage resolver with
 `hooks.register('stage', 'resolve', selector, module_id, export_name)`.
 The selector matches the standalone Stage record ID, using the same exact,
 qualified-prefix and catchall precedence as Room hooks. Each mounted Stage
-receives a fresh draft before Room composition. Its handler arguments are the
+receives a fresh draft before Room resolution. Its handler arguments are the
 context (including `target`, `room`, and the Room-local `slot`) and the draft API:
 
 ```lua
@@ -329,12 +331,31 @@ return {
 ```
 
 Paths address authored nodes in the Stage hierarchy, separated by `/`. A Stage
-resolver can only mutate its own mount's draft; Room composition can use
+resolver can only mutate its own mount's draft; Room resolution can use
 `noveltea.stage_presentation.set_node_visible` and `set_node_position` to refine
 any mounted draft. Both hooks have read-only gameplay capabilities, and must
 not yield or modify persistent gameplay. Explicit desired transforms override
 the derived positions. Derived values are recomputed, not saved as persistent
 overrides or used as occurrence identities.
+
+For state-dependent scenery, register a Room `resolve` handler (direct Room `scriptHooks`
+mapping or Bootstrap registration) and derive the Node's visibility from gameplay state:
+
+```lua
+return {
+  resolve = function()
+    local enabled, present, err = Game.prop('door-open')
+    assert(not err, err)
+    assert(present and type(enabled) == 'boolean')
+    assert(noveltea.stage_presentation.set_node_visible('default', 'door/open', enabled))
+    assert(noveltea.stage_presentation.set_node_visible('default', 'door/closed', not enabled))
+  end
+}
+```
+
+Here `door-open` is a declared boolean Global Property, `default` is the mount slot, and
+`door/open` and `door/closed` are authored Node paths. Set both branches so repeated resolution
+has no dependence on prior draft state.
 
 ## Deterministic random
 
@@ -549,7 +570,7 @@ noveltea.presentation.clear_prop(instance_id, options?) -> ok, error
 noveltea.presentation.prop(instance_id, options?) -> state_or_nil, error
 ```
 
-Prop options can include `owner`/`room`, `asset`, `material`, `plane`, `order`, `visible`, and numeric `x`, `y`, `width`, `height`. `placement_room` and `placement_id` are an optional pair and must be provided together when anchoring to an authored Room placement.
+Prop options can include `owner`/`room`, `asset`, `material`, `plane`, `order`, `visible`, and numeric `x`, `y`, `width`, `height`. `placement_room` and `placement_id` are an optional pair and must be provided together when anchoring to an authored Room slot-claim placement.
 
 The prop query returns present `asset`/`material` plus `order`, `visible`, `x`, `y`, `width`, and `height`.
 
@@ -712,7 +733,7 @@ scope. `audio.stop(purpose)` stops transient playback with that Purpose for the 
 not clear desired persistent loops. Ending an owner cancels its remaining transient audio and removes
 its desired audio; ownership is never transferred implicitly.
 
-`play_and_wait` and `stop_and_wait` are the standard engine-coordinated yielding operations. Use them only in a gameplay Script invocation that is actually allowed to yield. After accepting the audio request they suspend the current Lua coroutine until that exact operation completes; using them from a synchronous expression, Room composition, or Layout event is invalid.
+`play_and_wait` and `stop_and_wait` are the standard engine-coordinated yielding operations. Use them only in a gameplay Script invocation that is actually allowed to yield. After accepting the audio request they suspend the current Lua coroutine until that exact operation completes; using them from a synchronous expression, Room resolution, or Layout event is invalid.
 
 Persistent desired Music/Ambience:
 
@@ -905,7 +926,7 @@ Do not use `Game.shell.*` as a general Script Module shell-control API. It is in
 
 ## Yielding rules
 
-Only an engine-issued yield-capable gameplay Script invocation may remain suspended. Synchronous expressions, startup execution, focused preview execution, Room composition, gameplay Layout events, and shell Layout events must complete synchronously.
+Only an engine-issued yield-capable gameplay Script invocation may remain suspended. Synchronous expressions, startup execution, focused preview execution, Room resolution, gameplay Layout events, and shell Layout events must complete synchronously.
 
 A direct `coroutine.yield()` in a non-yielding invocation is invalid even though the coroutine library is available. Prefer engine-defined yielding APIs such as `audio.play_and_wait`/`audio.stop_and_wait` so suspension is correlated with an engine operation.
 

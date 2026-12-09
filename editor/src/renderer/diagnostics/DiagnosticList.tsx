@@ -1,3 +1,5 @@
+import { useVirtualizer } from '@tanstack/react-virtual';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import {
   ContextMenu,
@@ -35,6 +37,10 @@ interface DiagnosticListProps {
   emptyMessage?: string;
   showPath?: boolean;
   compact?: boolean;
+  /** Compact Problems lists participate in the surrounding panel scroll viewport.
+   * Large card lists use their own bounded viewport automatically. */
+  virtualize?: boolean;
+  prepareItem?: (item: EditorDiagnosticItem, index: number) => EditorDiagnosticItem;
   onFix?: (item: EditorDiagnosticItem, index: number) => void;
   onExplain?: (item: EditorDiagnosticItem, index: number) => void;
 }
@@ -209,73 +215,216 @@ export function diagnosticDetailsText(item: EditorDiagnosticItem, message = item
   ].join('\n');
 }
 
-export function DiagnosticList({
-  items,
-  emptyMessage,
+function DiagnosticRow({
+  item,
+  index,
   showPath = true,
   compact = false,
   onFix,
   onExplain,
-}: DiagnosticListProps) {
+}: Pick<DiagnosticListProps, 'showPath' | 'compact' | 'onFix' | 'onExplain'> & {
+  item: EditorDiagnosticItem;
+  index: number;
+}) {
   const { t } = useTranslation('workspace');
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        className={compact ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'block min-w-0'}
+      >
+        <DiagnosticCard item={item} showPath={showPath} compact={compact} />
+      </ContextMenuTrigger>
+      <ContextMenuContent className="min-w-48">
+        <ContextMenuItem
+          onClick={() => void navigator.clipboard.writeText(localizedDiagnosticMessage(item, t))}
+        >
+          {t('diagnostics.copyMessage')}
+        </ContextMenuItem>
+        <ContextMenuItem
+          onClick={() =>
+            void navigator.clipboard.writeText(
+              diagnosticDetailsText(item, localizedDiagnosticMessage(item, t)),
+            )
+          }
+        >
+          {t('diagnostics.copyDetails')}
+        </ContextMenuItem>
+        {onExplain || (onFix && item.severity !== 'info') ? <ContextMenuSeparator /> : null}
+        {onExplain ? (
+          <ContextMenuItem onClick={() => onExplain(item, index)}>
+            {t('diagnostics.explainWithAi')}
+          </ContextMenuItem>
+        ) : null}
+        {onFix && item.severity !== 'info' ? (
+          <ContextMenuItem onClick={() => onFix(item, index)}>
+            {t('diagnostics.fixWithAi')}
+          </ContextMenuItem>
+        ) : null}
+        {item.target ? (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => navigateToWorkbenchTarget(item.target!)}>
+              {t('diagnostics.goToSource')}
+            </ContextMenuItem>
+          </>
+        ) : null}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+const compactColumns = (showPath: boolean) =>
+  showPath
+    ? 'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_minmax(0,13rem)]'
+    : 'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)]';
+
+function VirtualDiagnosticList({
+  items,
+  showPath = true,
+  prepareItem,
+  onFix,
+  onExplain,
+}: DiagnosticListProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const scrollElement = () =>
+    listRef.current?.closest<HTMLElement>('[data-bottom-panel-scroll]') ?? null;
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: scrollElement,
+    estimateSize: () => 25,
+    overscan: 8,
+    scrollMargin,
+    initialRect: { width: 900, height: 250 },
+  });
+
+  // The filters, repair controls and other diagnostic sections share one
+  // panel scroll container; compensate for the list's offset inside it.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const viewport = scrollElement();
+    if (!list || !viewport) return;
+    const update = () => {
+      setScrollMargin(
+        list.getBoundingClientRect().top -
+          viewport.getBoundingClientRect().top +
+          viewport.scrollTop -
+          viewport.clientTop,
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(viewport);
+    if (list.parentElement) observer.observe(list.parentElement);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={listRef}
+      className="relative w-full"
+      style={{ height: virtualizer.getTotalSize() }}
+      data-diagnostic-viewport
+    >
+      {virtualizer.getVirtualItems().map((row) => (
+        <div
+          key={row.key}
+          className={`absolute left-0 top-0 w-full h-[25px] border-b ${compactColumns(showPath)}`}
+          style={{ transform: `translateY(${row.start - scrollMargin}px)` }}
+          data-diagnostic-index={row.index}
+        >
+          <DiagnosticRow
+            item={prepareItem?.(items[row.index]!, row.index) ?? items[row.index]!}
+            index={row.index}
+            showPath={showPath}
+            compact
+            onFix={onFix}
+            onExplain={onExplain}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Inspector cards have wrapping messages and variable heights. Give large
+// lists their own bounded scroll viewport and measure only mounted cards.
+function VirtualDiagnosticCards({
+  items,
+  showPath = true,
+  prepareItem,
+  onFix,
+  onExplain,
+}: DiagnosticListProps) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => viewportRef.current,
+    estimateSize: () => 128,
+    overscan: 5,
+    gap: 4,
+    initialRect: { width: 320, height: 320 },
+  });
+  return (
+    <div ref={viewportRef} className="max-h-80 min-w-0 overflow-auto" data-diagnostic-card-scroll>
+      <div
+        className="relative w-full"
+        style={{ height: virtualizer.getTotalSize() }}
+        data-diagnostic-viewport
+      >
+        {virtualizer.getVirtualItems().map((row) => (
+          <div
+            key={row.key}
+            ref={virtualizer.measureElement}
+            data-index={row.index}
+            data-diagnostic-index={row.index}
+            className="absolute left-0 top-0 w-full min-w-0"
+            style={{ transform: `translateY(${row.start}px)` }}
+          >
+            <DiagnosticRow
+              item={prepareItem?.(items[row.index]!, row.index) ?? items[row.index]!}
+              index={row.index}
+              showPath={showPath}
+              onFix={onFix}
+              onExplain={onExplain}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function DiagnosticList(props: DiagnosticListProps) {
+  const {
+    items,
+    emptyMessage,
+    showPath = true,
+    compact = false,
+    virtualize = false,
+    prepareItem,
+    onFix,
+    onExplain,
+  } = props;
   if (items.length === 0) {
     return emptyMessage ? <p className="text-muted-foreground">{emptyMessage}</p> : null;
   }
+  if (items.length > 100) {
+    if (!compact) return <VirtualDiagnosticCards {...props} />;
+    if (virtualize) return <VirtualDiagnosticList {...props} />;
+  }
   return (
-    <div
-      className={
-        compact
-          ? showPath
-            ? 'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_minmax(0,13rem)] divide-y'
-            : 'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)] divide-y'
-          : 'space-y-1'
-      }
-    >
+    <div className={compact ? compactColumns(showPath) + ' divide-y' : 'space-y-1'}>
       {items.map((item, index) => (
-        <ContextMenu key={`${item.path ?? ''}:${item.message}:${index}`}>
-          <ContextMenuTrigger
-            className={compact ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'block min-w-0'}
-          >
-            <DiagnosticCard item={item} showPath={showPath} compact={compact} />
-          </ContextMenuTrigger>
-          <ContextMenuContent className="min-w-48">
-            <ContextMenuItem
-              onClick={() =>
-                void navigator.clipboard.writeText(localizedDiagnosticMessage(item, t))
-              }
-            >
-              {t('diagnostics.copyMessage')}
-            </ContextMenuItem>
-            <ContextMenuItem
-              onClick={() =>
-                void navigator.clipboard.writeText(
-                  diagnosticDetailsText(item, localizedDiagnosticMessage(item, t)),
-                )
-              }
-            >
-              {t('diagnostics.copyDetails')}
-            </ContextMenuItem>
-            {onExplain || (onFix && item.severity !== 'info') ? <ContextMenuSeparator /> : null}
-            {onExplain ? (
-              <ContextMenuItem onClick={() => onExplain(item, index)}>
-                {t('diagnostics.explainWithAi')}
-              </ContextMenuItem>
-            ) : null}
-            {onFix && item.severity !== 'info' ? (
-              <ContextMenuItem onClick={() => onFix(item, index)}>
-                {t('diagnostics.fixWithAi')}
-              </ContextMenuItem>
-            ) : null}
-            {item.target ? (
-              <>
-                <ContextMenuSeparator />
-                <ContextMenuItem onClick={() => navigateToWorkbenchTarget(item.target!)}>
-                  {t('diagnostics.goToSource')}
-                </ContextMenuItem>
-              </>
-            ) : null}
-          </ContextMenuContent>
-        </ContextMenu>
+        <DiagnosticRow
+          key={`${item.path ?? ''}:${item.message}:${index}`}
+          item={prepareItem?.(item, index) ?? item}
+          index={index}
+          showPath={showPath}
+          compact={compact}
+          onFix={onFix}
+          onExplain={onExplain}
+        />
       ))}
     </div>
   );

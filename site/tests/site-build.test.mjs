@@ -8,6 +8,7 @@ const routes = [
   ["docs/dev/index.html", "NovelTea documentation"],
   ["docs/dev/concepts/overview/index.html", "NovelTea separates durable game meaning"],
   ["docs/dev/concepts/world-and-objects/index.html", "exact live object identity"],
+  ["docs/dev/concepts/spatial-presentation/index.html", "Choose the presentation owner"],
   ["docs/dev/reference/index.html", "Project workspace manifest"],
   ["examples/dev/index.html", "See the project model in motion."],
   [
@@ -86,7 +87,9 @@ test("generated development schema reference exposes human and raw canonical out
   assert.match(html, /quantity: integer &gt;= 1/);
   assert.match(html, /aggregate creation of quantity N creates N distinct quantity-one Instances/);
   assert.match(html, /Unplaced key Instance/);
-  assert.match(html, /normalized to the complete Room background source image in image\/UV space/);
+  assert.match(html, /Inline Canvas with background, camera and Interactable slot/);
+  assert.match(html, /Bind a scenic door region to a Room Exit/);
+  assert.match(html, /Shared 3D Stage with two camera poses/);
   assert.match(
     html,
     /beforeEnter\/beforeLeave run before the Room switch commits and therefore admit only immediate commands/,

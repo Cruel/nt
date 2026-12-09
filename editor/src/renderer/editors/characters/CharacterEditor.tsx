@@ -27,11 +27,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
-import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import {
   ownerLocalPropertyReferences,
   renameOwnerLocalPropertyReferencePatches,
@@ -308,16 +305,6 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
     idles: idlesDraft.value as CharacterData['idles'],
     gestures: gesturesDraft.value as CharacterData['gestures'],
   };
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/characters/${characterId}`);
-  const diagnostics = nativeDiagnostics;
-  const diagnosticItems = useMemo(
-    () =>
-      diagnostics.map((item) => ({
-        ...item,
-        target: project ? resolveProjectDiagnosticTarget(project, item.path) : null,
-      })),
-    [project, diagnostics],
-  );
   const imageAssets = project
     ? Object.entries(project.assets)
         .filter(([, asset]) => parseAssetData(asset.data)?.kind === 'image')
@@ -2723,17 +2710,6 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
               </div>
             ))}
           </div>
-          {diagnostics.length > 0 ? (
-            <div
-              className="mt-4 rounded border p-2 text-xs text-muted-foreground"
-              data-workbench-anchor="character.diagnostics"
-            >
-              <div className="font-medium text-foreground">Diagnostics</div>
-              <div className="mt-1">
-                <DiagnosticList items={diagnosticItems.slice(0, 4)} />
-              </div>
-            </div>
-          ) : null}
           <div className="mt-3 overflow-hidden font-mono text-[10px] text-muted-foreground">
             revision {revision.slice(0, 80)}
           </div>

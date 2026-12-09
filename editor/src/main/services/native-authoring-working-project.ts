@@ -396,17 +396,20 @@ export class NativeAuthoringWorkingProject {
   /** Validate every native working owner without conflating preparation and admission.
    * The resulting diagnostics remain pinned to the observed working revision. */
   async validateWorking() {
-    return this.serial(async () => {
+    // Only enqueue the revision-pinned capture on the command lane. Its
+    // detached native computation must not delay subsequent editor commands.
+    const { expectedRevision, completion } = await this.serial(async () => {
       if (!this.view) throw new Error('Native working Project has not opened.');
       const expectedRevision = this.view.workingRevision;
-      const result = await this.bridge.request({
-        operation: 'validateWorking',
+      return {
         expectedRevision,
-      });
-      if (result.workingRevision !== expectedRevision)
-        throw new Error('Native validation advanced past the active working generation.');
-      return result;
+        completion: this.bridge.request({ operation: 'validateWorking', expectedRevision }),
+      };
     });
+    const result = await completion;
+    if (result.workingRevision !== expectedRevision)
+      throw new Error('Native validation advanced past the active working generation.');
+    return result;
   }
 
   async workingValidationProjection() {

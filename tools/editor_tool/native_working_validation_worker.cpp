@@ -5,6 +5,7 @@
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/working_validation_error.hpp"
+#include "../project_authoring/working_diagnostic_locations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -119,6 +120,24 @@ struct Projection {
     std::map<std::string, std::string> digests;
 };
 
+// Record every membership/routing query as well as the exact byte revision.
+// Negative queries matter: adding a source can change diagnostic navigation.
+struct LocationSourceIdentity {
+    std::optional<std::string> revision;
+    bool overlay = false;
+    bool deleted = false;
+    bool operator==(const LocationSourceIdentity&) const = default;
+};
+using LocationEvidence = std::map<std::string, LocationSourceIdentity>;
+
+LocationSourceIdentity location_identity(const Projection& projection, const std::string& path)
+{
+    const auto revision = projection.revisions.find(path);
+    return {revision == projection.revisions.end() ? std::nullopt
+                                                   : std::optional<std::string>(revision->second),
+            projection.overlays.contains(path), projection.deletions.contains(path)};
+}
+
 std::optional<Json> label_independent_record(const Json& project, const std::string& path)
 {
     for (const auto* family : {"rooms", "maps"}) {
@@ -145,6 +164,50 @@ Json without_room_map_labels(Json project)
     return project;
 }
 
+// These are the only normalized fields discarded by this proof. Every
+// other field (including Text bindings, inherited configuration, node
+// order, IDs, markup, and font Asset paths) must remain exactly equal.
+bool font_inputs_unchanged(const Json& before, const Json& after)
+{
+    if (!before.is_object() || !after.is_object() || before.size() != after.size())
+        return false;
+    for (const auto& [family, previous] : before.items()) {
+        const auto current = after.find(family);
+        if (current == after.end())
+            return false;
+        if (previous == *current)
+            continue;
+        if (family != "assets" && family != "stages" && family != "compositions")
+            return false;
+        if (!previous.is_object() || !current->is_object() || previous.size() != current->size())
+            return false;
+        for (const auto& [id, record] : previous.items()) {
+            const auto next = current->find(id);
+            if (next == current->end())
+                return false;
+            if (record == *next)
+                continue;
+            auto left = record;
+            auto right = *next;
+            if (family == "assets") {
+                left.erase("label");
+                right.erase("label");
+            } else {
+                // Validated Stage Node transforms consist exclusively of
+                // numeric geometry. They cannot contain Message usages.
+                for (auto* value : {&left, &right}) {
+                    auto& nodes = value->at("data").at("nodes");
+                    for (auto& node : nodes)
+                        node.erase("transform");
+                }
+            }
+            if (left != right)
+                return false;
+        }
+    }
+    return true;
+}
+
 class Worker {
 public:
     Json handle(const Json& request)
@@ -169,9 +232,12 @@ public:
         }
         if (type != "validate" || root_.empty())
             throw std::runtime_error("Worker requires initialization and a validation request.");
-        if (request.size() != (request.contains("includeWorkCounters") ? 11 : 10) ||
+        const bool retain_diagnostics = request.contains("knownDiagnosticsId");
+        if (request.size() != 10 + request.contains("includeWorkCounters") + retain_diagnostics ||
             (request.contains("includeWorkCounters") &&
-             !request.at("includeWorkCounters").is_boolean()))
+             !request.at("includeWorkCounters").is_boolean()) ||
+            (retain_diagnostics && !request.at("knownDiagnosticsId").is_null() &&
+             !request.at("knownDiagnosticsId").is_string()))
             throw std::runtime_error("Malformed working validation request.");
         const auto id = request.at("requestId").get<std::string>();
         const auto& base = request.at("baseProjectionId");
@@ -248,11 +314,50 @@ public:
             // A skipped generation never supplies reuse authority.
             cache_.clear_preparations(false);
         }
+        auto diagnostics = result.contains("downstreamDiagnostics")
+                               ? std::move(result.at("downstreamDiagnostics"))
+                               : Json::array();
+        // Validate downstream evidence first, including external font and
+        // compiler proofs. Only elide location work/transport if the caller
+        // actually holds the previous batch and exact source identity agrees.
+        // Across edits, prove every source consulted by location routing,
+        // including absent paths, under the same admitted watcher epoch.
+        const bool locations_current =
+            epoch == watch_epoch_ && projection_id_ &&
+            (target == *projection_id_ ||
+             (epoch != 0 &&
+              std::ranges::all_of(retained_location_evidence_, [&](const auto& entry) {
+                  return location_identity(next, entry.first) == entry.second;
+              })));
+        auto raw_diagnostics = semantic && retain_diagnostics ? diagnostics.dump() : std::string{};
+        const bool unchanged =
+            semantic && retain_diagnostics && !base.is_null() && locations_current &&
+            retained_diagnostics_id_ &&
+            request.at("knownDiagnosticsId") == Json(*retained_diagnostics_id_) &&
+            raw_diagnostics == retained_raw_diagnostics_;
         projection_ = std::move(next);
         projection_id_ = target;
         watch_epoch_ = epoch;
-        auto response =
-            ack(id, "ok", projection_id_, result.value("downstreamDiagnostics", Json::array()));
+        Json response;
+        if (unchanged) {
+            response = ack(id, "ok", projection_id_);
+            response["diagnosticsId"] = *retained_diagnostics_id_;
+            response["diagnosticsUnchanged"] = true;
+        } else {
+            retained_diagnostics_id_.reset();
+            retained_raw_diagnostics_.clear();
+            retained_location_evidence_.clear();
+            if (semantic && retain_diagnostics) {
+                retained_raw_diagnostics_ = std::move(raw_diagnostics);
+                retained_diagnostics_id_ = std::to_string(++diagnostics_sequence_);
+            }
+            if (semantic)
+                locate_diagnostics(projection_, diagnostics,
+                                   retain_diagnostics ? &retained_location_evidence_ : nullptr);
+            response = ack(id, "ok", projection_id_, std::move(diagnostics));
+            if (retained_diagnostics_id_)
+                response["diagnosticsId"] = *retained_diagnostics_id_;
+        }
 #if NOVELTEA_ENABLE_VALIDATION_COUNTERS
         if (request.value("includeWorkCounters", false))
             response["work"] = result.at("work");
@@ -264,6 +369,9 @@ public:
     {
         cache_.clear_preparations();
         projection_id_.reset();
+        retained_diagnostics_id_.reset();
+        retained_raw_diagnostics_.clear();
+        retained_location_evidence_.clear();
         projection_ = {};
         const auto id = request.is_object() && request.contains("requestId") &&
                                 request.at("requestId").is_string()
@@ -275,6 +383,79 @@ public:
     }
 
 private:
+    void locate_diagnostics(const Projection& projection, Json& findings,
+                            LocationEvidence* evidence)
+    {
+        if (findings.empty())
+            return;
+        std::vector<authoring::Diagnostic> diagnostics;
+        diagnostics.reserve(findings.size());
+        for (const auto& item : findings) {
+            authoring::Diagnostic diagnostic{
+                item.at("path").get<std::string>(), item.at("code").get<std::string>(),
+                item.at("message").get<std::string>(), item.at("severity").get<std::string>()};
+            diagnostic.source_path = item.value("sourcePath", std::string{});
+            if (item.contains("line"))
+                diagnostic.line = item.at("line").get<std::size_t>();
+            if (item.contains("column"))
+                diagnostic.column = item.at("column").get<std::size_t>();
+            diagnostics.push_back(std::move(diagnostic));
+        }
+        const auto remember = [&](const std::string& relative) {
+            if (evidence && !evidence->contains(relative))
+                evidence->emplace(relative, location_identity(projection, relative));
+        };
+        const auto present = [&](const std::string& relative) {
+            remember(relative);
+            const auto revision = projection.revisions.find(relative);
+            return projection.overlays.contains(relative) ||
+                   (revision != projection.revisions.end() && revision->second != "absent" &&
+                    !projection.deletions.contains(relative));
+        };
+        const authoring::WorkingDiagnosticSources sources{
+            [&](const std::string& relative) {
+                remember(relative);
+                return projection.revisions.contains(relative) ||
+                       projection.overlays.contains(relative);
+            },
+            [](const std::string&, const std::string&) { return false; },
+            [&](const std::string&, const std::string& relative) {
+                remember(relative);
+                return projection.deletions.contains(relative) &&
+                       !projection.overlays.contains(relative);
+            },
+            present,
+            [&](const std::string&, const std::string& relative) -> authoring::YamlSourceResult {
+                remember(relative);
+                if (const auto overlay = projection.overlays.find(relative);
+                    overlay != projection.overlays.end())
+                    return authoring::open_yaml_source(overlay->second);
+                if (!present(relative))
+                    return {};
+                const auto bytes = native_read_pinned_working_source(
+                    root_, relative, projection.revisions.at(relative));
+                if (!bytes)
+                    throw authoring::WorkingValidationSourceGenerationUnproved(
+                        "Working diagnostic source changed during validation.");
+                return authoring::open_yaml_source(*bytes);
+            }};
+        authoring::locate_working_diagnostic_sources(diagnostics, sources);
+        // Keep downstream finding identity and order; only replace provenance.
+        for (std::size_t i = 0; i < diagnostics.size(); ++i) {
+            auto& item = findings.at(i);
+            const auto& diagnostic = diagnostics[i];
+            item.erase("sourcePath");
+            item.erase("line");
+            item.erase("column");
+            if (!diagnostic.source_path.empty())
+                item["sourcePath"] = diagnostic.source_path;
+            if (diagnostic.line)
+                item["line"] = *diagnostic.line;
+            if (diagnostic.column)
+                item["column"] = *diagnostic.column;
+        }
+    }
+
     void validate(const Projection& next, bool entrypoint, std::uint64_t epoch, Json& result)
     {
         if (cache_.portable_check) {
@@ -340,6 +521,9 @@ private:
         NativeDownstreamValidationOptions options;
         options.compiled_eligible = entrypoint;
         options.readmitted = epoch != watch_epoch_ || !projection_id_;
+        options.working_font_inputs_unchanged =
+            !options.readmitted && epoch != 0 && cache_.font_inputs &&
+            font_inputs_unchanged(projection_.project, next.project);
         if (!options.readmitted && projection_.project == next.project) {
             options.semantic_work = {0, 0, 0, 0, 0, 1};
         } else if (!options.readmitted && without_room_map_labels(projection_.project) ==
@@ -359,6 +543,10 @@ private:
     Projection projection_;
     std::optional<std::string> projection_id_;
     std::uint64_t watch_epoch_ = 0;
+    std::uint64_t diagnostics_sequence_ = 0;
+    std::optional<std::string> retained_diagnostics_id_;
+    std::string retained_raw_diagnostics_;
+    LocationEvidence retained_location_evidence_;
 };
 } // namespace
 

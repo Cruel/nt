@@ -718,6 +718,7 @@ describe('native admission at the editor main Project lifecycle', () => {
       const codes = stage1.map((diagnostic) => diagnostic.code);
       expect(result.validationStatus).toBe('complete');
       expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(codes);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledWith(projection, stage1);
       expect(publish.mock.calls[0]?.[0].validationStatus).toBe('pending');
       expect(
         publish.mock.calls[0]?.[0].diagnostics.map(
@@ -729,6 +730,57 @@ describe('native admission at the editor main Project lifecycle', () => {
       await test.controller.disposeAndWait();
     }
   });
+  it('reuses a complete admission only after native source proof, then readmits on revocation', async () => {
+    const test = fixture();
+    const findings = [
+      {
+        code: 'localization.font_coverage',
+        severity: 'error' as const,
+        path: '/dialogues/line',
+        message: 'Missing glyph',
+      },
+    ];
+    const validate = vi
+      .spyOn(NativeWorkingValidationWorker.prototype, 'validate')
+      .mockImplementation(async (capture) => {
+        const projection = typeof capture === 'function' ? await capture() : capture;
+        if (!projection) return { status: 'superseded' };
+        return {
+          status: 'complete',
+          projection,
+          ack: {
+            protocolVersion: 1,
+            requestId: '1',
+            status: 'ok',
+            acknowledgedProjectionId: projection.projectionId,
+            diagnostics: findings,
+          },
+        };
+      });
+    try {
+      await test.controller.admit('one', test.saved);
+      const first = await test.controller.validate('one', 0, true);
+      expect(first.validationStatus).toBe('complete');
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(1);
+      const warm = await test.controller.validate('one', 0, true);
+      expect(warm.diagnostics).toBe(first.diagnostics);
+      expect(warm.diagnosticsId).toBe(first.diagnosticsId);
+      expect(test.validateWorking).toHaveBeenCalledTimes(1);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(1);
+      expect(test.locateWorkingDiagnostics).toHaveBeenCalledTimes(3);
+      test.locateWorkingDiagnostics.mockRejectedValueOnce(new Error('Admission revoked'));
+      const readmitted = await test.controller.validate('one', 0, true);
+      expect(readmitted.diagnostics).toEqual(first.diagnostics);
+      expect(readmitted.diagnosticsId).not.toBe(first.diagnosticsId);
+      expect(test.validateWorking).toHaveBeenCalledTimes(2);
+      expect(test.workingValidationProjection).toHaveBeenCalledTimes(2);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
+
   it('publishes failed downstream validation as a terminal error and fences the superseded renderer projection', async () => {
     const test = fixture();
     const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
