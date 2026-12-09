@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -103,34 +104,46 @@ std::optional<std::vector<std::uint8_t>> read_bytes(const std::filesystem::path&
     return bytes;
 }
 
-bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error,
-                  std::string_view expected_revision = {}, bool* revision_verified = nullptr)
+bool decode_image_bytes(std::span<const std::uint8_t> bytes, std::string_view source,
+                        DecodedImage& decoded, std::string& error,
+                        std::string_view expected_revision, bool* revision_verified)
 {
-    auto bytes = read_bytes(path);
-    if (!bytes) {
-        error = "Cannot read image source '" + filesystem_path_to_utf8(path) + "'.";
+    if (bytes.empty() || bytes.size() > std::numeric_limits<std::uint32_t>::max()) {
+        error = "Cannot read image source '" + std::string(source) + "'.";
         return false;
     }
     if (!expected_revision.empty() &&
-        noveltea::core::xxh3_128_revision(std::as_bytes(std::span(*bytes))) != expected_revision) {
+        noveltea::core::xxh3_128_revision(std::as_bytes(bytes)) != expected_revision) {
         error = "Image source changed after admission.";
         return false;
     }
     if (revision_verified)
         *revision_verified = !expected_revision.empty();
     decoded.container =
-        bimg::imageParse(&decoded.allocator, bytes->data(),
-                         static_cast<std::uint32_t>(bytes->size()), bimg::TextureFormat::RGBA8);
+        bimg::imageParse(&decoded.allocator, bytes.data(),
+                         static_cast<std::uint32_t>(bytes.size()), bimg::TextureFormat::RGBA8);
     if (decoded.container == nullptr || decoded.container->m_numLayers != 1 ||
         bimg::imageGetNumSlices(*decoded.container) != 1 || decoded.container->m_width == 0 ||
         decoded.container->m_height == 0 ||
         !bimg::imageGetRawData(*decoded.container, 0, 0, decoded.container->m_data,
                                decoded.container->m_size, decoded.mip) ||
         decoded.mip.m_format != bimg::TextureFormat::RGBA8) {
-        error = "bimg cannot decode image source '" + filesystem_path_to_utf8(path) + "' as RGBA8.";
+        error = "bimg cannot decode image source '" + std::string(source) + "' as RGBA8.";
         return false;
     }
     return true;
+}
+
+bool decode_image(const std::filesystem::path& path, DecodedImage& decoded, std::string& error,
+                  std::string_view expected_revision = {}, bool* revision_verified = nullptr)
+{
+    const auto bytes = read_bytes(path);
+    if (!bytes) {
+        error = "Cannot read image source '" + filesystem_path_to_utf8(path) + "'.";
+        return false;
+    }
+    return decode_image_bytes(*bytes, filesystem_path_to_utf8(path), decoded, error,
+                              expected_revision, revision_verified);
 }
 
 std::uint8_t exif_orientation(bimg::Orientation::Enum orientation)
@@ -156,7 +169,8 @@ std::uint8_t exif_orientation(bimg::Orientation::Enum orientation)
     return 1;
 }
 
-nlohmann::json inspect_image(const nlohmann::json& request)
+nlohmann::json inspect_image(const nlohmann::json& request,
+                             const std::string_view* overlay = nullptr)
 {
     const auto source = request.value("sourcePath", std::string{});
     if (source.empty())
@@ -166,8 +180,13 @@ nlohmann::json inspect_image(const nlohmann::json& request)
     const auto expected_revision = request.value("expectedSourceRevision", std::string{});
     const bool inspect_mask = request.value("inspectDropMask", false);
     bool revision_verified = false;
-    if (!decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
-                      &revision_verified)) {
+    const bool decoded_ok = overlay
+        ? decode_image_bytes(
+              std::span(reinterpret_cast<const std::uint8_t*>(overlay->data()), overlay->size()),
+              source, decoded, error, expected_revision, &revision_verified)
+        : decode_image(filesystem_path_from_utf8(source), decoded, error, expected_revision,
+                       &revision_verified);
+    if (!decoded_ok) {
         nlohmann::json failure = {{"ok", false}, {"error", std::move(error)}};
         if (inspect_mask && revision_verified)
             failure["deterministicFailure"] = true;
@@ -324,6 +343,16 @@ std::uint64_t invoke_image(std::string_view command, const std::uint8_t* request
 }
 
 } // namespace
+
+namespace noveltea::tooling {
+nlohmann::json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                                        std::string_view revision)
+{
+    return inspect_image({{"sourcePath", source},
+                          {"inspectDropMask", true},
+                          {"expectedSourceRevision", revision}}, &bytes);
+}
+} // namespace noveltea::tooling
 
 extern "C" std::uint64_t noveltea_tooling_image_inspect_json(const std::uint8_t* request,
                                                              std::uint64_t request_size,

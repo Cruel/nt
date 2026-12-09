@@ -62,9 +62,12 @@ nlohmann::json failure(std::string message)
             {"diagnostics", nlohmann::json::array()}};
 }
 
+struct FontCoverageFingerprint;
 struct FontCoverageFileSource {
     std::filesystem::path project_root;
     std::filesystem::path system_root;
+    const std::vector<FontCoverageFingerprint>* proven_fonts = nullptr;
+    mutable bool source_drifted = false;
 };
 
 struct FontCoverageFingerprint {
@@ -274,6 +277,19 @@ noveltea::text::FontAssetReadResult read_font_asset(const void* context,
         bytes.size());
     noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontBytesRead>(
         bytes.size());
+    if (source->proven_fonts) {
+        const auto& proven = *source->proven_fonts;
+        const auto expected = std::find_if(proven.begin(), proven.end(), [&](const auto& font) {
+            return font.logical_path == logical_path;
+        });
+        if (expected != proven.end() && expected->error.empty() &&
+            !expected->exact_content_revision.empty() &&
+            noveltea::core::xxh3_128_revision(std::as_bytes(std::span(bytes))) !=
+                expected->exact_content_revision) {
+            source->source_drifted = true;
+            return {.bytes = {}, .error = "font bytes changed after coverage admission"};
+        }
+    }
     return {.bytes = std::move(bytes), .error = {}};
 }
 
@@ -371,6 +387,12 @@ font_coverage_fingerprint(const FontCoverageFileSource& source, std::string logi
     // session, never from the persisted ledger or a caller-provided JSON hint.
     std::string project_revision;
     std::string project_key;
+    std::string expected_revision;
+    if (revisions && fingerprint.logical_path.starts_with("project:/")) {
+        const auto observed = revisions->find(fingerprint.logical_path.substr(9));
+        if (observed != revisions->end() && observed->second.starts_with("xxh3-128:"))
+            expected_revision = observed->second;
+    }
 #ifdef __linux__
     if (revisions && proofs && fingerprint.logical_path.starts_with("project:/")) {
         const auto relative = fingerprint.logical_path.substr(9);
@@ -379,7 +401,8 @@ font_coverage_fingerprint(const FontCoverageFileSource& source, std::string logi
         const auto canonical_root =
             std::filesystem::weakly_canonical(source.project_root, path_error);
         if (!path_error && observed != revisions->end() &&
-            observed->second.starts_with("physical:") &&
+            (observed->second.starts_with("physical:") ||
+             (proofs->watch_epoch != 0 && observed->second.starts_with("xxh3-128:"))) &&
             *candidate == (canonical_root / relative).lexically_normal()) {
             project_revision = observed->second;
             project_key = candidate->string();
@@ -443,6 +466,10 @@ font_coverage_fingerprint(const FontCoverageFileSource& source, std::string logi
     noveltea::authoring::count_validation_work<noveltea::authoring::WorkCounter::FontBytesHashed>(
         bytes.size());
     fingerprint.exact_content_revision = noveltea::core::xxh3_128_revision(bytes);
+    if (!expected_revision.empty() && expected_revision != fingerprint.exact_content_revision) {
+        fingerprint.error = "font source changed after working admission";
+        return fingerprint;
+    }
 #ifdef __linux__
     if (system_watch)
         system_watch->content_revision = fingerprint.exact_content_revision;
@@ -516,7 +543,8 @@ validate_font_coverage_request(const nlohmann::json& request,
                                  : std::filesystem::path(configured_system_root);
     if (system_root.empty())
         return failure("Font coverage could not resolve the NovelTea system Asset root.");
-    FontCoverageFileSource source{.project_root = project_root, .system_root = system_root};
+    FontCoverageFileSource source{
+        .project_root = project_root, .system_root = system_root, .proven_fonts = proven_fonts};
     noveltea::text::TextEngine engine(&read_font_asset, &source);
     if (!engine.valid())
         return failure("Font coverage could not initialize TextEngine.");
@@ -525,6 +553,8 @@ validate_font_coverage_request(const nlohmann::json& request,
     system_family.alias = std::string(noveltea::kSystemFontAlias);
     system_family.regular = noveltea::FontDesc{std::string(noveltea::kSystemFontAsset)};
     const auto system_handle = engine.register_font_family(system_family);
+    if (source.source_drifted)
+        return failure("Font sources changed during coverage validation.");
     if (!system_handle)
         return failure("Font coverage could not load the safe system fallback font '" +
                        std::string(noveltea::kSystemFontAsset) + "' from system root '" +
@@ -701,6 +731,8 @@ validate_font_coverage_request(const nlohmann::json& request,
             }
         }
     }
+    if (source.source_drifted)
+        return failure("Font sources changed during coverage validation.");
     return {
         {"ok", true}, {"success", diagnostics.empty()}, {"diagnostics", std::move(diagnostics)}};
 }
@@ -899,6 +931,11 @@ validate_font_coverage(std::string_view request_json,
     // physical fact until the next exact path check observes its creation.
     const auto whole_fonts =
         font_coverage_fingerprints(request, observed_project_revisions, &proofs);
+    if (std::any_of(whole_fonts.begin(), whole_fonts.end(), [](const auto& font) {
+            return font.error == "font source changed after working admission";
+        }))
+        return {.exit_code = 1,
+                .response_json = failure("Font sources changed during coverage validation.").dump()};
     const bool whole_proven =
         std::all_of(whole_fonts.begin(), whole_fonts.end(), [](const auto& value) {
             return value.error.empty() && !value.source_identity.empty() &&

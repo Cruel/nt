@@ -40,6 +40,9 @@ struct NativeDownstreamValidationSource {
         label_independent_record;
     std::function<std::optional<std::string>(const std::string&, const std::string&)>
         layout_comment_proof;
+    const WorkingShaderSources* working_shaders = nullptr;
+    const std::map<std::string, std::string>* working_overlays = nullptr;
+    const std::set<std::string>* working_deletions = nullptr;
 };
 
 // Optional incremental reuse witnesses; absent proof defaults to recomputation.
@@ -206,6 +209,8 @@ std::string serialize_stage_ledger(const NativeDownstreamValidationCache& state)
 void restore_independent_stage_evidence(NativeDownstreamValidationCache& state,
                                         const std::filesystem::path& root,
                                         std::string_view serialized);
+void hydrate_working_stage_evidence(NativeDownstreamValidationCache& state,
+                                    const std::filesystem::path& root);
 
 // Stage-local physical measurements are observational, not cache proofs.
 class ScopedPhysicalValidationStage {

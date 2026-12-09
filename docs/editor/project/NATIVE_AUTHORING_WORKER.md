@@ -37,6 +37,20 @@ validation. The source generation and Project identity are rechecked on completi
 Native staged shader `.sc` files share the same recovery and exact-revision Save transport as
 Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes change.
 
+The native working-validation seam (#744) provides a direct alternative to the disposable
+copy: `workingValidationProjection` on the authoring addon publishes an acknowledged,
+source-fenced projection with independently identified complete-Project, source-revision,
+overlay, and deletion domains. `noveltea __editor-native working-validation-worker` accepts
+those domains through protocol v1 (four-byte big-endian length plus UTF-8 JSON, 32 MiB request
+and 16 MiB response limits). Only an acknowledged projection can be the base of a delta;
+otherwise the caller must send a full projection. The worker never owns the saved validation
+writer lock. It imports independent shader/font evidence read-only and writes shader misses
+only under `.noveltea/cache/editor-working-shaders/`. The isolated cache has a working-only
+writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
+compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
+working YAML, without inventing coordinates for missing sources. Production main-process
+routing and scheduling onto this seam are the separate #745 integration.
+
 The host-only Node-API Project adapter lives in
 `tools/project_authoring/authoring_node_addon.cpp`. It owns the current
 `ProjectSession` on a dedicated Node worker thread and exposes only the native

@@ -14,6 +14,7 @@
 #include "native_cli_working_view.hpp"
 #include "tooling_native_project_asset.hpp"
 #include "tooling_native_project_shader_validation.hpp"
+#include "native_working_validation_worker.hpp"
 #include "native_compiled_project.hpp"
 #include "native_focused_preview_preparation.hpp"
 #include "native_runtime_artifact.hpp"
@@ -3719,6 +3720,9 @@ int main(int argc, char** argv)
         // foreground invocations that a single CTest launches concurrently.
         noveltea::cli::isolate_native_cli_gcov_process();
 #endif
+        if (args.size() == 2 && args[0] == "__editor-native" &&
+            args[1] == "working-validation-worker")
+            return noveltea::tooling::run_working_validation_worker();
         if (args.size() == 2 && args[0] == "__editor-native")
             return run_editor_native_operation(args[1]);
         if (!args.empty() && args[0] == "__render-preparation")

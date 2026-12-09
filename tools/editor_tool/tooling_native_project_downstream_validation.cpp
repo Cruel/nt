@@ -2,6 +2,7 @@
 
 #include "../project_authoring/native_compiled_project.hpp"
 #include "../project_authoring/material_semantics.hpp"
+#include "../project_authoring/room_session.hpp"
 
 #include <noveltea/core/fingerprint.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
@@ -163,7 +164,9 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
                 return false; // Unknown external font binding: full physical check.
             const auto relative = path.substr(std::string_view("project:/").size());
             const auto found = revisions->find(relative);
-            if (found == revisions->end() || !found->second.starts_with("physical:"))
+            if (found == revisions->end() ||
+                (!found->second.starts_with("physical:") &&
+                 !(source.working_shaders && found->second.starts_with("xxh3-128:"))))
                 return false;
             state.certified_font_sources.emplace(relative, found->second);
         }
@@ -247,18 +250,20 @@ std::string serialize_stage_ledger(const NativeDownstreamValidationCache& state)
 void validate_material_stage(NativeDownstreamValidationCache& state,
                              const std::filesystem::path& root, const Json& programs,
                              const Json& effective,
-                             const std::map<std::string, std::string>& revisions, Json& result)
+                             const std::map<std::string, std::string>& revisions, Json& result,
+                             const WorkingShaderSources* working)
 {
     noveltea::tooling::MaterialShaderValidationCache::Work shader_work;
     const auto stage =
-        state.shader_cache.reuse_certified_stage(root, programs, effective, revisions);
+        state.shader_cache.reuse_certified_stage(root, programs, effective, revisions,
+                                                working != nullptr);
     result["work"]["shaderStageReuses"] = stage ? 1 : 0;
     result["work"]["shaderValidationCalls"] = stage ? 0 : 1;
     result["materialCompilerResult"] = stage ? stage->compiled : [&] {
         noveltea::authoring::ScopedValidationStageTime<
             noveltea::authoring::WorkCounter::ShaderValidationMicros>
             timed;
-        return state.shader_cache.validate(root, programs, revisions, shader_work);
+        return state.shader_cache.validate(root, programs, revisions, shader_work, working);
     }();
     const auto& compiled = result.at("materialCompilerResult");
     if (compiled.value("ok", false) && compiled.value("success", false)) {
@@ -268,7 +273,7 @@ void validate_material_stage(NativeDownstreamValidationCache& state,
         if (!stage)
             state.shader_cache.certify_stage(root, programs, effective, revisions,
                                              {compiled, result.at("materialReflectionDiagnostics")},
-                                             shader_work);
+                                             shader_work, working != nullptr);
     }
     result["work"]["shaderCompileRuns"] = shader_work.compiler_runs;
     result["work"]["shaderProgramsReused"] = shader_work.reused_programs;
@@ -439,6 +444,13 @@ void restore_independent_stage_evidence(NativeDownstreamValidationCache& state,
     } catch (...) {
         // Optional acceleration only; a malformed stage is a normal miss.
     }
+}
+
+void hydrate_working_stage_evidence(NativeDownstreamValidationCache& state,
+                                    const std::filesystem::path& root)
+{
+    if (const auto ledger = authoring::read_saved_validation_stage_ledger(root))
+        restore_independent_stage_evidence(state, root, *ledger);
 }
 
 // Distribution notices are physical authored inputs, not YAML fragments.
@@ -1058,7 +1070,8 @@ Json drop_mask_inputs(const Json& project)
     return inputs;
 }
 
-Json downstream_diagnostics(const Json& result, bool compiled_eligible)
+Json downstream_diagnostics(const Json& result, bool compiled_eligible,
+                            const NativeDownstreamValidationSource& source)
 {
     Json diagnostics = Json::array();
     const auto add = [&](std::string code, std::string path, std::string message,
@@ -1107,6 +1120,32 @@ Json downstream_diagnostics(const Json& result, bool compiled_eligible)
             add("native.shader." + item.value("code", std::string("compile")),
                 item.value("path", item.value("sourcePath", std::string("/materials"))),
                 item.value("message", std::string{}), severity);
+            if (source.working_shaders) {
+                auto path = item.value("sourcePath", std::string{});
+                if (path.starts_with("project:/"))
+                    path.erase(0, 9);
+                else {
+                    const auto physical = std::filesystem::path(path);
+                    if (physical.is_absolute())
+                        path = physical.lexically_relative(source.root).generic_string();
+                }
+                auto& finding = diagnostics.back();
+                if (path.starts_with("shaders/")) {
+                    finding["sourcePath"] = path;
+                    finding["path"] = "/" + path;
+                    if (item.contains("line"))
+                        finding["line"] = item.at("line");
+                } else {
+                    finding["path"] = "/shaders";
+                }
+                auto message = finding.at("message").get<std::string>();
+                const auto root = source.root.generic_string() + "/";
+                for (std::size_t at = 0; (at = message.find(root, at)) != std::string::npos;) {
+                    message.replace(at, root.size(), "project:/");
+                    at += 9;
+                }
+                finding["message"] = std::move(message);
+            }
         }
         if ((!compiled.value("ok", false) || !compiled.value("success", false)) && !shader_error)
             add("native.shader.compile", "/shaders",
@@ -1465,7 +1504,7 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
             ScopedPhysicalValidationStage physical(work_counts, physical_stages,
                                                    "shaderValidation");
             validate_material_stage(state, root, state.material_programs, state.material_effective,
-                                    *source_revisions, result);
+                                    *source_revisions, result, source.working_shaders);
         } else {
             for (const auto* counter :
                  {"shaderStageReuses", "shaderValidationCalls", "shaderCompileRuns",
@@ -1570,7 +1609,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         std::size_t inspections = 0;
         result["dropMaskDiagnostics"] =
             native_project_drop_mask_diagnostics(*state.spatial_mask_inputs, root, revisions,
-                                                 &state.drop_mask_inspections, &inspections);
+                                                 &state.drop_mask_inspections, &inspections,
+                                                 source.working_overlays, source.working_deletions);
         result["work"]["dropMaskInspections"] = inspections;
         if (!options.full_validation) {
             for (const auto& finding : result.at("dropMaskDiagnostics")) {
@@ -1585,7 +1625,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
         }
     }
     if (options.full_validation) {
-        result["downstreamDiagnostics"] = downstream_diagnostics(result, options.compiled_eligible);
+        result["downstreamDiagnostics"] =
+            downstream_diagnostics(result, options.compiled_eligible, source);
         if (std::ranges::any_of(result.at("downstreamDiagnostics"), [](const Json& finding) {
                 return finding.value("severity", "error") == "error";
             })) {

@@ -334,6 +334,7 @@ noveltea_apply_policy_warnings(noveltea_narrative)
 
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
+    native_working_validation_worker.cpp
     native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
@@ -608,6 +609,13 @@ if(BUILD_TESTING)
                 "$<TARGET_FILE:noveltea-native-cli>"
                 "$<TARGET_FILE:noveltea-authoring-node>" "${CMAKE_SOURCE_DIR}")
         set_tests_properties(native_cli_cache_writer_editor_interop PROPERTIES TIMEOUT 180)
+        add_test(NAME native_cli_working_validation_worker
+            COMMAND "${NOVELTEA_NATIVE_NODE_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/editor/scripts/certify-working-validation-worker.mjs"
+                "$<TARGET_FILE:noveltea-native-cli>" "$<TARGET_FILE:noveltea-authoring-node>"
+                "${CMAKE_SOURCE_DIR}/editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project"
+                "${CMAKE_SOURCE_DIR}/tests/projects/spatial-reference-a")
+        set_tests_properties(native_cli_working_validation_worker PROPERTIES TIMEOUT 180)
     endif()
     add_test(NAME native_cli_platform_commands
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/platform_commands.py"

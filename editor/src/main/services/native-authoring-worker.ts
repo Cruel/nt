@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
+import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
 import {
   nativeAuthoringCleanValidationSchema,
   nativeAuthoringWorkingValidationSchema,
+  nativeAuthoringDiagnosticSchema,
   nativeAuthoringCommandSchema,
   nativeAuthoringObservationSchema,
   nativeAuthoringResultSchema,
@@ -26,6 +28,13 @@ interface NativeBinding {
   startCacheMaintenance(handle: unknown): void;
   maintainCache(handle: unknown): void;
   validateWorking(handle: unknown, revision: number): string;
+  workingValidationProjection(handle: unknown, revision: number): string;
+  locateWorkingDiagnostics(
+    handle: unknown,
+    revision: number,
+    projectionId: string,
+    diagnostics: string,
+  ): string;
   inspect(handle: unknown, owner: string): string;
   reconcile(handle: unknown, owner: string): string;
   recoverOwner(
@@ -244,6 +253,35 @@ parent.on('message', (raw: unknown) => {
           result: nativeAuthoringWorkingValidationSchema.parse(
             JSON.parse(binding.validateWorking(handle, command.expectedRevision)),
           ),
+        };
+        break;
+      case 'workingValidationProjection':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: workingValidationProjectionSchema.parse(
+            JSON.parse(binding.workingValidationProjection(handle, command.expectedRevision)),
+          ),
+        };
+        break;
+      case 'locateWorkingDiagnostics':
+        result = {
+          ...identity,
+          type: 'response',
+          requestId: command.requestId,
+          result: nativeAuthoringDiagnosticSchema
+            .array()
+            .parse(
+              JSON.parse(
+                binding.locateWorkingDiagnostics(
+                  handle,
+                  command.expectedRevision,
+                  command.projectionId,
+                  JSON.stringify(command.diagnostics),
+                ),
+              ),
+            ),
         };
         break;
       case 'validateClean':

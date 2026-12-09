@@ -7,9 +7,18 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace noveltea::tooling {
+
+struct WorkingShaderSources {
+    std::map<std::string, std::string> overlays;
+    std::set<std::string> deletions;
+};
+
+// Only the isolated working cache is eligible for reclamation.
+void reclaim_working_shader_cache(const std::filesystem::path& root);
 
 // Dependency-keyed shader preflight evidence. The Project owner must supply its
 // independently verified source inventory, never a caller-provided revision.
@@ -38,19 +47,20 @@ public:
 
     nlohmann::json validate(const std::filesystem::path& project_root,
                             const nlohmann::json& material_programs,
-                            const std::map<std::string, std::string>& source_revisions, Work& work);
+                            const std::map<std::string, std::string>& source_revisions, Work& work,
+                            const WorkingShaderSources* working = nullptr);
     nlohmann::json reflected_materials(const nlohmann::json& compiled,
                                        const nlohmann::json& effective_materials, Work& work);
     // Resident-only fast path. A persisted ledger never imports this evidence.
     std::optional<Stage> reuse_certified_stage(
         const std::filesystem::path& root, const nlohmann::json& material_programs,
         const nlohmann::json& effective_materials,
-        const std::map<std::string, std::string>& source_revisions);
+        const std::map<std::string, std::string>& source_revisions, bool working = false);
     void certify_stage(const std::filesystem::path& root,
                        const nlohmann::json& material_programs,
                        const nlohmann::json& effective_materials,
                        const std::map<std::string, std::string>& source_revisions,
-                       const Stage& stage, Work& work);
+                       const Stage& stage, Work& work, bool working = false);
     nlohmann::json ledger() const;
     bool restore_ledger(const std::filesystem::path& root, const nlohmann::json& snapshot);
     void discard_certified_stage();
@@ -76,6 +86,7 @@ private:
         nlohmann::json effective;
         std::map<std::string, std::string> dependencies;
         Stage result;
+        bool working;
     };
     std::optional<CertifiedStage> certified_stage_;
     std::unique_ptr<ArtifactProof> artifact_proof_;

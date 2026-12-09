@@ -429,7 +429,7 @@ const Json* semantic_value(const Json& root, std::string_view pointer)
     return value;
 }
 
-void named_usages(const Json& value, const std::string& path, ProjectSession& session,
+void named_usages(const Json& value, const std::string& path, ProjectSession* session,
                   const std::map<std::string, std::string>& keys,
                   std::map<std::string, std::set<std::string>>& usages)
 {
@@ -443,8 +443,9 @@ void named_usages(const Json& value, const std::string& path, ProjectSession& se
         if (value.is_string() && (path.ends_with("/source") || path.ends_with("/lua/sourceText"))) {
             const auto text = value.get<std::string>();
             if (text.find("Text.msg") != std::string::npos) {
-                const auto& analysis =
-                    session.localization_inline_analysis("inline/" + path.substr(1) + ".lua", text);
+                const auto source_path = "inline/" + path.substr(1) + ".lua";
+                const auto analysis = session ? session->localization_inline_analysis(source_path, text)
+                                              : analyze_project_text(source_path, text);
                 if (!analysis.complete)
                     throw std::runtime_error("Incomplete named localization Lua source.");
                 for (const auto& message : analysis.messages) {
@@ -582,8 +583,9 @@ std::string native_source_message_identity(const Json& localization,
 }
 } // namespace
 
-Json native_project_localization_view(const Json& request, ProjectSession& session,
-                                      bool validated_preparation)
+static Json project_localization_view(const Json& request, const Json& project,
+                                      const std::map<std::string, RoomSessionSnapshot>& record_snapshots,
+                                      ProjectSession* session, bool validated_preparation)
 {
     if (!request.contains("locale") || !request.at("locale").is_string() ||
         (request.contains("status") && !request.at("status").is_string()))
@@ -595,27 +597,6 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         "human", "ai",      "imported", "unknown",  "attention"};
     if (!accepted.contains(status))
         return failure("Unknown localization view status filter.");
-    const auto cached = validated_preparation
-                            ? session.validated_snapshot_for_preparation()
-                            : std::optional<noveltea::authoring::RoomSessionSnapshot>{};
-    if (validated_preparation && !cached)
-        return failure("Localization preparation requires a validated source snapshot.");
-    const auto verified = cached ? *cached : session.validate_project();
-    if (!verified.valid) {
-        std::string reason = "Native localization view requires a valid disk Project.";
-        for (const auto& diagnostic : verified.diagnostics) {
-            if (diagnostic.severity != "error")
-                continue;
-            reason += " " + diagnostic.code + ": " + diagnostic.path + " " + diagnostic.message;
-            if (reason.size() > 950)
-                break;
-        }
-        return failure(reason);
-    }
-    const auto prepared = session.prepare_working(session.snapshot().working_revision);
-    if (!prepared.accepted)
-        return failure(prepared.error);
-    const auto project = Json::parse(prepared.project_json);
     const auto& localization = project.at("localization");
     const bool source_locale = locale == localization.at("sourceLocale").get<std::string>();
     if ((source_locale && !request.value("allowSourceLocale", false)) ||
@@ -649,7 +630,6 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                              '\0' + source.value("translatorNote", std::string{}));
         messages[id] = std::move(view);
     }
-    const auto record_snapshots = session.validated_disk_record_snapshots();
     std::string record_dependencies = Json(named_keys).dump();
     record_dependencies.push_back('\0');
     record_dependencies.append(localization.at("structuredMessageIds").dump());
@@ -765,8 +745,8 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
         const auto slash = owner.find('/');
         if (slash == std::string::npos)
             continue;
-        if (const auto* cached = session.cached_localization_record(owner, snapshot.normalized_json,
-                                                                    record_dependencies)) {
+        if (const auto* cached = session ? session->cached_localization_record(
+                    owner, snapshot.normalized_json, record_dependencies) : nullptr) {
             merge_projection(Json::parse(*cached));
             continue;
         }
@@ -860,8 +840,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
                             {"presentations", owner_presentations},
                             {"guidance", owner_guidance},
                             {"usageFormats", owner_usage_formats}};
-        session.store_localization_record(owner, snapshot.normalized_json, record_dependencies,
-                                          fragment.dump());
+        if (session)
+            session->store_localization_record(owner, snapshot.normalized_json, record_dependencies,
+                                               fragment.dump());
         merge_projection(fragment);
         projected_messages = &messages;
         projected_usages = &usages;
@@ -911,7 +892,9 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     // The read-only identity resolver must also expose unsynced occurrences.
     // Those use deterministic ephemeral IDs until an explicit sync commits
     // their tracking, without manufacturing an on-disk Message identity.
-    for (const auto& source : native_project_localization_sources(session, validated_preparation)) {
+    for (const auto& source : session
+             ? native_project_localization_sources(*session, validated_preparation)
+             : native_working_localization_sources(project)) {
         for (const auto& occurrence : source.occurrences) {
             if (occurrence.kind == "named")
                 continue;
@@ -1023,4 +1006,56 @@ Json native_project_localization_view(const Json& request, ProjectSession& sessi
     if (!status.empty())
         response["statusFilter"] = status;
     return response;
+}
+
+Json native_project_localization_view(const Json& request, ProjectSession& session,
+                                      bool validated_preparation)
+{
+    const auto cached = validated_preparation
+                            ? session.validated_snapshot_for_preparation()
+                            : std::optional<RoomSessionSnapshot>{};
+    if (validated_preparation && !cached)
+        return failure("Localization preparation requires a validated source snapshot.");
+    const auto verified = cached ? *cached : session.validate_project();
+    if (!verified.valid) {
+        std::string reason = "Native localization view requires a valid disk Project.";
+        for (const auto& diagnostic : verified.diagnostics) {
+            if (diagnostic.severity != "error")
+                continue;
+            reason += " " + diagnostic.code + ": " + diagnostic.path + " " + diagnostic.message;
+            if (reason.size() > 950)
+                break;
+        }
+        return failure(reason);
+    }
+    const auto prepared = session.prepare_working(session.snapshot().working_revision);
+    if (!prepared.accepted)
+        return failure(prepared.error);
+    return project_localization_view(request, Json::parse(prepared.project_json),
+                                     session.validated_disk_record_snapshots(), &session,
+                                     validated_preparation);
+}
+
+Json native_working_localization_view(const Json& project)
+{
+    std::map<std::string, RoomSessionSnapshot> records;
+    for (const auto& [family, collection] : project.items()) {
+        if (family == "traits" || family == "editor" || family == "typography") {
+            RoomSessionSnapshot snapshot;
+            snapshot.valid = true;
+            snapshot.normalized_json = collection.dump();
+            records.emplace(family, std::move(snapshot));
+        } else if (collection.is_object()) {
+            for (const auto& [id, record] : collection.items())
+                if (record.is_object() && record.contains("data") && record.contains("id")) {
+                    RoomSessionSnapshot snapshot;
+                    snapshot.valid = true;
+                    snapshot.normalized_json = record.dump();
+                    records.emplace(family + "/" + id, std::move(snapshot));
+                }
+        }
+    }
+    return project_localization_view(
+        {{"locale", project.at("localization").at("sourceLocale")}, {"allowSourceLocale", true}},
+        project, records, nullptr, false);
 }

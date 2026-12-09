@@ -54,6 +54,8 @@ file(GLOB_RECURSE NOVELTEA_FORMAT_SOURCES
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_web_shell.hpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_windows_pe.cpp"
     "${SOURCE_ROOT}/tools/editor_tool/native_cli_windows_pe.hpp"
+    "${SOURCE_ROOT}/tools/editor_tool/native_working_validation_worker.cpp"
+    "${SOURCE_ROOT}/tools/editor_tool/native_working_validation_worker.hpp"
     "${SOURCE_ROOT}/tools/benchmark/*.cpp"
     "${SOURCE_ROOT}/tools/benchmark/*.h"
     "${SOURCE_ROOT}/tools/benchmark/*.hpp"

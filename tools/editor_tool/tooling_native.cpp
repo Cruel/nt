@@ -476,6 +476,8 @@ nlohmann::json shader_compile_diagnostics_to_json(
                           {"commandLine", diagnostic.command_line},
                           {"exitCode", diagnostic.exit_code},
                           {"message", diagnostic.message}});
+        if (diagnostic.line)
+            result.back()["line"] = *diagnostic.line;
     }
     return result;
 }
@@ -920,6 +922,16 @@ shader_compile_options_from_json(const nlohmann::json& json,
     options.engine_shader_root =
         filesystem_path_from_utf8(json_access::value_or(json, "engineShaderRoot", std::string{}));
     options.force_rebuild = json_access::value_or(json, "forceRebuild", false);
+    if (const auto overlays = json.find("sourceOverlays");
+        overlays != json.end() && overlays->is_object())
+        for (const auto& [path, bytes] : overlays->items())
+            if (bytes.is_string())
+                options.source_overlays.emplace(path, bytes.get<std::string>());
+    if (const auto deletions = json.find("deletedSources");
+        deletions != json.end() && deletions->is_array())
+        for (const auto& path : *deletions)
+            if (path.is_string())
+                options.deleted_sources.insert(path.get<std::string>());
 
     std::vector<std::string> variant_names;
     if (auto variants = json.find("shaderVariants");

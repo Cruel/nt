@@ -1,8 +1,11 @@
 #include "tooling_native.hpp"
+#include "../../tools/editor_tool/tooling_native_project_shader_validation.hpp"
+#include "../../tools/project_authoring/source_authority.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -143,4 +146,185 @@ TEST_CASE("cached source shader preserves validated sampler reflection")
         REQUIRE(repaired.at("outputs").at(i).at("reflectedInputs") ==
                 initial.at("outputs").at(i).at("reflectedInputs"));
     }
+}
+
+TEST_CASE("working shader overlays and include shadowing preserve disk sources")
+{
+    using Json = nlohmann::json;
+    const TempDirectory temp("working-shadow");
+    const auto root = temp.path() / "project";
+    const auto write = [](const auto& path, std::string_view bytes) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream file(path, std::ios::binary);
+        file << bytes;
+        REQUIRE(file.good());
+    };
+    const std::string fragment = "$input v_texcoord0, v_color0\n"
+                                 "#include <bgfx_shader.sh>\n"
+                                 "#include \"color.inc\"\n"
+                                 "void main() { gl_FragColor = testColor(); }\n";
+    const std::string fallback = "vec4 testColor() { return vec4(1.0, 0.0, 0.0, 1.0); }\n";
+    const std::string shadow = "vec4 testColor() { return vec4(0.0, 1.0, 0.0, 1.0); }\n";
+    write(root / "shaders/nested/main.sc", fragment);
+    write(root / "shaders/color.inc", fallback);
+    Json request = {{"shaderProject",
+                     {{"schema", "noveltea.shader-source-programs"},
+                      {"programs",
+                       {{"effect",
+                         {{"fragmentSource", "project:/shaders/nested/main.sc"},
+                          {"varyingDefinition", "engine:/varying.def.sc"},
+                          {"interfaceContract", "test:working:1"}}}}}}},
+                    {"options",
+                     {{"projectRoot", root.generic_string()},
+                      {"outputRoot", (temp.path() / "output").generic_string()},
+                      {"cacheRoot", (temp.path() / "cache").generic_string()},
+                      {"shaderVariants", Json::array({"glsl-330"})}}}};
+    const auto compile = [&] {
+        const auto result = noveltea::tooling::compile_shaders(request.dump());
+        REQUIRE(result.exit_code == 0);
+        return Json::parse(result.response_json);
+    };
+    const auto initial = compile();
+    INFO(initial.dump());
+    REQUIRE(initial.at("success") == true);
+    const auto& initial_output = initial.at("outputs").at(0);
+    const auto absent =
+        Json{{"identity", "project:/shaders/nested/color.inc"}, {"contentHash", "absent"}};
+    const auto& proofs = initial_output.at("dependencyRevisions");
+    CHECK(std::find(proofs.begin(), proofs.end(), absent) != proofs.end());
+    request["options"]["sourceOverlays"] = {{"shaders/nested/color.inc", shadow}};
+    const auto overlaid = compile();
+    INFO(overlaid.dump());
+    REQUIRE(overlaid.at("success") == true);
+    CHECK(overlaid.at("outputs").at(0).at("programIdentity") !=
+          initial_output.at("programIdentity"));
+    CHECK(overlaid.at("outputs").at(0).at("byteHash") != initial_output.at("byteHash"));
+    CHECK_FALSE(std::filesystem::exists(root / "shaders/nested/color.inc"));
+    CHECK(std::filesystem::is_empty(temp.path() / "cache/staging"));
+
+    write(root / "shaders/nested/color.inc", shadow);
+    request["options"].erase("sourceOverlays");
+    const auto disk_shadow = compile();
+    REQUIRE(disk_shadow.at("success") == true);
+    CHECK(disk_shadow.at("outputs").at(0).at("programIdentity") ==
+          overlaid.at("outputs").at(0).at("programIdentity"));
+    request["options"]["deletedSources"] = Json::array({"shaders/nested/color.inc"});
+    const auto deleted = compile();
+    REQUIRE(deleted.at("success") == true);
+    CHECK(deleted.at("outputs").at(0).at("programIdentity") ==
+          initial_output.at("programIdentity"));
+    CHECK(std::filesystem::exists(root / "shaders/nested/color.inc"));
+    request["options"]["deletedSources"] =
+        Json::array({"shaders/nested/color.inc", "shaders/color.inc"});
+    const auto missing = compile();
+    REQUIRE(missing.at("success") == false);
+    REQUIRE(missing.at("diagnostics").size() == 1);
+    CHECK(missing.at("diagnostics").at(0).at("sourcePath") == "project:/shaders/nested/main.sc");
+    CHECK(std::filesystem::is_empty(temp.path() / "cache/staging"));
+}
+
+TEST_CASE("working shader misses cannot publish saved shader artifacts", "[working-validation]")
+{
+    using Json = nlohmann::json;
+    using namespace noveltea::tooling;
+    const TempDirectory temp("working-isolation");
+    const auto root = temp.path() / "project";
+    const auto shader = root / "shaders/main.sc";
+    const std::string fragment = "$input v_texcoord0, v_color0\n"
+                                 "#include <bgfx_shader.sh>\n"
+                                 "void main() { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }\n";
+    std::filesystem::create_directories(shader.parent_path());
+    {
+        std::ofstream out(shader, std::ios::binary);
+        out << fragment;
+    }
+    const auto read = [](const auto& path) {
+        std::ifstream in(path, std::ios::binary);
+        REQUIRE(in.good());
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto revision = noveltea::authoring::exact_source_revision(fragment);
+    const std::map<std::string, std::string> revisions{{"shaders/main.sc", revision}};
+    const Json programs = {{"effect",
+                            {{"effect",
+                              {{"fragmentSource", "project:/shaders/main.sc"},
+                               {"varyingDefinition", "engine:/varying.def.sc"},
+                               {"interfaceContract", "test:working:1"}}}}}};
+    WorkingShaderSources working;
+    MaterialShaderValidationCache empty;
+    MaterialShaderValidationCache::Work cold_work;
+    const auto empty_saved = empty.validate(root, programs, revisions, cold_work, &working);
+    INFO(empty_saved.dump());
+    REQUIRE(empty_saved.at("success") == true);
+    REQUIRE(cold_work.compiler_runs == 1);
+    CHECK_FALSE(std::filesystem::exists(root / ".noveltea/build"));
+    CHECK_FALSE(std::filesystem::exists(root / ".noveltea/cache/shader-cache"));
+
+    MaterialShaderValidationCache saved;
+    MaterialShaderValidationCache::Work saved_work;
+    const auto original = saved.validate(root, programs, revisions, saved_work);
+    INFO(original.dump());
+    REQUIRE(original.at("success") == true);
+    const auto ledger = saved.ledger();
+    std::map<std::filesystem::path, std::string> saved_artifacts;
+    for (const auto& output : original.at("outputs")) {
+        const auto path = std::filesystem::path(output.at("outputPath").get<std::string>());
+        saved_artifacts.emplace(path, read(path));
+    }
+    const auto manifest = root / ".noveltea/cache/shader-cache/manifest.json";
+    saved_artifacts.emplace(manifest, read(manifest));
+
+    MaterialShaderValidationCache hydrated;
+    REQUIRE(hydrated.restore_ledger(root, ledger));
+    MaterialShaderValidationCache::Work reuse;
+    REQUIRE(hydrated.validate(root, programs, revisions, reuse, &working).at("success") == true);
+    CHECK(reuse.compiler_runs == 0);
+    CHECK(reuse.reused_programs == 1);
+
+    working.overlays["shaders/main.sc"] = fragment + "// unsaved overlay\n";
+    auto dirty_revisions = revisions;
+    dirty_revisions["shaders/main.sc"] =
+        noveltea::authoring::exact_source_revision(working.overlays.at("shaders/main.sc"));
+    MaterialShaderValidationCache::Work dirty;
+    const auto overlaid = hydrated.validate(root, programs, dirty_revisions, dirty, &working);
+    INFO(overlaid.dump());
+    REQUIRE(overlaid.at("success") == true);
+    CHECK(dirty.compiler_runs == 1);
+    for (const auto& output : overlaid.at("outputs"))
+        CHECK(output.at("outputPath").get<std::string>().find("editor-working-shaders") !=
+              std::string::npos);
+    MaterialShaderValidationCache::Work dirty_again;
+    REQUIRE(
+        hydrated.validate(root, programs, dirty_revisions, dirty_again, &working).at("success") ==
+        true);
+    CHECK(dirty_again.compiler_runs == 0);
+    CHECK(read(shader) == fragment);
+
+    // A Material-only request change cannot publish saved artifacts either.
+    auto new_programs = programs;
+    new_programs["effect"]["effect"]["interfaceFingerprint"] = "new-material";
+    working.overlays.clear();
+    MaterialShaderValidationCache::Work material_edit;
+    REQUIRE(
+        hydrated.validate(root, new_programs, revisions, material_edit, &working).at("success") ==
+        true);
+    CHECK(material_edit.compiler_runs == 1);
+    for (const auto& [path, bytes] : saved_artifacts)
+        CHECK(read(path) == bytes);
+
+    const auto tampered_path =
+        std::filesystem::path(original.at("outputs").at(0).at("outputPath").get<std::string>());
+    {
+        std::ofstream out(tampered_path, std::ios::binary | std::ios::trunc);
+        out << "tampered";
+    }
+    MaterialShaderValidationCache tampered;
+    REQUIRE(tampered.restore_ledger(root, ledger));
+    MaterialShaderValidationCache::Work repaired;
+    const auto isolated = tampered.validate(root, programs, revisions, repaired, &working);
+    INFO(isolated.dump());
+    REQUIRE(isolated.at("success") == true);
+    CHECK(repaired.compiler_runs == 1);
+    CHECK(read(tampered_path) == "tampered");
+    CHECK(read(manifest) == saved_artifacts.at(manifest));
 }

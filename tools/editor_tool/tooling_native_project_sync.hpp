@@ -18,6 +18,8 @@ class ProjectSession;
 std::vector<noveltea::authoring::NativeLocalizationTrackingSource>
 native_project_localization_sources(noveltea::authoring::ProjectSession& session,
                                     bool validated_preparation = false);
+std::vector<noveltea::authoring::NativeLocalizationTrackingSource>
+native_working_localization_sources(const nlohmann::json& project);
 
 std::string native_project_source_generation(
     const noveltea::authoring::ProjectSession& session, const std::filesystem::path& root,

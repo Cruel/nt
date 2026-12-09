@@ -167,9 +167,15 @@ bool pinned_canonical_path(std::string_view path)
 void project_paths(const Json& effective, const ProjectSession* session,
                    const std::filesystem::path& root, std::set<std::string>& files,
                    const Json* pinned_revisions = nullptr, bool observed_workflows = false,
-                   std::string* validation_error = nullptr)
+                   std::string* validation_error = nullptr,
+                   const std::map<std::string, std::string>* working_revisions = nullptr)
 {
-    if (session) {
+    if (working_revisions) {
+        for (const auto& [path, revision] : *working_revisions)
+            if (revision != "absent" &&
+                (pinned_canonical_path(path) || path.starts_with("workflows/")))
+                files.insert(path);
+    } else if (session) {
         for (const auto& source : session->file_inventory()) {
             if (source.kind == ProjectFileKind::TrackedSource ||
                 (source.kind == ProjectFileKind::ProjectSource &&
@@ -246,9 +252,11 @@ void project_paths(const Json& effective, const ProjectSession* session,
     }
     const auto* observed_revisions =
         observed_workflows && session ? session->verified_source_revisions_view() : nullptr;
-    if (observed_workflows && !observed_revisions)
+    if (observed_workflows && !observed_revisions && !working_revisions)
         throw std::runtime_error("Portable Project source observation is unavailable.");
-    if (observed_revisions) {
+    if (working_revisions) {
+        // Already enumerated the effective workflow inventory above.
+    } else if (observed_revisions) {
         for (const auto& [path, revision] : *observed_revisions)
             if (path.starts_with("workflows/") && revision != "absent")
                 files.insert(path);
@@ -273,6 +281,8 @@ void project_paths(const Json& effective, const ProjectSession* session,
             }
         }
     }
+    if (working_revisions)
+        return;
     for (const auto& relative : files) {
         if (const auto error = source_path_error(root, relative)) {
             if (validation_error) {
@@ -816,4 +826,44 @@ Json native_project_bundle(const Json& request, ProjectSession* session,
         return export_bundle(request, session, root);
     }
     return failure("Unknown native portable Project operation.");
+}
+
+Json native_working_portable_sources(
+    const Json& project, const std::filesystem::path& root,
+    const std::map<std::string, std::string>& revisions,
+    const std::map<std::string, std::string>& overlays,
+    const std::set<std::string>& deletions)
+{
+    try {
+        std::set<std::string> paths;
+        project_paths(project, nullptr, root, paths, nullptr, false, nullptr, &revisions);
+        for (const auto& relative : paths) {
+            if (excluded(relative) || relative == "ntproject.json")
+                return failure("Project source is not portable: " + relative, "invalid-project");
+            if (const auto overlay = overlays.find(relative); overlay != overlays.end()) {
+                const auto revision = revisions.find(relative);
+                if (revision == revisions.end() ||
+                    !source_revision_matches(overlay->second, revision->second))
+                    return failure("Working source proof is invalid: " + relative);
+                continue;
+            }
+            const auto revision = revisions.find(relative);
+            if (deletions.contains(relative) || revision == revisions.end() ||
+                revision->second == "absent")
+                return failure("Portable Project source is missing: " + relative, "invalid-project");
+            std::filesystem::path checked;
+            if (const auto error = source_path_error(root, relative, &checked))
+                return failure(*error, "invalid-project");
+            std::ifstream input(checked, std::ios::binary);
+            if (!input)
+                return failure("Portable Project source cannot be read: " + relative,
+                               "invalid-project");
+            (void)input.peek();
+            if (input.bad())
+                return failure("Portable Project source read failed: " + relative, "invalid-project");
+        }
+        return {{"ok", true}, {"sourcePaths", paths}};
+    } catch (const std::exception& error) {
+        return failure(error.what(), "invalid-project");
+    }
 }

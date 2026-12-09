@@ -102,6 +102,8 @@ function fixture(projectRoot = '/trusted/project') {
   const validateWorking = vi.fn(
     async (): Promise<NativeAuthoringWorkingValidation> => ({
       valid: true,
+      semanticValid: true,
+      entrypointConfigured: true,
       workingRevision: 0,
       diagnostics: [],
     }),
@@ -612,6 +614,8 @@ describe('native admission at the editor main Project lifecycle', () => {
     await expect(test.controller.validate('one', 9)).rejects.toThrow('Stale');
     test.validateWorking.mockResolvedValueOnce({
       valid: false,
+      semanticValid: false,
+      entrypointConfigured: true,
       workingRevision: 0,
       diagnostics: [
         {

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 
@@ -33,4 +34,6 @@ using DropMaskInspectionCache = std::map<std::string, std::pair<std::string, nlo
 nlohmann::json native_project_drop_mask_diagnostics(
     const nlohmann::json& project, const std::filesystem::path& root,
     const std::map<std::string, std::string>& revisions, DropMaskInspectionCache* cache = nullptr,
-    std::size_t* inspections = nullptr);
+    std::size_t* inspections = nullptr,
+    const std::map<std::string, std::string>* overlays = nullptr,
+    const std::set<std::string>* deletions = nullptr);

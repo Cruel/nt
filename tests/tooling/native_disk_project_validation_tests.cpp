@@ -2,6 +2,7 @@
 #include "../../tools/editor_tool/tooling_native.hpp"
 #include "../../tools/editor_tool/tooling_native_project_localization.hpp"
 #include "../../tools/editor_tool/tooling_native_project_bundle.hpp"
+#include "../../tools/editor_tool/tooling_native_project_asset.hpp"
 #include "../../tools/project_authoring/room_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -78,6 +79,48 @@ struct Copy {
 constexpr std::string_view kMinimalProject =
     "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
+
+TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")
+{
+    Copy project("tests/projects/spatial-reference-a");
+    const std::string relative = "assets/images/white.png";
+    const auto bytes = read(project.root / relative);
+    const auto revision = noveltea::authoring::exact_source_revision(bytes);
+    Json effective = Json::object();
+    effective["assets"]["white"]["data"] = {{"kind", "image"}, {"source", {{"path", relative}}}};
+    effective["stages"]["stage"]["data"]["nodes"] =
+        Json::array({{{"dropSurface", {{"mask", {{"$ref", {{"id", "white"}}}}}}}}});
+    std::map<std::string, std::string> revisions{{relative, revision}}, overlays;
+    std::set<std::string> deletions;
+    DropMaskInspectionCache cache;
+    std::size_t inspections = 0;
+    const auto check = [&] {
+        inspections = 0;
+        return native_project_drop_mask_diagnostics(effective, project.root, revisions, &cache,
+                                                    &inspections, &overlays, &deletions);
+    };
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(check().empty());
+    CHECK(inspections == 0);
+    overlays[relative] = "not an image";
+    revisions[relative] = noveltea::authoring::exact_source_revision(overlays.at(relative));
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 1);
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    overlays.clear();
+    deletions.insert(relative);
+    revisions[relative] = "absent";
+    REQUIRE(check().size() == 1);
+    CHECK(inspections == 0);
+    // Active overlay wins even if its previous source is a tombstone.
+    overlays[relative] = bytes;
+    revisions[relative] = revision;
+    CHECK(check().empty());
+    CHECK(inspections == 1);
+    CHECK(read(project.root / relative) == bytes);
+}
 
 TEST_CASE("native disk validation stays resident and proves edits without mutating YAML",
           "[native-disk-validation]")

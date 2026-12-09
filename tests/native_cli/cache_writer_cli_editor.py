@@ -24,7 +24,7 @@ class Editor:
     def __init__(self, project):
         env = {**os.environ, "NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS": "300"}
         self.child = subprocess.Popen(
-            ["node", str(host), str(addon), str(project)],
+            ["node", str(host), str(addon), str(project), str(cli)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env=env,
             text=True, bufsize=1,
@@ -134,6 +134,13 @@ with tempfile.TemporaryDirectory(prefix="nt-ch-" if macos else "noveltea-cache-r
         validate(project)
         e = editor(project)
         assert e.command("validate")["valid"]
+        until(lambda: e.command("tick"), lambda _: ledger.exists())
+        before_working = ledger.read_bytes()
+        saved_sources = (project / "records/rooms/start.yaml").read_bytes()
+        working = e.command("working-validate")
+        assert working["valid"] and not working["diagnostics"], working
+        assert ledger.read_bytes() == before_working, "Working worker changed saved ledger"
+        assert (project / "records/rooms/start.yaml").read_bytes() == saved_sources
         # Daemon may have published during idle, but the editor cannot mutate
         # a ledger whose ownership belongs to the daemon.
         old = ledger.read_bytes() if ledger.exists() else None

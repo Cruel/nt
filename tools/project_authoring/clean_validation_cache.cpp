@@ -540,6 +540,59 @@ bool publish_clean_cache(const fs::path& root, const std::map<std::string, std::
 }
 } // namespace
 
+std::optional<std::string> read_saved_validation_stage_ledger(const fs::path& root)
+{
+    try {
+        if (!safe_cache_path(root))
+            return std::nullopt;
+        const auto path = root / kRelative;
+        if (!fs::is_regular_file(path) || fs::file_size(path) > 32 * 1024 * 1024)
+            return std::nullopt;
+        const auto bytes = read_exact_file(path);
+        if (!bytes || bytes->size() > 32 * 1024 * 1024)
+            return std::nullopt;
+        const auto value = Json::parse(*bytes);
+        if (!value.is_object() || value.size() != 12 || value.at("contract") != kContract ||
+            value.at("semanticKey") != kSemanticKey ||
+            value.at("semanticFingerprint") != kSemanticFingerprint ||
+            value.at("sourceRevisionAlgorithm") != kSourceRevisionAlgorithm ||
+            value.at("assetProofAlgorithm") != kAssetProofAlgorithm ||
+            !value.at("projectRoot").is_string())
+            return std::nullopt;
+#ifdef _WIN32
+        if (!fs::equivalent(fs::path(value.at("projectRoot").as<std::string>()), root))
+            return std::nullopt;
+#else
+        if (value.at("projectRoot") != cache_project_root(root))
+            return std::nullopt;
+#endif
+        const auto& stages = value.at("stages");
+        if (!stages.is_object())
+            return std::nullopt;
+        auto serialized = stages.to_string();
+        if (value.at("stageRevision") != noveltea::core::xxh3_128_revision(serialized))
+            return std::nullopt;
+        return serialized;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+std::optional<std::map<std::string, std::string>>
+ProjectSession::working_validation_exact_revisions()
+{
+    const auto* observed = verified_source_revisions_view();
+    if (!observed)
+        return std::nullopt;
+#if defined(__APPLE__)
+    constexpr bool inode_proof_supported = false;
+#else
+    constexpr bool inode_proof_supported = true;
+#endif
+    return exact_proof(root_, observed, "working-validation", &exact_asset_proofs_,
+                       inode_proof_supported && source_watcher_proof_available());
+}
+
 // This file is deliberately never removed: unlinking a locked inode lets a
 // second process lock its replacement while the first still owns the old one.
 // Both the CLI owner and the Node-API worker hold the same canonical-root lock.

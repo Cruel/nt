@@ -566,12 +566,15 @@ napi_value call(napi_env env, napi_callback_info info)
             if (static_cast<std::uint64_t>(revision) != session.project->working_revision())
                 throw std::runtime_error("Working Project changed during native validation.");
             bool valid = validated.valid;
+            bool entrypoint_configured = false;
             auto diagnostics = validated.diagnostics;
             // Compiler readiness belongs to validation, not mutable Project admission.
             // A Project without an entrypoint must remain editable in the editor.
-            if (valid && !validated.normalized_json.empty()) {
+            if (!validated.normalized_json.empty()) {
                 const auto project = Json::parse(validated.normalized_json);
-                if (!project.contains("entrypoint") || project.at("entrypoint").is_null()) {
+                entrypoint_configured =
+                    project.contains("entrypoint") && !project.at("entrypoint").is_null();
+                if (valid && !entrypoint_configured) {
                     noveltea::authoring::Diagnostic issue{
                         "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
                         "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
@@ -589,11 +592,46 @@ napi_value call(napi_env env, napi_callback_info info)
             result["work"] = validation_work_json(counts);
 #endif
             result["valid"] = valid;
+            result["semanticValid"] = validated.valid;
+            result["entrypointConfigured"] = entrypoint_configured;
             result["diagnostics"] =
                 Json::parse(noveltea::authoring::validation_result_json(
                                 noveltea::authoring::ValidationResult{valid, "", diagnostics}))
                     .at("diagnostics");
             return js_string(env, result.to_string());
+        }
+        if (name == "workingValidationProjection" || name == "locateWorkingDiagnostics") {
+            if (argc != (name == "workingValidationProjection" ? 2 : 4))
+                throw std::runtime_error("Invalid working validation operation arguments.");
+            std::int64_t revision = -1;
+            if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0)
+                throw std::runtime_error("Invalid working validation revision.");
+            if (name == "workingValidationProjection")
+                return js_string(env, session.project->working_validation_projection(
+                                          static_cast<std::uint64_t>(revision)));
+            const auto projection_id = string_arg(env, argv[2]);
+            const auto input = Json::parse(string_arg(env, argv[3]));
+            if (!input.is_array())
+                throw std::runtime_error("Working diagnostic locations require an array.");
+            std::vector<noveltea::authoring::Diagnostic> diagnostics;
+            for (const auto& item : input.array_range()) {
+                noveltea::authoring::Diagnostic diagnostic{
+                    item.at("path").as<std::string>(), item.at("code").as<std::string>(),
+                    item.at("message").as<std::string>(), item.at("severity").as<std::string>()};
+                if (item.contains("sourcePath"))
+                    diagnostic.source_path = item.at("sourcePath").as<std::string>();
+                if (item.contains("line"))
+                    diagnostic.line = item.at("line").as<std::size_t>();
+                if (item.contains("column"))
+                    diagnostic.column = item.at("column").as<std::size_t>();
+                diagnostics.push_back(std::move(diagnostic));
+            }
+            const auto located = session.project->locate_working_diagnostics(
+                static_cast<std::uint64_t>(revision), projection_id, std::move(diagnostics));
+            return js_string(
+                env, Json::parse(noveltea::authoring::validation_result_json({true, "", located}))
+                         .at("diagnostics")
+                         .to_string());
         }
         if (name == "validateClean") {
             if (argc != 1)
@@ -1335,6 +1373,8 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "startCacheMaintenance",
                                     "maintainCache",
                                     "validateWorking",
+                                    "workingValidationProjection",
+                                    "locateWorkingDiagnostics",
                                     "observe",
                                     "inspect",
                                     "reconcile",

@@ -518,9 +518,16 @@ void recover_abandoned_import(const fs::path& root, bool reclaim_current_owner =
 }
 } // namespace
 
+namespace noveltea::tooling {
+Json inspect_working_drop_mask(std::string_view source, std::string_view bytes,
+                               std::string_view revision);
+}
+
 Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& root,
                                           const std::map<std::string, std::string>& revisions,
-                                          DropMaskInspectionCache* cache, std::size_t* inspections)
+                                          DropMaskInspectionCache* cache, std::size_t* inspections,
+                                          const std::map<std::string, std::string>* overlays,
+                                          const std::set<std::string>* deletions)
 {
     // Coverage masks must contain positive samples. Depth maps may be entirely
     // black, which is a valid uniform minimum scale.
@@ -575,8 +582,10 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                 assets.at(id).at("data").at("source").at("path").get<std::string>();
             used_paths.insert(relative);
             const auto revision = revisions.find(relative);
+            const bool overlaid = overlays && overlays->contains(relative);
             if (revision == revisions.end() ||
                 source_revision_algorithm(revision->second) != SourceRevisionAlgorithm::Xxh3_128 ||
+                (!overlaid && deletions && deletions->contains(relative)) ||
                 !safe_import_relative(relative)) {
                 message = "Drop Surface mask has no safe pinned source revision.";
             } else {
@@ -586,6 +595,12 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                 if (cache && cached != cache->end() && cached->second.first == revision->second)
                     inspected = cached->second.second;
                 else {
+                    if (overlaid) {
+                        if (inspections)
+                            ++*inspections;
+                        inspected = noveltea::tooling::inspect_working_drop_mask(
+                            "project:/" + relative, overlays->at(relative), revision->second);
+                    } else {
                     auto path = fs::canonical(root);
                     bool safe = true;
                     for (const auto& part : from_utf8(relative)) {
@@ -617,6 +632,7 @@ Json native_project_drop_mask_diagnostics(const Json& project, const fs::path& r
                                 nullptr, false);
                         if (!inspected.is_object())
                             inspected = {{"ok", false}, {"error", "Image inspection failed."}};
+                    }
                     }
                     if (cache && (inspected.value("ok", false) ||
                                   inspected.value("deterministicFailure", false)))
