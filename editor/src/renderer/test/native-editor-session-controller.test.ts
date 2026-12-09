@@ -671,6 +671,63 @@ describe('native admission at the editor main Project lifecycle', () => {
     });
     test.controller.dispose();
   });
+  it('preserves authoring Info findings and removes the legacy compiler Hotspot alias', async () => {
+    const test = fixture();
+    const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');
+    const stage1 = [
+      {
+        code: 'authoring.interaction.selector-conditional',
+        severity: 'info' as const,
+        path: '/interactions/example',
+        message: 'Conditional selector',
+      },
+      {
+        code: 'hotspot.authoring.target.none',
+        severity: 'info' as const,
+        path: '/rooms/start/data/hotspots/0/target',
+        message: 'Hotspot has no target and will not be interactive.',
+      },
+    ];
+    try {
+      await test.controller.admit('one', test.saved);
+      test.validateWorking.mockResolvedValueOnce({
+        valid: true,
+        semanticValid: true,
+        entrypointConfigured: true,
+        workingRevision: 0,
+        diagnostics: stage1,
+      });
+      const projection = await test.workingValidationProjection();
+      validate.mockImplementationOnce(async (capture) => {
+        if (typeof capture === 'function') await capture();
+        return {
+          status: 'complete',
+          projection,
+          ack: {
+            protocolVersion: 1,
+            requestId: '1',
+            status: 'ok',
+            acknowledgedProjectionId: projection.projectionId,
+            diagnostics: [{ ...stage1[1]!, code: 'AUTHORING_HOTSPOT_AUTHORING_TARGET_NONE' }],
+          },
+        };
+      });
+      const publish = vi.fn();
+      const result = await test.controller.validate('one', 0, true, 17, publish);
+      const codes = stage1.map((diagnostic) => diagnostic.code);
+      expect(result.validationStatus).toBe('complete');
+      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(codes);
+      expect(publish.mock.calls[0]?.[0].validationStatus).toBe('pending');
+      expect(
+        publish.mock.calls[0]?.[0].diagnostics.map(
+          (diagnostic: { code: string }) => diagnostic.code,
+        ),
+      ).toEqual(codes);
+    } finally {
+      validate.mockRestore();
+      await test.controller.disposeAndWait();
+    }
+  });
   it('publishes failed downstream validation as a terminal error and fences the superseded renderer projection', async () => {
     const test = fixture();
     const validate = vi.spyOn(NativeWorkingValidationWorker.prototype, 'validate');

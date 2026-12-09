@@ -943,6 +943,7 @@ export function WorkspacePage() {
     setProject(null);
     validationReconciliationRef.current = null;
     externalSourceDiagnosticsRef.current = [];
+    externalPhysicalSourceDiagnosticsRef.current = [];
     externalAssetDiagnosticsRef.current = [];
     setDiagnostics([]);
     setPlaybackTests([]);
@@ -1047,6 +1048,7 @@ export function WorkspacePage() {
         );
       validationReconciliationRef.current = null;
       externalSourceDiagnosticsRef.current = [];
+      externalPhysicalSourceDiagnosticsRef.current = [];
       externalAssetDiagnosticsRef.current = [];
       persistentRecoveryDiagnosticsRef.current = [
         ...loaded.diagnostics,
@@ -2398,7 +2400,12 @@ export function WorkspacePage() {
     }
     setProject(project);
     setDiagnostics(
-      collectWorkspaceProjectDiagnostics(project, persistentRecoveryDiagnosticsRef.current),
+      collectWorkspaceProjectDiagnostics(project, [
+        ...persistentRecoveryDiagnosticsRef.current,
+        ...externalSourceDiagnosticsRef.current,
+        ...externalPhysicalSourceDiagnosticsRef.current,
+        ...externalAssetDiagnosticsRef.current,
+      ]),
     );
   }, [pendingInputSignature, project, setProject, setDiagnostics, nativeProjectDiagnostics]);
 
@@ -2437,32 +2444,48 @@ export function WorkspacePage() {
             throw new Error('Validation could not flush pending form edits.');
           if (!sameProject()) return 'closed';
           await flushNativeProjectSources();
-          const pendingReconciliation = validationReconciliationRef.current;
-          const reconciled = await pendingReconciliation;
-          if (!sameProject()) return 'closed';
-          if (pendingReconciliation && !reconciled)
-            throw new Error('Validation could not reconcile external Project changes.');
-          const revision = useCommandStore.getState().nativeWorkingRevision;
-          const reconciliation = validationReconciliationRef.current;
-          const outcome = await refreshNativeProjectDiagnostics(true);
-          // Validation can discover a disk change itself. Retry only an exact
-          // newly acknowledged reconciliation, not an arbitrary intervening edit.
-          if (
-            outcome === 'superseded' &&
-            sameProject() &&
-            reconciliation !== validationReconciliationRef.current
-          ) {
-            const acknowledged = await validationReconciliationRef.current;
-            if (
-              sameProject() &&
-              acknowledged?.instance === instance &&
-              acknowledged.revision !== revision &&
-              acknowledged.revision === useCommandStore.getState().nativeWorkingRevision &&
-              acknowledged.projection === useProjectStore.getState().projectRevision
-            )
-              return refreshNativeProjectDiagnostics(true);
+          // A watcher batch may enqueue another reconciliation while the first
+          // is awaiting acknowledgment. Capture only after the latest batch.
+          let reconciliation = validationReconciliationRef.current;
+          for (;;) {
+            const acknowledged = await reconciliation;
+            if (!sameProject()) return 'closed';
+            if (reconciliation !== validationReconciliationRef.current) {
+              reconciliation = validationReconciliationRef.current;
+              continue;
+            }
+            if (reconciliation && !acknowledged)
+              throw new Error('Validation could not reconcile external Project changes.');
+            break;
           }
-          return outcome;
+          for (let attempt = 0; ; attempt++) {
+            const revision = useCommandStore.getState().nativeWorkingRevision;
+            const outcome = await refreshNativeProjectDiagnostics(true);
+            if (!sameProject()) return 'closed';
+            // Validation can discover a disk change itself. Retry only an exact
+            // newly acknowledged reconciliation, not an arbitrary intervening edit.
+            if (outcome !== 'superseded' || reconciliation === validationReconciliationRef.current)
+              return outcome;
+            reconciliation = validationReconciliationRef.current;
+            const acknowledged = await reconciliation;
+            if (!sameProject()) return 'closed';
+            if (!acknowledged)
+              throw new Error('Validation could not reconcile external Project changes.');
+            if (
+              acknowledged.instance !== instance ||
+              acknowledged.revision === revision ||
+              acknowledged.revision !== useCommandStore.getState().nativeWorkingRevision ||
+              acknowledged.projection !== useProjectStore.getState().projectRevision
+            )
+              return outcome;
+            if (attempt > 0) {
+              failNativeProjectValidation(
+                'Working validation sources changed again during the explicit validation retry.',
+                'editor.native-validation.source-conflict',
+              );
+              return 'failed';
+            }
+          }
         } catch (error) {
           if (!sameProject()) return 'closed';
           failNativeProjectValidation(error instanceof Error ? error.message : String(error));
@@ -2474,10 +2497,12 @@ export function WorkspacePage() {
       const diagnostics =
         outcome === 'closed' || outcome === 'superseded'
           ? []
-          : collectWorkspaceProjectDiagnostics(
-              useProjectStore.getState().document,
-              persistentRecoveryDiagnosticsRef.current,
-            );
+          : collectWorkspaceProjectDiagnostics(useProjectStore.getState().document, [
+              ...persistentRecoveryDiagnosticsRef.current,
+              ...externalSourceDiagnosticsRef.current,
+              ...externalPhysicalSourceDiagnosticsRef.current,
+              ...externalAssetDiagnosticsRef.current,
+            ]);
       if (outcome !== 'closed' && outcome !== 'superseded') setDiagnostics(diagnostics);
       const message =
         outcome === 'complete'

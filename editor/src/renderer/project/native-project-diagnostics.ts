@@ -151,7 +151,10 @@ function publishStage1(reply: NativeProjectValidationResponse) {
   notify();
 }
 
-export function failNativeProjectValidation(message: string): void {
+export function failNativeProjectValidation(
+  message: string,
+  code = 'editor.native-validation.failed',
+): void {
   generation++;
   requested = JSON.stringify(identity());
   validationStatus = 'failed';
@@ -162,7 +165,7 @@ export function failNativeProjectValidation(message: string): void {
   downstream = [];
   diagnostics = [
     {
-      code: 'editor.native-validation.failed',
+      code,
       severity: 'error',
       path: '/',
       category: 'Native authoring validation',
