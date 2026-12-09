@@ -172,7 +172,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     feature = envelope('--project', str(feature_lab), 'entity', 'inspect', 'rooms',
                        'active-text-finish')
     assert feature['record']['label'] == 'Notice acknowledged'
-    assert feature['record']['data']['anchors'] == []
+    assert feature['record']['data']['stages'][0]['inline']['space'] == 'canvas-2d'
+    assert 'anchors' not in feature['record']['data']
     # Project selection and JSON output work on either side of a command path.
     after = envelope('entity', 'inspect', 'rooms', 'active-text-finish', '--project',
                      str(feature_lab))
@@ -241,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     inspect = ['entity', 'inspect', 'rooms', 'witness-room']
     value = envelope('--no-daemon', '--project', str(project), *inspect)
     assert value['collection'] == 'rooms' and value['id'] == 'witness-room'
-    assert value['record']['data']['anchors'] == []
+    assert value['record']['data']['stages'] == [{'inline': {'id': 'default', 'space': 'canvas-2d', 'nodes': []}}]
     assert envelope(*inspect, cwd=project / 'records/rooms') == value
     assert envelope('--project', '.', *inspect, cwd=project) == value
     assert envelope(*inspect, cwd=project) == value
@@ -263,7 +264,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
 
     proven = envelope('--project', str(project), *inspect, '--provenance')
     assert proven['provenance']['label'] == 'explicit'
-    assert proven['provenance']['data']['anchors'] == 'default'
+    assert proven['provenance']['data']['features'] == 'default'
+    assert proven['provenance']['data']['stages'][0]['inline']['id'] == 'explicit'
     human = run('--project', str(project), *inspect)
     assert human.returncode == 0 and json.loads(human.stdout) == value['record']
     missing = envelope('--project', str(root), *inspect, code=3)
@@ -461,8 +463,7 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     with (spatial / 'project.yaml').open('a', encoding='utf-8') as manifest:
         manifest.write('\nentrypoint:\n  kind: room\n  id: hall\n')
     room = spatial / 'records/rooms/hall.yaml'
-    with room.open('a', encoding='utf-8') as mounts:
-        mounts.write('  stages:\n    - slotId: world\n      stage: hall-world\n')
+    room.write_text('id: hall\nlabel: Hall\ndata:\n  displayName: Hall\n  stages:\n    - slotId: world\n      stage: hall-world\n', encoding='utf-8')
     stages = spatial / 'records/stages'
     compositions = spatial / 'records/compositions'
     stages.mkdir(exist_ok=True)

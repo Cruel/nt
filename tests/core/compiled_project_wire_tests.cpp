@@ -385,6 +385,21 @@ TEST_CASE("Stage-owned backdrop decodes a solid color, raster crop and camera co
         REQUIRE(region.cursor);
         CHECK(region.cursor->system == compiled::CursorSystemName::Pointer);
     }
+    SECTION("highlighted sub-envelope on an uncropped raster")
+    {
+        auto& node = document["stages"][0]["nodes"][2];
+        node.erase("sourceUv");
+        auto& region = node["inputRegions"][0];
+        region["shape"] = "rect";
+        region["rect"] = {{"x", 192}, {"y", 216}, {"width", 576}, {"height", 216}};
+        region["highlight"] = {{"kind", "default"}};
+        auto project = decode_compiled_project(document);
+        REQUIRE(project);
+        const auto& stage =
+            project.value().spatial()->stages.at(StageId::create("backdrop").value());
+        const auto& decoded = std::get<InputRegion>(stage.nodes[2].attachments[1]);
+        CHECK(decoded.source_uv == Rect{.1f, .2f, .3f, .2f});
+    }
     SECTION("reject crop outside raster")
     {
         document["stages"][0]["nodes"][2]["sourceUv"]["width"] = 1;

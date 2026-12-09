@@ -995,7 +995,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             // Named planar coverage is expressed in the displayed Visual's
             // local bounds. Preserve the raster crop for CPU alpha and
             // highlight sampling instead of interpreting it as the full image.
-            if (field(value, "sourceUv") && !mesh) {
+            if (!mesh && (field(value, "sourceUv") ||
+                          (named && (region.has_highlight() || region.sample_visual_alpha)))) {
                 const auto owner = std::ranges::find_if(result.attachments, [](const auto& a) {
                     return std::holds_alternative<core::Visual>(a);
                 });

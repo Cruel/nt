@@ -231,23 +231,31 @@ def main():
                     shutil.copy2(source_file, layout / source_file.name)
                 room = target / "records/rooms/starting-room.yaml"
                 edit(room, "traits: []", "traits:\n  - map-reader")
-                edit(room, "  displayName: Room starting-room\n",
-                     "  displayName: Room starting-room\n  background:\n"
-                     "    asset: pilot-room-backdrop\n")
+                edit(room, "        nodes: []\n",
+                     "        nodes:\n"
+                     "          - id: camera\n"
+                     "            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}\n"
+                     "          - id: background\n"
+                     "            plane: world-background\n"
+                     "            visual: {kind: image, image: pilot-room-backdrop}\n"
+                     "            bounds: {x: 0, \"y\": 0, width: 1920, height: 1080}\n"
+                     "            inputRegions:\n"
+                     "              - id: strip-hit\n"
+                     "                shape: rect\n"
+                     "                rect: {x: 192, \"y\": 216, width: 576, height: 216}\n"
+                     "                inputOrder: 0\n"
+                     "                highlight: {kind: default}\n")
                 with room.open("a", encoding="utf-8") as output:
                     output.write(
                         "  features:\n"
                         "    - id: strip\n      label: Status strip\n"
                         "      traits: []\n      localProperties: []\n"
                         "      defaultProperties: []\n      inventories: []\n"
-                        "  hotspots:\n"
-                        "    - id: strip-hit\n      label: Status strip\n"
-                        "      condition: always\n      inputOrder: 0\n"
-                        "      highlight:\n        kind: default\n"
-                        "      shape:\n        kind: rect\n"
-                        "        bounds:\n          x: 0.1\n          \"y\": 0.2\n"
-                        "          width: 0.3\n          height: 0.2\n"
-                        "      target:\n        kind: owner-feature\n        featureId: strip\n"
+                        "  regionBindings:\n"
+                        "    - slotId: default\n"
+                        "      node: {compositionInstances: [], terminal: [background]}\n"
+                        "      regionId: strip-hit\n"
+                        "      target: {kind: owner-feature, featureId: strip}\n"
                     )
                 edit(target / "records/maps/overview.yaml", "data: {}",
                      "data:\n  locations:\n"
@@ -474,7 +482,9 @@ def main():
                 assert shared["traits"] and shared["archetypes"], name
                 assert shared["resources"]["layouts"] and \
                        shared["resources"]["materialInterfaces"], name
-                assert shared["definitions"]["rooms"][0]["hotspots"], name
+                assert wire["roomStageMounts"]["starting-room"][0]["regionBindings"], name
+                stage = next(s for s in wire["stages"] if s["id"] == "room:starting-room:default")
+                assert any(n.get("inputRegions") for n in stage["nodes"]), name
                 assert shared["definitions"]["maps"][0]["locations"], name
                 assert shared["inventories"] == [] and shared["settings"]["inventory"], name
             if name == "feature-lab":
