@@ -57,6 +57,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/spatial_math.hpp
     engine/include/noveltea/core/spatial_region_coverage.hpp
     engine/include/noveltea/core/spatial_stage.hpp
+    engine/include/noveltea/core/stage_controller_input.hpp
     engine/include/noveltea/core/stage_motion.hpp
     engine/include/noveltea/core/stage_node_key.hpp
     engine/include/noveltea/core/strong_id.hpp
@@ -352,6 +353,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/game_host.hpp
     engine/src/host/host_input_router.cpp
     engine/src/host/host_input_router.hpp
+    engine/src/host/stage_controller_clock.hpp
     engine/src/host/host_lifecycle_contracts.hpp
     engine/src/host/layout_composition.hpp
     engine/src/host/layout_realization_contracts.hpp

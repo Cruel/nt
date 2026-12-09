@@ -8,6 +8,95 @@
 namespace noveltea::host {
 namespace {
 
+using ControllerKey = core::StageControllerKey;
+
+[[nodiscard]] ControllerKey keyboard_controller_key(SDL_Keycode key) noexcept
+{
+    if (key >= SDLK_A && key <= SDLK_Z)
+        return static_cast<ControllerKey>(static_cast<unsigned>(ControllerKey::A) + key - SDLK_A);
+    if (key >= SDLK_0 && key <= SDLK_9)
+        return static_cast<ControllerKey>(static_cast<unsigned>(ControllerKey::Digit0) + key -
+                                          SDLK_0);
+    if (key >= SDLK_F1 && key <= SDLK_F12)
+        return static_cast<ControllerKey>(static_cast<unsigned>(ControllerKey::F1) + key - SDLK_F1);
+    switch (key) {
+    case SDLK_LEFT:
+        return ControllerKey::Left;
+    case SDLK_RIGHT:
+        return ControllerKey::Right;
+    case SDLK_UP:
+        return ControllerKey::Up;
+    case SDLK_DOWN:
+        return ControllerKey::Down;
+    case SDLK_SPACE:
+        return ControllerKey::Space;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        return ControllerKey::Enter;
+    case SDLK_TAB:
+        return ControllerKey::Tab;
+    case SDLK_BACKSPACE:
+        return ControllerKey::Backspace;
+    case SDLK_ESCAPE:
+        return ControllerKey::Escape;
+    case SDLK_LSHIFT:
+    case SDLK_RSHIFT:
+        return ControllerKey::Shift;
+    case SDLK_LCTRL:
+    case SDLK_RCTRL:
+        return ControllerKey::Ctrl;
+    case SDLK_LALT:
+    case SDLK_RALT:
+        return ControllerKey::Alt;
+    case SDLK_HOME:
+        return ControllerKey::Home;
+    case SDLK_END:
+        return ControllerKey::End;
+    case SDLK_PAGEUP:
+        return ControllerKey::PageUp;
+    case SDLK_PAGEDOWN:
+        return ControllerKey::PageDown;
+    default:
+        return ControllerKey::Unknown;
+    }
+}
+
+[[nodiscard]] ControllerKey gamepad_controller_key(std::uint8_t button) noexcept
+{
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH:
+        return ControllerKey::GamepadSouth;
+    case SDL_GAMEPAD_BUTTON_EAST:
+        return ControllerKey::GamepadEast;
+    case SDL_GAMEPAD_BUTTON_WEST:
+        return ControllerKey::GamepadWest;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        return ControllerKey::GamepadNorth;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        return ControllerKey::GamepadDpadUp;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        return ControllerKey::GamepadDpadDown;
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        return ControllerKey::GamepadDpadLeft;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+        return ControllerKey::GamepadDpadRight;
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        return ControllerKey::GamepadL1;
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        return ControllerKey::GamepadR1;
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+        return ControllerKey::GamepadL3;
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+        return ControllerKey::GamepadR3;
+    case SDL_GAMEPAD_BUTTON_START:
+        return ControllerKey::GamepadStart;
+    case SDL_GAMEPAD_BUTTON_BACK:
+        return ControllerKey::GamepadSelect;
+    default:
+        return ControllerKey::Unknown;
+    }
+}
+
 [[nodiscard]] bool is_pointer_event(NormalizedHostEventKind kind) noexcept
 {
     switch (kind) {
@@ -137,6 +226,7 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
     case SDL_EVENT_KEY_UP:
         normalized.kind = event.type == SDL_EVENT_KEY_DOWN ? NormalizedHostEventKind::KeyDown
                                                            : NormalizedHostEventKind::KeyUp;
+        normalized.controller_key = keyboard_controller_key(event.key.key);
         if (event.key.key == SDLK_ESCAPE)
             normalized.key = NormalizedHostKey::Escape;
         else if (event.key.key == SDLK_F10)
@@ -148,11 +238,25 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         // The standard East/Back gamepad action shares Escape's shell-stack routing.
-        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST) {
+        normalized.controller_key = gamepad_controller_key(event.gbutton.button);
+        if (normalized.controller_key != ControllerKey::Unknown) {
             normalized.kind = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
                                   ? NormalizedHostEventKind::KeyDown
                                   : NormalizedHostEventKind::KeyUp;
+        }
+        if (event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)
             normalized.key = NormalizedHostKey::Escape;
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        // SDL exposes analog triggers as axes. Normalize them to digital held
+        // state at the midpoint; the controller router handles edge deduplication.
+        if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
+            event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+            normalized.controller_key = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER
+                                            ? ControllerKey::GamepadL2
+                                            : ControllerKey::GamepadR2;
+            normalized.kind = event.gaxis.value >= 16384 ? NormalizedHostEventKind::KeyDown
+                                                         : NormalizedHostEventKind::KeyUp;
         }
         break;
     case SDL_EVENT_TEXT_INPUT:

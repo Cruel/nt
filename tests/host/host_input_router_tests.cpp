@@ -77,6 +77,7 @@ TEST_CASE("gamepad East button uses the same typed shell Escape route")
     const auto normalized = normalize_host_event(event, {});
     CHECK(normalized.kind == NormalizedHostEventKind::KeyDown);
     CHECK(normalized.key == NormalizedHostKey::Escape);
+    CHECK(normalized.controller_key == core::StageControllerKey::GamepadEast);
 
     HostInputRouter router;
     const auto presentation = test_presentation();
@@ -86,6 +87,103 @@ TEST_CASE("gamepad East button uses the same typed shell Escape route")
     CHECK(std::holds_alternative<RouteSystemEscapeAction>(routed.tooling_actions.front()));
     event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
     CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyUp);
+}
+
+TEST_CASE("Stage Controller input vocabulary normalizes every supported SDL key")
+{
+    using Key = core::StageControllerKey;
+    const std::array navigation{
+        std::pair{SDLK_LEFT, "left"},
+        std::pair{SDLK_RIGHT, "right"},
+        std::pair{SDLK_UP, "up"},
+        std::pair{SDLK_DOWN, "down"},
+        std::pair{SDLK_SPACE, "space"},
+        std::pair{SDLK_RETURN, "enter"},
+        std::pair{SDLK_TAB, "tab"},
+        std::pair{SDLK_BACKSPACE, "backspace"},
+        std::pair{SDLK_ESCAPE, "escape"},
+        std::pair{SDLK_LSHIFT, "shift"},
+        std::pair{SDLK_RSHIFT, "shift"},
+        std::pair{SDLK_LCTRL, "ctrl"},
+        std::pair{SDLK_RCTRL, "ctrl"},
+        std::pair{SDLK_LALT, "alt"},
+        std::pair{SDLK_RALT, "alt"},
+        std::pair{SDLK_HOME, "home"},
+        std::pair{SDLK_END, "end"},
+        std::pair{SDLK_PAGEUP, "page_up"},
+        std::pair{SDLK_PAGEDOWN, "page_down"},
+        std::pair{SDLK_KP_ENTER, "enter"},
+    };
+    const auto keyboard = [&](SDL_Keycode code, std::string_view name) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = code;
+        const auto down = normalize_host_event(event, {});
+        CHECK(down.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(core::stage_controller_key_name(down.controller_key) == name);
+        CHECK(core::stage_controller_key_from_name(name) == down.controller_key);
+        event.type = SDL_EVENT_KEY_UP;
+        const auto up = normalize_host_event(event, {});
+        CHECK(up.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(up.controller_key == down.controller_key);
+    };
+    for (const auto& [code, name] : navigation)
+        keyboard(code, name);
+    for (SDL_Keycode code = SDLK_A; code <= SDLK_Z; ++code)
+        keyboard(code, std::string(1, static_cast<char>('a' + code - SDLK_A)));
+    for (SDL_Keycode code = SDLK_0; code <= SDLK_9; ++code)
+        keyboard(code, std::string(1, static_cast<char>('0' + code - SDLK_0)));
+    for (SDL_Keycode code = SDLK_F1; code <= SDLK_F12; ++code)
+        keyboard(code, "f" + std::to_string(code - SDLK_F1 + 1));
+
+    const std::array gamepad{
+        std::pair{SDL_GAMEPAD_BUTTON_SOUTH, "gamepad_south"},
+        std::pair{SDL_GAMEPAD_BUTTON_EAST, "gamepad_east"},
+        std::pair{SDL_GAMEPAD_BUTTON_WEST, "gamepad_west"},
+        std::pair{SDL_GAMEPAD_BUTTON_NORTH, "gamepad_north"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_UP, "gamepad_dpad_up"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_DOWN, "gamepad_dpad_down"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_LEFT, "gamepad_dpad_left"},
+        std::pair{SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "gamepad_dpad_right"},
+        std::pair{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "gamepad_l1"},
+        std::pair{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "gamepad_r1"},
+        std::pair{SDL_GAMEPAD_BUTTON_LEFT_STICK, "gamepad_l3"},
+        std::pair{SDL_GAMEPAD_BUTTON_RIGHT_STICK, "gamepad_r3"},
+        std::pair{SDL_GAMEPAD_BUTTON_START, "gamepad_start"},
+        std::pair{SDL_GAMEPAD_BUTTON_BACK, "gamepad_select"},
+    };
+    for (const auto& [button, name] : gamepad) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        event.gbutton.button = static_cast<Uint8>(button);
+        const auto down = normalize_host_event(event, {});
+        CHECK(down.kind == NormalizedHostEventKind::KeyDown);
+        CHECK(core::stage_controller_key_name(down.controller_key) == name);
+        CHECK(core::stage_controller_key_from_name(name) == down.controller_key);
+        event.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+        const auto up = normalize_host_event(event, {});
+        CHECK(up.kind == NormalizedHostEventKind::KeyUp);
+        CHECK(up.controller_key == down.controller_key);
+    }
+    for (const auto& [axis, key] :
+         std::array{std::pair{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, Key::GamepadL2},
+                    std::pair{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, Key::GamepadR2}}) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+        event.gaxis.axis = static_cast<Uint8>(axis);
+        event.gaxis.value = 16384;
+        CHECK(normalize_host_event(event, {}).controller_key == key);
+        CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyDown);
+        event.gaxis.value = 16383;
+        CHECK(normalize_host_event(event, {}).kind == NormalizedHostEventKind::KeyUp);
+    }
+    CHECK(core::stage_controller_key_from_name("SDL_SCANCODE_A") == Key::Unknown);
+    CHECK(core::stage_controller_key_from_name("F10") == Key::Unknown);
+    for (std::size_t i = 1; i < static_cast<std::size_t>(Key::Count); ++i) {
+        const auto key = static_cast<Key>(i);
+        CHECK_FALSE(core::stage_controller_key_name(key).empty());
+        CHECK(core::stage_controller_key_from_name(core::stage_controller_key_name(key)) == key);
+    }
 }
 
 TEST_CASE("HostInputRouter orders debug RuntimeUI and typed runtime admission")
