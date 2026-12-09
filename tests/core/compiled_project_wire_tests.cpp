@@ -2277,11 +2277,15 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto document = fixture("interaction-program");
         auto* background = room_stage_node(document, "start", "background");
         REQUIRE(background);
-        auto* second = path_member(*background, {"inputRegions", "1"});
-        REQUIRE(second != nullptr);
-        (*second)["id"] = "inspect-door";
+        auto* regions = path_member(*background, {"inputRegions"});
+        REQUIRE(regions != nullptr);
+        REQUIRE(regions->size() >= 2);
+        const auto duplicate = regions->at(0);
+        regions->push_back(duplicate);
         auto result = noveltea::core::decode_compiled_project(document, "hotspot-duplicate.json");
         REQUIRE_FALSE(result);
+        for (const auto& diagnostic : result.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
         CHECK(has_code(result.error(), "spatial.invalid_input_region"));
     }
 
@@ -2343,9 +2347,13 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         auto* background = room_stage_node(room, "start", "background");
         REQUIRE(background != nullptr);
         background->erase("visual");
+        background->erase("materialApplication");
+        background->erase("sourceUv");
         auto room_result =
             noveltea::core::decode_compiled_project(room, "hotspot-room-source.json");
         REQUIRE_FALSE(room_result);
+        for (const auto& diagnostic : room_result.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
         CHECK(has_code(room_result.error(), "spatial.invalid_region_highlight_owner"));
 
         auto interactable = fixture("interaction-program");

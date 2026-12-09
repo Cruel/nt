@@ -4,6 +4,9 @@
 #include <noveltea/core/message_realization.hpp>
 #include <noveltea/core/property_resolver.hpp>
 #include <noveltea/presentation/room_presentation.hpp>
+#include <noveltea/presentation/runtime_presentation.hpp>
+#include <noveltea/presentation/room_stage_projection.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 #include <noveltea/core/save_state.hpp>
 #include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/runtime/runtime_world.hpp>
@@ -306,25 +309,24 @@ TEST_CASE("native SaveState projects all typed Property overrides")
 
 TEST_CASE("owner-local Property overrides survive save encode decode and restore")
 {
-    const auto project =
-        load_fixture("trait-properties-localization.json", [](nlohmann::json& document) {
-            document["properties"].push_back(
-                {{"id", "local-state"},
-                 {"label", "Local state"},
-                 {"description", ""},
-                 {"type", "boolean"},
-                 {"nullable", false},
-                 {"enumValues", nlohmann::json::array()},
-                 {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
-                 {"scope", "identity"}});
-            auto& rooms = document["definitions"]["rooms"];
-            const auto start =
-                std::find_if(rooms.begin(), rooms.end(),
-                             [](const nlohmann::json& room) { return room["id"] == "start"; });
-            REQUIRE(start != rooms.end());
-            (*start)["propertyAssignments"].push_back(
-                {{"propertyId", "local-state"}, {"value", true}});
+    const auto project = load_fixture("trait-properties-localization.json", [](nlohmann::json&
+                                                                                   document) {
+        document["properties"].push_back(
+            {{"id", "local-state"},
+             {"label", "Local state"},
+             {"description", ""},
+             {"type", "boolean"},
+             {"nullable", false},
+             {"enumValues", nlohmann::json::array()},
+             {"owner", {{"kind", "room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+             {"scope", "identity"}});
+        auto& rooms = document["definitions"]["rooms"];
+        const auto start = std::find_if(rooms.begin(), rooms.end(), [](const nlohmann::json& room) {
+            return room["id"] == "start";
         });
+        REQUIRE(start != rooms.end());
+        (*start)["propertyAssignments"].push_back({{"propertyId", "local-state"}, {"value", true}});
+    });
     auto state = make_state(project);
     PropertyResolver properties(project, state);
     const PropertyOwnerRef owner{id<RoomId>("start")};
@@ -1211,30 +1213,20 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
         });
         REQUIRE(room != rooms.end());
         (*room)["scriptHooks"] = nlohmann::json::array();
-        (*room)["cast"] =
-            nlohmann::json::array({{{"id", "hero-cast"},
-                                    {"character", {{"kind", "character"}, {"id", "hero"}}},
-                                    {"condition", {{"kind", "always"}}},
-                                    {"placementId", "key-placement"},
-                                    {"profileId", nullptr},
-                                    {"poseId", nullptr},
-                                    {"expressionId", nullptr},
-                                    {"appearanceId", nullptr},
-                                    {"idleId", nullptr},
-                                    {"visible", true},
-                                    {"order", 1024}}});
-        (*room)["environments"] = nlohmann::json::array(
-            {{{"id", "rain"},
-              {"condition", {{"kind", "always"}}},
-              {"visual", {{"kind", "image"}, {"image", {{"id", "image-main"}, {"kind", "asset"}}}}},
-              {"material", {{"id", "sprite-material"}, {"kind", "material"}}},
-              {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-              {"plane", "world-overlay"},
-              {"order", 4},
-              {"clock", "gameplay"},
-              {"scrollPerSecond", {{"x", 0.0}, {"y", 0.1}}},
-              {"opacity", 0.6},
-              {"visible", true}}});
+        auto stage = std::ranges::find_if(document["stages"], [](const auto& value) {
+            return value["id"] == "room:start:default";
+        });
+        REQUIRE(stage != document["stages"].end());
+        (*stage)["cast"] = nlohmann::json::parse(R"([
+            {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
+                "condition":{"kind":"always"}}
+        ])");
+        (*stage)["nodes"].push_back(nlohmann::json::parse(R"({
+            "id":"rain","visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+            "materialApplication":{"material":{"kind":"material","id":"sprite-material"},"parameters":[],"textures":[]},
+            "bounds":{"x":0,"y":0,"width":1920,"height":1080},"plane":"world-overlay",
+            "painterOrder":4,"visualClock":"gameplay","scrollPerSecond":[0,0.1],"visualOpacity":0.6
+        })"));
     });
     auto state = make_state(project);
     FlowExecutor flow(project, state);
@@ -1243,9 +1235,42 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
     REQUIRE(state.move_character(project, id<CharacterId>("hero"),
                                  compiled::RoomLocation{id<RoomId>("start")}));
     const auto before = resolve_room(project, state);
-    REQUIRE(before.environments.size() == 1);
-    REQUIRE(before.actors.size() == 1);
-    CHECK(before.actors.front().idle == id<CharacterIdleId>("breathing"));
+    const auto inspect_loop = [&](SessionState& session, const ResolvedRoomPresentation& room) {
+        RuntimeWorld world(project, session);
+        StageOccurrences previous;
+        StageProjectionTransaction transaction{previous};
+        auto publication =
+            PresentationProjector::prepare(project, world, session, &room, nullptr, &transaction);
+        REQUIRE(publication);
+        REQUIRE(transaction.candidate);
+        const auto& snapshot = transaction.candidate->snapshot();
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.key.address.terminal.size() == 1 &&
+                    node.key.address.terminal.front().text() == "rain")
+                    for (const auto& attachment : node.attachments)
+                        if (const auto* visual = std::get_if<Visual>(&attachment)) {
+                            CHECK(visual->scroll_per_second.y == Catch::Approx(0.1));
+                            CHECK(visual->clock == LayoutClockDomain::Gameplay);
+                            REQUIRE(visual->color);
+                            CHECK(visual->color->a == Catch::Approx(0.6));
+                            return;
+                        }
+        FAIL("authored Stage loop was not mounted");
+    };
+    const auto check_idle = [&](SessionState& session, const ResolvedRoomPresentation& resolved) {
+        RuntimeWorld world(project, session);
+        auto owner = session.current_room_presentation_owner();
+        REQUIRE(owner);
+        auto visuals =
+            build_stage_cast_visuals(project, world, session, *owner, resolved.stage_drafts);
+        REQUIRE(visuals);
+        REQUIRE(visuals.value().size() == 1);
+        REQUIRE(visuals.value().front().actor.idle);
+        CHECK(visuals.value().front().actor.idle->id == id<CharacterIdleId>("breathing"));
+    };
+    inspect_loop(state, before);
+    check_idle(state, before);
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
@@ -1253,11 +1278,8 @@ TEST_CASE("immutable Room loops and Character idles reconstruct after load witho
     auto restored = test_support::restore_session(project, saved.value());
     REQUIRE(restored);
     const auto after = resolve_room(project, restored.value());
-    REQUIRE(after.environments.size() == 1);
-    CHECK(after.environments.front().environment == id<RoomEnvironmentId>("rain"));
-    CHECK(after.environments.front().scroll_per_second.y == Catch::Approx(0.1));
-    REQUIRE(after.actors.size() == 1);
-    CHECK(after.actors.front().idle == id<CharacterIdleId>("breathing"));
+    inspect_loop(restored.value(), after);
+    check_idle(restored.value(), after);
 }
 
 TEST_CASE("save preflight permits logical blockers and rejects unsafe session states")

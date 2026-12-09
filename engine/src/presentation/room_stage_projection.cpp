@@ -852,6 +852,36 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                     if (found == authored.stages.end())
                         continue;
                     auto stage = found->second;
+                    // Room-facing focus addresses survive the atomic Stage cutover.
+                    // Qualify aliases with the declaring Room mount, even when the
+                    // occurrence itself belongs to a continuous Stage.
+                    if (room.room && stage.space == StageSpace::Canvas2D) {
+                        const StageMountKey room_key{room.owner, mount.slot};
+                        for (const auto& claim : mount.slot_claims)
+                            aliases.emplace(
+                                StageNodeKey{
+                                    room_key,
+                                    {{}, {stage_semantic_node("placement", claim.placement)}}},
+                                StageNodeKey{key, {{}, claim.node}});
+                        const auto anchors = [&](const auto& self,
+                                                 const std::vector<StageNode>& nodes,
+                                                 StageNodePath parent) -> void {
+                            for (const auto& node : nodes) {
+                                auto path = parent;
+                                path.push_back(node.id);
+                                if (node.anchor)
+                                    if (const auto id = RoomAnchorId::create(node.id.text()); id)
+                                        aliases.emplace(
+                                            StageNodeKey{
+                                                room_key,
+                                                {{}, {stage_semantic_node("anchor", id.value())}}},
+                                            StageNodeKey{key, {{}, path}});
+                                self(self, node.children, std::move(path));
+                            }
+                        };
+                        anchors(anchors, stage.nodes, {});
+                    }
+
                     // Scene/Dialogue-scoped desired occurrences are not part of
                     // the authored Stage. Project them into the primary Canvas
                     // without mutating the Stage definition or duplicating its
@@ -1168,6 +1198,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                     selectors[actual].push_back(
                                         {*entry.material_owner,
                                          InteractableMaterialOccurrence{entry.interactable}});
+                                    if (entry.material_definition)
+                                        selectors[actual].push_back(
+                                            {*entry.material_owner,
+                                             InteractableDefinitionMaterialOccurrence{
+                                                 *entry.material_definition}});
                                 }
                                 anchor->children.push_back(std::move(node));
                             }
@@ -1503,6 +1538,26 @@ RoomStageProjection::semantic_hotspot_target(const StageSnapshot& stages,
                                              const RuntimePresentationSnapshot& metadata,
                                              const SpatialHitResult& hit)
 {
+    if (metadata.current_room && metadata.mode == PresentationRuntimeMode::Room)
+        for (const auto& stage : stages.stages) {
+            const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
+            if ((!owner || owner->room != *metadata.current_room) &&
+                !std::holds_alternative<ContinuousStagePresentationOwner>(stage.key.owner))
+                continue;
+            if (!std::ranges::any_of(stage.outputs, [](const auto& output) {
+                    const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+                    return viewport && viewport->visible && viewport->admits_input;
+                }))
+                continue;
+            const auto node =
+                std::ranges::find(stage.nodes, hit.node, &MountedStageNode::occurrence);
+            if (node == stage.nodes.end() || !stage_node_visible(stage, *node))
+                continue;
+            for (const auto& attachment : node->attachments)
+                if (const auto* region = std::get_if<InputRegion>(&attachment);
+                    region && region->id == hit.region && region->admits_input && region->target)
+                    return region->target;
+        }
     const auto* hotspot = semantic_hotspot(stages, metadata, hit);
     return hotspot ? std::optional{hotspot->target} : std::nullopt;
 }

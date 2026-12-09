@@ -810,12 +810,16 @@ public:
 };
 
 template<class T>
-concept HasPublicBeginDispatchTransaction =
-    requires(T& value) { value.begin_dispatch_transaction(); };
+concept HasPublicBeginDispatchTransaction = requires(T& value)
+{
+    value.begin_dispatch_transaction();
+};
 
 template<class T>
-concept HasPublicSettleDispatchTransaction =
-    requires(T& value) { value.settle_dispatch_transaction(); };
+concept HasPublicSettleDispatchTransaction = requires(T& value)
+{
+    value.settle_dispatch_transaction();
+};
 
 enum class DispatchArtifactKind {
     Publication,
@@ -3079,29 +3083,28 @@ TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen r
         document["stages"] = nlohmann::json::parse(R"([
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
             {"id":"camera","camera":{"projection":"canvas-2d"}},
-            {"id":"near","transform":{"position":[10,10,0]}},
-            {"id":"far","transform":{"position":[100000,0,0]}}
+            {"id":"near","transform":{"position":[10,10,0]},"bounds":{"x":0,"y":0,"width":192,"height":108}},
+            {"id":"far","transform":{"position":[1700,0,0]},"bounds":{"x":0,"y":0,"width":192,"height":108},"painterOrder":1,"motion":{"track":{"kind":"motion-track","id":"offscreen"}}}
           ],"outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
                         "target":{"kind":"viewport"}}]}
         ])");
         document["roomStageMounts"] = nlohmann::json::parse(R"({
           "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
-                    "slotClaims":[{"node":["near"],"placementId":"key-placement"}]}],
+                    "slotClaims":[{"node":["near"],"placementId":"key-placement","occupants":[{"id":"key","interactable":{"kind":"interactable","id":"key"},"condition":{"kind":"always"},"visible":true}]}]}],
           "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
-                   "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}]
+                   "slotClaims":[{"node":["far"],"placementId":"coin-placement","occupants":[{"id":"coin","interactable":{"kind":"interactable","id":"coin"},"condition":{"kind":"always"},"visible":true}]}]}],
+          "tower":[]
         })");
+        document["motionTracks"] = nlohmann::json::parse(R"([
+          {"id":"offscreen","durationMs":1000,"loop":"ping-pong","root":{"type":"keyframes","durationMs":1000,
+           "target":"self","property":"position","frames":[{"timeMs":0,"value":[100000,0,0]},{"timeMs":1000,"value":[100000,0,0]}]}}
+        ])");
         if (conflict)
             document["roomStageMounts"]["hall"][0]["slotClaims"][0]["node"][0] = "near";
         for (auto& instance : document["interactableInstances"])
             if (instance["id"] == "coin")
                 instance["location"] = {{"kind", "room"},
                                         {"room", {{"kind", "room"}, {"id", "hall"}}}};
-        for (auto& room : document["definitions"]["rooms"])
-            if (room["id"] == "hall")
-                room["interactables"] = nlohmann::json::parse(R"([
-                  {"id":"coin","interactable":{"kind":"interactable","id":"coin"},
-                   "placementId":"coin-placement","condition":{"kind":"always"},"visible":true,"order":0}
-                ])");
     };
     if (conflict) {
         std::ifstream input(
@@ -3167,24 +3170,18 @@ TEST_CASE("Continuous Stage claims project sibling presence and gate offscreen r
     CHECK(after.value().revision != offscreen.value().revision);
 }
 
-TEST_CASE("Sibling Room cast overrides Stage cast regardless of tracked Location",
+TEST_CASE("Continuous Stage cast resolves independently of tracked Location",
           "[reachability][spatial]")
 {
-    bool override = false;
     bool condition = true;
-    SECTION("Stage default") {}
-    SECTION("Room override") { override = true; }
-    SECTION("False Room override suppresses Stage default")
-    {
-        override = true;
-        condition = false;
-    }
+    SECTION("Stage cast visible") {}
+    SECTION("False Stage cast condition suppresses appearance") { condition = false; }
     Fixture fixture("interaction-program.json", {}, [&](auto& document) {
         document["definitions"]["characters"][0]["initialWorldState"]["location"] = {
             {"kind", "room"}, {"room", {{"kind", "room"}, {"id", "tower"}}}};
         document["stages"] = nlohmann::json::parse(R"([
           {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
-            {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"far"}
+            {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"far","bounds":{"x":0,"y":0,"width":192,"height":108}}
           ],"cast":[{"id":"default-hero","node":["far"],
                      "character":{"kind":"character","id":"hero"},"condition":{"kind":"always"}}],
             "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},
@@ -3193,21 +3190,12 @@ TEST_CASE("Sibling Room cast overrides Stage cast regardless of tracked Location
         document["roomStageMounts"] = nlohmann::json::parse(R"({
           "start":[{"slotId":"main","stage":{"kind":"stage","id":"shared"}}],
           "hall":[{"slotId":"main","stage":{"kind":"stage","id":"shared"},
-                   "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}]
+                   "slotClaims":[{"node":["far"],"placementId":"coin-placement"}]}],
+          "tower":[]
         })");
-        if (override)
-            for (auto& room : document["definitions"]["rooms"])
-                if (room["id"] == "hall") {
-                    room["cast"] = nlohmann::json::parse(R"([
-                      {"id":"room-hero","character":{"kind":"character","id":"hero"},
-                       "condition":{"kind":"always"},"placementId":"coin-placement",
-                       "profileId":null,"poseId":null,"expressionId":null,"appearanceId":null,
-                       "idleId":null,"visible":true,"order":0}
-                    ])");
-                    if (!condition)
-                        room["cast"][0]["condition"] = {{"kind", "not"},
-                                                        {"condition", {{"kind", "always"}}}};
-                }
+        if (!condition)
+            document["stages"][0]["cast"][0]["condition"] = {{"kind", "not"},
+                                                             {"condition", {{"kind", "always"}}}};
     });
     auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
@@ -3224,10 +3212,17 @@ TEST_CASE("Sibling Room cast overrides Stage cast regardless of tracked Location
         const auto found = std::ranges::find_if(bindings, is_hero);
         REQUIRE(found != bindings.end());
         const auto& actor = std::get<core::StageCharacterBinding>(found->second);
-        CHECK(actor.placement.has_value() == override);
-        if (override)
-            CHECK(actor.placement->room.text() == "hall");
+        CHECK_FALSE(actor.placement.has_value());
     }
+    auto navigated = dispatch_settled(
+        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
+    REQUIRE(navigated.diagnostics.empty());
+    REQUIRE(navigated.publication);
+    REQUIRE(navigated.publication->stages);
+    REQUIRE(navigated.publication->gameplay_ui.room);
+    CHECK(navigated.publication->gameplay_ui.room->room.text() == "hall");
+    CHECK(std::ranges::count_if(navigated.publication->stages->semantic_bindings, is_hero) ==
+          (condition ? 1 : 0));
 }
 
 TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets", "[spatial]")
@@ -3311,6 +3306,9 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         REQUIRE(navigated.publication->gameplay_ui.room);
         destination = navigated.publication->gameplay_ui.room->room;
         CHECK(destination->text() == "hall");
+        // The captured pointer is invalid after its owning Room is unmounted.
+        CHECK_FALSE(core::RoomStageProjection::semantic_hotspot_target(
+            *navigated.publication->stages, navigated.publication->presentation, *captured_hit));
     }
     {
         Fixture fixture("interaction-program.json");
@@ -3318,9 +3316,8 @@ TEST_CASE("Semantic replay of a Stage Hotspot ignores disposable visual offsets"
         REQUIRE(started.diagnostics.empty());
         REQUIRE(started.publication);
         REQUIRE(started.publication->stages);
-        // A saved pointer or stale occurrence is not a semantic replay input.
-        CHECK_FALSE(core::RoomStageProjection::semantic_hotspot_target(
-            *started.publication->stages, started.publication->presentation, *captured_hit));
+        // Replay carries the typed command, not the disposable pointer or
+        // session-local occurrence number.
         REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
         auto replayed = dispatch_settled(*fixture.session, recording.front());
         REQUIRE(replayed.diagnostics.empty());
@@ -3883,7 +3880,7 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     CHECK_FALSE(std::get<core::ViewportOutput>(detached_stage->outputs.front().target).visible);
     CHECK_FALSE(
         std::get<core::ViewportOutput>(detached_stage->outputs.front().target).admits_input);
-    CHECK(detached_stage->stage.text() == "room-5-start");
+    CHECK(detached_stage->stage.text() == "room:start:default");
     const auto foreground =
         std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
             const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);

@@ -193,11 +193,27 @@ TEST_CASE("typed Room entry commits visits presentation placements exits and tra
     CHECK(kernel->state().room_visit()->visit_index == 1);
     REQUIRE(kernel->refresh_room_presentation("en"));
     REQUIRE(kernel->room_presentation());
+    core::StageOccurrences occurrences;
+    core::StageProjectionTransaction stage_transaction{occurrences};
+    REQUIRE(kernel->refresh_scene_stage_presentations("en"));
     auto presentation = core::PresentationProjector::prepare(
-        project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation);
+        project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation,
+        &kernel->scene_stage_presentations(), &stage_transaction);
     REQUIRE(presentation);
-    REQUIRE(presentation.value().background);
-    CHECK(presentation.value().background->asset == id<core::AssetId>("image-main"));
+    REQUIRE(stage_transaction.candidate);
+    const auto& mounted = stage_transaction.candidate->snapshot().stages;
+    REQUIRE(mounted.size() == 1);
+    const auto background = std::ranges::find_if(mounted.front().nodes, [](const auto& node) {
+        return node.key.address.terminal == std::vector{id<core::StageNodeId>("background")};
+    });
+    REQUIRE(background != mounted.front().nodes.end());
+    const auto visual = std::ranges::find_if(background->attachments, [](const auto& attachment) {
+        return std::holds_alternative<core::Visual>(attachment);
+    });
+    REQUIRE(visual != background->attachments.end());
+    REQUIRE(std::get<core::Visual>(*visual).source);
+    CHECK(*std::get<core::Visual>(*visual).source ==
+          core::compiled::Visual{core::compiled::ImageVisual{id<core::AssetId>("image-main")}});
     const auto overlay = std::find_if(
         presentation.value().publication.layouts.begin(),
         presentation.value().publication.layouts.end(),
@@ -364,18 +380,14 @@ TEST_CASE("Room resolution composes overlapping Character and Interactable occup
     RuntimeFixture fixture;
     install_room_scripts(fixture);
     auto document = load_document("comprehensive.json");
-    room_document(document, "start")["cast"] =
-        nlohmann::json::array({{{"id", "hero-cast"},
-                                {"character", {{"kind", "character"}, {"id", "hero"}}},
-                                {"condition", {{"kind", "always"}}},
-                                {"placementId", "key-placement"},
-                                {"profileId", nullptr},
-                                {"poseId", nullptr},
-                                {"expressionId", nullptr},
-                                {"appearanceId", nullptr},
-                                {"idleId", nullptr},
-                                {"visible", true},
-                                {"order", 1024}}});
+    auto& stages = document["stages"];
+    auto stage = std::ranges::find_if(
+        stages, [](const auto& value) { return value["id"] == "room:start:default"; });
+    REQUIRE(stage != stages.end());
+    (*stage)["cast"] = nlohmann::json::parse(R"([
+      {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
+       "condition":{"kind":"always"}}
+    ])");
     document["resources"]["scripts"].push_back(
         {{"id", "room-compose"},
          {"source",
@@ -397,23 +409,22 @@ TEST_CASE("Room resolution composes overlapping Character and Interactable occup
     auto view = kernel->room_view("en");
     REQUIRE(view);
     REQUIRE(view.value().placements.size() == 1);
-    REQUIRE(view.value().placements.front().occupants.size() == 2);
-    const auto character =
-        std::find_if(view.value().placements.front().occupants.begin(),
-                     view.value().placements.front().occupants.end(), [](const auto& occupant) {
-                         return std::holds_alternative<core::compiled::CharacterInteractionSubject>(
-                             occupant.subject);
-                     });
-    const auto interactable = std::find_if(
-        view.value().placements.front().occupants.begin(),
-        view.value().placements.front().occupants.end(), [](const auto& occupant) {
-            return std::holds_alternative<core::compiled::InteractableInteractionSubject>(
-                occupant.subject);
-        });
-    REQUIRE(character != view.value().placements.front().occupants.end());
-    REQUIRE(interactable != view.value().placements.front().occupants.end());
-    CHECK(character->visible);
-    CHECK_FALSE(interactable->visible);
+    REQUIRE(view.value().placements.front().occupants.size() == 1);
+    CHECK(std::holds_alternative<core::compiled::InteractableInteractionSubject>(
+        view.value().placements.front().occupants.front().subject));
+    CHECK_FALSE(view.value().placements.front().occupants.front().visible);
+    REQUIRE(kernel->refresh_room_presentation("en"));
+    REQUIRE(kernel->room_presentation());
+    auto owner = kernel->state().current_room_presentation_owner();
+    REQUIRE(owner);
+    auto cast =
+        core::build_stage_cast_visuals(project, kernel->world(), kernel->state(), *owner,
+                                       kernel->room_presentation()->presentation.stage_drafts);
+    REQUIRE(cast);
+    REQUIRE(cast.value().size() == 1);
+    CHECK(cast.value().front().actor.character == id<core::CharacterId>("hero"));
+    CHECK(cast.value().front().actor.visible);
+    CHECK(cast.value().front().node == core::StageNodePath{id<core::StageNodeId>("key-placement")});
 }
 
 TEST_CASE("typed Room navigation preserves serialized atomic lifecycle order")
@@ -519,11 +530,29 @@ TEST_CASE("typed Room navigation preserves serialized atomic lifecycle order")
           core::RuntimeValue{std::int64_t{40}});
     REQUIRE(kernel->refresh_room_presentation("en"));
     REQUIRE(kernel->room_presentation());
+    core::StageOccurrences occurrences;
+    core::StageProjectionTransaction stage_transaction{occurrences};
+    REQUIRE(kernel->refresh_scene_stage_presentations("en"));
     auto hall_presentation = core::PresentationProjector::prepare(
-        project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation);
+        project, kernel->world(), kernel->state(), &kernel->room_presentation()->presentation,
+        &kernel->scene_stage_presentations(), &stage_transaction);
     REQUIRE(hall_presentation);
-    REQUIRE(hall_presentation.value().background);
-    CHECK(hall_presentation.value().background->fit == core::compiled::BackgroundFit::Contain);
+    REQUIRE(stage_transaction.candidate);
+    const auto& mounted = stage_transaction.candidate->snapshot().stages;
+    REQUIRE(mounted.size() == 1);
+    const auto background = std::ranges::find_if(mounted.front().nodes, [](const auto& node) {
+        return node.key.address.terminal == std::vector{id<core::StageNodeId>("background")};
+    });
+    REQUIRE(background != mounted.front().nodes.end());
+    const auto visual = std::ranges::find_if(background->attachments, [](const auto& attachment) {
+        return std::holds_alternative<core::Visual>(attachment);
+    });
+    REQUIRE(visual != background->attachments.end());
+    REQUIRE(std::get<core::Visual>(*visual).source);
+    CHECK(*std::get<core::Visual>(*visual).source ==
+          core::compiled::Visual{core::compiled::ImageVisual{id<core::AssetId>("image-main")}});
+    CHECK(std::get<core::Visual>(*visual).bounds == Rect{0, 0, 1920, 1080});
+    CHECK(std::get<core::Visual>(*visual).source_uv == Rect{0, 0, 1, 1});
 
     drive_to_room(*kernel, id<core::RoomId>("hall"));
     CHECK(kernel->gateway().global_property(id<core::PropertyId>("count")).value() ==
@@ -933,7 +962,8 @@ TEST_CASE("Continuous Stage save restores durable overrides without running Room
     ])");
     document["roomStageMounts"] = nlohmann::json::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"},"camera":"alternate"}],
-      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
+      "tower":[]
     })");
     auto project = decode_document(std::move(document), "continuous-save");
     auto created = test_support::create_execution_kernel(project, fixture.runtime);
@@ -1046,7 +1076,8 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     ])");
     document["roomStageMounts"] = nlohmann::json::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
-      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
+      "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
+      "tower":[]
     })");
     document["resources"]["scripts"].push_back(
         {{"id", "stage-hooks"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(

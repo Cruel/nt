@@ -149,7 +149,10 @@ capture_camera_focus(const RuntimePresentationSnapshot& snapshot, const CameraFo
                     return std::nullopt;
                 } else {
                     const auto* owner = std::get_if<CurrentRoomPresentationOwner>(&stage.key.owner);
-                    if (!owner || owner->room != value.room || snapshot.current_room != value.room)
+                    if (snapshot.current_room != value.room ||
+                        ((!owner || owner->room != value.room) &&
+                         !std::holds_alternative<ContinuousStagePresentationOwner>(
+                             stage.key.owner)))
                         return std::nullopt;
                     if constexpr (std::is_same_v<T, compiled::RoomPlacementRef>)
                         return StageNodeAddress{
@@ -161,7 +164,18 @@ capture_camera_focus(const RuntimePresentationSnapshot& snapshot, const CameraFo
             source);
         if (!address)
             continue;
+        // Semantic placement/anchor aliases are qualified by the active Room
+        // mount, not by the internal authored node ID or continuous owner.
         const auto* node = mounted_stage_node(graph, {stage.key, *address});
+        if (!node)
+            for (const auto& [alias, actual] : graph.operation_aliases) {
+                const auto* room = std::get_if<CurrentRoomPresentationOwner>(&alias.mount.owner);
+                if (!room || room->room != snapshot.current_room || alias.address != *address ||
+                    actual.mount != stage.key)
+                    continue;
+                node = mounted_stage_node(graph, actual);
+                break;
+            }
         if (!node || !node->canvas_bounds || !stage_node_visible(stage, *node))
             continue;
         auto evaluated = evaluate_stage(stage, graph.desired, {}, {});
