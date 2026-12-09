@@ -1057,13 +1057,15 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     print('Native CLI shader-compiler error parity and strict JSON passed.')
 
     shader_manifest = shader_root / 'project.yaml'
-    shader_manifest.write_text(shader_manifest.read_text().replace(
+    original_shader_manifest = shader_manifest.read_text()
+    shader_manifest.write_text(original_shader_manifest.replace(
         'distributionNotices: []',
         'distributionNotices:\n    - path: notes/DOESNOTEXIST.md'))
     mixed_shader = envelope('--project', str(shader_root), 'validate', code=6, timeout=180)
     assert {'WORKSPACE_SOURCE_READ', 'authoring.distribution-notice.invalid',
             'native.shader.contract_violation'} <= {
                 d['code'] for d in mixed_shader['diagnostics']}, mixed_shader
+    shader_manifest.write_text(original_shader_manifest)
 
     # A successful compile can still change a Material's reflected interface.
     # The same shared program may belong to several Materials with distinct
