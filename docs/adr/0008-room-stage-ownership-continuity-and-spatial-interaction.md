@@ -1,6 +1,6 @@
 # Room–Stage Ownership, Continuous Stage Lifetimes, Unified Spatial Interaction, and Transition Materials
 
-Status: proposed (Room–Stage ownership and authoring refactor; precedes Phase 4 `StageController`).
+Status: accepted (2026-12-09; #736 / #727). See the [certification ledger](../architecture/certifications/room-stage-certification.md) for tested revisions and explicit exclusions. Phase 4 `StageController` is unblocked.
 
 ## Decision
 

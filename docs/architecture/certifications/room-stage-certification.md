@@ -1,7 +1,16 @@
 # Room–Stage certification (#736 / #727)
 
-**Status: incomplete — not certified.** ADR 0008 remains proposed. Phase 4 is
-not unblocked by this ledger.
+**Accepted (2026-12-09, US Central).** The maintainer authorized closure of
+the Room–Stage milestone on `refactor/spatial-presentation` at implementation
+revision `c48bbc6de82b79304436c491df2d31c7e05ea5e4`, with Release CTest
+explicitly excluded and the full Debug run plus passing targeted retries
+accepted as the native qualification record. ADR 0008 is accepted and the
+Phase 4 implementation gate is unblocked.
+
+The evidence below preserves the actual tested revisions. This acceptance
+does not claim one clean full-suite run on the final implementation SHA,
+an exhaustive per-feature visual comparison against pre-cutover Feature Lab,
+or certification of skipped editor tests or other host platforms.
 
 ## Candidate source and fixture
 
@@ -44,7 +53,7 @@ All 43 existing test record files are unchanged by the atomic cutover.
 The following groups map their retained behavioral intent to the existing
 test records (suffixes denote flow or UI witnesses). The development CLI ran all 43 unchanged tests successfully (43 passed,
 0 blocked, failed or errored; report `build/issue-736-linux/feature-lab-ci-tests.json`).
-This establishes authored runtime test parity, not visual parity or final exact-revision qualification.
+This establishes authored runtime test parity. The later cold Feature Lab certification, including package export, real-player smoke, and CLI render witnesses, passed; the map does not claim a separate pixel-by-pixel comparison for every pre-cutover feature.
 
 | Behavior | Test records |
 | --- | --- |
@@ -58,16 +67,17 @@ This establishes authored runtime test parity, not visual parity or final exact-
 
 ## Six-axis matrix
 
-| Axis | Development evidence | Outstanding |
+| Axis | Verified behavioral evidence | Qualification provenance |
 | --- | --- | --- |
-| Save/load | `e-continuity`, `e-drop`: durable continuous owner/transform, fresh occurrences, exact placement, RNG and Room visits restored | `e-leases` confirms no additional lifecycle calls on restore; exact-revision domain/player qualification |
-| Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Exact-revision runtime suite |
-| Preview scrub | `room_stage_scrub.py`: actual focused presenter and static CLI absolute-time landmark samples, repeat equality, neutral drivers, no gameplay events, exact standalone Stage pixel parity; Composition render | Exact-revision qualification |
-| Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | `e-leases` confirms endpoint leases/ambient continuity, cancellation and skip/natural saved-state parity; exact-revision qualification pending |
-| Deterministic replay | Authored `drop-route`, `reachability`, `e-rollback`, `e-picking`, `e-click-replay`: restored/replayed Drops, guarded distant command, relocation, and tolerant Exit hit against logical rather than displaced visual geometry | Multi-aspect canonical visibility and distant-command replay passed; exact-revision runtime qualification |
-| Pause clocks | `e-track-pause`: live CameraTrack freezes during Gameplay pause, Unscaled ambient motion advances, resume progresses without catch-up and settles | Exact-revision qualification |
+| Save/load | `e-continuity`, `e-drop`: durable continuous owner/transform, fresh occurrences, exact placement, RNG and Room visits restored | `e-leases` confirms no additional lifecycle calls on restore; domain/player witnesses at recorded tested revisions |
+| Rollback | `e-rollback`: actual checkpoint replacement, Inventory/Location/Room/desired presentation equality and fresh Drop occurrence | Runtime suite and checkpoint witnesses at recorded tested revisions |
+| Preview scrub | `room_stage_scrub.py`: actual focused presenter and static CLI absolute-time landmark samples, repeat equality, neutral drivers, no gameplay events, exact standalone Stage pixel parity; Composition render | Focused scrub and runtime witnesses at recorded tested revisions |
+| Semantic skip | `e-transitions`: ordinary host input path, active barrier and settled destination checkpoint | `e-leases` confirms endpoint leases/ambient continuity, cancellation and skip/natural saved-state parity; runtime/player witnesses at recorded tested revisions |
+| Deterministic replay | Authored `drop-route`, `reachability`, `e-rollback`, `e-picking`, `e-click-replay`: restored/replayed Drops, guarded distant command, relocation, and tolerant Exit hit against logical rather than displaced visual geometry | Multi-aspect canonical visibility and distant-command replay passed; runtime and headless witnesses at recorded tested revisions |
+| Pause clocks | `e-track-pause`: live CameraTrack freezes during Gameplay pause, Unscaled ambient motion advances, resume progresses without catch-up and settles | Focused scrub and runtime witnesses at recorded tested revisions |
 
-Development evidence is not final qualification. Static CLI rendering cannot
+Development evidence retains its original build identities; it is accepted together
+with subsequent qualification and targeted regression checks. Static CLI rendering cannot
 prove a live Room transition or GPU lease retention.
 
 The focused scrub witness uses an admitted native prepared document and the
@@ -173,12 +183,12 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | --- | --- |
 | `python3 scripts/test-spatial-2d-baseline.py` | Passed (8 tests; includes synthetic matched-report gate checks) |
 | `git diff --check` | Passed during development |
-| Repository C++ format check | Passed (834 files, after correcting cutover formatting; rerun at final revision) |
-| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug and Release builds completed; Debug failed-case qualification pending (see below); Release CTest explicitly excluded at maintainer direction |
+| Repository C++ format check | Passed (834 files, at the full Debug qualification revision; subsequent changes formatted with clang-format 18.1.8) |
+| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug and Release builds completed; Debug: 1817/1817 passed across full run and targeted retries (see below); Release CTest explicitly excluded at maintainer direction |
 | Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and Debug/Release `ldd` passed; Release cache confirms `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF` |
-| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. CLI rendering matrix: 15/15 passed across original run and focused Room repair; final long CLI certifications pending |
-| Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
-| Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification using the Debug runtime described below; final revision repeat pending |
+| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. CLI rendering matrix: 15/15 passed across original run and focused Room repair; all six long CLI certifications passed |
+| Legacy-only and mixed-shape rejection | Passed with the corrected development CLI (recorded revision below) |
+| Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification; two additional E variants passed at the later player revision |
 | Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM editor preview build passed |
 | Matched-host historical/candidate performance | Passed: all 18 candidate trials and all 12 historical trials complete; timing and spatial counter gates green (see below) |
 
@@ -216,8 +226,7 @@ Additional local qualification (2026-12-09, Debian 12):
   It is not a passing qualification run. `native_authoring_contracts` passed
   on a standalone retry after the target finished. The migrated sandbox
   package passed independent real-player-equivalent sandbox capture: all
-  four corner pixels were exactly RGB (32, 64, 96). A full clean rerun is
-  still required. Report: `build/issue-736-linux/ctest-final.log`.
+  four corner pixels were exactly RGB (32, 64, 96). The subsequent full Debug run and all failed-case retries are recorded below. Report: `build/issue-736-linux/ctest-final.log`.
 - The initial native CTest run recorded 1722 passes and 91 failures. All 91
   original failures subsequently passed targeted reruns, including the 76
   domain/runtime/presentation/save/script/asset witnesses, four renderer
@@ -231,8 +240,8 @@ Additional local qualification (2026-12-09, Debian 12):
   `repair-render-tests.log`, `repair-render-smoke.log`,
   `repair-disk-validation-tests.log`, `repair-parity-validation.log`,
   `repair-cli-final.log`, and `repair-full-parity.log` in that same directory.
-  These incremental checks do not replace the final exact-revision full
-  native suite.
+  These are earlier incremental checks, superseded for acceptance by the
+  subsequent full Debug run and failed-case reconciliation.
 - Subsequent Debug qualification used runtime revision
   `79abf9af517a8fa716bcf2d1426092d211c80d81`. Build: 82/82 steps;
   repository policy and format checks passed. The full CTest run
@@ -246,8 +255,9 @@ Additional local qualification (2026-12-09, Debian 12):
   were repaired in `c48bbc6de`. The corrected CLI and native test
   executables built; shader validation cache, incremental validation
   coverage, shader dependency compiler and validation final-proof tests
-  all passed (4/4, 141.99 seconds). Six long CLI certifications are
-  being rerun sequentially without concurrent builds. Reports:
+  all passed (4/4, 141.99 seconds). All six long CLI certifications
+  subsequently passed sequentially without concurrent builds (2140.63
+  seconds total). Reports:
   `build/issue-736-linux/final-ctest-retry.log`,
   `final-gpu-retry.log`, `final-repairs-targeted.log`,
   and `final-repairs-long-cli.log`.
@@ -267,6 +277,27 @@ Additional local qualification (2026-12-09, Debian 12):
   `pnpm -C editor run engine:preview:build` WASM build completed
   successfully (`build/issue-736-linux/final-wasm-preview.log`).
   These builds precede the subsequent focused/validation-only fixes.
+- Final failed-case reconciliation: the 29 distinct failing test names in
+  `final-ctest-retry.log` exactly match the union of the 19 passing GPU
+  tests, four passing native/cache regression tests, and six passing long
+  CLI certifications. The other 1788 tests passed in the full Debug run.
+  Thus all 1817 registered tests have passing evidence across those runs,
+  with no unresolved failures in that set. The six final CLI tests were
+  focused rendering (197.20 s), focused Feature Lab (210.03 s), cold
+  Feature Lab (655.86 s), portable validation cache (361.39 s),
+  incremental validation (338.94 s), and dependency mutation (377.18 s).
+  No additional full-suite run was required for maintainer acceptance.
+  SHA-256 of the repaired Debug CLI:
+  `2092cec490e712f802fc63eee3c3002f9c0993e0a9565e24ec3bb7616068cfbd`;
+  Debug player:
+  `56d985dc07d888ce0bff561f22664ee154bff750b9a66d10af794355b42deb7d`;
+  Release CLI:
+  `ee9e49ed23934b81414190e96cab203ac47a9c651918ab5cb2457c5954610962`.
+  Release CTest is the explicit exclusion; the editor suite also had
+  282 skipped cases as recorded above. Nonfatal RmlUI exit-array warnings
+  observed during navigation remain an acknowledged limitation, not a
+  failed pixel or semantic assertion. Earlier package and benchmark hashes
+  remain tied to their original revisions.
 - The fresh historical benchmark leg completed on the same Linux runner
   using clean detached revision
   `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, GNU 12.2.0 Debug,
