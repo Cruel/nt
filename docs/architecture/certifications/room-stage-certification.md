@@ -174,12 +174,12 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | `python3 scripts/test-spatial-2d-baseline.py` | Passed (8 tests; includes synthetic matched-report gate checks) |
 | `git diff --check` | Passed during development |
 | Repository C++ format check | Passed (834 files, after correcting cutover formatting; rerun at final revision) |
-| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug build completed; native CTest qualification remains incomplete (see below); Release pending |
-| Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and `ldd` passed; Release viewport exclusion pending |
-| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. Remaining targets and exact-revision verification pending |
+| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug and Release builds completed; Debug failed-case qualification pending (see below); Release CTest explicitly excluded at maintainer direction |
+| Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and Debug/Release `ldd` passed; Release cache confirms `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF` |
+| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. CLI rendering matrix: 15/15 passed across original run and focused Room repair; final long CLI certifications pending |
 | Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
 | Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification using the Debug runtime described below; final revision repeat pending |
-| Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM build pending |
+| Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM editor preview build passed |
 | Matched-host historical/candidate performance | Passed: all 18 candidate trials and all 12 historical trials complete; timing and spatial counter gates green (see below) |
 
 The CI run at the cutover revision (`48227793422`) exposed a persisted
@@ -233,6 +233,40 @@ Additional local qualification (2026-12-09, Debian 12):
   `repair-cli-final.log`, and `repair-full-parity.log` in that same directory.
   These incremental checks do not replace the final exact-revision full
   native suite.
+- Subsequent Debug qualification used runtime revision
+  `79abf9af517a8fa716bcf2d1426092d211c80d81`. Build: 82/82 steps;
+  repository policy and format checks passed. The full CTest run
+  reported 1788 passes and 29 failures (1817 tests, 1844.64 seconds).
+  Nineteen failures were caused by the missing X11 display; a targeted
+  `xvfb-run -a ctest --test-dir build/issue-736-linux --tests-from-file
+  build/issue-736-linux/final-gpu-retry.txt --output-on-failure -j 1`
+  run (absolute list path supplied at execution) passed 19/19 in
+  67.27 seconds. Four CLI checks timed out during concurrent builds.
+  Focused Dialogue dependency closure and validation-cache regressions
+  were repaired in `c48bbc6de`. The corrected CLI and native test
+  executables built; shader validation cache, incremental validation
+  coverage, shader dependency compiler and validation final-proof tests
+  all passed (4/4, 141.99 seconds). Six long CLI certifications are
+  being rerun sequentially without concurrent builds. Reports:
+  `build/issue-736-linux/final-ctest-retry.log`,
+  `final-gpu-retry.log`, `final-repairs-targeted.log`,
+  and `final-repairs-long-cli.log`.
+- The CLI rendering matrix in `build/reports/spatial-736-cli-render-matrix`
+  produced 14 successful Room/Stage/Composition renders. The remaining
+  Feature Lab Room `dialogue-presentation-stage` failed focused
+  preparation on a query-only Character's missing Dialogue Pose.
+  The repaired CLI rendered this Room successfully at 320x180, 250 ms,
+  with no diagnostics (`feature-lab-room-dialogue-presentation-stage-retry.json`).
+  This is 15/15 across the two CLI revisions, not one exact-revision run.
+- The Linux Release build completed 2067/2067 steps in
+  `build/issue-736-release`, with
+  `NOVELTEA_ENABLE_EDITOR_VIEWPORT:BOOL=OFF`. Debug and Release ordinary
+  CLI dynamic-link closure contains only standard C/C++ runtime libraries
+  (no graphics libraries). Release CTest is explicitly excluded at the
+  maintainer's request; no Release CTest result is claimed. The
+  `pnpm -C editor run engine:preview:build` WASM build completed
+  successfully (`build/issue-736-linux/final-wasm-preview.log`).
+  These builds precede the subsequent focused/validation-only fixes.
 - The fresh historical benchmark leg completed on the same Linux runner
   using clean detached revision
   `c1c7a9667812106ca9ae496bea812ad50d6c01b7`, GNU 12.2.0 Debug,
