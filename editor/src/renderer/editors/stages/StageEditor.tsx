@@ -18,11 +18,14 @@ import {
   type ViewportTransform,
 } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { SpatialNodeActions } from './SpatialNodeActions';
 import {
   commitCanvasDrop,
+  commitExpandInlineStage,
+  expandedInlineStage,
   commitMountedCompositionInput,
   commitSpatialNodes,
   editSpatialChildren,
@@ -59,19 +62,35 @@ type CompositionViewportContext = {
 export function StageEditor({
   tab,
   composition,
+  inlineStageId,
+  onCloseInline,
 }: WorkbenchEditorProps & {
   composition?: CompositionViewportContext;
+  inlineStageId?: string;
+  onCloseInline?: () => void;
 }) {
   const { t } = useTranslation('workspace');
   const project = useProjectStore((state) => state.admittedProject);
-  const stageId = tab.resource?.entityId ?? '';
+  const stageId = inlineStageId ?? tab.resource?.entityId ?? '';
   const hotspotFocus = useHotspotFocusStore((state) => state.sessionsByTabId[tab.id]);
   useEffect(() => {
     if (!composition && project && stageId && !hotspotFocus)
       useHotspotFocusStore.getState().restoreStageVisual(tab.id, stageId);
   }, [composition, project, stageId, hotspotFocus, tab.id]);
   const collection = composition ? 'compositions' : 'stages';
-  const stage = project?.[collection][stageId];
+  const owner = useMemo(
+    () => spatialEditOwner(project, collection, stageId),
+    [project, collection, stageId],
+  );
+  const stage = owner?.record;
+  const hasShorthand = useMemo(() => {
+    if (!owner?.inlineData) return false;
+    try {
+      return expandedInlineStage(owner.inlineData).nodes.length !== owner.inlineData.nodes.length;
+    } catch {
+      return false;
+    }
+  }, [owner]);
   const space = composition?.space ?? (stage?.data.kind === 'stage' ? stage.data.space : undefined);
   const rootKind = composition ? 'composition-preview' : 'stage-preview';
   const compositionSpace = composition?.space;
@@ -335,12 +354,7 @@ export function StageEditor({
         .catch(() => undefined);
     };
     const unsubscribe = subscribeStageViewportEvents(lease.leaseId, (event) => {
-      if (
-        event.type === 'stage-viewport-hover' ||
-        event.type === 'room-viewport-selection' ||
-        event.type === 'room-viewport-semantic'
-      )
-        return;
+      if (event.type === 'stage-viewport-hover' || event.type === 'room-viewport-selection') return;
       const configuration = configRef.current;
       if (disposed || !configuration || event.configurationId !== configuration.configurationId)
         return;
@@ -617,7 +631,7 @@ export function StageEditor({
     pivotEnabled,
     snap,
   ]);
-  if (!composition && hotspotFocus?.stageVisual && project) {
+  if (!composition && hotspotFocus?.stageVisual?.baseline.origin.stageId === stageId && project) {
     return (
       <HotspotFocusWorkspace
         tabId={tab.id}
@@ -639,6 +653,31 @@ export function StageEditor({
       <header className="flex items-center justify-between border-b px-3 py-2 text-sm">
         <span className="font-medium">{stage.label}</span>
         <div className="flex items-center gap-2">
+          {onCloseInline && (
+            <button type="button" className="rounded px-2 py-1" onClick={onCloseInline}>
+              Back to Room
+            </button>
+          )}
+          {hasShorthand && edit && (
+            <button
+              type="button"
+              className="rounded px-2 py-1"
+              onClick={() => {
+                if (!owner?.inlineData) return;
+                void commitExpandInlineStage(stageId, owner.inlineData)
+                  .then((result) =>
+                    setError(
+                      result.ok ? null : (result.diagnostics[0]?.message ?? 'Expansion rejected.'),
+                    ),
+                  )
+                  .catch((reason) =>
+                    setError(reason instanceof Error ? reason.message : String(reason)),
+                  );
+              }}
+            >
+              Expand shorthand
+            </button>
+          )}
           {composition ? (
             <select
               aria-label="Preview space"
@@ -930,7 +969,7 @@ export function StageEditor({
               {error}
             </p>
           )}
-          {!composition && (
+          {!composition && !inlineStageId && (
             <StageOwnershipPanel stageId={stageId} disabled={!edit} onError={setError} />
           )}
           {selection ? (

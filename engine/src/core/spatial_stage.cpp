@@ -687,7 +687,8 @@ InputRegion lower_interactable_input_region(const compiled::InteractableInputReg
                        .hit_tolerance_px = region.hit_tolerance_px,
                        .mask_mode = region.mask_mode,
                        .mask_index = region.mask_index,
-                       .highlight = region.highlight};
+                       .highlight = region.highlight,
+                       .cursor = region.cursor};
     if (const auto* box = std::get_if<InputBox>(&region.shape))
         result.shape = *box;
     for (const auto& vertex : region.polygon)
@@ -935,6 +936,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         (canvas && node.transform.billboard != Billboard::None))
         return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
     bool camera_seen = false;
+    if (node.canvas_layout &&
+        (space == StageSpace::World3D || (!node.canvas_layout->screen && !node.canvas_bounds)))
+        return fail<void>("spatial.invalid_canvas_layout",
+                          "Canvas Layout requires Canvas2D and bounds in bounds mode");
     const Mesh* panel_mesh = nullptr;
     std::size_t mesh_count = 0;
     std::size_t layout_count = 0;
@@ -953,6 +958,16 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 (space && canvas != std::holds_alternative<Canvas2D>(camera->projection)))
                 return fail<void>("spatial.invalid_camera",
                                   "Duplicate, invalid, or cross-space Camera");
+            if (camera->canvas_containment) {
+                const auto& bounds = *camera->canvas_containment;
+                if (!std::holds_alternative<Canvas2D>(camera->projection) ||
+                    !std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||
+                    !std::isfinite(bounds.width) || !std::isfinite(bounds.height) ||
+                    bounds.width <= 0 || bounds.height <= 0)
+                    return fail<void>(
+                        "spatial.invalid_camera_containment",
+                        "Containment requires a Canvas Camera and positive finite bounds");
+            }
             camera_seen = true;
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -1277,9 +1292,54 @@ StageMountKey normalize_room_stage_mount(const SpatialDefinitions& spatial,
     return {owner, slot};
 }
 
-const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,
-                                        const StageMountSlotId& slot,
-                                        const StageNodeAddress& address)
+const std::vector<RoomStageMount>*
+room_configuration_mounts(const SpatialDefinitions& spatial, const RoomId& room,
+                          const compiled::RoomDefinition* configuration)
+{
+    if (configuration && configuration->spatial_configuration)
+        return &configuration->spatial_configuration->mounts;
+    const auto found = spatial.room_mounts.find(room);
+    return found == spatial.room_mounts.end() ? nullptr : &found->second;
+}
+
+const RoomStageMount* find_configured_continuous_mount(const SpatialDefinitions& spatial,
+                                                       const std::vector<RoomStageMount>* mounts,
+                                                       const StageId& stage)
+{
+    if (!mounts)
+        return nullptr;
+    const auto definition = spatial.stages.find(stage);
+    if (definition == spatial.stages.end() ||
+        definition->second.continuity != StageContinuity::Continuous)
+        return nullptr;
+    const auto mount = std::ranges::find(*mounts, stage, &RoomStageMount::stage);
+    return mount == mounts->end() ? nullptr : &*mount;
+}
+
+const std::vector<DropSurfaceClaim>*
+room_configuration_drop_surfaces(const SpatialDefinitions& spatial, const RoomId& room,
+                                 const compiled::RoomDefinition* configuration)
+{
+    if (configuration && configuration->spatial_configuration)
+        return &configuration->spatial_configuration->drop_surfaces;
+    const auto found = spatial.room_drop_surfaces.find(room);
+    return found == spatial.room_drop_surfaces.end() ? nullptr : &found->second;
+}
+
+StageMountKey normalize_configured_room_mount(const SpatialDefinitions& spatial,
+                                              const PresentationOwner& owner,
+                                              const RoomStageMount& mount)
+{
+    const auto stage = spatial.stages.find(mount.stage);
+    if ((std::holds_alternative<CurrentRoomPresentationOwner>(owner) ||
+         std::holds_alternative<RoomPresentationOwner>(owner)) &&
+        stage != spatial.stages.end() && stage->second.continuity == StageContinuity::Continuous)
+        return continuous_stage_mount_key(mount.stage);
+    return {owner, mount.slot};
+}
+
+const StageNode* find_room_stage_node(const SpatialDefinitions& spatial, const RoomId& room,
+                                      const StageMountSlotId& slot, const StageNodeAddress& address)
 {
     if (!valid_stage_node_address(address))
         return nullptr;
@@ -1289,7 +1349,16 @@ const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const
     const auto mount = std::ranges::find(room_mounts->second, slot, &RoomStageMount::slot);
     if (mount == room_mounts->second.end())
         return nullptr;
-    const auto stage = spatial.stages.find(mount->stage);
+    return find_mounted_stage_node(spatial, *mount, address);
+}
+
+const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
+                                         const RoomStageMount& mount,
+                                         const StageNodeAddress& address)
+{
+    if (!valid_stage_node_address(address))
+        return nullptr;
+    const auto stage = spatial.stages.find(mount.stage);
     if (stage == spatial.stages.end())
         return nullptr;
     const auto find_path = [](const std::vector<StageNode>& roots, const StageNodePath& path) {
@@ -1314,8 +1383,39 @@ const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const
             return nullptr;
         nodes = &composition->second.nodes;
     }
-    const auto* target = find_path(*nodes, address.terminal);
+    return find_path(*nodes, address.terminal);
+}
+
+const StageNode* find_composition_mount(const SpatialDefinitions& spatial, const RoomId& room,
+                                        const StageMountSlotId& slot,
+                                        const StageNodeAddress& address)
+{
+    const auto* target = find_room_stage_node(spatial, room, slot, address);
     return target && target->composition ? target : nullptr;
+}
+
+bool StageOccurrences::bind_region_target(const StageNodeKey& key, const InputRegionId& region,
+                                          std::optional<compiled::ResolvedHotspotTarget> target,
+                                          bool admits_input)
+{
+    const auto occurrence = m_keys.find(key);
+    if (occurrence == m_keys.end())
+        return false;
+    const auto index = m_indices.find(occurrence->second);
+    if (index == m_indices.end())
+        return false;
+    auto& node = m_snapshot.stages[index->second.first].nodes[index->second.second];
+    for (auto& attachment : node.attachments) {
+        auto* input = std::get_if<InputRegion>(&attachment);
+        if (!input || input->id != region)
+            continue;
+        if (input->signal)
+            return false;
+        input->target = std::move(target);
+        input->admits_input = admits_input && input->target.has_value();
+        return true;
+    }
+    return false;
 }
 
 bool valid_continuous_stage_node(const SpatialDefinitions& spatial, const StageNodeKey& key)
@@ -1909,17 +2009,38 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     if (camera == stage.nodes.end())
         return fail<CanvasStageOutputFrame>("spatial.missing_camera", "Missing mounted Camera");
     const Canvas2D* projection = nullptr;
+    const Camera* authored_lens = nullptr;
     for (const auto& attachment : camera->attachments)
-        if (const auto* lens = std::get_if<Camera>(&attachment))
+        if (const auto* lens = std::get_if<Camera>(&attachment)) {
+            authored_lens = lens;
             projection = std::get_if<Canvas2D>(&lens->projection);
+        }
     if (workspace_view)
         projection = std::get_if<Canvas2D>(&workspace_view->projection);
     if (!projection)
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
     frame.camera_zoom = projection->zoom;
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
-    const auto& camera_world =
+    auto camera_world =
         workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
+    if (!workspace_view && authored_lens && authored_lens->canvas_containment) {
+        // Clamp the evaluated camera, not the authored transform. Runtime
+        // motion and desired poses use the same framing policy; editor
+        // workspace cameras remain deliberately unconstrained.
+        const compiled::WorldPresentationSpace space{
+            .size = {projection->reference_size.width, projection->reference_size.height},
+            .bounds = authored_lens->canvas_containment,
+            .edge_policy = compiled::WorldPresentationEdgePolicy::Contain,
+            .views = {}};
+        const auto direction = transform_vector(camera_world, {1, 0, 0});
+        constexpr double radians_to_degrees = 57.295779513082320877;
+        const auto view = resolve_canvas_camera_view(
+            space, {{camera_world[12] + space.size.x / 2, camera_world[13] + space.size.y / 2},
+                    projection->zoom,
+                    std::atan2(direction.y, direction.x) * radians_to_degrees});
+        camera_world[12] = static_cast<float>(view.center.x - space.size.x / 2);
+        camera_world[13] = static_cast<float>(view.center.y - space.size.y / 2);
+    }
     frame.projection = *projection;
     frame.camera_world = camera_world;
     if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
@@ -2186,13 +2307,9 @@ StageNodeAddress stage_motion_address(const MotionOperationTarget& target)
                         using O = std::decay_t<decltype(occurrence)>;
                         if constexpr (std::is_same_v<O, RoomInteractableEntryId>)
                             return {{}, {stage_semantic_node("interactable-entry", occurrence)}};
-                        else if constexpr (std::is_same_v<O, DynamicInteractableMotionOccurrence>)
-                            return {{},
-                                    {stage_semantic_node("interactable-dynamic",
-                                                         occurrence.interactable)}};
                         else
                             return {{},
-                                    {stage_semantic_node("interactable-fallback",
+                                    {stage_semantic_node("interactable-dynamic",
                                                          occurrence.interactable)}};
                     },
                     *value.occurrence);
@@ -2550,22 +2667,21 @@ bool matches_composition_signal(const MountedCompositionSignal& signal,
     return signal.composition == std::get<CompositionId>(selector);
 }
 
-std::optional<compiled::ResolvedHotspotTarget>
-room_composition_signal_target(const CompiledProject& project,
-                               const MountedCompositionSignal& signal,
-                               const CurrentRoomPresentationOwner& current)
+std::optional<compiled::ResolvedHotspotTarget> room_composition_signal_target(
+    const CompiledProject& project, const MountedCompositionSignal& signal,
+    const CurrentRoomPresentationOwner& current, const compiled::RoomDefinition* configuration)
 {
     const auto* spatial = project.spatial();
     if (!spatial)
         return std::nullopt;
-    const auto mounts = spatial->room_mounts.find(current.room);
-    if (mounts == spatial->room_mounts.end())
+    const auto* mounts = room_configuration_mounts(*spatial, current.room, configuration);
+    if (!mounts)
         return std::nullopt;
-    const auto mount = std::ranges::find_if(mounts->second, [&](const auto& candidate) {
-        return normalize_room_stage_mount(*spatial, PresentationOwner{current}, candidate.slot) ==
+    const auto mount = std::ranges::find_if(*mounts, [&](const auto& candidate) {
+        return normalize_configured_room_mount(*spatial, PresentationOwner{current}, candidate) ==
                signal.instance.mount;
     });
-    if (mount == mounts->second.end())
+    if (mount == mounts->end())
         return std::nullopt;
     const auto binding = std::ranges::find_if(mount->signal_bindings, [&](const auto& value) {
         return value.instance == signal.instance.address && value.signal == signal.signal;

@@ -153,7 +153,7 @@ initialization profile. There is no gameplay, input simulation or frame-event
 execution; shader and UI clocks use the requested fixed sample time.
 
 Room rendering resolves the isolated initial declared world using the native
-Room resolver, including pure Conditions and Room compose hooks. It renders
+Room resolver, including pure Conditions and Room resolve hooks. It renders
 the authored ordered Stage mounts or the implicit Room Canvas, and admits
 authored Layouts without the unrelated built-in gameplay HUD. It never enters
 a gameplay Room or runs lifecycle programs. The query world retains declared

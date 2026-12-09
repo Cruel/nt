@@ -935,7 +935,7 @@ public:
             "error('Room Hook Registry module must return a table') end; "
             "local __handler = __module[" +
             lua_quote(m_definition.export_name) +
-            "]; if type(__handler) ~= 'function' then error('Room Compose hook export is not "
+            "]; if type(__handler) ~= 'function' then error('Room Resolve hook export is not "
             "callable') end; "
             "local context = { room = " +
             lua_quote(visit.room.text()) + ", visit_index = " + std::to_string(visit.visit_index) +
@@ -1014,7 +1014,6 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
         .overlays = {},
         .cast = {},
         .interactables = {},
-        .fallback_interactable_placement = std::nullopt,
         .props = {},
         .environments = {},
         .placements = {},
@@ -1048,6 +1047,29 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
         add_character_defaults(character.character_id, character.visual);
     for (const auto& cast : document.world.cast)
         add_character_defaults(cast.character_id, cast.visual);
+    if (document.spatial) {
+        const auto room = decoded_id<core::RoomId>(document.room_id);
+        const auto& spatial = *document.spatial->definitions;
+        if (const auto* mounts = core::room_configuration_mounts(spatial, room, nullptr))
+            for (const auto& mount : *mounts) {
+                const auto stage = spatial.stages.find(mount.stage);
+                if (stage == spatial.stages.end())
+                    continue;
+                core::RoomStageResolveDraft draft{mount.stage, mount.slot, {}};
+                const auto collect = [&](const auto& self,
+                                         const std::vector<core::StageNode>& nodes,
+                                         core::StageNodePath parent) -> void {
+                    for (const auto& node : nodes) {
+                        auto path = parent;
+                        path.push_back(node.id);
+                        draft.nodes.emplace(path, core::StageNodeResolveFields{});
+                        self(self, node.children, std::move(path));
+                    }
+                };
+                collect(collect, stage->second.nodes, {});
+                definition.stage_drafts.push_back(std::move(draft));
+            }
+    }
     for (const auto& placement : document.world.placements)
         definition.placements.push_back(
             {decoded_id<core::RoomPlacementId>(placement.id),
@@ -1352,15 +1374,22 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
              .interactable_occurrence = interactable_occurrence});
     }
 
-    std::set<std::string> mounted_layout_ids;
-    for (const auto& overlay : resolved.value_if()->presentation.overlays)
-        mounted_layout_ids.insert(overlay.layout.text());
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted;
     for (const auto& layout : document.layouts) {
-        const bool is_mounted =
-            layout.source_kind ==
-                core::editor::TypedFocusedRoomLayoutDefinition::SourceKind::BuiltinGameHud ||
-            (layout.layout_id && mounted_layout_ids.contains(*layout.layout_id));
+        using Kind = core::editor::TypedFocusedRoomLayoutDefinition::MountKind;
+        bool is_mounted = layout.mount_kind == Kind::GameHud;
+        if (layout.mount_kind == Kind::RoomOverlay && layout.overlay_id && layout.layout_id)
+            is_mounted = std::ranges::any_of(
+                resolved.value_if()->presentation.overlays, [&](const auto& overlay) {
+                    return overlay.overlay.text() == *layout.overlay_id &&
+                           overlay.layout.text() == *layout.layout_id;
+                });
+        if (layout.mount_kind == Kind::RoomPlacement && layout.placement_id && layout.layout_id)
+            is_mounted = std::ranges::any_of(
+                resolved.value_if()->view.placements, [&](const auto& placement) {
+                    return placement.placement.text() == *layout.placement_id && placement.layout &&
+                           placement.layout->text() == *layout.layout_id;
+                });
         if (!is_mounted)
             continue;
         mounted.push_back(layout);
@@ -1907,18 +1936,30 @@ FocusedPreviewPresenter::prepare_room_state(
         const auto* definition = executor.world().resolved_configuration(room);
         const core::SpatialDefinitions empty;
         const auto& authored = project.spatial() ? *project.spatial() : empty;
-        const core::RoomStageSource source{
-            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
-            room,
-            definition,
-            draft.value(),
-            resolved.value().presentation.overlays,
-            {},
-            true,
-            nullptr,
-            nullptr,
-            std::nullopt,
-            resolved.value().presentation.stage_drafts};
+        const core::PresentationOwner owner =
+            core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)};
+        auto stage_cast =
+            core::build_stage_cast_visuals(project, executor.world(), executor.state(), owner,
+                                           resolved.value().presentation.stage_drafts);
+        if (!stage_cast)
+            return Result::failure(std::move(stage_cast).error());
+        const core::RoomStageSource source{owner,
+                                           room,
+                                           definition,
+                                           draft.value(),
+                                           resolved.value().presentation.overlays,
+                                           {},
+                                           true,
+                                           nullptr,
+                                           nullptr,
+                                           std::nullopt,
+                                           resolved.value().presentation.stage_drafts,
+                                           nullptr,
+                                           {},
+                                           {},
+                                           resolved.value().presentation.subject_reachability,
+                                           resolved.value().presentation.stage_region_targets,
+                                           stage_cast.value()};
         auto projected = core::RoomStageProjection::prepare(m_committed.occurrences, project,
                                                             executor.world(), {source}, authored);
         if (!projected)
@@ -1968,15 +2009,14 @@ FocusedPreviewPresenter::prepare_room_state(
                     {error("editor_preview.layout_missing",
                            "Resolved Room overlay is outside the Layout catalog.")});
         }
-        if (!authored.room_mounts.contains(room))
-            for (const auto& placement : state.room_resolution->view.placements)
-                if (placement.layout &&
-                    !append_layout(*placement.layout, "placement-" + placement.placement.text(),
-                                   Kind::RoomPlacement, placement.placement.text(),
-                                   placement.layout_order.value_or(0), true))
-                    return Result::failure(
-                        {error("editor_preview.layout_missing",
-                               "Resolved Room placement is outside the Layout catalog.")});
+        for (const auto& placement : state.room_resolution->view.placements)
+            if (placement.layout &&
+                !append_layout(*placement.layout, "placement-" + placement.placement.text(),
+                               Kind::RoomPlacement, placement.placement.text(),
+                               placement.layout_order.value_or(0), true))
+                return Result::failure(
+                    {error("editor_preview.layout_missing",
+                           "Resolved Room placement is outside the Layout catalog.")});
         if (!m_dependencies.scripts.static_initialization_failure().empty())
             return Result::failure(
                 {error("editor_preview.static_room_initialization",
@@ -2076,25 +2116,6 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     snapshot.value_if()->publication.revision =
         core::PresentationSnapshotRevision::from_number(request.apply_sequence);
-    if (document.spatial) {
-        auto spatial = prepare_stage_state(request, *document.spatial, mounted_layouts,
-                                           decoded_id<core::RoomId>(document.room_id));
-        if (!spatial) {
-            release_state(state);
-            return core::Result<FocusedState, core::Diagnostics>::failure(
-                std::move(spatial).error());
-        }
-        state.occurrences = std::move(spatial.value().occurrences);
-        // Explicit mounts replace the legacy visual catalog, but retain the
-        // Room's resolved gameplay metadata, HUD, and script capabilities.
-        state.world_catalog = std::move(spatial.value().world_catalog);
-        snapshot.value_if()->publication.stages =
-            std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
-        state.snapshot = std::move(snapshot.value_if()->publication);
-        state.static_gameplay_values.mode = "room";
-        state.static_gameplay_values.room = state.room_resolution->view;
-        return core::Result<FocusedState, core::Diagnostics>::success(std::move(state));
-    }
     snapshot.value_if()->camera =
         core::PresentationCamera{{.size = document.world.presentation_space.size,
                                   .bounds = document.world.presentation_space.bounds,
@@ -2319,7 +2340,6 @@ FocusedPreviewPresenter::prepare_room_state(
         auto& presentation =
             interactables[decoded_id<core::InteractableInstanceId>(entry.interactable_id)];
         presentation.material_parameters = entry.material_parameters;
-        presentation.hotspots = core::compiled::NoInteractableHotspots{};
     }
     std::vector<core::compiled::RoomHotspot> hotspots;
     std::set<std::pair<std::string, std::string>> seen;
@@ -2348,17 +2368,8 @@ FocusedPreviewPresenter::prepare_room_state(
                                                              core::compiled::NoHotspotHighlight{},
                                                              core::compiled::NoHotspotTarget{},
                                                              std::nullopt};
-        if (hotspot.input_region) {
+        if (hotspot.input_region)
             presentation.input_regions.push_back(*hotspot.input_region);
-        } else if (hotspot.alpha_shape) {
-            presentation.hotspots = core::compiled::VisualAlphaHotspots{std::move(behavior)};
-        } else if (hotspot.bounds) {
-            if (!std::holds_alternative<core::compiled::CustomInteractableHotspots>(
-                    presentation.hotspots))
-                presentation.hotspots = core::compiled::CustomInteractableHotspots{};
-            std::get<core::compiled::CustomInteractableHotspots>(presentation.hotspots)
-                .hotspots.push_back({std::move(behavior), {bounds(*hotspot.bounds)}});
-        }
     }
     const core::compiled::WorldPresentationSpace space{
         document.world.presentation_space.size,
@@ -2399,6 +2410,25 @@ FocusedPreviewPresenter::prepare_room_state(
             return found == interactables.end() ? nullptr : &found->second;
         }};
     const auto& previous = m_committed.occurrences;
+    std::vector<core::StageCastVisual> stage_cast;
+    for (auto& actor : snapshot.value_if()->actors) {
+        const auto* key = std::get_if<core::RoomCastActorKey>(&actor.key);
+        if (!key)
+            continue;
+        const auto source = std::ranges::find_if(document.world.cast, [&](const auto& value) {
+            return value.entry_id == key->entry.text();
+        });
+        if (source == document.world.cast.end())
+            continue;
+        core::StageNodePath path;
+        for (const auto& id : source->stage_node_path)
+            path.push_back(decoded_id<core::StageNodeId>(id));
+        auto visual = actor;
+        visual.room_placement.reset();
+        visual.room_bounds.reset();
+        stage_cast.push_back({decoded_id<core::StageMountSlotId>(source->stage_slot_id),
+                              std::move(path), std::move(visual)});
+    }
     const core::RoomStageSource room{
         core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
         decoded_id<core::RoomId>(document.room_id),
@@ -2408,13 +2438,35 @@ FocusedPreviewPresenter::prepare_room_state(
         {},
         true,
         nullptr,
-        &geometry};
-    auto stages = core::RoomStageProjection::prepare(previous, catalog, {room});
+        &geometry,
+        std::nullopt,
+        state.room_resolution->presentation.stage_drafts,
+        nullptr,
+        {},
+        {},
+        {},
+        {},
+        stage_cast};
+    if (!document.spatial) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(
+            {error("editor_preview.invalid_room_stack", "Room requires an explicit Stage stack.")});
+    }
+    auto stages = core::RoomStageProjection::prepare(previous, catalog, {room},
+                                                     *document.spatial->definitions);
     if (!stages) {
         release_state(state);
         return core::Result<FocusedState, core::Diagnostics>::failure(std::move(stages).error());
     }
-    state.occurrences = std::move(stages).value();
+    auto spatial =
+        prepare_stage_state(request, *document.spatial, mounted_layouts,
+                            decoded_id<core::RoomId>(document.room_id), std::move(stages).value());
+    if (!spatial) {
+        release_state(state);
+        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(spatial).error());
+    }
+    state.occurrences = std::move(spatial.value().occurrences);
+    state.world_catalog = std::move(spatial.value().world_catalog);
     snapshot.value_if()->publication.stages =
         std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
     state.snapshot = std::move(snapshot.value_if()->publication);

@@ -6,147 +6,293 @@ traits: []
 localProperties: []
 data:
   displayName: Inventory Workbench
-  background:
-    color: "#12202b"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#12202b"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: identity-control
+            transform: {position: [96, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 10
+          - id: inventory-control
+            transform: {position: [268.8, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 11
+          - id: containment-control
+            transform: {position: [441.6, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 12
+          - id: state-control
+            transform: {position: [614.4, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 13
+          - id: create-control
+            transform: {position: [787.2, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 14
+          - id: split-control
+            transform: {position: [960, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 15
+          - id: transfer-control
+            transform: {position: [1132.8, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 16
+          - id: aggregate-control
+            transform: {position: [1305.6, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 17
+          - id: rejection-control
+            transform: {position: [1478.4, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 18
+          - id: feature-control
+            transform: {position: [1651.2, 129.6, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 118.8}
+            painterOrder: 19
+          - id: object-a
+            transform: {position: [153.6, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            painterOrder: 30
+          - id: object-b
+            transform: {position: [384, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 172.8, height: 151.2}
+            painterOrder: 31
+          - id: container
+            transform: {position: [652.8, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 211.2, height: 172.8}
+            painterOrder: 32
+          - id: aggregate-bin
+            transform: {position: [921.6, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 192, height: 162}
+            painterOrder: 33
+          - id: split-stack
+            transform: {position: [1152, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            painterOrder: 34
+          - id: transfer-whole
+            transform: {position: [1324.8, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            painterOrder: 35
+          - id: transfer-partial
+            transform: {position: [1497.6, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            painterOrder: 36
+          - id: reject-stack
+            transform: {position: [1670.4, 626.4, 0]}
+            bounds: {x: 0, "y": 0, width: 134.4, height: 129.6}
+            painterOrder: 37
+      slotClaims:
+        - node: [identity-control]
+          placementId: identity-control
+          label:
+            source:
+              kind: inline
+              text: Identity
+            markup: plain
+          occupants:
+            - id: identity-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-identity-control}}
+              condition: {kind: always}
+        - node: [inventory-control]
+          placementId: inventory-control
+          label:
+            source:
+              kind: inline
+              text: Inventories
+            markup: plain
+          occupants:
+            - id: inventory-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-inventory-control}}
+              condition: {kind: always}
+        - node: [containment-control]
+          placementId: containment-control
+          label:
+            source:
+              kind: inline
+              text: Containment
+            markup: plain
+          occupants:
+            - id: containment-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-containment-control}}
+              condition: {kind: always}
+        - node: [state-control]
+          placementId: state-control
+          label:
+            source:
+              kind: inline
+              text: Enabled / visible
+            markup: plain
+          occupants:
+            - id: state-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-state-control}}
+              condition: {kind: always}
+        - node: [create-control]
+          placementId: create-control
+          label:
+            source:
+              kind: inline
+              text: Create quantity
+            markup: plain
+          occupants:
+            - id: create-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-create-control}}
+              condition: {kind: always}
+        - node: [split-control]
+          placementId: split-control
+          label:
+            source:
+              kind: inline
+              text: Split / merge
+            markup: plain
+          occupants:
+            - id: split-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-split-control}}
+              condition: {kind: always}
+        - node: [transfer-control]
+          placementId: transfer-control
+          label:
+            source:
+              kind: inline
+              text: Exact transfer
+            markup: plain
+          occupants:
+            - id: transfer-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-transfer-control}}
+              condition: {kind: always}
+        - node: [aggregate-control]
+          placementId: aggregate-control
+          label:
+            source:
+              kind: inline
+              text: Aggregate
+            markup: plain
+          occupants:
+            - id: aggregate-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-aggregate-control}}
+              condition: {kind: always}
+        - node: [rejection-control]
+          placementId: rejection-control
+          label:
+            source:
+              kind: inline
+              text: Rejections
+            markup: plain
+          occupants:
+            - id: rejection-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-rejection-control}}
+              condition: {kind: always}
+        - node: [feature-control]
+          placementId: feature-control
+          label:
+            source:
+              kind: inline
+              text: Feature owners
+            markup: plain
+          occupants:
+            - id: feature-control
+              interactable: {$ref: {registry: interactableInstances, id: workbench-feature-control}}
+              condition: {kind: always}
+        - node: [object-a]
+          placementId: object-a
+          label:
+            source:
+              kind: inline
+              text: Specimen A
+            markup: plain
+          occupants:
+            - id: object-a
+              interactable: {$ref: {registry: interactableInstances, id: workbench-object-a}}
+              condition: {kind: always}
+        - node: [object-b]
+          placementId: object-b
+          label:
+            source:
+              kind: inline
+              text: Specimen B
+            markup: plain
+          occupants:
+            - id: object-b
+              interactable: {$ref: {registry: interactableInstances, id: workbench-object-b}}
+              condition: {kind: always}
+        - node: [container]
+          placementId: container
+          label:
+            source:
+              kind: inline
+              text: Filled container
+            markup: plain
+          occupants:
+            - id: container
+              interactable: {$ref: {registry: interactableInstances, id: workbench-container}}
+              condition: {kind: always}
+        - node: [aggregate-bin]
+          placementId: aggregate-bin
+          label:
+            source:
+              kind: inline
+              text: Aggregate bin
+            markup: plain
+          occupants:
+            - id: aggregate-bin
+              interactable: {$ref: {registry: interactableInstances, id: workbench-aggregate-bin}}
+              condition: {kind: always}
+        - node: [split-stack]
+          placementId: split-stack
+          label:
+            source:
+              kind: inline
+              text: Split stack
+            markup: plain
+          occupants:
+            - id: split-stack
+              interactable: {$ref: {registry: interactableInstances, id: supply-split-stack}}
+              condition: {kind: always}
+        - node: [transfer-whole]
+          placementId: transfer-whole
+          label:
+            source:
+              kind: inline
+              text: Whole stack
+            markup: plain
+          occupants:
+            - id: transfer-whole
+              interactable: {$ref: {registry: interactableInstances, id: supply-transfer-whole}}
+              condition: {kind: always}
+        - node: [transfer-partial]
+          placementId: transfer-partial
+          label:
+            source:
+              kind: inline
+              text: Partial stack
+            markup: plain
+          occupants:
+            - id: transfer-partial
+              interactable: {$ref: {registry: interactableInstances, id: supply-transfer-partial}}
+              condition: {kind: always}
+        - node: [reject-stack]
+          placementId: reject-stack
+          label:
+            source:
+              kind: inline
+              text: Reject stack
+            markup: plain
+          occupants:
+            - id: reject-stack
+              interactable: {$ref: {registry: interactableInstances, id: supply-reject}}
+              condition: {kind: always}
   description:
     source:
       kind: inline
       text: Pack the two labeled specimens, inspect owner-qualified inventories, then exercise the stack controls from left to right.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  interactables:
-    - id: identity-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-identity-control
-      placementId: identity-control
-      order: 10
-    - id: inventory-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-inventory-control
-      placementId: inventory-control
-      order: 11
-    - id: containment-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-containment-control
-      placementId: containment-control
-      order: 12
-    - id: state-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-state-control
-      placementId: state-control
-      order: 13
-    - id: create-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-create-control
-      placementId: create-control
-      order: 14
-    - id: split-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-split-control
-      placementId: split-control
-      order: 15
-    - id: transfer-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-transfer-control
-      placementId: transfer-control
-      order: 16
-    - id: aggregate-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-aggregate-control
-      placementId: aggregate-control
-      order: 17
-    - id: rejection-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-rejection-control
-      placementId: rejection-control
-      order: 18
-    - id: feature-control
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-feature-control
-      placementId: feature-control
-      order: 19
-    - id: object-a
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-object-a
-      placementId: object-a
-      order: 30
-    - id: object-b
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-object-b
-      placementId: object-b
-      order: 31
-    - id: container
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-container
-      placementId: container
-      order: 32
-    - id: aggregate-bin
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: workbench-aggregate-bin
-      placementId: aggregate-bin
-      order: 33
-    - id: split-stack
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: supply-split-stack
-      placementId: split-stack
-      order: 34
-    - id: transfer-whole
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: supply-transfer-whole
-      placementId: transfer-whole
-      order: 35
-    - id: transfer-partial
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: supply-transfer-partial
-      placementId: transfer-partial
-      order: 36
-    - id: reject-stack
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: supply-reject
-      placementId: reject-stack
-      order: 37
   exits:
     - id: save-and-resume-test-entry
       label: Save and resume
@@ -180,241 +326,6 @@ data:
       label: Runtime Workshop (automation entry)
       direction: south
       target: runtime-workshop
-  placements:
-    - id: identity-control
-      bounds:
-        x: 0.05
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Identity
-          markup: plain
-        layout: null
-    - id: inventory-control
-      bounds:
-        x: 0.14
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Inventories
-          markup: plain
-        layout: null
-    - id: containment-control
-      bounds:
-        x: 0.23
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Containment
-          markup: plain
-        layout: null
-    - id: state-control
-      bounds:
-        x: 0.32
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Enabled / visible
-          markup: plain
-        layout: null
-    - id: create-control
-      bounds:
-        x: 0.41
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Create quantity
-          markup: plain
-        layout: null
-    - id: split-control
-      bounds:
-        x: 0.5
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Split / merge
-          markup: plain
-        layout: null
-    - id: transfer-control
-      bounds:
-        x: 0.59
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Exact transfer
-          markup: plain
-        layout: null
-    - id: aggregate-control
-      bounds:
-        x: 0.68
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Aggregate
-          markup: plain
-        layout: null
-    - id: rejection-control
-      bounds:
-        x: 0.77
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Rejections
-          markup: plain
-        layout: null
-    - id: feature-control
-      bounds:
-        x: 0.86
-        "y": 0.12
-        width: 0.07
-        height: 0.11
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Feature owners
-          markup: plain
-        layout: null
-    - id: object-a
-      bounds:
-        x: 0.08
-        "y": 0.58
-        width: 0.09
-        height: 0.14
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Specimen A
-          markup: plain
-        layout: null
-    - id: object-b
-      bounds:
-        x: 0.2
-        "y": 0.58
-        width: 0.09
-        height: 0.14
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Specimen B
-          markup: plain
-        layout: null
-    - id: container
-      bounds:
-        x: 0.34
-        "y": 0.58
-        width: 0.11
-        height: 0.16
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Filled container
-          markup: plain
-        layout: null
-    - id: aggregate-bin
-      bounds:
-        x: 0.48
-        "y": 0.58
-        width: 0.1
-        height: 0.15
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Aggregate bin
-          markup: plain
-        layout: null
-    - id: split-stack
-      bounds:
-        x: 0.6
-        "y": 0.58
-        width: 0.07
-        height: 0.12
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Split stack
-          markup: plain
-        layout: null
-    - id: transfer-whole
-      bounds:
-        x: 0.69
-        "y": 0.58
-        width: 0.07
-        height: 0.12
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Whole stack
-          markup: plain
-        layout: null
-    - id: transfer-partial
-      bounds:
-        x: 0.78
-        "y": 0.58
-        width: 0.07
-        height: 0.12
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Partial stack
-          markup: plain
-        layout: null
-    - id: reject-stack
-      bounds:
-        x: 0.87
-        "y": 0.58
-        width: 0.07
-        height: 0.12
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Reject stack
-          markup: plain
-        layout: null
   features:
     - id: slot
       label: Room slot

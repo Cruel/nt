@@ -10,6 +10,7 @@ import {
   compositionPreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import {
   captureStageVisualFocus,
   captureStageVisualMasks,
@@ -247,5 +248,43 @@ describe('Stage Focus transaction', () => {
     };
     expect(stagePreviewInputsSchema.safeParse(inputs).success).toBe(true);
     expect(compositionPreviewInputsSchema.safeParse(inputs).success).toBe(false);
+  });
+
+  it('commits polygon, mask and tolerance edits to a Room-owned Stage and preserves its standalone namesake', async () => {
+    const project = fixture();
+    const original = structuredClone(project.stages.stage!.data);
+    project.rooms.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        ...defaultRoomData('Hall'),
+        stages: [
+          { inline: { id: 'stage', space: 'canvas-2d', nodes: structuredClone(original.nodes) } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    const inlineOrigin = { ...origin, stageId: 'room:hall:stage' };
+    const focus = useHotspotFocusStore.getState();
+    expect(focus.startStageVisual('room-tab', inlineOrigin)).toBe(true);
+    focus.setStageRegion('room-tab', { ...region, hitTolerance: 12 });
+    focus.add(
+      'room-tab',
+      stageFocusItem(mask, captureStageVisualFocus(project, inlineOrigin)!.bounds),
+    );
+    expect(await focus.commit('room-tab')).toBe(true);
+    const current = useProjectStore.getState().admittedProject!;
+    expect(captureStageVisualFocus(current, inlineOrigin)?.regions).toEqual([
+      { ...region, hitTolerance: 12 },
+      mask,
+    ]);
+    expect(current.stages.stage!.data).toEqual(original);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:rooms:hall',
+    );
+    expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    expect(
+      captureStageVisualFocus(useProjectStore.getState().admittedProject!, inlineOrigin)?.regions,
+    ).toEqual([region]);
   });
 });

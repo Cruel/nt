@@ -2,123 +2,120 @@ id: character-studio-idles
 label: Idle clocks
 data:
   displayName: Idle clocks
-  background:
-    asset: pilot-room-backdrop
-    fit: contain
-    color: "#09131c"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            transform: {position: [0, 0, 0], rotationDeg: [0, 0, 4]}
+            camera:
+              projection: canvas-2d
+              referenceSize: [2400, 1350]
+              zoom: 1.15
+              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+          - id: wide
+            transform: {position: [0, 0, 0], rotationDeg: [0, 0, 0]}
+            camera:
+              projection: canvas-2d
+              referenceSize: [2400, 1350]
+              zoom: 0.8
+              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+          - id: detail
+            transform: {position: [350, -75, 0], rotationDeg: [0, 0, -7]}
+            camera:
+              projection: canvas-2d
+              referenceSize: [2400, 1350]
+              zoom: 1.6
+              containment: {x: 0, "y": 0, width: 2400, height: 1350}
+          - id: background-color
+            plane: world-background
+            visualColor: "#09131c"
+            bounds: {x: 0, "y": 0, width: 2400, height: 1350}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 15, width: 2400, height: 1320}
+          - id: center-stage
+            anchor: true
+            bounds: {x: 1008, "y": 297, width: 384, height: 783}
+          - id: right-detail
+            anchor: true
+            bounds: {x: 1632, "y": 405, width: 432, height: 472.5}
+          - id: idle-0
+            transform: {position: [192, 270, 0]}
+            bounds: {x: 0, "y": 0, width: 552, height: 877.5}
+            painterOrder: 20
+            children:
+              - id: actor-anchor
+                transform: {position: [276, 877.5, 0]}
+                painterOrder: 20
+          - id: idle-1
+            transform: {position: [912, 270, 0]}
+            bounds: {x: 0, "y": 0, width: 552, height: 877.5}
+            painterOrder: 21
+            children:
+              - id: actor-anchor
+                transform: {position: [276, 877.5, 0]}
+                painterOrder: 21
+          - id: idle-2
+            transform: {position: [1632, 270, 0]}
+            bounds: {x: 0, "y": 0, width: 552, height: 877.5}
+            painterOrder: 22
+            children:
+              - id: actor-anchor
+                transform: {position: [276, 877.5, 0]}
+                painterOrder: 22
+        outputs:
+          - camera: {compositionInstances: [], terminal: [camera]}
+            target: {kind: viewport}
+        cast:
+          - id: idle-0
+            node: [idle-0, actor-anchor]
+            character: studio-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: neutral
+            idleId: bob-game
+          - id: idle-1
+            node: [idle-1, actor-anchor]
+            character: studio-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: neutral
+            idleId: sway-real
+          - id: idle-2
+            node: [idle-2, actor-anchor]
+            character: studio-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: neutral
+            idleId: pulse-game
+      slotClaims:
+        - node: [idle-0]
+          placementId: idle-0
+          label:
+            source:
+              kind: inline
+              text: bob-game
+            markup: plain
+        - node: [idle-1]
+          placementId: idle-1
+          label:
+            source:
+              kind: inline
+              text: sway-real
+            markup: plain
+        - node: [idle-2]
+          placementId: idle-2
+          label:
+            source:
+              kind: inline
+              text: pulse-game
+            markup: plain
   description:
     source:
       kind: inline
       text: "Left: gameplay bob. Middle: unscaled sway. Right: gameplay pulse. Pause to compare clocks; save and load to restart backend phase without changing the selected idle."
     markup: plain
-  presentationSpace:
-    size:
-      width: 2400
-      height: 1350
-    bounds:
-      x: 0
-      "y": 0
-      width: 2400
-      height: 1350
-    defaultView:
-      center:
-        x: 1200
-        "y": 675
-      zoom: 1.15
-      rotationDegrees: 4
-    views:
-      - id: wide
-        view:
-          center:
-            x: 1200
-            "y": 675
-          zoom: 0.8
-          rotationDegrees: 0
-      - id: detail
-        view:
-          center:
-            x: 1550
-            "y": 600
-          zoom: 1.6
-          rotationDegrees: -7
-  anchors:
-    - id: center-stage
-      bounds:
-        x: 0.42
-        "y": 0.22
-        width: 0.16
-        height: 0.58
-    - id: right-detail
-      bounds:
-        x: 0.68
-        "y": 0.3
-        width: 0.18
-        height: 0.35
-  cast:
-    - id: idle-0
-      character: studio-guide
-      placementId: idle-0
-      profileId: stage
-      poseId: standing
-      expressionId: neutral
-      appearanceId: null
-      idleId: bob-game
-      order: 20
-    - id: idle-1
-      character: studio-guide
-      placementId: idle-1
-      profileId: stage
-      poseId: standing
-      expressionId: neutral
-      appearanceId: null
-      idleId: sway-real
-      order: 21
-    - id: idle-2
-      character: studio-guide
-      placementId: idle-2
-      profileId: stage
-      poseId: standing
-      expressionId: neutral
-      appearanceId: null
-      idleId: pulse-game
-      order: 22
-  placements:
-    - id: idle-0
-      bounds:
-        x: 0.08
-        "y": 0.2
-        width: 0.23
-        height: 0.65
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: bob-game
-          markup: plain
-        layout: null
-    - id: idle-1
-      bounds:
-        x: 0.38
-        "y": 0.2
-        width: 0.23
-        height: 0.65
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: sway-real
-          markup: plain
-        layout: null
-    - id: idle-2
-      bounds:
-        x: 0.6799999999999999
-        "y": 0.2
-        width: 0.23
-        height: 0.65
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: pulse-game
-          markup: plain
-        layout: null

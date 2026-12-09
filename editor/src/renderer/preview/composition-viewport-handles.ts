@@ -2,6 +2,7 @@ import type { AuthoringProject } from '../../shared/project-schema/authoring-pro
 import type { StageNodeData } from '../../shared/project-schema/authoring-spatial';
 import type { StageViewportEditConfig } from '../../shared/preview-protocol';
 import { handleEligible } from '@/editors/stages/composition-contract-editing';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
 
 export type InputHandleField = 'position' | 'scale' | 'pivot';
 type Tool = NonNullable<StageViewportEditConfig['tool']>;
@@ -26,7 +27,10 @@ export function mountedInputHandles(
   stageId: string,
   mountPath: readonly string[],
 ) {
-  const mount = findNode(project?.stages[stageId]?.data.nodes ?? [], mountPath);
+  const mount = findNode(
+    spatialEditOwner(project, 'stages', stageId)?.record.data.nodes ?? [],
+    mountPath,
+  );
   const composition = mount?.composition && project?.compositions[mount.composition.$ref.id];
   if (!mount || !composition) return [];
   const result: {

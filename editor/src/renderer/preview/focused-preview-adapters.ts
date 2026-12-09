@@ -114,7 +114,10 @@ for (const [kind, collection, inputSchema, topologyDependent] of [
   adapters.set(kind, {
     inputSchema,
     topologyDependent,
-    owningPath: (root) => `/${collection}/${root.recordId}`,
+    owningPath: (root) =>
+      kind === 'stage-preview' && root.recordId.startsWith('room:')
+        ? `/rooms/${root.recordId.split(':')[1]}`
+        : `/${collection}/${root.recordId}`,
     build: prepareNativeDocument,
   });
 }

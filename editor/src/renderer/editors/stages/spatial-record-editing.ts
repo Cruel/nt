@@ -4,8 +4,13 @@ import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
-import { recordSaveUnitId } from '@/project/save-unit-registry';
-import type { StageData, StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
+import {
+  normalizeInlineStage,
+  type InlineStageData,
+  type StageData,
+  type StageNodeData,
+} from '../../../shared/project-schema/authoring-spatial';
 import type { CompositionValue } from './CompositionInputControl';
 
 export function uniqueSpatialId(base: string, ids: readonly string[]): string {
@@ -36,10 +41,13 @@ export async function commitCanvasDrop(
   const result = await projectEdits.execute(() => {
     const latest = useProjectStore.getState();
     const project = latest.admittedProject;
-    const stage = project?.stages[stageId];
+    const owner = spatialEditOwner(project, 'stages', stageId);
+    const stage = owner?.record;
     if (
       !project ||
-      stage?.data.space !== 'canvas-2d' ||
+      !owner ||
+      stage?.data.kind !== 'stage' ||
+      stage.data.space !== 'canvas-2d' ||
       latest.projectInstanceId !== initial.projectInstanceId ||
       latest.projectRevision !== previewProjectRevision ||
       useCommandStore.getState().nativeWorkingRevision !== workingRevision
@@ -85,8 +93,8 @@ export async function commitCanvasDrop(
     }
     return defaultProjectFieldCommand(
       {
-        path: buildJsonPointer(['stages', stageId, 'data', 'nodes']),
-        saveUnitId: recordSaveUnitId('stages', stageId),
+        path: buildJsonPointer([...owner.dataPath, 'nodes']),
+        saveUnitId: owner.saveUnitId,
         label: 'Place Canvas record',
       },
       toJsonValue([...stage.data.nodes, node]),
@@ -149,13 +157,15 @@ export function commitSpatialNodes(
   label: string,
 ) {
   const initial = useProjectStore.getState();
-  const initialRecord = initial.admittedProject?.[collection][id];
+  const initialRecord = spatialEditOwner(initial.admittedProject, collection, id)?.record;
   const baseline = toJsonValue(structuralBaseline(before));
   return projectEdits.execute(() => {
     const latest = useProjectStore.getState();
-    const record = latest.admittedProject?.[collection][id];
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    const record = owner?.record;
     if (
       latest.projectInstanceId !== initial.projectInstanceId ||
+      !owner ||
       !record ||
       !initialRecord ||
       !jsonValuesEqual(toJsonValue(structuralBaseline(record.data.nodes)), baseline) ||
@@ -166,8 +176,8 @@ export function commitSpatialNodes(
       throw new Error('Spatial record changed before this edit was applied.');
     return defaultProjectFieldCommand(
       {
-        path: buildJsonPointer([collection, id, 'data', 'nodes']),
-        saveUnitId: recordSaveUnitId(collection, id),
+        path: buildJsonPointer([...owner.dataPath, 'nodes']),
+        saveUnitId: owner.saveUnitId,
         label,
       },
       toJsonValue(edit(record.data.nodes)),
@@ -183,7 +193,7 @@ export function commitMountedCompositionInput(
   value: CompositionValue | undefined,
 ) {
   const project = useProjectStore.getState().admittedProject;
-  const stage = project?.stages[stageId];
+  const stage = spatialEditOwner(project, 'stages', stageId)?.record;
   const mount =
     stage &&
     spatialChildren(stage.data.nodes, path.slice(0, -1))?.find((node) => node.id === path.at(-1));
@@ -215,4 +225,33 @@ export function commitMountedCompositionInput(
     },
     value === undefined ? 'Reset Composition input' : 'Set Composition input',
   );
+}
+
+/** Expand generated shorthand only on an explicit authoring command. */
+export function expandedInlineStage(inline: InlineStageData): InlineStageData {
+  const { kind: _kind, continuity: _continuity, ...data } = normalizeInlineStage(inline);
+  return { ...data, id: inline.id };
+}
+
+export function commitExpandInlineStage(stageId: string, before: InlineStageData) {
+  const initial = useProjectStore.getState();
+  const baseline = toJsonValue(before);
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== initial.projectInstanceId ||
+      !owner?.inlineData ||
+      !jsonValuesEqual(toJsonValue(owner.inlineData), baseline)
+    )
+      throw new Error('Inline Stage changed before expansion.');
+    return defaultProjectFieldCommand(
+      {
+        path: buildJsonPointer(owner.dataPath),
+        saveUnitId: owner.saveUnitId,
+        label: 'Expand Inline Stage shorthand',
+      },
+      toJsonValue(expandedInlineStage(owner.inlineData)),
+    );
+  });
 }

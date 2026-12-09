@@ -18,7 +18,7 @@ import {
 } from '../../shared/preview-protocol';
 import { resolveMountedInputHandle, type InputHandleField } from './composition-viewport-handles';
 import { useProjectStore } from '@/project/project-store';
-import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { spatialEditOwner, spatialEditSaveUnit } from '@/project/spatial-edit-owner';
 import {
   spatialTransformSchema,
   type StageNodeData,
@@ -156,7 +156,7 @@ export class StageViewportTransactionQueue {
       useProjectStore.subscribe(() => this.checkContinuity()),
       useCommandStore.subscribe(() => this.checkContinuity()),
       registerSpeculativeQueue({
-        saveUnitId: recordSaveUnitId(collection, stageId),
+        saveUnitId: spatialEditSaveUnit(collection, stageId),
         pending: () =>
           this.draining !== null || this.released.some((entry) => entry.phase !== 'acknowledged'),
         flush: () => this.flush(),
@@ -244,7 +244,7 @@ export class StageViewportTransactionQueue {
     const ids = [...nodePath];
     const paths = selectedPaths.map((path) => [...path]);
     const project = useProjectStore.getState().admittedProject;
-    const stage = project?.[this.collection][this.stageId];
+    const stage = spatialEditOwner(project, this.collection, this.stageId)?.record;
     const handle =
       this.collection === 'stages' && kind === 'transform' && paths.length === 1
         ? resolveMountedInputHandle(project, this.stageId, ids, inputField)
@@ -360,7 +360,8 @@ export class StageViewportTransactionQueue {
             if (!this.released.includes(entry) || !this.continuous())
               throw new Error('Stage viewport drag was superseded.');
             const project = useProjectStore.getState().admittedProject;
-            const record = project?.[this.collection][this.stageId];
+            const owner = spatialEditOwner(project, this.collection, this.stageId);
+            const record = owner?.record;
             const handle =
               this.collection === 'stages' && entry.inputField
                 ? resolveMountedInputHandle(
@@ -371,6 +372,7 @@ export class StageViewportTransactionQueue {
                   )
                 : undefined;
             if (
+              !owner ||
               !record ||
               (entry.inputField
                 ? !handle
@@ -379,7 +381,7 @@ export class StageViewportTransactionQueue {
               throw new Error('Stage node is no longer writable.');
             const document = useProjectStore.getState().document;
             if (!document) throw new Error('No Project is open.');
-            const saveUnitId = recordSaveUnitId(this.collection, this.stageId);
+            const saveUnitId = owner.saveUnitId;
             const patches: JsonPatchOperation[] = entry.edits.map((edit) => {
               if (handle) {
                 const mount = directNodePath(record.data.nodes, handle.mountPath);
@@ -388,9 +390,7 @@ export class StageViewportTransactionQueue {
                   throw new Error('Composition input handle is no longer writable.');
                 const value = handle.dimensions === 2 ? [vector[0], vector[1]] : vector;
                 const path = buildJsonPointer([
-                  'stages',
-                  this.stageId,
-                  'data',
+                  ...owner.dataPath,
                   'nodes',
                   ...mount.path,
                   'inputs',
@@ -426,14 +426,7 @@ export class StageViewportTransactionQueue {
                 }
                 return {
                   op: 'replace',
-                  path: buildJsonPointer([
-                    this.collection,
-                    this.stageId,
-                    'data',
-                    'nodes',
-                    ...target.path,
-                    ...fields,
-                  ]),
+                  path: buildJsonPointer([...owner.dataPath, 'nodes', ...target.path, ...fields]),
                   value: toJsonValue(value),
                 };
               }
@@ -468,9 +461,7 @@ export class StageViewportTransactionQueue {
                   'This transform field is controlled by a Composition input. Edit its default or test value instead.',
                 );
               const path = buildJsonPointer([
-                this.collection,
-                this.stageId,
-                'data',
+                ...owner.dataPath,
                 'nodes',
                 ...target.path,
                 ...(bounds && target.node.text

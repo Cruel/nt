@@ -3,6 +3,7 @@ import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import {
   motionTrackSchema,
   motionTrackDataSchema,
@@ -316,7 +317,14 @@ export async function commitMotionTracks(
     throw new Error('Motion Track IDs must be unique.');
   const result = await projectEdits.execute(() => {
     const latest = useProjectStore.getState();
-    const record = latest.admittedProject?.[owner.collection][owner.id];
+    const spatial =
+      owner.collection === 'motion-tracks'
+        ? null
+        : spatialEditOwner(latest.admittedProject, owner.collection, owner.id);
+    const record =
+      owner.collection === 'motion-tracks'
+        ? latest.admittedProject?.['motion-tracks'][owner.id]
+        : spatial?.record;
     if (!record || latest.projectInstanceId !== initial.projectInstanceId)
       throw new Error('Motion Track owner changed.');
     const current =
@@ -352,7 +360,7 @@ export async function commitMotionTracks(
       }
     }
     let value: unknown = next;
-    const path = [owner.collection, owner.id, 'data'];
+    const path = spatial ? [...spatial.dataPath] : [owner.collection, owner.id, 'data'];
     if (owner.collection === 'motion-tracks') {
       if (next.length !== 1 || next[0]!.id !== owner.id)
         throw new Error('A preset owns exactly one Motion Track.');
@@ -362,7 +370,7 @@ export async function commitMotionTracks(
     return defaultProjectFieldCommand(
       {
         path: buildJsonPointer(path),
-        saveUnitId: recordSaveUnitId(owner.collection, owner.id),
+        saveUnitId: spatial?.saveUnitId ?? recordSaveUnitId(owner.collection, owner.id),
         label,
       },
       toJsonValue(JSON.parse(JSON.stringify(value))),

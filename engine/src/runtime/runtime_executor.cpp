@@ -908,9 +908,14 @@ const core::Stage* find_mounted_stage_for_motion(const core::CompiledProject& pr
         }
     }
     if (room_id) {
-        if (const auto rm = spatial->room_mounts.find(*room_id); rm != spatial->room_mounts.end()) {
-            const auto slot_it = std::ranges::find(rm->second, slot, &core::RoomStageMount::slot);
-            if (slot_it != rm->second.end()) {
+        const auto record =
+            std::ranges::find(state.runtime_rooms(), *room_id, &core::RuntimeRoomConfiguration::id);
+        const auto* configuration =
+            record == state.runtime_rooms().end() ? nullptr : &record->effective_configuration();
+        if (const auto* mounts =
+                core::room_configuration_mounts(*spatial, *room_id, configuration)) {
+            const auto slot_it = std::ranges::find(*mounts, slot, &core::RoomStageMount::slot);
+            if (slot_it != mounts->end()) {
                 if (const auto st = spatial->stages.find(slot_it->stage);
                     st != spatial->stages.end())
                     return &st->second;

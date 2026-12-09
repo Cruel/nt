@@ -155,16 +155,6 @@ void collect_hotspot_material_ids(const CompiledProject& project,
         for (const auto& hotspot : room.hotspots)
             add(hotspot.highlight);
     for (const auto& interactable : project.interactables()) {
-        std::visit(
-            [&](const auto& definitions) {
-                using T = std::decay_t<decltype(definitions)>;
-                if constexpr (std::is_same_v<T, compiled::VisualAlphaHotspots>)
-                    add(definitions.hotspot.highlight);
-                else if constexpr (std::is_same_v<T, compiled::CustomInteractableHotspots>)
-                    for (const auto& hotspot : definitions.hotspots)
-                        add(hotspot.highlight);
-            },
-            interactable.presentation.hotspots);
         for (const auto& region : interactable.presentation.input_regions)
             add(region.highlight);
     }

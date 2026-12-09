@@ -215,17 +215,20 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
           workingRevision: 1,
           graphGeneration: nativeGraph.graphGeneration,
         });
-        const roomBackground = nativeGraph.edges.find((edge) => edge.role === 'room-background');
+        const roomBackground = nativeGraph.edges.find(
+          (edge) =>
+            edge.role === 'stage-visual' &&
+            edge.sourcePath.startsWith('/rooms/') &&
+            edge.target.kind === 'record' &&
+            edge.target.collection === 'assets',
+        );
         expect(roomBackground).toBeDefined();
         expect(roomBackground!.target.kind).toBe('record');
         const referencedAsset = recordTarget(
           'assets',
           roomBackground!.target.kind === 'record' ? roomBackground!.target.id : '',
         );
-        expect(roomBackground?.repair).toEqual({
-          kind: 'set-null',
-          path: roomBackground?.sourcePath.replace(/\/\$ref$/u, ''),
-        });
+        expect(roomBackground?.repair).toMatchObject({ kind: 'blocked' });
         const projected = projectNativeGraphForRenderer(nativeGraph, 'native-ipc-consumer', 1);
         expect(semanticUsagesForTarget(projected, referencedAsset)).toEqual(
           expect.arrayContaining([expect.objectContaining({ edgeId: roomBackground!.id })]),
@@ -256,18 +259,7 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
             target: referencedAsset,
             deletePath: roomBackground!.targetPath,
           }),
-        ).toMatchObject({
-          status: 'ready',
-          plan: {
-            patches: expect.arrayContaining([
-              {
-                op: 'replace',
-                path: roomBackground!.repair.kind === 'set-null' ? roomBackground!.repair.path : '',
-                value: null,
-              },
-            ]),
-          },
-        });
+        ).toMatchObject({ status: 'blocked' });
         const reopened = await ipc.invoke(IPC_CHANNELS.OPEN_PROJECT, trusted, root);
         expect(reopened).toMatchObject({
           success: true,

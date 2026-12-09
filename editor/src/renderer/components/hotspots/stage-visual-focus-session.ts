@@ -1,4 +1,5 @@
 import { jsonValuesEqual, toJsonValue, type JsonValue } from '@/project/json-value';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 
@@ -51,7 +52,7 @@ function replaceNode(
   );
 }
 
-function imageIdentity(project: AuthoringProject, assetId: string): JsonValue | null {
+export function imageIdentity(project: AuthoringProject, assetId: string): JsonValue | null {
   const asset = project.assets[assetId]?.data;
   if (asset?.kind !== 'image' || !asset.imageMetadata) return null;
   return toJsonValue({
@@ -65,12 +66,14 @@ function imageIdentity(project: AuthoringProject, assetId: string): JsonValue | 
   });
 }
 
-function visualSource(project: AuthoringProject, node: StageNodeData): JsonValue | null {
+export function visualSource(project: AuthoringProject, node: StageNodeData): JsonValue | null {
   const visual = node.visual;
   if (!visual || !node.bounds || node.mesh || node.composition) return null;
   if (visual.kind === 'image') {
     const image = imageIdentity(project, visual.image.$ref.id);
-    return image ? toJsonValue({ visual, bounds: node.bounds, image }) : null;
+    return image
+      ? toJsonValue({ visual, bounds: node.bounds, sourceUv: node.sourceUv ?? null, image })
+      : null;
   }
   const animation = project.animations[visual.animation.$ref.id]?.data;
   if (!animation) return null;
@@ -80,7 +83,13 @@ function visualSource(project: AuthoringProject, node: StageNodeData): JsonValue
       : [toJsonValue(project.assets[motion.video.$ref.id]?.data ?? null)],
   );
   if (frames.some((frame) => frame === null)) return null;
-  return toJsonValue({ visual, bounds: node.bounds, animation, frames });
+  return toJsonValue({
+    visual,
+    bounds: node.bounds,
+    sourceUv: node.sourceUv ?? null,
+    animation,
+    frames,
+  });
 }
 
 function readRegions(node: StageNodeData): StageVisualRegion[] | null {
@@ -97,8 +106,8 @@ export function captureStageVisualFocus(
   project: AuthoringProject,
   origin: StageVisualFocusOrigin,
 ): StageVisualFocusBaseline | null {
-  const stage = project.stages[origin.stageId]?.data;
-  if (stage?.space !== 'canvas-2d') return null;
+  const stage = spatialEditOwner(project, 'stages', origin.stageId)?.record.data;
+  if (stage?.kind !== 'stage' || stage.space !== 'canvas-2d') return null;
   const node = findNode(stage.nodes, origin.nodePath);
   if (!node) return null;
   const source = visualSource(project, node);
@@ -162,6 +171,7 @@ const fieldGroups = [
   ['alphaMask', 'alphaThreshold', 'maskMode', 'maskIndex', 'sampleVisualAlpha'],
   ['hitTolerance'],
   ['highlight'],
+  ['cursor'],
   ['inputOrder'],
   ['target'],
   ['signal'],
@@ -229,7 +239,7 @@ export function projectStageVisualFocus(
   draft: readonly StageVisualRegion[],
   maskSources: StageVisualMaskSources,
 ): StageVisualFocusResult {
-  const stage = project.stages[baseline.origin.stageId]?.data;
+  const stage = spatialEditOwner(project, 'stages', baseline.origin.stageId)?.record.data;
   const latest = captureStageVisualFocus(project, baseline.origin);
   if (
     !stage ||

@@ -81,7 +81,7 @@ describe('preview protocol validation', () => {
         open: false,
         target: { kind: 'hotspot', id: 'door' },
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isPreviewToEditorMessage({
         ...reply,
@@ -89,7 +89,7 @@ describe('preview protocol validation', () => {
         open: false,
         target: { kind: 'anchor', id: 'focus' },
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isPreviewToEditorMessage({
         ...reply,
@@ -97,7 +97,7 @@ describe('preview protocol validation', () => {
         open: false,
         target: { kind: 'overlay', id: 'panel' },
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isPreviewToEditorMessage({
         ...reply,
@@ -124,103 +124,38 @@ describe('preview protocol validation', () => {
     expect(isPreviewToEditorMessage({ ...reply, revision: 'old' })).toBe(false);
     expect(isPreviewToEditorMessage({ ...reply, mount: { stageId: 'shared' } })).toBe(false);
   });
-  it('separates implicit Room semantic geometry from Stage and mount-only leases', () => {
+  it('rejects the retired implicit Room semantic viewport messages', () => {
     const revision = `sha256:${'a'.repeat(64)}`;
-    const selection = [{ kind: 'anchor', id: 'focus' }];
-    const config = {
+    const configuration = {
       configurationId: 'config',
       routeId: 'lease',
       projectInstanceId: 'project',
       recordId: 'hall',
-      ownerKind: 'room-preview',
       revision,
+      ownerKind: 'room-preview',
       nodePath: [],
       tool: 'select',
-      roomSemantics: true,
-      roomSelection: selection,
     };
     const command = { version: 1, type: 'set-stage-viewport-edit', requestId: 'request' };
-    expect(isEditorToPreviewMessage({ ...command, configuration: config })).toBe(true);
-    for (const invalid of [
-      { ownerKind: 'stage-preview' },
-      { roomSemantics: undefined },
-      { roomSelection: undefined },
-      { roomSelection: [...selection, ...selection] },
-      { roomSelection: [{ kind: 'stage', id: 'external' }] },
+    for (const retired of [
+      { roomSemantics: true, roomSelection: [] },
+      { roomSelection: [] },
+      { roomSemantics: false },
     ])
       expect(
-        isEditorToPreviewMessage({ ...command, configuration: { ...config, ...invalid } }),
+        isEditorToPreviewMessage({ ...command, configuration: { ...configuration, ...retired } }),
       ).toBe(false);
-    for (const collection of ['assets', 'characters', 'interactables', 'materials']) {
-      expect(
-        isPreviewToEditorMessage({
-          version: 1,
-          type: 'stage-viewport-drop',
-          configurationId: 'config',
-          routeId: 'lease',
-          revision,
-          point: [0.5, 0.5],
-          record: { projectInstanceId: 'project', collection, id: 'item' },
-        }),
-      ).toBe(true);
-    }
     expect(
       isPreviewToEditorMessage({
         version: 1,
-        type: 'stage-viewport-drop',
+        type: 'room-viewport-semantic',
         configurationId: 'config',
         routeId: 'lease',
         revision,
-        point: [0.5, 0.5],
-        record: { projectInstanceId: 'project', collection: 'rooms', id: 'item' },
+        phase: 'selection',
+        selection: [],
       }),
     ).toBe(false);
-    const reply = {
-      version: 1,
-      type: 'room-viewport-semantic',
-      configurationId: 'config',
-      routeId: 'lease',
-      revision,
-      gestureId: 'gesture',
-    };
-    expect(isPreviewToEditorMessage({ ...reply, phase: 'begin', selection })).toBe(true);
-    expect(isPreviewToEditorMessage({ ...reply, phase: 'begin', selection: [] })).toBe(false);
-    expect(isPreviewToEditorMessage({ ...reply, phase: 'camera', zoom: 1.5 })).toBe(true);
-    expect(isPreviewToEditorMessage({ ...reply, phase: 'camera', zoom: 0 })).toBe(false);
-    expect(
-      isPreviewToEditorMessage({ ...reply, phase: 'project-point', point: [0.25, 0.75] }),
-    ).toBe(true);
-    expect(
-      isPreviewToEditorMessage({ ...reply, phase: 'project-point', point: [Infinity, 0.5] }),
-    ).toBe(false);
-    expect(
-      isPreviewToEditorMessage({
-        ...reply,
-        phase: 'release',
-        intent: { kind: 'translate', delta: { x: 0.1, y: -0.1 } },
-      }),
-    ).toBe(true);
-    expect(
-      isPreviewToEditorMessage({
-        ...reply,
-        phase: 'release',
-        intent: { kind: 'translate', delta: { x: Infinity, y: 0 } },
-      }),
-    ).toBe(false);
-    expect(
-      isPreviewToEditorMessage({
-        ...reply,
-        phase: 'release',
-        intent: { kind: 'resize', bounds: { x: 0.75, y: 0.25, width: 0.5, height: 0.5 } },
-      }),
-    ).toBe(false);
-    expect(
-      isPreviewToEditorMessage({
-        ...reply,
-        phase: 'release',
-        intent: { kind: 'resize', bounds: { x: 0.75, y: 0.25, width: 0.25, height: 0.5 } },
-      }),
-    ).toBe(true);
   });
   it('validates independent World3D viewport appearance updates', () => {
     const style = defaultWorldViewportStyle();

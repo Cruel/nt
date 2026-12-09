@@ -300,6 +300,10 @@ export const nativeFocusedWorkingPreparationSchema = z
     textOverlays: z.record(z.string(), z.string()),
     shaderOverlays: z.record(z.string(), z.string()),
     localizedAssets: z.record(z.string(), z.string()),
+    inlineStageOrigin: z
+      .object({ room: z.string().min(1), local: z.string().min(1) })
+      .strict()
+      .optional(),
     diagnostics: z.array(nativeAuthoringDiagnosticSchema),
   })
   .strict()
@@ -320,6 +324,12 @@ export const nativeFocusedWorkingPreparationSchema = z
       if (value.accepted && !Object.hasOwn(value.sourceRevisions, path))
         ctx.addIssue({ code: 'custom', message: 'Unpinned focused working overlay.' });
     }
+    if (
+      value.accepted &&
+      value.inlineStageOrigin &&
+      !value.owners.includes(`rooms/${value.inlineStageOrigin.room}`)
+    )
+      ctx.addIssue({ code: 'custom', message: 'Unpinned inline Stage Room owner.' });
   });
 export type NativeFocusedWorkingPreparation = z.infer<typeof nativeFocusedWorkingPreparationSchema>;
 

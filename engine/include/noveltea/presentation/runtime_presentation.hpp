@@ -94,12 +94,9 @@ stage_interactable_material(const PresentationInteractable& entry)
             if constexpr (std::is_same_v<T, RoomInteractableEntryId>)
                 return stage_material_occurrence(
                     {{}, {stage_semantic_node("interactable-entry", occurrence)}});
-            else if constexpr (std::is_same_v<T, DynamicRoomInteractableOccurrenceId>)
-                return stage_material_occurrence(
-                    {{}, {stage_semantic_node("interactable-dynamic", occurrence.interactable)}});
             else
                 return stage_material_occurrence(
-                    {{}, {stage_semantic_node("interactable-fallback", occurrence.interactable)}});
+                    {{}, {stage_semantic_node("interactable-dynamic", occurrence.interactable)}});
         },
         *entry.occurrence);
 }

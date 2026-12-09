@@ -86,12 +86,11 @@ stores exactly one authoritative Location—owner-qualified Inventory, Room, or 
 visible, and quantity state. Room Location names only the `RoomId`; visual placement is supplied
 separately by Room Interactable occurrences, which reference the exact Instance. A Room may author
 zero, one, or multiple exact occurrences for the same Instance without changing its semantic identity.
-Runtime state may additionally hold at most one dynamic Room occurrence for an Instance. A Room may
-declare one optional fallback Interactable placement for semantically present Instances that do not
-have an exact occurrence.
+Runtime state may additionally hold at most one dynamic Room occurrence for an Instance. New
+placements are admitted through claimed Stage slots or Drop Surfaces, not a generic fallback placement.
 
 Without Drop Surface claims, presentation placement resolves in this order: the Instance's current
-dynamic occurrence, authored exact occurrence, Room fallback placement, then no presentation.
+dynamic slot occurrence, authored exact occurrence, then no presentation.
 An ordinary move to a Room resolves
 the required presentation before committing either Location or dynamic occurrence, so failure leaves
 both unchanged. The explicit advanced `None` presentation policy permits semantic Room presence with

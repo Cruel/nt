@@ -25,7 +25,30 @@ import {
   focusedRoomCompositionDefinitionSchema,
   roomPreviewDocumentSchema,
 } from '../../shared/project-schema/room-preview';
-import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultRoomData, type RoomData } from '../../shared/project-schema/authoring-rooms';
+import type {
+  RoomInlineStageMount,
+  StageNodeData,
+} from '../../shared/project-schema/authoring-spatial';
+
+function inlineMount(room: RoomData): RoomInlineStageMount {
+  const mount = room.stages?.[0];
+  if (!mount || !('inline' in mount)) throw new Error('Expected inline Stage fixture');
+  return mount;
+}
+
+function slotNode(room: RoomData, id = 'door'): StageNodeData {
+  const node = inlineMount(room).inline.nodes.find((node) => node.id === id);
+  if (!node) throw new Error('Missing Stage fixture node ' + id);
+  return node;
+}
+
+function addBackground(room: RoomData, node: Omit<StageNodeData, 'id'>) {
+  inlineMount(room).inline.background = {
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    ...node,
+  };
+}
 import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
@@ -45,24 +68,31 @@ function fixture() {
     markup: 'plain',
     source: { kind: 'localized', key: 'room.bedroom.description' },
   };
-  room.placements = [
+  room.stages = [
     {
-      id: 'door',
-      bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
-      presentation: {
-        label: { markup: 'plain', source: { kind: 'inline', text: 'Door' } },
-        layout: null,
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'door', bounds: { x: 192, y: 216, width: 576, height: 432 } },
+          { id: 'actor-anchor', transform: { position: [480, 648, 0] }, painterOrder: 1 },
+        ],
       },
-    },
-  ];
-  room.interactables = [
-    {
-      id: 'key',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 0,
+      slotClaims: [
+        {
+          node: ['door'],
+          placementId: 'door',
+          label: { markup: 'plain', source: { kind: 'inline', text: 'Door' } },
+          occupants: [
+            {
+              id: 'key',
+              interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+              condition: { kind: 'always' },
+              visible: true,
+            },
+          ],
+        },
+      ],
     },
   ];
   project.rooms.bedroom = { id: 'bedroom', label: 'Bedroom record', data: room };
@@ -159,7 +189,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
   });
 
   it.skipIf(!process.env.NOVELTEA_FFMPEG)(
-    'prepares a complete implicit Canvas Room with composition and video resources',
+    'prepares a complete inline Canvas Stage Room with composition and video resources',
     () => {
       const result = spawnSync(
         path.resolve(nativeRoomWitness!),
@@ -174,7 +204,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
       expect(result.status, result.stderr).toBe(0);
       const reply = JSON.parse(result.stdout);
       const document = roomPreviewDocumentSchema.parse(reply.data);
-      expect(document.spatial).toBeUndefined();
+      expect(document.spatial.mounts).toHaveLength(1);
       expect(document.composition?.exportName).toBe('compose_world_lab');
       expect(document.composition?.source.kind).toBe('inline');
       if (document.composition?.source.kind === 'inline') {
@@ -184,11 +214,17 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         );
       }
       expect(document.luaAdmission.variableIds).toContain('world-composition-enabled');
-      expect(document.luaAdmission.compositionDraftCharacterIds).toContain('pilot-guide');
-      expect(
-        document.world.animations.find((a) => a.id === 'opaque-color-loop')?.motions[0]?.frames
-          .length,
-      ).toBeGreaterThan(0);
+      expect(document.luaAdmission.compositionDraftCharacterIds).toEqual([]);
+      expect(document.spatial.animations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'opaque-color-loop',
+            motions: expect.arrayContaining([
+              expect.objectContaining({ frames: expect.arrayContaining([expect.any(Object)]) }),
+            ]),
+          }),
+        ]),
+      );
       expect(reply.resources).toContainEqual(
         expect.objectContaining({ sourceKind: 'prepared-media', kind: 'video' }),
       );
@@ -218,22 +254,18 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
         },
       },
     };
-    room.interactables[0]!.condition = {
+    inlineMount(room).slotClaims![0]!.occupants![0]!.condition = {
       kind: 'variable-comparison',
       variable: { $ref: { collection: 'variables', id: 'condition-flag' } },
       operator: 'truthy',
     };
-    room.cast = [
+    inlineMount(room).inline.cast = [
       {
         id: 'actor',
         character: { $ref: { collection: 'characters', id: 'alice' } },
         condition: { kind: 'always' },
-        placementId: 'door',
-        poseId: null,
-        expressionId: null,
-        idleId: null,
+        node: ['actor-anchor'],
         visible: true,
-        order: 1,
       },
     ];
     const script = (id: string, source: string) => ({
@@ -243,7 +275,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     });
     project.scripts.bootstrap = script(
       'bootstrap',
-      "hooks.register('room', 'compose', '*', 'fallback', 'compose')",
+      "hooks.register('room', 'resolve', '*', 'fallback', 'compose')",
     );
     project.scripts.fallback = script(
       'fallback',
@@ -258,7 +290,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     );
     room.scriptHooks = [
       {
-        hook: 'compose',
+        hook: 'resolve',
         handler: { module: { $ref: { collection: 'scripts', id: 'compose' } }, export: 'compose' },
       },
     ];
@@ -351,15 +383,16 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     overlay.dependencies.templates = [ref('shell'), ref('nested'), ref('unused')];
     overlay.dependencies.scripts = ['scripts/overlay.lua'];
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
     const sources = {
       'assets/ui/document.rml':
         '<rml><head><link type="text/template" href="project:/assets/ui/shell.rml"/></head><body template="shell" /></rml>',
@@ -450,11 +483,17 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     const project = fixture();
     const inherited = structuredClone(project.rooms.bedroom!.data);
     inherited.displayName = 'Inherited Bedroom';
-    inherited.placements[0]!.bounds = { x: 0.4, y: 0.3, width: 0.2, height: 0.25 };
+    slotNode(inherited).bounds = { x: 768, y: 324, width: 384, height: 270 };
     project.archetypes['room-base'] = {
       id: 'room-base',
       label: 'Room Base',
-      data: { ...defaultArchetypeData('room'), overrides: { '/data': inherited } },
+      data: {
+        ...defaultArchetypeData('room'),
+        overrides: {
+          '/data/displayName': inherited.displayName,
+          '/data/stages': inherited.stages,
+        },
+      },
     };
     project.rooms.bedroom!.archetype = { $ref: { collection: 'archetypes', id: 'room-base' } };
     project.rooms.bedroom!.archetypeOverrides = {};
@@ -485,7 +524,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'key-image' } },
     };
-    key.presentation.hotspots = { kind: 'none' };
+    key.presentation.inputRegions = [];
     const bounds = { x: 0, y: 0, width: 1, height: 1 };
     const polygon = [
       { x: 0, y: 0 },
@@ -508,13 +547,12 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     ];
     project.interactables.key!.data = key;
     const native = nativeRoomProjection(project);
-    expect(native.world.hotspots).toEqual([
+    expect(native.world.inputRegions).toEqual([
       expect.objectContaining({
         ownerKind: 'interactable',
         ownerId: 'key',
         occurrenceId: 'key',
         hotspotId: 'decorative',
-        shape: { kind: 'rect', bounds },
         target: { kind: 'none' },
         inputRegion: {
           shape: { kind: 'rect', bounds, motionTracks: [] },
@@ -537,15 +575,16 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
     overlay.lua.sourceText = 'return {}';
     overlay.script.enabled = true;
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
     project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
     const prepared = await build(project);
     const layout = prepareDetachedFocusedFixture(project, 'layout', 'overlay');
@@ -556,7 +595,7 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
 
   it.each([
     ['world-composition', 1, 3, 3],
-    ['hotspots-and-cursors', 0, 2, 9],
+    ['hotspots-and-cursors', 0, 2, 7],
   ] as const)(
     'projects the real Feature Lab %s Room from native source admission',
     (roomId, cast, occurrences, hotspots) => {
@@ -570,8 +609,10 @@ describe.skipIf(!nativeRoomWitness)('native interactive Room semantic projection
       const world = focusedRoomWorldDefinitionSchema.parse(reply.world);
       expect(world.cast).toHaveLength(cast);
       expect(world.interactables).toHaveLength(occurrences);
-      expect(world.hotspots).toHaveLength(hotspots);
-      expect(reply.animationIds.length).toBeGreaterThan(0);
+      expect(world.inputRegions).toHaveLength(hotspots);
+      expect(reply.animationIds).toEqual(
+        roomId === 'hotspots-and-cursors' ? ['alpha-occupancy-loop', 'custom-board-loop'] : [],
+      );
       expect(reply.layoutMounts[0].instanceId).toBe('game-hud');
       expect(focusedRoomIdentityAndVisitSchema.parse(reply.room).roomId).toBe(roomId);
       expect(focusedRoomUiDefinitionSchema.safeParse(reply.ui).success).toBe(true);
@@ -595,7 +636,6 @@ it.skipIf(!nativeRoomWitness)(
         imageMetadata: { width: 64, height: 64, hasAlpha: true, orientation: 1 },
       },
     };
-    room.background.asset = { $ref: { collection: 'assets', id: 'shared' } };
     room.stages = [
       { slotId: 'back', stage: { $ref: { collection: 'stages', id: 'canvas' } } },
       { slotId: 'middle', stage: { $ref: { collection: 'stages', id: 'world' } } },
@@ -650,8 +690,8 @@ it.skipIf(!nativeRoomWitness)(
     room.stages = [];
     project.stages = {};
     expect((await buildDocument()).data.spatial).toMatchObject({ stages: [], mounts: [] });
-    delete room.stages;
-    expect((await buildDocument()).data).not.toHaveProperty('spatial');
+    delete (room as Partial<typeof room>).stages;
+    await expect(buildDocument()).rejects.toThrow();
   },
 );
 
@@ -662,7 +702,9 @@ function fixtureWithRoomMaterial() {
     label: 'Room Material',
     data: defaultMaterialData('Room Material', 'engine-2d'),
   };
-  project.rooms.bedroom!.data.background.materialApplication = emptyMaterialApplication('room');
+  addBackground(project.rooms.bedroom!.data, {
+    materialApplication: emptyMaterialApplication('room'),
+  });
   return project;
 }
 
@@ -747,17 +789,13 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       motionId: null,
       playback: null,
     };
-    project.rooms.bedroom!.data.cast = [
+    inlineMount(project.rooms.bedroom!.data).inline.cast = [
       {
         id: 'alice',
         character: { $ref: { collection: 'characters', id: 'alice' } },
         condition: { kind: 'always' },
-        placementId: 'door',
-        poseId: null,
-        expressionId: null,
-        idleId: null,
+        node: ['actor-anchor'],
         visible: true,
-        order: 1,
       },
     ];
     const result = await build(project);
@@ -822,31 +860,27 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       motionId: null,
       playback: null,
     };
-    animatedKey.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: defaultHotspotBehavior('Key'),
-    };
-    project.interactables.key!.data = animatedKey;
-    project.rooms.bedroom!.data.environments = [
+    animatedKey.presentation.inputRegions = [
       {
-        id: 'rain',
-        condition: { kind: 'always' },
-        visual: {
-          kind: 'animation',
-          animation: { $ref: { collection: 'animations', id: 'rain' } },
-          motionId: null,
-          playback: null,
-        },
-        materialApplication: emptyMaterialApplication('rain'),
-        bounds: { x: 0, y: 0, width: 1, height: 1 },
-        plane: 'world-overlay',
-        order: 2,
-        clock: 'gameplay',
-        scrollPerSecond: { x: 0, y: 0 },
-        opacity: 1,
-        visible: true,
+        ...defaultHotspotBehavior('Key'),
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
     ];
+    project.interactables.key!.data = animatedKey;
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'rain',
+      visual: {
+        kind: 'animation',
+        animation: { $ref: { collection: 'animations', id: 'rain' } },
+        motionId: null,
+        playback: null,
+      },
+      materialApplication: emptyMaterialApplication('rain'),
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      plane: 'world-overlay',
+      painterOrder: 2,
+    });
 
     const result = await build(project);
 
@@ -874,22 +908,25 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       motionId: null,
       playback: null,
     });
-    expect(result.data.world.hotspots).toContainEqual(
+    expect(result.data.world.inputRegions).toContainEqual(
       expect.objectContaining({
         ownerKind: 'interactable',
         occurrenceId: 'key',
-        shape: { kind: 'alpha' },
+        inputRegion: expect.objectContaining({ sampleVisualAlpha: true }),
         sourceAssetId: null,
         sourceWidth: 64,
         sourceHeight: 32,
       }),
     );
-    expect(result.data.world.environments[0]?.visual).toEqual({
-      kind: 'animation',
-      animationId: 'rain',
-      motionId: null,
-      playback: null,
-    });
+    expect(result.data.spatial.stages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nodes: expect.arrayContaining([
+            expect.objectContaining({ visual: expect.objectContaining({ kind: 'animation' }) }),
+          ]),
+        }),
+      ]),
+    );
     expect(result.resources).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -922,9 +959,9 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
         imageMetadata: { width: 1920, height: 1080, hasAlpha: false, orientation: 1 },
       },
     };
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'background' },
-    };
+    addBackground(project.rooms.bedroom!.data, {
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'background' } } },
+    });
 
     const result = await build(project);
     const resource = result.resources.find((entry) => entry.resourceId === 'asset:background');
@@ -941,13 +978,16 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     const project = fixture();
     const inheritedRoom = structuredClone(project.rooms.bedroom!.data);
     inheritedRoom.displayName = 'Inherited Bedroom';
-    inheritedRoom.placements[0]!.bounds = { x: 0.4, y: 0.3, width: 0.2, height: 0.25 };
+    slotNode(inheritedRoom).bounds = { x: 768, y: 324, width: 384, height: 270 };
     project.archetypes['room-base'] = {
       id: 'room-base',
       label: 'Room Base',
       data: {
         ...defaultArchetypeData('room'),
-        overrides: { '/data': inheritedRoom },
+        overrides: {
+          '/data/displayName': inheritedRoom.displayName,
+          '/data/stages': inheritedRoom.stages,
+        },
       },
     };
     project.rooms.bedroom!.archetype = {
@@ -959,10 +999,10 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     const result = await build(project);
     expect(result.data.room.displayName).toBe('Inherited Bedroom');
     expect(result.data.world.placements[0]?.bounds).toEqual({
-      x: 0.4,
-      y: 0.3,
-      width: 0.2,
-      height: 0.25,
+      x: expect.closeTo(0.4, 6),
+      y: expect.closeTo(0.3, 6),
+      width: expect.closeTo(0.2, 6),
+      height: expect.closeTo(0.25, 6),
     });
   });
 
@@ -986,30 +1026,40 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'masha' } },
     };
-    masha.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: {
+    masha.presentation.inputRegions = [
+      {
         id: 'primary',
         label: 'Masha',
         condition: { kind: 'always' },
         inputOrder: 0,
         highlight: { kind: 'default' },
         target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
-    };
+    ];
     project.interactables.masha = { id: 'masha', label: 'Masha', data: masha };
     project.interactableInstances['masha-4'] = defaultInteractableInstanceData('masha-4', 'masha', {
       kind: 'room',
       room: { $ref: { collection: 'rooms', id: 'bedroom' } },
     });
-    project.rooms.bedroom!.data.interactables[0]!.id = 'z-key';
-    project.rooms.bedroom!.data.interactables.push({
-      id: 'masha-4',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'masha-4' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 1,
+    inlineMount(project.rooms.bedroom!.data).slotClaims![0]!.occupants![0]!.id = 'z-key';
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'masha-4-slot',
+      bounds: { x: 192, y: 216, width: 576, height: 432 },
+      painterOrder: 1,
+    });
+    inlineMount(project.rooms.bedroom!.data).slotClaims!.push({
+      node: ['masha-4-slot'],
+      placementId: 'masha-4-slot',
+      occupants: [
+        {
+          id: 'masha-4',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'masha-4' } },
+          condition: { kind: 'always' },
+          visible: true,
+        },
+      ],
     });
 
     const result = await build(project);
@@ -1162,17 +1212,24 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
         hotspotY: 3,
       },
     ];
-    project.rooms.bedroom!.data.background.asset = {
-      $ref: { collection: 'assets', id: 'pointer' },
-    };
-    project.rooms.bedroom!.data.hotspots = [
+    addBackground(project.rooms.bedroom!.data, {
+      visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'pointer' } } },
+    });
+    inlineMount(project.rooms.bedroom!.data).inline.background!.inputRegions = [
       {
         id: 'room-hotspot',
-        label: 'Room hotspot',
-        condition: { kind: 'always' },
+        shape: 'rect',
+        rect: { x: 0, y: 0, width: 480, height: 270 },
         inputOrder: 2,
-        highlight: { kind: 'default' },
-        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 0.25, height: 0.25 } },
+        highlight: { kind: 'none' },
+        cursor: { kind: 'named', id: 'tea' },
+      },
+    ];
+    project.rooms.bedroom!.data.regionBindings = [
+      {
+        slotId: 'default',
+        node: { compositionInstances: [], terminal: ['background'] },
+        regionId: 'room-hotspot',
         target: {
           kind: 'subject',
           subject: {
@@ -1189,17 +1246,18 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       image: { $ref: { collection: 'assets', id: 'pointer' } },
     };
     key.presentation.cursor = { kind: 'system', cursor: 'crosshair' };
-    key.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: {
+    key.presentation.inputRegions = [
+      {
         id: 'key-alpha',
         label: 'Key',
         condition: { kind: 'always' },
         inputOrder: 0,
         highlight: { kind: 'default' },
         target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+        sampleVisualAlpha: true,
       },
-    };
+    ];
 
     const coin = defaultInteractableData('Coin');
     coin.presentation.visual = {
@@ -1207,46 +1265,51 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       image: { $ref: { collection: 'assets', id: 'pointer' } },
     };
     coin.presentation.cursor = { kind: 'system', cursor: 'pointer' };
-    coin.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [
-        {
-          id: 'coin-face',
-          label: 'Coin face',
-          condition: { kind: 'always' },
-          inputOrder: 1,
-          highlight: { kind: 'none' },
-          cursor: { kind: 'none' },
-          target: { kind: 'owner' },
-          shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-        },
-      ],
-    };
+    coin.presentation.inputRegions = [
+      {
+        id: 'coin-face',
+        label: 'Coin face',
+        condition: { kind: 'always' },
+        inputOrder: 1,
+        highlight: { kind: 'none' },
+        cursor: { kind: 'none' },
+        target: { kind: 'owner' },
+        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+      },
+    ];
     project.interactables.coin = { id: 'coin', label: 'Coin', data: coin };
     project.interactableInstances.coin = defaultInteractableInstanceData('coin', 'coin', {
       kind: 'room',
       room: { $ref: { collection: 'rooms', id: 'bedroom' } },
     });
-    project.rooms.bedroom!.data.interactables.push({
-      id: 'coin',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'coin' } },
-      condition: { kind: 'always' },
-      placementId: 'door',
-      visible: true,
-      order: 1,
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'coin-slot',
+      bounds: { x: 192, y: 216, width: 576, height: 432 },
+      painterOrder: 1,
+    });
+    inlineMount(project.rooms.bedroom!.data).slotClaims!.push({
+      node: ['coin-slot'],
+      placementId: 'coin-slot',
+      occupants: [
+        {
+          id: 'coin',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'coin' } },
+          condition: { kind: 'always' },
+          visible: true,
+        },
+      ],
     });
 
     const result = await build(project);
 
     expect(result.data.cursors.hotspotCursor).toBe('tea');
-    expect(result.data.world.hotspots).toEqual(
+    expect(result.data.world.inputRegions).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ ownerKind: 'room', hotspotId: 'room-hotspot', cursor: 'tea' }),
         expect.objectContaining({
           ownerKind: 'interactable',
           ownerId: 'key',
           hotspotId: 'key-alpha',
-          shape: { kind: 'alpha' },
+          inputRegion: expect.objectContaining({ sampleVisualAlpha: true }),
           cursor: 'crosshair',
         }),
         expect.objectContaining({
@@ -1322,15 +1385,16 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     overlay.rml.sourceText =
       '<rml><head></head><body><nt-tr>Open <em>door</em>.</nt-tr></body></rml>';
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
     project.editor.previewLocale = PSEUDO_PREVIEW_LOCALE;
 
     const result = await build(project);
@@ -1382,7 +1446,7 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
       recordLabel: 'Bedroom record',
       displayName: 'Bedroom',
     });
-    expect(result.data.world.persistentCharacters).toEqual([]);
+    expect(result.data.world).not.toHaveProperty('persistentCharacters');
     expect(result.data.world.interactables.map((item) => item.interactableId)).toEqual(['key']);
     expect(result.data.ui.description).toEqual({
       markup: 'plain',
@@ -1391,7 +1455,12 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     expect(result.data.world.placements).toEqual([
       {
         id: 'door',
-        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+        bounds: {
+          x: expect.closeTo(0.1, 6),
+          y: expect.closeTo(0.2, 6),
+          width: expect.closeTo(0.3, 6),
+          height: expect.closeTo(0.4, 6),
+        },
         layoutOrder: null,
         label: { markup: 'plain', source: { kind: 'resolved', text: 'Door' } },
         layoutId: null,
@@ -1417,15 +1486,16 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     const overlay = defaultLayoutData('Overlay', 'document');
     overlay.target = 'room-overlay';
     project.layouts.overlay = { id: 'overlay', label: 'Overlay', data: overlay };
-    project.rooms.bedroom!.data.overlays = [
-      {
-        id: 'status',
+    inlineMount(project.rooms.bedroom!.data).inline.nodes.push({
+      id: 'status',
+      visible: true,
+      canvasLayout: {
         layout: { $ref: { collection: 'layouts', id: 'overlay' } },
+        mode: 'screen',
         condition: { kind: 'always' },
-        visible: true,
         order: 3,
       },
-    ];
+    });
 
     const result = await build(project);
     const mounted = result.data.layouts.find((layout) => layout.layoutId === 'overlay');
@@ -1451,11 +1521,10 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     const layout = defaultLayoutData('Placement Layout', 'document');
     layout.target = 'room-overlay';
     project.layouts.placement = { id: 'placement', label: 'Placement Layout', data: layout };
-    const placement = project.rooms.bedroom!.data.placements[0]!;
-    placement.presentation = {
-      label: placement.presentation.label,
+    slotNode(project.rooms.bedroom!.data).canvasLayout = {
+      mode: 'bounds',
       layout: { $ref: { collection: 'layouts', id: 'placement' } },
-      layoutOrder: 2048,
+      order: 2048,
     };
 
     const result = await build(project);
@@ -1487,7 +1556,7 @@ describe.skipIf(!nativeRoomWitness)('native Room preparation', () => {
     hall.description = { markup: 'plain', source: { kind: 'inline', text: 'Target-only text' } };
     project.rooms.hall = { id: 'hall', label: 'Hall', data: hall };
     const bedroom = defaultRoomData('Bedroom');
-    bedroom.placements = structuredClone(project.rooms.bedroom!.data.placements);
+    bedroom.stages = structuredClone(project.rooms.bedroom!.data.stages);
     bedroom.exits = [
       {
         id: 'hall-exit',

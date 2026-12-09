@@ -427,17 +427,16 @@ prepare_room_test(FakeWorldResources& resources, const StageOccurrences& occurre
                 ref.hotspot_id,      hotspot.label,     {},
                 hotspot.input_order, hotspot.highlight, compiled::HotspotOwnerTarget{},
                 hotspot.cursor};
-            if (const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape)) {
-                if (!std::holds_alternative<compiled::CustomInteractableHotspots>(
-                        definition.hotspots))
-                    definition.hotspots = compiled::CustomInteractableHotspots{};
-                auto& custom = std::get<compiled::CustomInteractableHotspots>(definition.hotspots);
-                if (std::ranges::none_of(custom.hotspots, [&](const auto& item) {
-                        return item.id == ref.hotspot_id;
-                    }))
-                    custom.hotspots.push_back({behavior, *shape});
-            } else {
-                definition.hotspots = compiled::VisualAlphaHotspots{behavior};
+            if (std::ranges::none_of(definition.input_regions,
+                                     [&](const auto& item) { return item.id == ref.hotspot_id; })) {
+                const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape);
+                definition.input_regions.push_back(
+                    {behavior,
+                     shape ? *shape : compiled::RectHotspotShape{{0, 0, 1, 1}},
+                     {},
+                     std::nullopt,
+                     .5f,
+                     !shape});
             }
         }
     }
@@ -1427,10 +1426,14 @@ TEST_CASE("Authored Canvas regions dispatch direct Features and nested Compositi
         compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
     StageNode camera{.id = id<StageNodeId>("camera"),
                      .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
-    StageNode direct{.id = id<StageNodeId>("direct"),
-                     .attachments = {InputRegion{.id = id<InputRegionId>("desk"),
-                                                 .shape = Rect{0, 0, 50, 100},
-                                                 .target = feature}}};
+    StageNode direct{
+        .id = id<StageNodeId>("direct"),
+        .attachments = {InputRegion{
+            .id = id<InputRegionId>("desk"),
+            .shape = Rect{0, 0, 50, 100},
+            .target = feature,
+            .cursor = compiled::CursorTarget{compiled::CursorTargetKind::Named,
+                                             compiled::CursorSystemName::Default, "inspect"}}}};
     StageNode nested{.id = id<StageNodeId>("nested"),
                      .attachments = {InputRegion{.id = id<InputRegionId>("north"),
                                                  .shape = Rect{50, 0, 50, 100},
@@ -1455,6 +1458,16 @@ TEST_CASE("Authored Canvas regions dispatch direct Features and nested Compositi
     REQUIRE(occurrences.recompose(definitions, {{{room_owner, slot}, stage}}));
     snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    (void)input.handle({WorldPointerEventKind::MouseMove, {25, 50}, {25, 50}, 0, false, true});
+    const auto cursor = input.hovered_cursor();
+    REQUIRE(cursor);
+    REQUIRE(cursor->cursor);
+    CHECK(cursor->cursor->named_id == "inspect");
+    CHECK(cursor->owner.starts_with("stage-region:"));
+    CHECK_FALSE(input.hovered_target());
+    (void)input.handle({WorldPointerEventKind::MouseMove, {75, 50}, {75, 50}, 0, false, true});
+    REQUIRE(input.hovered_cursor());
+    CHECK_FALSE(input.hovered_cursor()->cursor);
     const auto activate = [&](Vec2 point, bool admitted = true) {
         WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
                                   .host_position = point,
@@ -1476,6 +1489,8 @@ TEST_CASE("Authored Canvas regions dispatch direct Features and nested Compositi
     snapshot.revision = PresentationSnapshotRevision::from_number(2);
     snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    input.presentation_changed();
+    CHECK_FALSE(input.hovered_cursor());
     CHECK_FALSE(activate({25, 50}));
     CHECK_FALSE(activate({75, 50}));
 }

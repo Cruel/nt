@@ -102,7 +102,7 @@ TEST_CASE("native disk validation stays resident and proves edits without mutati
     for (const auto& diagnostic : cold["cliDiagnostics"]) {
         REQUIRE(diagnostic["severity"] == "info");
         REQUIRE(diagnostic["path"] ==
-                "/interactables/custom-board/data/presentation/hotspots/hotspots/5/target");
+                "/interactables/custom-board/data/presentation/inputRegions/5/target");
         REQUIRE(diagnostic["sourceUrl"] == "project:/records/interactables/custom-board.yaml");
         REQUIRE(diagnostic["line"] == 159);
         REQUIRE(diagnostic["column"] == 13);

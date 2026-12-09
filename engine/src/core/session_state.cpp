@@ -1238,10 +1238,15 @@ void SessionState::reconcile_continuous_stages(const CompiledProject& project, c
 {
     std::set<StageId> next;
     if (const auto* spatial = project.spatial()) {
-        if (const auto mounts = spatial->room_mounts.find(room);
-            mounts != spatial->room_mounts.end())
-            for (const auto& mount : mounts->second)
-                if (find_continuous_room_mount(*spatial, room, mount.stage))
+        const auto record = std::ranges::find(m_runtime_rooms, room, &RuntimeRoomConfiguration::id);
+        const auto* configuration =
+            record == m_runtime_rooms.end() ? nullptr : &record->effective_configuration();
+        if (const auto* mounts = room_configuration_mounts(*spatial, room, configuration))
+            for (const auto& mount : *mounts)
+                if (std::holds_alternative<ContinuousStagePresentationOwner>(
+                        normalize_configured_room_mount(*spatial, RoomPresentationOwner{room},
+                                                        mount)
+                            .owner))
                     next.insert(mount.stage);
     }
     for (const auto& stage : m_continuous_stages)

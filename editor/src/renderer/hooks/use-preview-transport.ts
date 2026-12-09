@@ -262,18 +262,10 @@ export function usePreviewTransport({
               configuration.projectInstanceId === message.result.projectInstanceId &&
               configuration.recordId === message.result.recordId
             ) {
-              // Even a same-revision full application can publish a new native
-              // generation. Preserve an implicit Room semantic lease only when
-              // it rebased retired gestures or replayed unchanged; suspend
-              // explicit-stack or full-replacement Room leases until re-admitted.
+              // Room mount authority is re-admitted from the new native proof.
               const next =
                 configuration.ownerKind === 'room-preview'
-                  ? configuration.roomSemantics &&
-                    (pending.hasRetiredOverlayIds ||
-                      (message.result.disposition === 'unchanged' &&
-                        message.result.revision === configuration.revision))
-                    ? { ...configuration, revision: message.result.revision }
-                    : null
+                  ? null
                   : { ...configuration, revision: message.result.revision };
               admittedStageConfig.current = { ...admitted, configuration: next };
               if (

@@ -30,7 +30,8 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
 [[nodiscard]] nlohmann::json lower_subject_selector(const nlohmann::json& selector);
 [[nodiscard]] nlohmann::json
 lower_spatial_authoring_project(const nlohmann::json& project,
-                                const NativeMessageProjection& messages);
+                                const NativeMessageProjection& messages,
+                                bool include_archetype_stacks = true);
 [[nodiscard]] nlohmann::json lower_typography(const nlohmann::json& typography);
 [[nodiscard]] nlohmann::json lower_spatial_composition_value(nlohmann::json value);
 // Layout resource contracts without gameplay/message rewriting, for focused

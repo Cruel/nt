@@ -680,18 +680,31 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(working.historyCursor()).toBe(1);
 
       working.setPendingFieldText(
-        '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width',
+        '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0',
         'not-a-number',
       );
       expect(
         working.pendingFieldText(
-          '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width',
+          '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0',
         ),
       ).toBe('not-a-number');
       expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-        data: { presentationSpace: { size: { width: 1920 } } },
+        data: {
+          stages: [
+            expect.objectContaining({
+              inline: {
+                nodes: expect.arrayContaining([
+                  expect.objectContaining({
+                    camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
+                  }),
+                ]),
+              },
+            }),
+          ],
+        },
       });
-      const width = '/rooms/room-lifecycle-roundtrip/data/presentationSpace/size/width';
+      const width =
+        '/rooms/room-lifecycle-roundtrip/data/stages/0/inline/nodes/0/camera/referenceSize/0';
       const invalid = await working.applyAction(
         [{ op: 'replace', path: width, value: -1 }],
         [{ op: 'replace', path: width, value: 1920 }],
@@ -728,7 +741,19 @@ describe.skipIf(!addon)('native Node-API addon through real Electron-compatible 
       expect(replayed.workingRevision).toBeGreaterThan(0);
       expect(replayed.recordSnapshots?.[owner]?.source).toMatchObject({
         label: 'Changed in editor',
-        data: { presentationSpace: { size: { width: 1920 } } },
+        data: {
+          stages: [
+            expect.objectContaining({
+              inline: {
+                nodes: expect.arrayContaining([
+                  expect.objectContaining({
+                    camera: expect.objectContaining({ referenceSize: [1920, 1080] }),
+                  }),
+                ]),
+              },
+            }),
+          ],
+        },
       });
       expect(replayed.recordSnapshots?.['maps/world']?.source).toMatchObject({
         label: 'Changed Map',

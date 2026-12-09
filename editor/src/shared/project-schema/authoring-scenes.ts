@@ -35,6 +35,7 @@ import {
 } from './authoring-flow';
 import type { GameplayCommand } from './authoring-flow';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
+import { roomStageAnchorIds } from './authoring-rooms';
 import { archetypeRefSchema } from './authoring-archetypes';
 import { characterInitialWorldLocationSchema } from './authoring-characters';
 import { interactionSubjectSchema } from './authoring-features';
@@ -1555,7 +1556,10 @@ export function validateSceneData(
         const panSource = step.panSource;
         requireRecord('rooms', panSource.room.$ref.id, `${path}/panSource/room`);
         const room = project.rooms[panSource.room.$ref.id];
-        if (room && !room.data.anchors.some((anchor) => anchor.id === panSource.anchorId))
+        if (
+          room &&
+          !roomStageAnchorIds(project, panSource.room.$ref.id).includes(panSource.anchorId)
+        )
           diagnostics.push(
             diagnostic(
               `${path}/panSource/anchorId`,

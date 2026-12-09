@@ -7,14 +7,13 @@ data:
       kind: inline
       text: A second Room with an explicit dependency on Start.
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        'y': 540
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
   exits:
     - id: back-to-start
       label: Return to Start

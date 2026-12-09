@@ -429,7 +429,10 @@ describe('compact schema reference', () => {
       properties: { data: { properties: Record<string, unknown>; required: string[] } };
     };
     const data = rooms.properties.data;
-    expect(data.required).toContain('presentationSpace');
+    expect(data.required).toContain('stages');
+    expect(data.properties).not.toHaveProperty('anchors');
+    expect(data.properties).not.toHaveProperty('background');
+    expect(data.properties).not.toHaveProperty('presentationSpace');
     expect(data.required).not.toContain('kind');
     expect(data.required).not.toContain('lifecycle');
     expect(data.properties).not.toHaveProperty('kind');

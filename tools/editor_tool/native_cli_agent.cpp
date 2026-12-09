@@ -180,7 +180,7 @@ bool matches_source_record(const fs::path& file)
         {"interactions", "rules"},
         {"layouts", "source"},
         {"materials", "base"},
-        {"rooms", "presentationSpace"},
+        {"rooms", "stages"},
         {"scenes", "events"},
         {"scripts", "source"},
         {"tests", "steps"},

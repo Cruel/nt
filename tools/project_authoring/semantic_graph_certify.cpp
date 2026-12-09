@@ -185,6 +185,23 @@ void benchmark_cached_graph(const std::filesystem::path& source, std::size_t cou
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--focused-room-stage-cast") {
+            std::string error;
+            auto session = ProjectSession::open_editor(argv[2], error);
+            require(session != nullptr, "Cannot open focused Room project: " + error);
+            const auto focused = session->prepare_focused_working(session->working_revision(),
+                                                                  "room", "runtime-workshop");
+            require(focused.accepted, "Focused Room rejected: " + focused.error);
+            const auto project = Json::parse(focused.project_json);
+            const auto& character = project.at("characters").at("pilot-guide").at("data");
+            bool smile = false;
+            for (const auto& expression : character.at("expressions").array_range())
+                smile |= expression.at("id").as<std::string>() == "smile";
+            require(smile && focused.owners.contains("characters/pilot-guide"),
+                    "Focused Room must retain full Stage-cast Character presentation.");
+            std::cout << "Focused Room Stage-cast closure passed.\n";
+            return 0;
+        }
         if (argc == 3 && std::string_view(argv[1]) == "--focused-stage") {
             Fixture fixture(argv[2]);
             std::string error;
@@ -338,16 +355,19 @@ int main(int argc, char** argv)
         bool linked_stylesheet = false, linked_template = false, imported_module = false;
         bool focused_variable = false, lexical_variable_edge = false;
         for (const auto& edge : base.at("edges").array_range()) {
-            room_asset |= edge.at("role") == "room-background" &&
+            room_asset |= edge.at("role") == "stage-visual" &&
+                          edge.at("source").at("kind") == "record" &&
+                          edge.at("source").at("collection") == "rooms" &&
                           edge.at("target").at("kind") == "record" &&
                           edge.at("target").at("collection") == "assets";
-            if (edge.at("role") == "room-background" &&
+            if (edge.at("role") == "stage-visual" && edge.at("source").at("kind") == "record" &&
+                edge.at("source").at("collection") == "rooms" &&
                 edge.at("target").at("collection") == "assets") {
                 const auto source = edge.at("sourcePath").as<std::string>();
-                const auto expected =
-                    source.ends_with("/$ref") ? source.substr(0, source.size() - 5) : source;
-                room_asset_repair |= edge.at("repair").at("kind") == "set-null" &&
-                                     edge.at("repair").at("path") == expected;
+                // A Stage Visual image is required by its discriminated union.
+                // Do not propose the retired nullable background repair.
+                room_asset_repair |= edge.at("repair").at("kind") == "blocked" &&
+                                     source.find("/data/stages/") != std::string::npos;
             }
             cursor |= edge.at("role") == "source-recognized-reference";
             const auto source_edge = edge.at("role") == "source-recognized-reference";
@@ -396,7 +416,7 @@ int main(int argc, char** argv)
         }
         require(room_asset, "Native YAML scalar Asset roles are not indexed.");
         require(room_asset_repair,
-                "Native nullable Room background references need exact set-null repair evidence.");
+                "Required inline Stage Visual references must reject unsafe automatic repair.");
         require(linked_stylesheet && linked_template && imported_module,
                 "Physical stylesheet/template and Lua import edges have targeted resource/preview "
                 "purposes without semantic validation dependencies");

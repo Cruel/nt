@@ -375,6 +375,8 @@ struct TypedFocusedRoomWorldDefinition {
         bool occurrence_visible = false;
         std::int32_t order = 0;
         TypedFocusedCharacterVisual visual;
+        std::string stage_slot_id;
+        std::vector<std::string> stage_node_path;
     };
     struct Interactable {
         std::string occurrence_id;

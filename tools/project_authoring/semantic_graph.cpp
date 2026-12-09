@@ -223,6 +223,10 @@ std::string reference_role(std::string_view path, std::string_view target_collec
         return path.ends_with("/runInteraction/verb/$ref") ? "test-verb-bindings" : "test-identity";
     if (path.ends_with("/data/base/material/$ref"))
         return "material-base";
+    if ((path.starts_with("/stages/") || path.starts_with("/compositions/") ||
+         (path.starts_with("/rooms/") && has("/data/stages/"))) &&
+        (path.ends_with("/visual/image/$ref") || path.ends_with("/visual/animation/$ref")))
+        return "stage-visual";
     if (has("/data/background/asset/$ref"))
         return "room-background";
     if (has("/data/background/material/$ref"))
@@ -290,6 +294,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
                                                       "character-pose-visual",
                                                       "character-expression-visual",
                                                       "interactable-visual",
+                                                      "stage-visual",
                                                       "material-texture",
                                                       "layout-rml-source",
                                                       "layout-rcss-source",
@@ -306,7 +311,7 @@ std::vector<std::string> impact_paths(std::string_view role, std::string_view ta
             fields.push_back(std::string(target) + part);
         // Hotspot validation follows an Interactable Animation's selected
         // raster motion and its default motion, not just the Asset kind.
-        if (role == "interactable-visual") {
+        if (role == "interactable-visual" || role == "stage-visual") {
             fields.push_back(std::string(target) + "/data/motions");
             fields.push_back(std::string(target) + "/data/defaultMotionId");
         }
@@ -427,7 +432,7 @@ struct Builder {
             selected_role == "interactable-visual" || selected_role == "room-background-material" ||
             selected_role == "room-prop-material" || selected_role == "room-environment-material" ||
             selected_role == "material-base" || selected_role == "room-cast-character" ||
-            selected_role == "stage-text-material")
+            selected_role == "stage-text-material" || selected_role == "stage-visual")
             item["facets"].push_back("preview-visual");
         if (selected_role == "system-layout" || selected_role == "room-overlay-layout" ||
             selected_role == "room-placement-layout" || selected_role.starts_with("layout-") ||
@@ -437,7 +442,8 @@ struct Builder {
             item["facets"].push_back("preview-ui");
         if (selected_role == "room-background" || selected_role.starts_with("layout-") ||
             selected_role == "material-texture" || selected_role == "default-font" ||
-            selected_role == "font-stack" || selected_role == "stage-text-material")
+            selected_role == "font-stack" || selected_role == "stage-text-material" ||
+            selected_role == "stage-visual")
             item["facets"].push_back("resource");
         item["targetImpactPaths"] = Json::array();
         std::vector<std::string> consumed = impact_paths(selected_role, target_path);
@@ -764,7 +770,7 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
         const auto room = value.at("room").as<std::string>();
         const auto placement = value.at("placement").as<std::string>();
         graph.edge(owner, nested_key("rooms", room, "room-placement", placement), path,
-                   "/rooms/" + escape_pointer(room) + "/data/placements");
+                   "/rooms/" + escape_pointer(room) + "/data/stages");
     }
     if (value.contains("room") && value.contains("exit") && value.at("exit").is_string() &&
         (value.at("room").is_string() || path.ends_with("/inputRegion/target") ||
@@ -803,8 +809,7 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             owner.at("kind") == "record" &&
             (collection == "rooms" || collection == "interactables") &&
             path == "/" + collection + "/" + escape_pointer(member_string(owner, "id")) + "/data" &&
-            (member.key() == "placements" || member.key() == "exits" ||
-             member.key() == "hotspots" || member.key() == "features");
+            (member.key() == "exits" || member.key() == "features");
         if (direct_nested) {
             const auto& entries = member.value();
             const auto all_have_identity = [&]() {
@@ -836,11 +841,33 @@ void collect_nested(const Json& record, std::string_view family, std::string_vie
         return;
     const auto& data = record.at("data");
     const auto base = "/" + std::string(family) + "/" + escape_pointer(id) + "/data";
-    const std::array<std::pair<std::string_view, std::string_view>, 4> groups = {
-        {{"placements", "room-placement"},
-         {"exits", "room-exit"},
-         {"features", family == "rooms" ? "room-feature" : "interactable-feature"},
-         {"hotspots", family == "rooms" ? "room-hotspot" : "interactable-hotspot"}}};
+    // Placement is a stable gameplay address; its authoring owner is now a
+    // mounted Stage's slot claim. Outgoing references are already walked as
+    // part of the enclosing Room, so only register the nested identity here.
+    if (family == "rooms" && data.contains("stages") && data.at("stages").is_array()) {
+        const auto& mounts = data.at("stages");
+        for (std::size_t mi = 0; mi < mounts.size(); ++mi) {
+            const auto& mount = mounts[mi];
+            if (!mount.is_object() || !mount.contains("slotClaims") ||
+                !mount.at("slotClaims").is_array())
+                continue;
+            const auto& claims = mount.at("slotClaims");
+            for (std::size_t ci = 0; ci < claims.size(); ++ci) {
+                const auto placement = member_string(claims[ci], "placementId");
+                if (!placement.empty())
+                    graph.node(nested_key(family, id, "room-placement", placement),
+                               base + "/stages/" + std::to_string(mi) + "/slotClaims/" +
+                                   std::to_string(ci),
+                               placement);
+            }
+        }
+    }
+    // Room placements are authored exclusively by mounted Stage slot claims.
+    // Retired Room/Interactable hotspot arrays are not independent graph owners;
+    // Input Regions live on Stage nodes or Interactable presentation.
+    const std::array<std::pair<std::string_view, std::string_view>, 2> groups = {
+        {{"exits", "room-exit"},
+         {"features", family == "rooms" ? "room-feature" : "interactable-feature"}}};
     for (const auto& [property, kind] : groups) {
         if (!data.contains(std::string(property)))
             continue;
@@ -2815,7 +2842,19 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
     };
     try {
         const bool text_style = subject == "text-style";
+        const bool inline_stage = subject == "stage" && id.starts_with("room:");
+        std::string source_id(id);
+        std::string inline_local;
+        if (inline_stage) {
+            const auto separator = id.find(':', 5);
+            if (separator == id.npos || separator == 5 || separator + 1 == id.size() ||
+                id.find(':', separator + 1) != id.npos)
+                return reject("Invalid focused inline Stage identity.");
+            source_id = std::string(id.substr(5, separator - 5));
+            inline_local = std::string(id.substr(separator + 1));
+        }
         const std::string collection = text_style                 ? "typography"
+                                       : inline_stage             ? "rooms"
                                        : subject == "stage"       ? "stages"
                                        : subject == "animation"   ? "animations"
                                        : subject == "composition" ? "compositions"
@@ -2912,16 +2951,55 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             }
             return Json::parse(effective.effective_json);
         };
+        std::optional<Json> inline_record;
+        std::string inline_source_path;
+        std::string inline_message_path;
+        std::string inline_owner;
+        if (inline_stage) {
+            inline_owner = "rooms/" + source_id;
+            const auto record = normalized_record(inline_owner, admission_error);
+            if (!record)
+                return reject(admission_error);
+            // A focused edit must identify a physically Room-owned definition,
+            // not an inherited Stage or another record with the same local ID.
+            const auto& data = record->at("data");
+            if (data.contains("stages")) {
+                std::size_t index = 0;
+                for (const auto& mount : data.at("stages").array_range()) {
+                    if (mount.contains("inline") &&
+                        member_string(mount.at("inline"), "id") == inline_local) {
+                        const auto normalized =
+                            normalize_inline_stage_data(mount.at("inline").to_string());
+                        if (!normalized.accepted || inline_record)
+                            return reject("Invalid or duplicate focused inline Stage.");
+                        inline_record = Json::object();
+                        inline_record->insert_or_assign("id", inline_local);
+                        inline_record->insert_or_assign("label", inline_local);
+                        inline_record->insert_or_assign("data",
+                                                        Json::parse(normalized.effective_json));
+                        inline_source_path = record_pointer(inline_owner) + "/data/stages/" +
+                                             std::to_string(index) + "/inline";
+                        inline_message_path = record_pointer(inline_owner) + "/data/stages/@" +
+                                              escape_pointer(inline_local) + "/inline";
+                    }
+                    ++index;
+                }
+            }
+            if (!inline_record)
+                return reject("Focused inline Stage does not exist: " + std::string(id));
+            result.inline_stage_origin =
+                FocusedWorkingPreparation::InlineStageOrigin{source_id, inline_local};
+        }
         const auto root_key =
             text_style ? project_key("/typography/styles/" + escape_pointer(id)).to_string()
-                       : record_key(collection, id).to_string();
+                       : record_key(collection, source_id).to_string();
         if (!graph.nodes.contains(root_key))
             return reject("Focused " + std::string(subject) +
                           " does not exist: " + std::string(id));
         // Traverse existing semantic edges by owner, including nested nodes.
         // Project text settings are an explicit static presentation root;
         // entrypoint, gameplay bootstrap and unrelated shell Layouts are not.
-        result.owners.insert(text_style ? "typography" : collection + "/" + std::string(id));
+        result.owners.insert(text_style ? "typography" : collection + "/" + source_id);
         if (!deleted_records_.contains("typography") &&
             (records_.contains("typography") || validation_records_.contains("typography")))
             result.owners.insert("typography");
@@ -2940,6 +3018,9 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         std::vector<const Json*> settings_edges;
         for (const auto& [_, edge] : graph.edges) {
             const auto owner = owner_of(edge.at("source"));
+            if (inline_stage && owner == inline_owner &&
+                !within(member_string(edge, "sourcePath"), inline_source_path))
+                continue;
             if (!owner.empty())
                 outgoing[owner].push_back(&edge);
             else if (within(member_string(edge, "sourcePath"), "/typography") ||
@@ -2974,10 +3055,30 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto& selected_data = selected->at("data");
             presentation_owners.insert(selected_owner);
             std::set<std::string> cast, placed_instances;
-            for (const auto& entry : selected_data.at("cast").array_range())
-                cast.insert(ref_id(entry.at("character")));
-            for (const auto& entry : selected_data.at("interactables").array_range())
-                placed_instances.insert(ref_id(entry.at("interactable")));
+            // V1 Room presentation is owned by mounted Stages. Legacy Room
+            // cast/occurrences are not sufficient to establish the focused
+            // resource closure: retain complete Character presentation data
+            // for Stage cast, and definitions for slot-claimed occupants.
+            for (const auto& mount : selected_data.at("stages").array_range()) {
+                Json stage;
+                if (mount.contains("inline")) {
+                    stage = mount.at("inline");
+                } else if (mount.contains("stage")) {
+                    const auto stage_id = ref_id(mount.at("stage"));
+                    const auto record = normalized_record("stages/" + stage_id, admission_error);
+                    if (!record)
+                        return reject(admission_error);
+                    stage = record->at("data");
+                }
+                if (stage.is_object() && stage.contains("cast"))
+                    for (const auto& entry : stage.at("cast").array_range())
+                        cast.insert(ref_id(entry.at("character")));
+                if (mount.contains("slotClaims"))
+                    for (const auto& claim : mount.at("slotClaims").array_range())
+                        if (claim.contains("occupants"))
+                            for (const auto& occupant : claim.at("occupants").array_range())
+                                placed_instances.insert(ref_id(occupant.at("interactable")));
+            }
             const auto in_room = [&](const Json& location) {
                 return member_string(location, "kind") == "room" &&
                        ref_id(location.at("room")) == id;
@@ -3314,7 +3415,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             } else if (value.is_array()) {
                 std::size_t index = 0;
                 for (const auto& child : value.array_range()) {
-                    const auto child_id = member_string(child, "id");
+                    const auto child_id = path.ends_with("/data/stages") && child.is_object() &&
+                                                  child.contains("inline")
+                                              ? member_string(child.at("inline"), "id")
+                                              : member_string(child, "id");
                     self(self, child,
                          path + "/" +
                              (child_id.empty() ? std::to_string(index)
@@ -3327,12 +3431,17 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         const auto first_new_owner = pending.size();
         admission_error.clear();
         for (const auto& owner : text_owners) {
-            if (!owner.starts_with("stages/") && !owner.starts_with("compositions/"))
+            if (!owner.starts_with("stages/") && !owner.starts_with("compositions/") &&
+                !(owner.starts_with("rooms/") && (subject == "room" || owner == inline_owner)))
                 continue;
             const auto record = normalized_record(owner, admission_error);
             if (!record)
                 return reject(admission_error);
-            scan(scan, *record, record_pointer(owner));
+            if (owner == inline_owner && inline_record) {
+                // Use the source path rather than the detached catalogue ID.
+                scan(scan, inline_record->at("data"), inline_message_path);
+            } else
+                scan(scan, *record, record_pointer(owner));
         }
         if (text_style)
             add_text_materials(sample_text);
@@ -3417,6 +3526,45 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             const auto record_id = owner.substr(split + 1);
             auto record = query_records.contains(owner) ? query_records.at(owner)
                                                         : Json::parse(state->normalized_json);
+            if (inline_record && owner == inline_owner) {
+                paths.insert("records/" + owner + ".yaml");
+                if (!project.contains("stages"))
+                    project.insert_or_assign("stages", Json::object());
+                project["stages"].insert_or_assign(inline_local, *inline_record);
+                // The detached Stage catalogue is private. Preserve the
+                // original structured Message identities in its local view.
+                auto& tracked = project["localization"]["structuredMessageIds"];
+                const auto alias = "/stages/" + escape_pointer(inline_local) + "/data";
+                const auto bind_text = [&](const auto& self, const Json& value,
+                                           const std::string& suffix) -> void {
+                    if (value.is_object()) {
+                        if (value.contains("markup") && value.contains("source") &&
+                            member_string(value.at("source"), "kind") == "inline") {
+                            const auto original = inline_message_path + suffix;
+                            const auto stable =
+                                tracked.contains(original)
+                                    ? tracked.at(original).as<std::string>()
+                                    : native_localization_structured_message_id(original);
+                            tracked.insert_or_assign(alias + suffix, stable);
+                            return;
+                        }
+                        for (const auto& field : value.object_range())
+                            self(self, field.value(), suffix + "/" + escape_pointer(field.key()));
+                    } else if (value.is_array()) {
+                        std::size_t index = 0;
+                        for (const auto& child : value.array_range()) {
+                            const auto child_id = member_string(child, "id");
+                            self(self, child,
+                                 suffix + "/" +
+                                     (child_id.empty() ? std::to_string(index)
+                                                       : "@" + escape_pointer(child_id)));
+                            ++index;
+                        }
+                    }
+                };
+                bind_text(bind_text, inline_record->at("data"), "");
+                continue;
+            }
             if (family == "layouts") {
                 const auto prefix = "records/layouts/" + record_id + "/layout.";
                 paths.insert(prefix + "yaml");

@@ -2,9 +2,10 @@ id: right-hit
 label: Right signal destination
 data:
   displayName: Right signal destination
-  background: {
-      color: "#2020e0"
-    }
+  stages:
+    - inline:
+        background:
+          visualColor: "#2020e0"
   description: {
       source: {
         kind: inline,
@@ -12,14 +13,3 @@ data:
       },
       markup: plain
     }
-  presentationSpace:
-    size: {
-        width: 1920,
-        height: 1080
-      }
-    defaultView: {
-        center: {
-          x: 960,
-          "y": 540
-        }
-      }

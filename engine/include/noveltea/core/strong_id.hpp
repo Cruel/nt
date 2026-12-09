@@ -71,6 +71,17 @@ public:
             StrongId("room:" + std::string(room) + ":" + std::string(local)));
     }
     [[nodiscard]] explicit operator std::string_view() const noexcept { return m_value; }
+    [[nodiscard]] static Result<StrongId, Diagnostics>
+    create_archetype_stage(std::string_view archetype, std::string_view local)
+        requires std::same_as<Tag, StageIdTag>
+    {
+        if (!valid_strong_id(archetype, StrongIdSyntax::KebabCase) ||
+            !valid_strong_id(local, StrongIdSyntax::KebabCase))
+            return Result<StrongId, Diagnostics>::failure(Diagnostics{Diagnostic{
+                .code = "domain.invalid_id", .message = "Invalid Archetype or inline Stage ID"}});
+        return Result<StrongId, Diagnostics>::success(
+            StrongId("archetype:" + std::string(archetype) + ":" + std::string(local)));
+    }
 
     auto operator<=>(const StrongId&) const = default;
 

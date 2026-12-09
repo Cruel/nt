@@ -356,6 +356,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_focused_stage COMMAND noveltea-semantic-graph-certify
         --focused-stage "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/spatial-reference-a")
+    add_test(NAME native_authoring_focused_room_stage_cast COMMAND noveltea-semantic-graph-certify
+        --focused-room-stage-cast "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_project_session COMMAND noveltea-project-session-certify "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")
     add_test(NAME native_authoring_presentation_edit COMMAND noveltea-project-session-certify
         --presentation-edit "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/projects/feature-lab")

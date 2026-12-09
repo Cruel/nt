@@ -217,7 +217,7 @@ public:
 
         ProjectHookInvocationRequest request{
             .semantic_kind = ProjectHookSemanticKind::Room,
-            .hook = ProjectHookKind::RoomCompose,
+            .hook = ProjectHookKind::RoomResolve,
             .target = visit.room.text(),
             .room_transition = std::nullopt,
             .active_room_context = visit,

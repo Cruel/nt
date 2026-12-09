@@ -342,30 +342,13 @@ describe('shared contracts characterization', () => {
         named: [],
       },
       world: {
-        presentationSpace: {
-          size: { width: 1920, height: 1080 },
-          bounds: null,
-          edgePolicy: 'contain',
-          view: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-        },
-        anchors: [],
-        background: {
-          assetId: null,
-          materialId: null,
-          materialParameters: [],
-          materialTextures: [],
-          fit: 'cover',
-          color: null,
-        },
         placements: [],
-        persistentCharacters: [],
         cast: [],
         interactables: [],
-        props: [],
-        environments: [],
         overlays: [],
-        hotspots: [],
+        inputRegions: [],
       },
+      spatial: { stages: [], mounts: [], roomStageMounts: { room: [] } },
       layouts: [
         {
           instanceId: 'game-hud',
@@ -399,15 +382,33 @@ describe('shared contracts characterization', () => {
     expect(() =>
       roomPreviewDocumentSchema.parse({
         ...base,
-        world: { ...base.world, background: { ...base.world.background, unknown: true } },
+        world: { ...base.world, background: { color: '#ffffff' } },
       }),
     ).toThrow();
+    const { spatial: _spatial, ...missingStack } = base;
+    expect(() => roomPreviewDocumentSchema.parse(missingStack)).toThrow();
     expect(() =>
       roomPreviewDocumentSchema.parse({
         ...base,
-        world: { ...base.world, background: undefined },
+        spatial: { ...base.spatial, roomStageMounts: {} },
       }),
     ).toThrow();
+    for (const field of [
+      'background',
+      'presentationSpace',
+      'anchors',
+      'persistentCharacters',
+      'props',
+      'environments',
+      'hotspots',
+    ]) {
+      expect(() =>
+        roomPreviewDocumentSchema.parse({
+          ...base,
+          world: { ...base.world, [field]: [] },
+        }),
+      ).toThrow();
+    }
     const interactable = {
       occurrenceId: 'key-entry',
       interactableId: 'key-instance',
@@ -518,7 +519,7 @@ describe('shared contracts characterization', () => {
     room.description.source = { kind: 'lua-expression', source: 'label()' };
     room.scriptHooks = [
       {
-        hook: 'compose',
+        hook: 'resolve',
         handler: {
           module: { $ref: { collection: 'scripts', id: 'compose' } },
           export: 'compose',

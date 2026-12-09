@@ -82,9 +82,7 @@
         "inventories": [],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "kind": "none"
-          },
+          "inputRegions": [],
           "material": null,
           "visual": null
         },
@@ -99,14 +97,6 @@
     },
     {
       "configuration": {
-        "anchors": [],
-        "background": {
-          "asset": null,
-          "color": null,
-          "fit": "cover",
-          "material": null
-        },
-        "cast": [],
         "description": {
           "markup": "active-text",
           "source": {
@@ -121,12 +111,8 @@
             "kind": "message"
           }
         },
-        "environments": [],
         "exits": [],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -141,28 +127,8 @@
           "onEnterRejected": [],
           "onLeaveRejected": []
         },
-        "overlays": [],
-        "placements": [],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
-        },
         "properties": [],
         "propertyAssignments": [],
-        "props": [],
         "scriptHooks": [],
         "traits": []
       },
@@ -708,67 +674,64 @@
         ],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspots": [
-              {
-                "condition": {
-                  "kind": "always"
-                },
-                "cursor": null,
-                "highlight": {
-                  "kind": "material",
-                  "material": {
-                    "id": "hotspot-overlay",
-                    "kind": "material"
-                  }
-                },
-                "id": "coin-front",
-                "inputOrder": 1,
-                "label": "Coin Front",
-                "shape": {
-                  "bounds": {
-                    "height": 0.7,
-                    "width": 0.7,
-                    "x": 0.1,
-                    "y": 0.1
-                  },
-                  "kind": "rect",
-                  "motionTracks": []
-                },
-                "target": {
-                  "featureId": "face",
-                  "kind": "owner-feature"
+          "inputRegions": [
+            {
+              "condition": {
+                "kind": "always"
+              },
+              "cursor": null,
+              "highlight": {
+                "kind": "material",
+                "material": {
+                  "id": "hotspot-overlay",
+                  "kind": "material"
                 }
               },
-              {
-                "condition": {
-                  "kind": "always"
+              "id": "coin-front",
+              "inputOrder": 1,
+              "label": "Coin Front",
+              "shape": {
+                "bounds": {
+                  "height": 0.7,
+                  "width": 0.7,
+                  "x": 0.1,
+                  "y": 0.1
                 },
-                "cursor": null,
-                "highlight": {
-                  "kind": "none"
-                },
-                "id": "coin-center",
-                "inputOrder": 2,
-                "label": "Coin Center",
-                "shape": {
-                  "bounds": {
-                    "height": 0.4,
-                    "width": 0.4,
-                    "x": 0.3,
-                    "y": 0.3
-                  },
-                  "kind": "rect",
-                  "motionTracks": []
-                },
-                "target": {
-                  "featureId": "face",
-                  "kind": "owner-feature"
-                }
+                "kind": "rect",
+                "motionTracks": []
+              },
+              "target": {
+                "featureId": "face",
+                "kind": "owner-feature"
               }
-            ],
-            "kind": "custom"
-          },
+            },
+            {
+              "condition": {
+                "kind": "always"
+              },
+              "cursor": null,
+              "highlight": {
+                "kind": "none"
+              },
+              "id": "coin-center",
+              "inputOrder": 2,
+              "label": "Coin Center",
+              "shape": {
+                "bounds": {
+                  "height": 0.4,
+                  "width": 0.4,
+                  "x": 0.3,
+                  "y": 0.3
+                },
+                "kind": "rect",
+                "motionTracks": []
+              },
+              "target": {
+                "featureId": "face",
+                "kind": "owner-feature"
+              }
+            }
+          ],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -800,9 +763,7 @@
         "inventories": [],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "kind": "none"
-          },
+          "inputRegions": [],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -836,10 +797,7 @@
         "inventories": [],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspots": [],
-            "kind": "custom"
-          },
+          "inputRegions": [],
           "material": null,
           "visual": null
         },
@@ -893,8 +851,8 @@
         ],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspot": {
+          "inputRegions": [
+            {
               "condition": {
                 "kind": "always"
               },
@@ -905,13 +863,23 @@
               "id": "key-alpha",
               "inputOrder": 0,
               "label": "Key",
+              "sampleVisualAlpha": true,
+              "shape": {
+                "bounds": {
+                  "height": 1,
+                  "width": 1,
+                  "x": 0,
+                  "y": 0
+                },
+                "kind": "rect",
+                "motionTracks": []
+              },
               "target": {
                 "featureId": "surface",
                 "kind": "owner-feature"
               }
-            },
-            "kind": "visual-alpha"
-          },
+            }
+          ],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -1542,20 +1510,6 @@
     ],
     "rooms": [
       {
-        "anchors": [],
-        "background": {
-          "asset": {
-            "id": "image-main",
-            "kind": "asset"
-          },
-          "color": null,
-          "fit": "contain",
-          "material": {
-            "id": "sprite-material",
-            "kind": "material"
-          }
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -1613,11 +1567,8 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "hall",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -1631,59 +1582,6 @@
           },
           "onEnterRejected": [],
           "onLeaveRejected": []
-        },
-        "overlays": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "hall-overlay",
-            "layout": {
-              "id": "hud-inline",
-              "kind": "layout"
-            },
-            "order": 0,
-            "visible": false
-          }
-        ],
-        "placements": [
-          {
-            "bounds": {
-              "height": 0.1,
-              "width": 0.1,
-              "x": 0.6,
-              "y": 0.6
-            },
-            "id": "coin-placement",
-            "presentation": {
-              "label": {
-                "markup": "plain",
-                "source": {
-                  "id": 0,
-                  "kind": "message"
-                }
-              },
-              "layout": null,
-              "layoutOrder": null
-            }
-          }
-        ],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
         },
         "properties": [
           {
@@ -1701,27 +1599,12 @@
             "value": 2
           }
         ],
-        "props": [],
         "scriptHooks": [],
         "traits": [
           "tense-room"
         ]
       },
       {
-        "anchors": [],
-        "background": {
-          "asset": {
-            "id": "image-main",
-            "kind": "asset"
-          },
-          "color": "#101820",
-          "fit": "cover",
-          "material": {
-            "id": "sprite-material",
-            "kind": "material"
-          }
-        },
-        "cast": [],
         "description": {
           "markup": "active-text",
           "source": {
@@ -1763,7 +1646,6 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [
           {
             "id": "door",
@@ -1795,74 +1677,7 @@
             ]
           }
         ],
-        "hotspots": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "cursor": null,
-            "highlight": {
-              "kind": "default"
-            },
-            "id": "inspect-door",
-            "inputOrder": 10,
-            "label": "Inspect Door",
-            "shape": {
-              "bounds": {
-                "height": 0.5,
-                "width": 0.2,
-                "x": 0.7,
-                "y": 0.1
-              },
-              "kind": "rect"
-            },
-            "target": {
-              "featureId": "door",
-              "kind": "owner-feature"
-            }
-          },
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "cursor": null,
-            "highlight": {
-              "kind": "none"
-            },
-            "id": "north-door",
-            "inputOrder": 20,
-            "label": "North Door",
-            "shape": {
-              "bounds": {
-                "height": 0.46,
-                "width": 0.16,
-                "x": 0.72,
-                "y": 0.12
-              },
-              "kind": "rect"
-            },
-            "target": {
-              "exitId": "north-exit",
-              "kind": "exit"
-            }
-          }
-        ],
         "id": "start",
-        "interactables": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "key",
-            "interactable": {
-              "id": "key",
-              "kind": "interactable"
-            },
-            "order": 0,
-            "placementId": "key-placement",
-            "visible": true
-          }
-        ],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -1877,62 +1692,6 @@
           },
           "onEnterRejected": [],
           "onLeaveRejected": []
-        },
-        "overlays": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "start-overlay",
-            "layout": {
-              "id": "hud-assets",
-              "kind": "layout"
-            },
-            "order": 0,
-            "visible": true
-          }
-        ],
-        "placements": [
-          {
-            "bounds": {
-              "height": 0.2,
-              "width": 0.2,
-              "x": 0.1,
-              "y": 0.2
-            },
-            "id": "key-placement",
-            "presentation": {
-              "label": {
-                "markup": "plain",
-                "source": {
-                  "kind": "lua-expression",
-                  "source": "return key_label()"
-                }
-              },
-              "layout": {
-                "id": "hud-inline",
-                "kind": "layout"
-              },
-              "layoutOrder": 1024
-            }
-          }
-        ],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
         },
         "properties": [
           {
@@ -1965,7 +1724,6 @@
             "value": 1
           }
         ],
-        "props": [],
         "scriptHooks": [
           {
             "handler": {
@@ -2011,14 +1769,6 @@
         "traits": []
       },
       {
-        "anchors": [],
-        "background": {
-          "asset": null,
-          "color": null,
-          "fit": "cover",
-          "material": null
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -2055,11 +1805,8 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "tower",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -2074,28 +1821,8 @@
           "onEnterRejected": [],
           "onLeaveRejected": []
         },
-        "overlays": [],
-        "placements": [],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
-        },
         "properties": [],
         "propertyAssignments": [],
-        "props": [],
         "scriptHooks": [],
         "traits": []
       }
@@ -6547,7 +6274,118 @@
       }
     ]
   },
-  "saveContract": "sc2:fb4ca7d5ca6e43f703bf1105330a71db",
+  "roomArchetypeStageMounts": {
+    "room-template": [
+      {
+        "slotId": "default",
+        "stage": {
+          "id": "archetype:room-template:default",
+          "kind": "stage"
+        }
+      }
+    ]
+  },
+  "roomStageMounts": {
+    "hall": [
+      {
+        "slotClaims": [
+          {
+            "label": {
+              "markup": "plain",
+              "source": {
+                "id": 0,
+                "kind": "message"
+              }
+            },
+            "node": [
+              "coin-placement"
+            ],
+            "placementId": "coin-placement"
+          }
+        ],
+        "slotId": "default",
+        "stage": {
+          "id": "room:hall:default",
+          "kind": "stage"
+        }
+      }
+    ],
+    "start": [
+      {
+        "regionBindings": [
+          {
+            "node": {
+              "compositionInstances": [],
+              "terminal": [
+                "background"
+              ]
+            },
+            "regionId": "inspect-door",
+            "target": {
+              "featureId": "door",
+              "kind": "owner-feature"
+            }
+          },
+          {
+            "node": {
+              "compositionInstances": [],
+              "terminal": [
+                "background"
+              ]
+            },
+            "regionId": "north-door",
+            "target": {
+              "exitId": "north-exit",
+              "kind": "exit"
+            }
+          }
+        ],
+        "slotClaims": [
+          {
+            "label": {
+              "markup": "plain",
+              "source": {
+                "kind": "lua-expression",
+                "source": "return key_label()"
+              }
+            },
+            "node": [
+              "key-placement"
+            ],
+            "occupants": [
+              {
+                "condition": {
+                  "kind": "always"
+                },
+                "id": "key",
+                "interactable": {
+                  "id": "key",
+                  "kind": "interactable"
+                },
+                "visible": true
+              }
+            ],
+            "placementId": "key-placement"
+          }
+        ],
+        "slotId": "default",
+        "stage": {
+          "id": "room:start:default",
+          "kind": "stage"
+        }
+      }
+    ],
+    "tower": [
+      {
+        "slotId": "default",
+        "stage": {
+          "id": "room:tower:default",
+          "kind": "stage"
+        }
+      }
+    ]
+  },
+  "saveContract": "sc2:49251be6484ad1609c224876f7db928c",
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
   "settings": {
@@ -6713,6 +6551,342 @@
       }
     }
   },
+  "stages": [
+    {
+      "id": "archetype:room-template:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ]
+          },
+          "id": "camera"
+        }
+      ],
+      "space": "canvas-2d"
+    },
+    {
+      "id": "room:hall:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "bounds": {
+            "height": 1080.0,
+            "width": 1920.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "id": "background",
+          "materialApplication": {
+            "material": {
+              "id": "sprite-material",
+              "kind": "material"
+            },
+            "parameters": [],
+            "textures": []
+          },
+          "plane": "world-background",
+          "visual": {
+            "image": {
+              "id": "image-main",
+              "kind": "asset"
+            },
+            "kind": "image"
+          }
+        },
+        {
+          "canvasLayout": {
+            "condition": {
+              "kind": "always"
+            },
+            "layout": {
+              "id": "hud-inline",
+              "kind": "layout"
+            },
+            "mode": "screen",
+            "order": 0
+          },
+          "id": "hall-overlay",
+          "visible": false
+        },
+        {
+          "bounds": {
+            "height": 108.0,
+            "width": 192.0,
+            "x": 0,
+            "y": 0
+          },
+          "id": "coin-placement",
+          "transform": {
+            "position": [
+              1152.0,
+              648.0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    },
+    {
+      "id": "room:start:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "bounds": {
+            "height": 1080,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+          },
+          "id": "background-color",
+          "plane": "world-background",
+          "visualColor": "#101820"
+        },
+        {
+          "bounds": {
+            "height": 1080,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+          },
+          "id": "background",
+          "inputRegions": [
+            {
+              "highlight": {
+                "kind": "default"
+              },
+              "id": "inspect-door",
+              "inputOrder": 10,
+              "rect": {
+                "height": 540.0,
+                "width": 384.0,
+                "x": 1344.0,
+                "y": 108.0
+              },
+              "shape": "rect"
+            },
+            {
+              "highlight": {
+                "kind": "none"
+              },
+              "id": "north-door",
+              "inputOrder": 20,
+              "rect": {
+                "height": 496.8,
+                "width": 307.2,
+                "x": 1382.4,
+                "y": 129.6
+              },
+              "shape": "rect"
+            }
+          ],
+          "materialApplication": {
+            "material": {
+              "id": "sprite-material",
+              "kind": "material"
+            },
+            "parameters": [],
+            "textures": []
+          },
+          "plane": "world-background",
+          "sourceUv": {
+            "height": 1,
+            "width": 1,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "visual": {
+            "image": {
+              "id": "image-main",
+              "kind": "asset"
+            },
+            "kind": "image"
+          }
+        },
+        {
+          "canvasLayout": {
+            "condition": {
+              "kind": "always"
+            },
+            "layout": {
+              "id": "hud-assets",
+              "kind": "layout"
+            },
+            "mode": "screen",
+            "order": 0
+          },
+          "id": "start-overlay",
+          "visible": true
+        },
+        {
+          "bounds": {
+            "height": 216.0,
+            "width": 384.0,
+            "x": 0,
+            "y": 0
+          },
+          "canvasLayout": {
+            "layout": {
+              "id": "hud-inline",
+              "kind": "layout"
+            },
+            "mode": "bounds",
+            "order": 1024
+          },
+          "id": "key-placement",
+          "painterOrder": 0,
+          "transform": {
+            "position": [
+              192.0,
+              216.0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    },
+    {
+      "id": "room:tower:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    }
+  ],
   "traits": [
     {
       "description": "",

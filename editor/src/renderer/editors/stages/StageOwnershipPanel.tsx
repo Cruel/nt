@@ -22,7 +22,9 @@ export function StageOwnershipPanel({
   const stage = project?.stages[stageId];
   if (!stage) return null;
   const rooms = Object.values(project?.rooms ?? {})
-    .filter((room) => room.data.stages?.some((mount) => mount.stage.$ref.id === stageId))
+    .filter((room) =>
+      room.data.stages?.some((mount) => 'stage' in mount && mount.stage.$ref.id === stageId),
+    )
     .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   const continuity = stage.data.continuity ?? 'room-local';
   function setContinuity(value: NonNullable<StageData['continuity']>) {

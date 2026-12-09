@@ -247,20 +247,17 @@ export function validateInteractableHotspotAuthoringSemantics(
   ownerLabel: string,
 ): HotspotAuthoringDiagnostic[] {
   const diagnostics: HotspotAuthoringDiagnostic[] = [];
-  const definition = interactable.presentation.hotspots;
   const regions = interactable.presentation.inputRegions ?? [];
   const mesh = interactable.presentation.mesh;
   if (
     mesh &&
-    (interactable.presentation.visual ||
-      interactable.presentation.materialApplication ||
-      definition.kind !== 'none')
+    (interactable.presentation.visual || interactable.presentation.materialApplication)
   )
     diagnostics.push(
       diagnostic(
         'Interactables',
         `${base}/mesh`,
-        'World3D mesh presentation cannot coexist with a Canvas Visual, Material or legacy Hotspots.',
+        'World3D mesh presentation cannot coexist with a Canvas Visual or Material.',
         'spatial.cross_space_interactable',
       ),
     );
@@ -273,29 +270,9 @@ export function validateInteractableHotspotAuthoringSemantics(
         'spatial.cross_space_interactable',
       ),
     );
-  if (regions.length && definition.kind !== 'none')
-    diagnostics.push(
-      diagnostic(
-        'Interactables',
-        `${base}/inputRegions`,
-        'Input Regions cannot coexist with legacy Hotspots.',
-        'spatial.conflicting_interactable_regions',
-      ),
-    );
-  const hotspots =
-    definition.kind === 'none'
-      ? []
-      : definition.kind === 'visual-alpha'
-        ? [definition.hotspot]
-        : definition.hotspots;
   const seen = new Set<string>();
-  [...hotspots, ...regions].forEach((hotspot, index) => {
-    const path =
-      index >= hotspots.length
-        ? `${base}/inputRegions/${index - hotspots.length}`
-        : definition.kind === 'visual-alpha'
-          ? `${base}/hotspots/hotspot`
-          : `${base}/hotspots/hotspots/${index}`;
+  regions.forEach((hotspot, index) => {
+    const path = `${base}/inputRegions/${index}`;
     if (seen.has(hotspot.id))
       diagnostics.push(
         diagnostic(
@@ -342,7 +319,7 @@ export function validateInteractableHotspotAuthoringSemantics(
         project,
         'Interactables',
         hotspot.highlight,
-        index < hotspots.length && definition.kind === 'visual-alpha' ? 'visual-alpha' : 'custom',
+        'custom',
         `${path}/highlight`,
       ),
     );
@@ -461,11 +438,9 @@ export function validateInteractableHotspotAuthoringSemantics(
         ),
       );
   });
-  const requiresVisual =
-    definition.kind === 'visual-alpha' ||
-    (definition.kind === 'custom' && definition.hotspots.length > 0) ||
-    (!mesh && regions.length > 0);
+  const requiresVisual = !mesh && regions.length > 0;
   if (requiresVisual) {
+    const samplesVisualAlpha = regions.some((region) => region.sampleVisualAlpha);
     const visual = interactable.presentation.visual;
     if (visual?.kind === 'animation') {
       const parsed = animationDataSchema.safeParse(
@@ -493,7 +468,7 @@ export function validateInteractableHotspotAuthoringSemantics(
               'Interactables',
               frame.image.$ref.id,
               `${base}/visual`,
-              definition.kind === 'visual-alpha',
+              samplesVisualAlpha,
             ),
           );
     } else
@@ -503,7 +478,7 @@ export function validateInteractableHotspotAuthoringSemantics(
           'Interactables',
           visual?.image.$ref.id ?? null,
           `${base}/visual`,
-          definition.kind === 'visual-alpha',
+          samplesVisualAlpha,
         ),
       );
   }
@@ -519,20 +494,10 @@ export function validateRoomHotspotAuthoringSemantics(
   if (!room) return [];
   const diagnostics: HotspotAuthoringDiagnostic[] = [];
   const base = `/rooms/${roomId}/data`;
-  if (room.hotspots.length > 0)
-    diagnostics.push(
-      ...validateSourceImage(
-        project,
-        'Rooms',
-        room.background.asset?.$ref.id ?? null,
-        `${base}/background/asset`,
-        false,
-      ),
-    );
   const exits = new Set(room.exits.map((exit) => exit.id));
-  room.hotspots.forEach((hotspot, index) => {
-    const path = `${base}/hotspots/${index}`;
-    if (hotspot.target.kind === 'none') {
+  room.regionBindings?.forEach(({ target }, index) => {
+    const path = `${base}/regionBindings/${index}`;
+    if (target.kind === 'none') {
       diagnostics.push(
         diagnostic(
           'Rooms',
@@ -542,33 +507,30 @@ export function validateRoomHotspotAuthoringSemantics(
           'info',
         ),
       );
-    } else if (hotspot.target.kind === 'owner-feature') {
-      const featureId = hotspot.target.featureId;
+    } else if (target.kind === 'owner-feature') {
+      const featureId = target.featureId;
       if (!room.features.some((feature) => feature.id === featureId))
         diagnostics.push(
           diagnostic(
             'Rooms',
             `${path}/target/featureId`,
-            `Room Feature '${featureId}' does not belong to Room '${roomId}'.`,
-            'hotspot.authoring.target.feature-missing',
+            'Room Feature target is missing.',
+            'spatial.invalid_region_target',
           ),
         );
-    } else if (hotspot.target.kind === 'subject') {
+    } else if (target.kind === 'subject') {
       diagnostics.push(
-        ...validateSubject(project, 'Rooms', hotspot.target.subject, `${path}/target/subject`),
+        ...validateSubject(project, 'Rooms', target.subject, `${path}/target/subject`),
       );
-    } else if (hotspot.target.kind === 'exit' && !exits.has(hotspot.target.exitId))
+    } else if (target.kind === 'exit' && !exits.has(target.exitId))
       diagnostics.push(
         diagnostic(
           'Rooms',
           `${path}/target/exitId`,
-          `Room hotspot exit '${hotspot.target.exitId}' does not belong to Room '${roomId}'.`,
-          'hotspot.authoring.exit.foreign',
+          'Room Exit target is missing.',
+          'spatial.invalid_region_target',
         ),
       );
-    diagnostics.push(
-      ...validateHighlight(project, 'Rooms', hotspot.highlight, 'custom', `${path}/highlight`),
-    );
   });
   return diagnostics;
 }

@@ -3,6 +3,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <limits>
+#include <charconv>
 #include <memory>
 
 namespace noveltea::core::compiled::wire::detail {
@@ -63,6 +64,31 @@ Rect rectangle(Decoder& decoder, const Json& value, const std::string& path)
     return {component("x"), component("y"), component("width"), component("height")};
 }
 
+std::optional<Color> visual_color(Decoder& decoder, const Json& value, const std::string& path)
+{
+    const auto text = decoder.string(value, path);
+    if (!text)
+        return std::nullopt;
+    const auto invalid = [&]() -> std::optional<Color> {
+        decoder.error(k_code_type, "Expected a hexadecimal RGB or RGBA color.", path);
+        return std::nullopt;
+    };
+    if ((text->size() != 4 && text->size() != 7 && text->size() != 9) || text->front() != '#')
+        return invalid();
+    const auto width = text->size() == 4 ? 1u : 2u;
+    unsigned channels[]{0, 0, 0, 255};
+    for (std::size_t i = 0; i < (text->size() - 1) / width; ++i) {
+        const auto* start = text->data() + 1 + i * width;
+        const auto* end = start + width;
+        const auto parsed = std::from_chars(start, end, channels[i], 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return invalid();
+        if (width == 1)
+            channels[i] *= 17;
+    }
+    return Color::from_rgba8(channels[0], channels[1], channels[2], channels[3]);
+}
+
 template<class Id>
 std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std::string& path,
                                   std::string_view key, std::string_view kind,
@@ -71,6 +97,50 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     const auto* item = required ? decoder.member(value, key, path) : field(value, key);
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
+}
+
+// A qualified inline identity is legal only in the compiled Stage catalogue
+// and its owning Room's mount. Ordinary record references remain kebab-case.
+std::optional<StageId> spatial_stage_id(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    const auto text = decoder.string(value, path);
+    if (!text)
+        return std::nullopt;
+    const bool archetype = text->starts_with("archetype:");
+    if (!archetype && !text->starts_with("room:"))
+        return decoder.id<StageId>(value, path);
+    const auto identity = std::string_view(*text).substr(archetype ? 10 : 5);
+    const auto delimiter = identity.find(':');
+    if (delimiter != std::string_view::npos) {
+        auto id = archetype ? StageId::create_archetype_stage(identity.substr(0, delimiter),
+                                                              identity.substr(delimiter + 1))
+                            : StageId::create_inline_stage(identity.substr(0, delimiter),
+                                                           identity.substr(delimiter + 1));
+        if (id)
+            return std::move(id.value());
+    }
+    decoder.error("spatial.invalid_inline_stage_identity", "Invalid inline Stage identity.", path);
+    return std::nullopt;
+}
+
+std::optional<StageId> room_mount_stage(Decoder& decoder, const Json& value,
+                                        const std::string& path)
+{
+    const auto* reference = decoder.member(value, "stage", path);
+    const auto reference_path = pointer_child(path, "stage");
+    if (!reference || !decoder.object(*reference, reference_path, {"kind", "id"}))
+        return std::nullopt;
+    const auto* kind = decoder.member(*reference, "kind", reference_path);
+    const auto* id = decoder.member(*reference, "id", reference_path);
+    if (!kind || !id)
+        return std::nullopt;
+    if (*kind != "stage") {
+        decoder.error(k_code_variant, "Expected Stage reference.",
+                      pointer_child(reference_path, "kind"));
+        return std::nullopt;
+    }
+    return spatial_stage_id(decoder, *id, pointer_child(reference_path, "id"));
 }
 
 std::optional<MaterialApplication> material(Decoder& decoder, const Json& value,
@@ -115,7 +185,8 @@ std::optional<Camera> camera(Decoder& decoder, const Json& value, const std::str
         return std::nullopt;
     if (*kind == "canvas-2d") {
         if (!decoder.object(value, path,
-                            {"projection", "referenceSize", "zoom", "parallaxReferenceDistance"}))
+                            {"projection", "referenceSize", "zoom", "parallaxReferenceDistance",
+                             "containment"}))
             return std::nullopt;
         Canvas2D result;
         if (const auto* size = field(value, "referenceSize")) {
@@ -129,7 +200,17 @@ std::optional<Camera> camera(Decoder& decoder, const Json& value, const std::str
         result.zoom = number_field(decoder, value, path, "zoom", result.zoom);
         result.parallax_reference_distance = number_field(
             decoder, value, path, "parallaxReferenceDistance", result.parallax_reference_distance);
-        return Camera{result};
+        std::optional<WorldPresentationRect> containment;
+        if (const auto* item = field(value, "containment")) {
+            const auto bounds = rectangle(decoder, *item, pointer_child(path, "containment"));
+            if (bounds.width <= 0 || bounds.height <= 0)
+                decoder.error(k_code_number, "Camera containment requires positive dimensions.",
+                              pointer_child(path, "containment"));
+            else
+                containment =
+                    WorldPresentationRect{bounds.x, bounds.y, bounds.width, bounds.height};
+        }
+        return Camera{result, containment};
     }
     if (*kind == "orthographic-3d") {
         if (!decoder.object(value, path, {"projection", "verticalSize", "near", "far"}))
@@ -601,10 +682,19 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "bounds",
                          "zpos",
                          "zzoom",
+                         "painterOrder",
+                         "plane",
+                         "anchor",
                          "flatten",
                          "gridMesh",
                          "flattenMaterialApplication",
                          "visual",
+                         "visualColor",
+                         "sourceUv",
+                         "visualClock",
+                         "visualOpacity",
+                         "scrollPerSecond",
+                         "canvasLayout",
                          "materialApplication",
                          "mesh",
                          "camera",
@@ -644,6 +734,18 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     result.visible = boolean_field(decoder, value, path, "visible", true);
     result.canvas.zpos = number_field(decoder, value, path, "zpos", 0);
     result.canvas.zzoom = boolean_field(decoder, value, path, "zzoom", true);
+    if (const auto* item = field(value, "painterOrder"))
+        result.canvas.painter_order =
+            decoder.integer<std::int32_t>(*item, pointer_child(path, "painterOrder")).value_or(0);
+    if (const auto* item = field(value, "plane"))
+        result.canvas.plane = decoder
+                                  .enumeration<PresentationPlane>(
+                                      *item, pointer_child(path, "plane"),
+                                      {{"world-background", PresentationPlane::WorldBackground},
+                                       {"world-content", PresentationPlane::WorldContent},
+                                       {"world-overlay", PresentationPlane::WorldOverlay}})
+                                  .value_or(PresentationPlane::WorldContent);
+    result.anchor = boolean_field(decoder, value, path, "anchor", false);
     result.flatten = boolean_field(decoder, value, path, "flatten", false);
     if (const auto* item = field(value, "gridMesh")) {
         const auto p = pointer_child(path, "gridMesh");
@@ -694,11 +796,45 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
         }
     }
-    if (field(value, "visual") || field(value, "materialApplication") ||
-        result.bindings.contains("visual.source") || result.bindings.contains("visual.tint")) {
+    if (field(value, "visual") || field(value, "visualColor") || field(value, "sourceUv") ||
+        field(value, "materialApplication") || result.bindings.contains("visual.source") ||
+        result.bindings.contains("visual.tint")) {
         core::Visual visual;
         if (const auto* item = field(value, "visual"))
             visual.source = decode_visual(decoder, *item, pointer_child(path, "visual"));
+        if (const auto* item = field(value, "visualColor"))
+            visual.color = visual_color(decoder, *item, pointer_child(path, "visualColor"));
+        if (const auto* item = field(value, "visualOpacity")) {
+            const auto p = pointer_child(path, "visualOpacity");
+            const auto opacity = number(decoder, *item, p);
+            if (opacity < 0 || opacity > 1)
+                decoder.error(k_code_number, "Visual opacity must be in [0, 1].", p);
+            auto color = visual.color.value_or(Color{1, 1, 1, 1});
+            color.a *= opacity;
+            visual.color = color;
+        }
+        if (const auto* item = field(value, "visualClock"))
+            visual.clock =
+                decoder
+                    .enumeration<LayoutClockDomain>(
+                        *item, pointer_child(path, "visualClock"),
+                        {{"gameplay", LayoutClockDomain::Gameplay},
+                         {"unscaled-presentation", LayoutClockDomain::UnscaledPresentation}})
+                    .value_or(LayoutClockDomain::Gameplay);
+        if (const auto* item = field(value, "scrollPerSecond")) {
+            const auto p = pointer_child(path, "scrollPerSecond");
+            if (item->is_array() && item->size() == 2) {
+                visual.scroll_per_second = {number(decoder, (*item)[0], pointer_index(p, 0)),
+                                            number(decoder, (*item)[1], pointer_index(p, 1))};
+            } else
+                decoder.error(k_code_type, "Expected two finite scroll components.", p);
+        }
+        if (const auto* item = field(value, "sourceUv")) {
+            visual.source_uv = rectangle(decoder, *item, pointer_child(path, "sourceUv"));
+            if (!visual.source && !result.bindings.contains("visual.source"))
+                decoder.error(k_code_variant, "Raster source UVs require a Visual source.",
+                              pointer_child(path, "sourceUv"));
+        }
         visual.material = material(decoder, value, path);
         if (result.canvas_bounds)
             visual.bounds = *result.canvas_bounds;
@@ -740,7 +876,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (decoder.object(*item, p,
                            {"shape", "rect", "minimum", "maximum", "alphaMask", "alphaThreshold",
                             "sampleVisualAlpha", "target", "signal", "polygon", "hitTolerance",
-                            "inputOrder", "id", "maskMode", "maskIndex", "highlight"})) {
+                            "inputOrder", "id", "maskMode", "maskIndex", "highlight", "cursor"})) {
             const auto* shape_value = decoder.member(*item, "shape", p);
             const auto shape = shape_value ? decoder.string(*shape_value, pointer_child(p, "shape"))
                                            : std::nullopt;
@@ -840,6 +976,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     region.highlight = std::move(*decoded);
             region.sample_visual_alpha =
                 boolean_field(decoder, *item, p, "sampleVisualAlpha", false);
+            if (const auto* entry = field(*item, "cursor"))
+                region.cursor = decode_region_cursor(decoder, *entry, pointer_child(p, "cursor"));
             if (named && region.alpha_mask && region.sample_visual_alpha)
                 decoder.error(k_code_variant, "Explicit and visual-alpha masks are exclusive.", p);
             region.hit_tolerance_px = number_field(decoder, *item, p, "hitTolerance", 0);
@@ -854,6 +992,26 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             if (named)
                 region.admits_input = region.target.has_value() || region.signal.has_value() ||
                                       field(value, "layoutSurface") != nullptr;
+            // Named planar coverage is expressed in the displayed Visual's
+            // local bounds. Preserve the raster crop for CPU alpha and
+            // highlight sampling instead of interpreting it as the full image.
+            if (field(value, "sourceUv") && !mesh) {
+                const auto owner = std::ranges::find_if(result.attachments, [](const auto& a) {
+                    return std::holds_alternative<core::Visual>(a);
+                });
+                if (owner != result.attachments.end())
+                    if (const auto* bounds = std::get_if<Rect>(&region.shape)) {
+                        const auto& visual = std::get<core::Visual>(*owner);
+                        const auto& uv = visual.source_uv;
+                        const auto& full = visual.bounds;
+                        if (full.width > 0 && full.height > 0)
+                            region.source_uv = {uv.x + (bounds->x - full.x) / full.width * uv.width,
+                                                uv.y +
+                                                    (bounds->y - full.y) / full.height * uv.height,
+                                                bounds->width / full.width * uv.width,
+                                                bounds->height / full.height * uv.height};
+                    }
+            }
             result.attachments.emplace_back(std::move(region));
         }
     };
@@ -885,6 +1043,26 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "dropSurface"))
         if (auto surface = drop_surface(decoder, *item, pointer_child(path, "dropSurface")))
             result.attachments.emplace_back(std::move(*surface));
+    if (const auto* item = field(value, "canvasLayout")) {
+        const auto p = pointer_child(path, "canvasLayout");
+        if (decoder.object(*item, p, {"layout", "mode", "condition", "order"})) {
+            auto layout = reference_field<LayoutId>(decoder, *item, p, "layout", "layout", true);
+            const auto* mode = decoder.member(*item, "mode", p);
+            auto screen = mode ? decoder.enumeration<bool>(*mode, pointer_child(p, "mode"),
+                                                           {{"screen", true}, {"bounds", false}})
+                               : std::nullopt;
+            bool valid = false;
+            auto condition = decode_optional_condition(decoder, *item, p, valid);
+            if (layout && screen && condition && valid) {
+                auto order = result.canvas.painter_order;
+                if (const auto* raw = field(*item, "order"))
+                    order = decoder.integer<std::int32_t>(*raw, pointer_child(p, "order"))
+                                .value_or(order);
+                result.canvas_layout =
+                    StageNode::CanvasLayout{*layout, *screen, std::move(*condition), order};
+            }
+        }
+    }
     if (const auto* item = field(value, "text")) {
         const auto p = pointer_child(path, "text");
         if (decoder.object(*item, p,
@@ -1487,7 +1665,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
 {
     if (!field(document, "stages") && !field(document, "compositions") &&
         !field(document, "roomStageMounts") && !field(document, "roomDropSurfaces") &&
-        !field(document, "motionTracks"))
+        !field(document, "motionTracks") && !field(document, "roomArchetypeStageMounts") &&
+        !field(document, "roomArchetypeDropSurfaces"))
         return {};
     auto definitions = std::make_shared<SpatialDefinitions>();
     if (const auto* values = field(document, "stages")) {
@@ -1501,7 +1680,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
                 const auto* node_values = decoder.member(value, "nodes", path);
-                auto id = id_value ? decoder.id<StageId>(*id_value, pointer_child(path, "id"))
+                auto id = id_value ? spatial_stage_id(decoder, *id_value, pointer_child(path, "id"))
                                    : std::nullopt;
                 auto space = space_value ? decoder.enumeration<StageSpace>(
                                                *space_value, pointer_child(path, "space"),
@@ -1521,8 +1700,10 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                         *entries, pointer_child(path, "cast"),
                         [&](const Json& item,
                             const std::string& p) -> std::optional<StageCastEntry> {
-                            if (!decoder.object(
-                                    item, p, {"id", "node", "character", "condition", "visible"}))
+                            if (!decoder.object(item, p,
+                                                {"id", "node", "character", "condition", "visible",
+                                                 "profileId", "poseId", "expressionId",
+                                                 "appearanceId", "idleId"}))
                                 return std::nullopt;
                             const auto* id = decoder.member(item, "id", p);
                             const auto* node = decoder.member(item, "node", p);
@@ -1545,8 +1726,19 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                     return std::nullopt;
                                 visible = *decoded;
                             }
-                            return StageCastEntry{*entry_id, std::move(*slot), *character,
+                            StageCastEntry result{*entry_id, std::move(*slot), *character,
                                                   std::move(*condition), visible};
+                            const auto optional_id = [&]<class Id>(std::string_view key,
+                                                                   std::optional<Id>& output) {
+                                if (const auto* v = field(item, key))
+                                    output = decoder.id<Id>(*v, pointer_child(p, key));
+                            };
+                            optional_id("profileId", result.profile_id);
+                            optional_id("poseId", result.pose_id);
+                            optional_id("expressionId", result.expression_id);
+                            optional_id("appearanceId", result.appearance_id);
+                            optional_id("idleId", result.idle_id);
+                            return result;
                         });
                     if (!cast)
                         return std::nullopt;
@@ -1616,116 +1808,255 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
     for (auto& track : motion_tracks(decoder, document, ""))
         if (!definitions->motion_tracks.emplace(track.id, std::move(track)).second)
             decoder.error(k_code_duplicate, "Duplicate Motion Track ID.", "/motionTracks");
-    if (const auto* values = field(document, "roomStageMounts")) {
-        if (!values->is_object())
-            decoder.error(k_code_type, "Expected Room mount mapping.", "/roomStageMounts");
-        else
-            for (const auto& [key, value] : values->items()) {
-                const auto path = pointer_child("/roomStageMounts", key);
-                auto room = decoder.id<RoomId>(key, path);
-                auto mounts = decoder.array<RoomStageMount>(
-                    value, path,
-                    [&](const Json& item, const std::string& p) -> std::optional<RoomStageMount> {
-                        if (!decoder.object(
-                                item, p,
-                                {"slotId", "stage", "signalBindings", "camera", "slotClaims"}))
-                            return std::nullopt;
-                        const auto* slot_value = decoder.member(item, "slotId", p);
-                        auto slot = slot_value ? decoder.id<StageMountSlotId>(
-                                                     *slot_value, pointer_child(p, "slotId"))
-                                               : std::nullopt;
-                        auto stage =
-                            reference_field<StageId>(decoder, item, p, "stage", "stage", true);
-                        if (!slot || !stage)
-                            return std::nullopt;
-                        std::vector<RoomCompositionSignalBinding> bindings;
-                        if (const auto* binding_values = field(item, "signalBindings")) {
-                            auto decoded = decoder.array<RoomCompositionSignalBinding>(
-                                *binding_values, pointer_child(p, "signalBindings"),
-                                [&](const Json& value, const std::string& bp) {
-                                    return room_signal_binding(decoder, value, bp);
-                                });
-                            if (!decoded)
+    for (const auto* mapping : {"roomStageMounts", "roomArchetypeStageMounts"}) {
+        const bool archetype = std::string_view(mapping) == "roomArchetypeStageMounts";
+        const auto root = pointer_child("", mapping);
+        if (const auto* values = field(document, mapping)) {
+            if (!values->is_object())
+                decoder.error(k_code_type, "Expected Room mount mapping.", root);
+            else
+                for (const auto& [key, value] : values->items()) {
+                    const auto path = pointer_child(root, key);
+                    auto room = decoder.id<RoomId>(key, path);
+                    auto mounts = decoder.array<RoomStageMount>(
+                        value, path,
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<RoomStageMount> {
+                            if (!decoder.object(item, p,
+                                                {"slotId", "stage", "signalBindings", "camera",
+                                                 "slotClaims", "regionBindings"}))
                                 return std::nullopt;
-                            bindings = std::move(*decoded);
-                        }
-                        std::optional<StageNodeId> camera;
-                        if (const auto* camera_value = field(item, "camera")) {
-                            if (*camera_value != "inherit") {
-                                camera = decoder.id<StageNodeId>(*camera_value,
-                                                                 pointer_child(p, "camera"));
-                                if (!camera)
+                            const auto* slot_value = decoder.member(item, "slotId", p);
+                            auto slot = slot_value ? decoder.id<StageMountSlotId>(
+                                                         *slot_value, pointer_child(p, "slotId"))
+                                                   : std::nullopt;
+                            auto stage = room_mount_stage(decoder, item, p);
+                            if (!slot || !stage)
+                                return std::nullopt;
+                            if (stage->text().starts_with("room:") ||
+                                stage->text().starts_with("archetype:")) {
+                                const auto expected =
+                                    archetype ? StageId::create_archetype_stage(key, slot->text())
+                                              : StageId::create_inline_stage(key, slot->text());
+                                if (!expected || expected.value() != *stage) {
+                                    decoder.error("spatial.invalid_inline_stage_owner",
+                                                  "Inline Stage must be mounted by its owning Room "
+                                                  "and local slot.",
+                                                  pointer_child(p, "stage"));
                                     return std::nullopt;
+                                }
                             }
-                        }
-                        std::vector<RoomStageSlotClaim> claims;
-                        if (const auto* claim_values = field(item, "slotClaims")) {
-                            auto decoded = decoder.array<RoomStageSlotClaim>(
-                                *claim_values, pointer_child(p, "slotClaims"),
-                                [&](const Json& claim,
-                                    const std::string& cp) -> std::optional<RoomStageSlotClaim> {
-                                    if (!decoder.object(claim, cp,
-                                                        {"node", "placementId", "group"}))
+                            std::vector<RoomCompositionSignalBinding> bindings;
+                            if (const auto* binding_values = field(item, "signalBindings")) {
+                                auto decoded = decoder.array<RoomCompositionSignalBinding>(
+                                    *binding_values, pointer_child(p, "signalBindings"),
+                                    [&](const Json& value, const std::string& bp) {
+                                        return room_signal_binding(decoder, value, bp);
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                bindings = std::move(*decoded);
+                            }
+                            std::optional<StageNodeId> camera;
+                            if (const auto* camera_value = field(item, "camera")) {
+                                if (*camera_value != "inherit") {
+                                    camera = decoder.id<StageNodeId>(*camera_value,
+                                                                     pointer_child(p, "camera"));
+                                    if (!camera)
                                         return std::nullopt;
-                                    const auto* node = decoder.member(claim, "node", cp);
-                                    const auto* placement =
-                                        decoder.member(claim, "placementId", cp);
-                                    if (!node || !placement)
-                                        return std::nullopt;
-                                    auto path =
-                                        node_path(decoder, *node, pointer_child(cp, "node"));
-                                    auto id = decoder.id<RoomPlacementId>(
-                                        *placement, pointer_child(cp, "placementId"));
-                                    if (!path || !id)
-                                        return std::nullopt;
-                                    std::optional<std::string> group;
-                                    if (const auto* value = field(claim, "group")) {
-                                        auto parsed = decoder.id<RoomPlacementId>(
-                                            *value, pointer_child(cp, "group"));
-                                        if (!parsed)
+                                }
+                            }
+                            std::vector<RoomStageSlotClaim> claims;
+                            if (const auto* claim_values = field(item, "slotClaims")) {
+                                auto decoded = decoder.array<RoomStageSlotClaim>(
+                                    *claim_values, pointer_child(p, "slotClaims"),
+                                    [&](const Json& claim, const std::string& cp)
+                                        -> std::optional<RoomStageSlotClaim> {
+                                        if (!decoder.object(claim, cp,
+                                                            {"node", "placementId", "group",
+                                                             "label", "occupants"}))
                                             return std::nullopt;
-                                        group = parsed->text();
-                                    }
-                                    return RoomStageSlotClaim{std::move(*path), *id,
-                                                              std::move(group)};
-                                });
-                            if (!decoded)
-                                return std::nullopt;
-                            claims = std::move(*decoded);
-                        }
-                        return RoomStageMount{*slot, *stage, std::move(bindings), camera,
-                                              std::move(claims)};
-                    });
-                if (room && mounts)
-                    definitions->room_mounts.emplace(*room, std::move(*mounts));
-            }
+                                        const auto* node = decoder.member(claim, "node", cp);
+                                        const auto* placement =
+                                            decoder.member(claim, "placementId", cp);
+                                        if (!node || !placement)
+                                            return std::nullopt;
+                                        auto path =
+                                            node_path(decoder, *node, pointer_child(cp, "node"));
+                                        auto id = decoder.id<RoomPlacementId>(
+                                            *placement, pointer_child(cp, "placementId"));
+                                        if (!path || !id)
+                                            return std::nullopt;
+                                        std::optional<std::string> group;
+                                        if (const auto* value = field(claim, "group")) {
+                                            auto parsed = decoder.id<RoomPlacementId>(
+                                                *value, pointer_child(cp, "group"));
+                                            if (!parsed)
+                                                return std::nullopt;
+                                            group = parsed->text();
+                                        }
+                                        RoomStageSlotClaim result{std::move(*path), *id,
+                                                                  std::move(group)};
+                                        if (const auto* label = field(claim, "label"))
+                                            result.label = decode_text(decoder, *label,
+                                                                       pointer_child(cp, "label"));
+                                        if (const auto* occupants = field(claim, "occupants")) {
+                                            auto decoded = decoder.array<RoomStageSlotOccupant>(
+                                                *occupants, pointer_child(cp, "occupants"),
+                                                [&](const Json& entry, const std::string& op)
+                                                    -> std::optional<RoomStageSlotOccupant> {
+                                                    if (!decoder.object(entry, op,
+                                                                        {"id", "interactable",
+                                                                         "condition", "visible"}))
+                                                        return std::nullopt;
+                                                    const auto* raw_id =
+                                                        decoder.member(entry, "id", op);
+                                                    auto occurrence =
+                                                        raw_id
+                                                            ? decoder.id<RoomInteractableEntryId>(
+                                                                  *raw_id, pointer_child(op, "id"))
+                                                            : std::nullopt;
+                                                    auto instance =
+                                                        reference_field<InteractableInstanceId>(
+                                                            decoder, entry, op, "interactable",
+                                                            "interactable", true);
+                                                    bool valid = false;
+                                                    auto condition = decode_optional_condition(
+                                                        decoder, entry, op, valid);
+                                                    if (!occurrence || !instance || !condition ||
+                                                        !valid)
+                                                        return std::nullopt;
+                                                    return RoomStageSlotOccupant{
+                                                        *occurrence, *instance,
+                                                        std::move(*condition),
+                                                        boolean_field(decoder, entry, op, "visible",
+                                                                      true)};
+                                                });
+                                            if (!decoded)
+                                                return std::nullopt;
+                                            result.occupants = std::move(*decoded);
+                                        }
+                                        return result;
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                claims = std::move(*decoded);
+                            }
+                            std::vector<RoomStageRegionBinding> regions;
+                            if (const auto* entries = field(item, "regionBindings")) {
+                                auto decoded = decoder.array<RoomStageRegionBinding>(
+                                    *entries, pointer_child(p, "regionBindings"),
+                                    [&](const Json& entry, const std::string& bp)
+                                        -> std::optional<RoomStageRegionBinding> {
+                                        if (!decoder.object(entry, bp,
+                                                            {"node", "regionId", "target"}))
+                                            return std::nullopt;
+                                        const auto* node = decoder.member(entry, "node", bp);
+                                        const auto* region = decoder.member(entry, "regionId", bp);
+                                        const auto* target = decoder.member(entry, "target", bp);
+                                        if (!node || !region || !target)
+                                            return std::nullopt;
+                                        auto address = stage_address(decoder, *node,
+                                                                     pointer_child(bp, "node"));
+                                        auto id = decoder.id<InputRegionId>(
+                                            *region, pointer_child(bp, "regionId"));
+                                        auto resolved = decode_room_region_target(
+                                            decoder, *target, pointer_child(bp, "target"));
+                                        if (!address || !id || !resolved)
+                                            return std::nullopt;
+                                        return RoomStageRegionBinding{std::move(*address), *id,
+                                                                      std::move(*resolved)};
+                                    });
+                                if (!decoded)
+                                    return std::nullopt;
+                                regions = std::move(*decoded);
+                            }
+                            return RoomStageMount{*slot,
+                                                  *stage,
+                                                  std::move(bindings),
+                                                  camera,
+                                                  std::move(claims),
+                                                  std::move(regions)};
+                        });
+                    if (room && mounts) {
+                        if (archetype) {
+                            const auto id = ArchetypeId::create(key);
+                            if (id)
+                                definitions->room_archetypes[id.value()].mounts =
+                                    std::move(*mounts);
+                        } else
+                            definitions->room_mounts.emplace(*room, std::move(*mounts));
+                    }
+                }
+        }
     }
-    if (const auto* values = field(document, "roomDropSurfaces")) {
-        if (!values->is_object())
-            decoder.error(k_code_type, "Expected Room Drop Surface mapping.", "/roomDropSurfaces");
-        else
-            for (const auto& [key, value] : values->items()) {
-                const auto path = pointer_child("/roomDropSurfaces", key);
-                const auto room = decoder.id<RoomId>(key, path);
-                auto claims = decoder.array<DropSurfaceClaim>(
-                    value, path,
-                    [&](const Json& item, const std::string& p) -> std::optional<DropSurfaceClaim> {
-                        if (!decoder.object(item, p, {"slotId", "node"}))
-                            return std::nullopt;
-                        const auto* slot_value = decoder.member(item, "slotId", p);
-                        const auto* node_value = decoder.member(item, "node", p);
-                        if (!slot_value || !node_value)
-                            return std::nullopt;
-                        auto slot =
-                            decoder.id<StageMountSlotId>(*slot_value, pointer_child(p, "slotId"));
-                        auto node = stage_address(decoder, *node_value, pointer_child(p, "node"));
-                        if (!slot || !node)
-                            return std::nullopt;
-                        return DropSurfaceClaim{std::move(*slot), std::move(*node)};
-                    });
-                if (room && claims)
-                    definitions->room_drop_surfaces.emplace(*room, std::move(*claims));
-            }
+    for (const auto* mapping : {"roomDropSurfaces", "roomArchetypeDropSurfaces"}) {
+        const bool archetype = std::string_view(mapping) == "roomArchetypeDropSurfaces";
+        const auto root = pointer_child("", mapping);
+        if (const auto* values = field(document, mapping)) {
+            if (!values->is_object())
+                decoder.error(k_code_type, "Expected Room Drop Surface mapping.", root);
+            else
+                for (const auto& [key, value] : values->items()) {
+                    const auto path = pointer_child(root, key);
+                    const auto room = decoder.id<RoomId>(key, path);
+                    auto claims = decoder.array<DropSurfaceClaim>(
+                        value, path,
+                        [&](const Json& item,
+                            const std::string& p) -> std::optional<DropSurfaceClaim> {
+                            if (!decoder.object(item, p, {"slotId", "node"}))
+                                return std::nullopt;
+                            const auto* slot_value = decoder.member(item, "slotId", p);
+                            const auto* node_value = decoder.member(item, "node", p);
+                            if (!slot_value || !node_value)
+                                return std::nullopt;
+                            auto slot = decoder.id<StageMountSlotId>(*slot_value,
+                                                                     pointer_child(p, "slotId"));
+                            auto node =
+                                stage_address(decoder, *node_value, pointer_child(p, "node"));
+                            if (!slot || !node)
+                                return std::nullopt;
+                            return DropSurfaceClaim{std::move(*slot), std::move(*node)};
+                        });
+                    if (room && claims) {
+                        if (archetype) {
+                            const auto id = ArchetypeId::create(key);
+                            const auto found = id ? definitions->room_archetypes.find(id.value())
+                                                  : definitions->room_archetypes.end();
+                            if (found == definitions->room_archetypes.end())
+                                decoder.error(
+                                    "spatial.room_stage_stack_required",
+                                    "Archetype Drop Surface requires an explicit Stage stack.",
+                                    path);
+                            else
+                                found->second.drop_surfaces = std::move(*claims);
+                        } else
+                            definitions->room_drop_surfaces.emplace(*room, std::move(*claims));
+                    }
+                }
+        }
+    }
+    for (const auto& [id, stage] : definitions->stages) {
+        if (id.text().starts_with("archetype:")) {
+            std::size_t owners = 0;
+            for (const auto& [archetype, configuration] : definitions->room_archetypes)
+                for (const auto& mount : configuration.mounts)
+                    if (mount.stage == id)
+                        ++owners;
+            if (owners != 1 || stage.continuity != StageContinuity::RoomLocal)
+                decoder.error("spatial.invalid_inline_stage_owner",
+                              "Archetype inline Stage requires exactly one owning mount and "
+                              "room-local continuity.",
+                              "/stages");
+            continue;
+        }
+        if (!id.text().starts_with("room:"))
+            continue;
+        if (stage.continuity != StageContinuity::RoomLocal ||
+            !resolve_focused_stage_identity(*definitions, id.text()))
+            decoder.error("spatial.invalid_inline_stage_owner",
+                          "Inline Stage must be room-local and have its owning Room mount.",
+                          "/stages");
     }
     return definitions;
 }

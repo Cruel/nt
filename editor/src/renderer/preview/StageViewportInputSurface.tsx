@@ -298,7 +298,7 @@ export function StageViewportInputSurface({
       const current = currentConfiguration();
       if (
         pointer ||
-        (current?.ownerKind === 'room-preview' && !current.roomSemantics) ||
+        current?.ownerKind === 'room-preview' ||
         current?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
@@ -310,7 +310,7 @@ export function StageViewportInputSurface({
       const current = currentConfiguration();
       if (
         pointer ||
-        (current?.ownerKind === 'room-preview' && !current.roomSemantics) ||
+        current?.ownerKind === 'room-preview' ||
         current?.space === 'world-3d' ||
         !event.dataTransfer?.types.includes(CANVAS_DROP_MIME)
       )
@@ -331,7 +331,7 @@ export function StageViewportInputSurface({
     };
     const wheel = (event: WheelEvent) => {
       const current = currentConfiguration();
-      if (current?.ownerKind === 'room-preview' && !current.roomSemantics) return;
+      if (current?.ownerKind === 'room-preview') return;
       stop(event);
       if (pointer) return;
       activateRef.current();
@@ -345,17 +345,6 @@ export function StageViewportInputSurface({
       if (event.isComposing) return;
       const current = currentConfiguration();
       if (current?.ownerKind === 'room-preview') {
-        if (
-          current.roomSemantics &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          event.code === 'Space'
-        ) {
-          stop(event);
-          spaceDown = true;
-          return;
-        }
         if (key === 'escape') {
           stop(event);
           if (pointer) cancel();

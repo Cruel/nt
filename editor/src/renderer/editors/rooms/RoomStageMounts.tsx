@@ -2,6 +2,15 @@ import { useState } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -12,6 +21,7 @@ import { EditorSectionHeading } from '@/components/editor-section-heading';
 import { projectEdits } from '@/commands/project-editing';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
+import { structuralSaveUnitId } from '@/project/save-unit-registry';
 import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
 import { buildDefaultRecordTab } from '@/workbench/editor-registry';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
@@ -19,6 +29,8 @@ import { uniqueSpatialId } from '../stages/spatial-record-editing';
 import type { RoomData } from '../../../shared/project-schema/authoring-rooms';
 import { resolveGameplayInstanceRecord } from '../../../shared/project-schema/authoring-archetypes';
 import { parseRoomData } from '../../../shared/project-schema/authoring-rooms';
+import { roomStageSlotId } from '../../../shared/project-schema/authoring-spatial';
+import { RoomSlotClaims } from './RoomSlotClaims';
 
 type Mount = NonNullable<RoomData['stages']>[number];
 
@@ -27,11 +39,13 @@ export function RoomStageMounts({
   data,
   selectedSlot,
   onSelectSlot,
+  onEditInline,
 }: {
   roomId: string;
   data: RoomData;
   selectedSlot: string | null;
   onSelectSlot: (slotId: string) => void;
+  onEditInline?: (slotId: string) => void;
 }) {
   const project = useProjectStore((state) => state.admittedProject);
   const openTab = useWorkbenchStore((state) => state.openTab);
@@ -39,7 +53,9 @@ export function RoomStageMounts({
   const [busy, setBusy] = useState(false);
   const [stageId, setStageId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [extract, setExtract] = useState<{ slotId: string; stageId: string } | null>(null);
   const mounts = data.stages ?? [];
+  const selectedMount = mounts.find((mount) => roomStageSlotId(mount) === selectedSlot);
   const stageItems = [
     { value: '__none__', label: 'Choose Stage' },
     ...Object.values(project?.stages ?? {}).map((stage) => ({
@@ -47,13 +63,11 @@ export function RoomStageMounts({
       label: `${stage.label} (${stage.id})`,
     })),
   ];
-  async function commit(next: Mount[] | undefined, label: string) {
+  async function commit(next: Mount[], label: string) {
     if (busy || pending) return;
     const instance = useProjectStore.getState().projectInstanceId;
     const baseline = toJsonValue(data.stages);
-    const after = { ...data };
-    if (next === undefined) delete after.stages;
-    else after.stages = next;
+    const after = { ...data, stages: next };
     const intent = projectEdits.recordData({
       record: { collection: 'rooms', id: roomId },
       before: data,
@@ -94,7 +108,7 @@ export function RoomStageMounts({
     void commit(next, 'Reorder Room Stages');
   }
   function openStage(stageId: string) {
-    const stage = project?.stages[stageId];
+    const stage = useProjectStore.getState().admittedProject?.stages[stageId];
     if (!stage) return;
     const tab = buildDefaultRecordTab({
       id: `stages:${stage.id}`,
@@ -105,52 +119,99 @@ export function RoomStageMounts({
     });
     if (tab) openTab(tab);
   }
+  async function extractStage() {
+    if (!extract || busy || pending) return;
+    const { slotId, stageId } = extract;
+    const instance = useProjectStore.getState().projectInstanceId;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await projectEdits.execute(() => {
+        if (useProjectStore.getState().projectInstanceId !== instance)
+          throw new Error('Project changed before Stage extraction.');
+        return {
+          type: 'room.extractInlineStage',
+          originSaveUnitId: structuralSaveUnitId('rooms'),
+          persistencePolicy: 'auto-commit',
+          payload: { roomId, slotId, stageId },
+        };
+      });
+      if (!result.ok) setError(result.diagnostics[0]?.message ?? 'Stage extraction rejected.');
+      else {
+        setExtract(null);
+        openStage(stageId);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section data-workbench-anchor="room.stages" className="space-y-2">
       <EditorSectionHeading title="Stages" />
-      <p className="text-xs text-muted-foreground">
-        {data.stages === undefined
-          ? 'Traditional Room presentation. Adding a Stage replaces the implicit Canvas presentation without deleting the existing Room fields.'
-          : 'Explicit Stage stack, drawn bottom to top. Traditional Room presentation fields are retained but not rendered.'}
-      </p>
+      <p className="text-xs text-muted-foreground">Ordered Stage stack, drawn bottom to top.</p>
       {data.stages !== undefined && (
         <p className="text-xs text-muted-foreground">
           The viewport previews the complete stack. Open a Stage to edit its nodes.
         </p>
       )}
       {mounts.map((mount, index) => {
-        const stage = project?.stages[mount.stage.$ref.id];
+        const slotId = roomStageSlotId(mount);
+        const standaloneId = 'stage' in mount ? mount.stage.$ref.id : undefined;
+        const stage = standaloneId ? project?.stages[standaloneId] : undefined;
+        const space = 'inline' in mount ? mount.inline.space : stage?.data.space;
         return (
           <div
-            key={mount.slotId}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 ${selectedSlot === mount.slotId ? 'bg-accent' : ''}`}
+            key={slotId}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 ${selectedSlot === slotId ? 'bg-accent' : ''}`}
           >
             <button
               type="button"
               className="min-w-0 flex-1 truncate text-left text-sm hover:underline"
-              aria-label={`Select ${mount.slotId} mount`}
-              aria-pressed={selectedSlot === mount.slotId}
-              onClick={() => onSelectSlot(mount.slotId)}
-              onDoubleClick={() => openStage(mount.stage.$ref.id)}
+              aria-label={`Select ${slotId} mount`}
+              aria-pressed={selectedSlot === slotId}
+              onClick={() => onSelectSlot(slotId)}
+              onDoubleClick={() =>
+                standaloneId ? openStage(standaloneId) : onEditInline?.(slotId)
+              }
             >
-              {stage?.label ?? mount.stage.$ref.id}{' '}
+              {stage?.label ?? standaloneId ?? 'Inline Stage'}{' '}
               <span className="text-xs text-muted-foreground">
-                · {mount.slotId} · {stage?.data.space ?? 'missing'}
+                · {slotId} · {space ?? 'missing'}
               </span>
             </button>
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Open Stage for ${mount.slotId} mount`}
-              disabled={!stage}
-              onClick={() => openStage(mount.stage.$ref.id)}
+              aria-label={`Open Stage for ${slotId} mount`}
+              disabled={standaloneId ? !stage : !onEditInline}
+              onClick={() => (standaloneId ? openStage(standaloneId) : onEditInline?.(slotId))}
             >
               <ExternalLink />
             </Button>
+            {'inline' in mount && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy || pending}
+                onClick={() =>
+                  setExtract({
+                    slotId,
+                    stageId: uniqueSpatialId(
+                      `${roomId}-${slotId}`,
+                      Object.keys(project?.stages ?? {}),
+                    ),
+                  })
+                }
+              >
+                Extract to Standalone Stage
+              </Button>
+            )}
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Move ${mount.slotId} earlier`}
+              aria-label={`Move ${slotId} earlier`}
               disabled={busy || pending || index === 0}
               onClick={() => move(index, -1)}
             >
@@ -159,7 +220,7 @@ export function RoomStageMounts({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Move ${mount.slotId} later`}
+              aria-label={`Move ${slotId} later`}
               disabled={busy || pending || index === mounts.length - 1}
               onClick={() => move(index, 1)}
             >
@@ -168,11 +229,11 @@ export function RoomStageMounts({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`Remove ${mount.slotId} mount`}
+              aria-label={`Remove ${slotId} mount`}
               disabled={busy || pending}
               onClick={() =>
                 void commit(
-                  mounts.filter((item) => item.slotId !== mount.slotId),
+                  mounts.filter((item) => roomStageSlotId(item) !== slotId),
                   'Remove Room Stage mount',
                 )
               }
@@ -182,12 +243,50 @@ export function RoomStageMounts({
           </div>
         );
       })}
+      {project && selectedMount && (
+        <RoomSlotClaims
+          key={selectedSlot}
+          project={project}
+          roomId={roomId}
+          data={data}
+          mount={selectedMount}
+          disabled={busy || pending}
+          commit={(mount, label) =>
+            void commit(
+              mounts.map((item) => (item === selectedMount ? mount : item)),
+              label,
+            )
+          }
+        />
+      )}
       {data.stages !== undefined && !mounts.length && (
         <p className="text-xs text-muted-foreground">
           Empty explicit stack — no Room Stage is mounted.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || pending}
+          onClick={() =>
+            void commit(
+              [
+                ...mounts,
+                {
+                  inline: {
+                    id: uniqueSpatialId('default', mounts.map(roomStageSlotId)),
+                    space: 'canvas-2d',
+                    nodes: [],
+                  },
+                },
+              ],
+              'Add Inline Stage',
+            )
+          }
+        >
+          Add Inline Stage
+        </Button>
         <Select
           items={stageItems}
           value={stageId || '__none__'}
@@ -213,10 +312,7 @@ export function RoomStageMounts({
               [
                 ...mounts,
                 {
-                  slotId: uniqueSpatialId(
-                    stageId,
-                    mounts.map((mount) => mount.slotId),
-                  ),
+                  slotId: uniqueSpatialId(stageId, mounts.map(roomStageSlotId)),
                   stage: { $ref: { collection: 'stages', id: stageId } },
                 },
               ],
@@ -226,22 +322,54 @@ export function RoomStageMounts({
         >
           Add Stage
         </Button>
-        {data.stages !== undefined && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || pending}
-            onClick={() => void commit(undefined, 'Restore traditional Room presentation')}
-          >
-            Use traditional Room
-          </Button>
-        )}
       </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
+      <Dialog
+        open={extract !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setExtract(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Extract to Standalone Stage</DialogTitle>
+            <DialogDescription>
+              Create a standalone Stage and replace the inline definition with a mount in one saved
+              transaction. Save any pending Room edits first.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            aria-label="Standalone Stage ID"
+            value={extract?.stageId ?? ''}
+            disabled={busy || pending}
+            onChange={(event) =>
+              setExtract((current) =>
+                current ? { ...current, stageId: event.target.value } : current,
+              )
+            }
+          />
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setExtract(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={busy || pending || !extract?.stageId}
+              onClick={() => void extractStage()}
+            >
+              Extract
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

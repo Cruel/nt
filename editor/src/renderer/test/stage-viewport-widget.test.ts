@@ -155,15 +155,9 @@ describe('Stage viewport widget gesture transport', () => {
       tool: 'select',
       hostInput: true,
     };
-    h.ccall.mockImplementation((name) =>
-      name === 'noveltea_room_viewport_gesture'
-        ? 'true'
-        : name === 'noveltea_room_viewport_pick'
-          ? 'null'
-          : 1,
-    );
+    h.ccall.mockImplementation((name) => (name === 'noveltea_room_viewport_pick' ? 'null' : 1));
     // Before focused Room publication, the widget is still in runtime mode.
-    expect(() => h.api.setStageEditConfiguration(semanticConfig)).toThrow(
+    expect(() => h.api.setStageEditConfiguration(mountConfig)).toThrow(
       'Invalid read-only Room viewport configuration.',
     );
     // Admitting a focused room-preview document switches previewMode to 'room'
@@ -180,7 +174,9 @@ describe('Stage viewport widget gesture transport', () => {
       disposition: 'applied',
     });
     expect(h.api.previewMode()).toBe('room');
-    expect(() => h.api.setStageEditConfiguration(semanticConfig)).not.toThrow();
+    expect(() => h.api.setStageEditConfiguration(semanticConfig)).toThrow(
+      'Retired Room viewport configuration.',
+    );
     expect(() => h.api.setStageEditConfiguration(mountConfig)).not.toThrow();
     // Switching the pooled host to a focused stage-preview updates previewMode
     // and tears down the prior Room edit configuration.
@@ -196,14 +192,14 @@ describe('Stage viewport widget gesture transport', () => {
       disposition: 'applied',
     });
     expect(h.api.previewMode()).toBe('stage');
-    expect(() => h.api.setStageEditConfiguration(semanticConfig)).toThrow(
+    expect(() => h.api.setStageEditConfiguration(mountConfig)).toThrow(
       'Invalid read-only Room viewport configuration.',
     );
   });
-  it('suspends Room Edit on publication, retaining only its same-lease workspace until reconfiguration', () => {
+  it('revokes mount picking on a new Room publication until a matching lease is admitted', () => {
     const h = harness('room');
     const config = {
-      configurationId: 'room-config',
+      configurationId: 'config',
       routeId: 'lease',
       projectInstanceId: 'project',
       recordId: 'hall',
@@ -212,288 +208,47 @@ describe('Stage viewport widget gesture transport', () => {
       nodePath: [],
       tool: 'select',
       hostInput: true,
-      roomSemantics: true,
-      roomSelection: [],
     };
-    const actions: string[] = [];
-    h.ccall.mockImplementation((name, ...args) => {
-      if (name === 'noveltea_room_viewport_gesture') {
-        actions.push(JSON.parse((args[2] as string[])[4]!).action);
-        return 'true';
-      }
-      return 1;
-    });
+    h.ccall.mockImplementation((name) => (name === 'noveltea_room_viewport_pick' ? 'null' : 1));
     h.api.setStageEditConfiguration(config);
-    h.ccall.mockClear();
-    // Same-revision unchanged replay keeps the active lease; full applied
-    // replacement with the same revision suspends so the new generation rebinds.
     expect(h.api.rebaseStageEditConfiguration(config.revision, undefined, 'unchanged')).toBe(true);
-    expect(actions).toEqual(['configure']);
-    expect(h.api.rebaseStageEditConfiguration(config.revision, undefined, 'applied')).toBe(true);
-    expect(actions).toEqual(['configure', 'suspend']);
-    h.api.setStageEditConfiguration(config);
-    expect(actions).toEqual(['configure', 'suspend', 'suspend', 'configure']);
-    actions.length = 1;
-    actions[0] = 'configure';
-    const revision = 'sha256:' + 'b'.repeat(64);
-    expect(h.api.rebaseStageEditConfiguration(revision)).toBe(true);
-    expect(actions).toEqual(['configure', 'suspend']);
-    h.api.applyStageHostInput({
-      version: 1,
-      type: 'stage-viewport-input',
-      kind: 'room-fit',
-      configurationId: config.configurationId,
-      routeId: config.routeId,
-    });
-    expect(actions).toEqual(['configure', 'suspend']);
-    h.api.setStageEditConfiguration({ ...config, configurationId: 'new-config', revision });
-    expect(actions).toEqual(['configure', 'suspend', 'suspend', 'configure']);
-    expect(h.ccall.mock.calls.every(([name]) => name.startsWith('noveltea_room_'))).toBe(true);
-    expect(h.api.rebaseStageEditConfiguration('sha256:' + 'c'.repeat(64))).toBe(true);
-    h.api.setStageEditConfiguration(null);
-    expect(actions.slice(-2)).toEqual(['suspend', 'deconfigure']);
-  });
-  it('routes implicit Room gestures through live native samples and multiple retained releases', () => {
-    const h = harness('room');
-    const selection = [{ kind: 'placement', id: 'seat' }];
-    const config = {
-      configurationId: 'room-config',
-      routeId: 'lease',
-      projectInstanceId: 'project',
-      recordId: 'hall',
-      revision: 'sha256:' + 'a'.repeat(64),
-      ownerKind: 'room-preview',
-      nodePath: [],
-      tool: 'select',
-      hostInput: true,
-      roomSemantics: true,
-      roomSelection: selection,
-    };
-    const state: { corner?: string } = {};
-    const requests: Record<string, unknown>[] = [];
-    h.ccall.mockImplementation((name, ...args) => {
-      if (name === 'noveltea_room_viewport_semantics')
-        return JSON.stringify({
-          candidates: selection,
-          defaultIndex: 0,
-          resizeCorner: state.corner,
-        });
-      if (name === 'noveltea_room_viewport_gesture') {
-        const request = JSON.parse((args[2] as string[])[4]!);
-        requests.push(request);
-        if (request.action === 'release')
-          return JSON.stringify(
-            state.corner
-              ? { kind: 'resize', bounds: { x: 0.1, y: 0.1, width: 0.3, height: 0.4 } }
-              : { kind: 'translate', delta: { x: 0.2, y: 0.1 } },
-          );
-        return 'true';
-      }
-      return 1;
-    });
-    h.api.setStageEditConfiguration(config);
-    const input = (kind: string, point = [0.4, 0.4]) =>
-      h.api.applyStageHostInput({
-        version: 1,
-        type: 'stage-viewport-input',
-        kind,
-        point,
-        configurationId: config.configurationId,
-        routeId: config.routeId,
-        pointerId: 2,
-        button: 0,
-        buttons: kind === 'up' ? 0 : 1,
-      });
     h.ccall.mockClear();
-    input('down');
-    input('move', [0.6, 0.5]);
-    input('move', [0.7, 0.5]);
-    input('up', [0.7, 0.5]);
-    expect(requests.map((r) => r.action)).toEqual([
-      'configure',
-      'select',
-      'begin',
-      'update',
-      'update',
-      'release',
-    ]);
-    expect(h.send.mock.calls.map(([event]) => event.phase)).toEqual([
-      'selection',
-      'begin',
-      'release',
-    ]);
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        type: 'room-viewport-semantic',
-        phase: 'release',
-        intent: { kind: 'translate', delta: { x: 0.2, y: 0.1 } },
-      }),
-    );
-    expect(h.ccall.mock.calls.every(([name]) => name.startsWith('noveltea_room_'))).toBe(true);
-    input('down');
-    input('move', [0.9, 0.9]);
-    input('up', [0.9, 0.9]);
-    expect(requests).toHaveLength(10);
-    expect(requests.filter((r) => r.action === 'begin').map((r) => r.id)).toEqual([
-      'room-1',
-      'room-2',
-    ]);
-    input('down');
-    input('move', [0.8, 0.8]);
-    input('cancel');
-    expect(requests.at(-1)?.action).toBe('cancel');
-    state.corner = 'se';
-    input('down');
-    input('move', [0.6, 0.6]);
-    input('up', [0.6, 0.6]);
-    expect(requests.findLast((r) => r.action === 'begin')).toMatchObject({
-      corner: 'se',
-      selection,
-    });
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        phase: 'release',
-        intent: { kind: 'resize', bounds: { x: 0.1, y: 0.1, width: 0.3, height: 0.4 } },
-      }),
-    );
-    h.api.setStageEditConfiguration(null);
-    expect(requests.at(-1)?.action).toBe('deconfigure');
-  });
-  it('supports Room semantic wheel zoom, Space/middle pan, Fit, live marquee, drop projection, and selection sync', () => {
-    const h = harness('room');
-    const config = {
-      configurationId: 'room-nav',
-      routeId: 'lease',
-      projectInstanceId: 'project',
-      recordId: 'hall',
-      revision: 'sha256:' + 'a'.repeat(64),
-      ownerKind: 'room-preview',
-      nodePath: [],
-      tool: 'select',
-      hostInput: true,
-      roomSemantics: true,
-      roomSelection: [],
-    };
-    const requests: Record<string, unknown>[] = [];
-    h.ccall.mockImplementation((name, ...args) => {
-      if (name === 'noveltea_room_viewport_semantics')
-        return JSON.stringify({
-          candidates: [{ kind: 'anchor', id: 'focus' }],
-          defaultIndex: null,
-          point: [0.35, 0.65],
-        });
-      if (name === 'noveltea_room_viewport_gesture') {
-        const request = JSON.parse((args[2] as string[])[4]!);
-        requests.push(request);
-        if (request.action === 'camera')
-          return JSON.stringify({ zoom: request.mode === 'reset' ? 1 : 1.5 });
-        return 'true';
-      }
-      return 1;
-    });
-    h.api.setStageEditConfiguration(config);
-    const base = {
+    h.send.mockClear();
+    const input = {
       version: 1,
       type: 'stage-viewport-input',
       configurationId: config.configurationId,
       routeId: config.routeId,
-    };
-    h.api.applyStageHostInput({ ...base, kind: 'wheel', point: [0.5, 0.5], delta: -120 });
-    expect(requests.at(-1)).toMatchObject({ action: 'camera', mode: 'zoom', x: 0.5, y: 0.5 });
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: 'room-viewport-semantic', phase: 'camera', zoom: 1.5 }),
-    );
-    h.api.applyStageHostInput({
-      ...base,
-      kind: 'down',
+      pointerId: 2,
+      button: 0,
       point: [0.5, 0.5],
-      pointerId: 3,
-      button: 1,
-      buttons: 4,
-    });
+    };
+    h.api.applyStageHostInput({ ...input, kind: 'down', buttons: 1 });
+    h.api.applyStageHostInput({ ...input, kind: 'up', buttons: 0 });
+    expect(h.ccall).not.toHaveBeenCalled();
+    expect(h.send).not.toHaveBeenCalled();
+    const next = { ...config, configurationId: 'new-config', revision: 'sha256:' + 'b'.repeat(64) };
+    h.api.setStageEditConfiguration(next);
     h.api.applyStageHostInput({
-      ...base,
-      kind: 'move',
-      point: [0.75, 0.625],
-      pointerId: 3,
-      button: 1,
-      buttons: 4,
-    });
-    h.api.applyStageHostInput({
-      ...base,
-      kind: 'up',
-      point: [0.75, 0.625],
-      pointerId: 3,
-      button: 1,
-      buttons: 0,
-    });
-    expect(requests.at(-1)).toMatchObject({ action: 'camera', mode: 'pan', dx: 25, dy: 12.5 });
-    h.api.applyStageHostInput({ ...base, kind: 'room-fit' });
-    expect(requests.at(-1)).toMatchObject({ action: 'camera', mode: 'reset' });
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: 'room-viewport-semantic', phase: 'camera', zoom: 1 }),
-    );
-    // Live marquee drag draws native marquee box and selects matching targets on release.
-    h.api.applyStageHostInput({
-      ...base,
+      ...input,
+      configurationId: next.configurationId,
       kind: 'down',
-      point: [0.1, 0.1],
-      pointerId: 4,
-      button: 0,
       buttons: 1,
     });
     h.api.applyStageHostInput({
-      ...base,
-      kind: 'move',
-      point: [0.4, 0.4],
-      pointerId: 4,
-      button: 0,
-      buttons: 1,
-    });
-    h.api.applyStageHostInput({
-      ...base,
+      ...input,
+      configurationId: next.configurationId,
       kind: 'up',
-      point: [0.4, 0.4],
-      pointerId: 4,
-      button: 0,
       buttons: 0,
     });
-    expect(requests.filter((r) => r.action === 'marquee').map((r) => r.mode)).toEqual([
-      'begin',
-      'update',
-      'end',
-    ]);
     expect(h.send).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        type: 'room-viewport-semantic',
-        phase: 'selection',
-        selection: [{ kind: 'anchor', id: 'focus' }],
+        type: 'room-viewport-selection',
+        revision: next.revision,
+        mount: null,
+        open: false,
       }),
     );
-    // Drop uses native Room normalized-point projection.
-    h.api.applyStageHostInput({
-      ...base,
-      kind: 'drop',
-      point: [0.2, 0.3],
-      record: { projectInstanceId: 'project', collection: 'characters', id: 'hero' },
-    });
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        type: 'stage-viewport-drop',
-        point: [0.35, 0.65],
-        record: { projectInstanceId: 'project', collection: 'characters', id: 'hero' },
-      }),
-    );
-    // Selection sync updates native overlay without tearing down the lease.
-    h.api.applyStageHostInput({
-      ...base,
-      kind: 'room-select',
-      selection: [{ kind: 'placement', id: 'seat' }],
-    });
-    expect(requests.at(-1)).toEqual({
-      action: 'select',
-      selection: [{ kind: 'placement', id: 'seat' }],
-    });
   });
   it('routes Room click and double-click to read-only native mount picking', () => {
     const h = harness('room');
@@ -541,21 +296,15 @@ describe('Stage viewport widget gesture transport', () => {
     h.advance(100);
     click();
     expect(h.send).toHaveBeenLastCalledWith(expect.objectContaining({ mount, open: true }));
-    // Room-owned semantic target takes priority over mounted Stage slots.
+    // The retired semantic-target response is rejected rather than routed.
     h.ccall.mockImplementation((name) =>
       name === 'noveltea_room_viewport_pick'
         ? JSON.stringify({ target: { kind: 'hotspot', id: 'door' } })
         : 1,
     );
+    h.send.mockClear();
     click();
-    expect(h.send).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        type: 'room-viewport-selection',
-        mount: null,
-        target: { kind: 'hotspot', id: 'door' },
-        open: false,
-      }),
-    );
+    expect(h.send).not.toHaveBeenCalled();
     expect(h.ccall.mock.calls.map(([name]) => name)).toEqual([
       'noveltea_room_viewport_pick',
       'noveltea_room_viewport_pick',

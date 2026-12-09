@@ -3,6 +3,7 @@
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/session_random.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/shared_evaluator.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
 #include "../runtime_test_services.hpp"
@@ -12,6 +13,7 @@
 
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,15 +76,64 @@ core::CompiledProject load_fixture_with_runtime_archetypes()
          {{"id", "runtime-interactable"},
           {"instanceKind", "interactable"},
           {"configuration", interactable}}});
+    document["stages"].push_back(nlohmann::json::parse(R"({
+      "id":"archetype:runtime-room:default","space":"canvas-2d",
+      "nodes":[{"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1000,1000]}},
+        {"id":"drop","bounds":{"x":100,"y":200,"width":100,"height":200},
+         "dropSurface":{"kind":"canvas-region","bounds":{"x":100,"y":200,"width":100,"height":200}}}]
+    })"));
+    document["roomArchetypeStageMounts"]["runtime-room"] = nlohmann::json::parse(R"([
+      {"slotId":"default","stage":{"kind":"stage","id":"archetype:runtime-room:default"},
+       "slotClaims":[{"node":["drop"],"placementId":"drop-placement"}]}
+    ])");
+    document["roomArchetypeDropSurfaces"]["runtime-room"] = nlohmann::json::parse(R"([
+      {"slotId":"default","node":{"compositionInstances":[],"terminal":["drop"]}}
+    ])");
     return decode_fixture(std::move(document), "comprehensive-runtime-archetypes.json");
+}
+
+void add_hall_drop_surface(nlohmann::json& document)
+{
+    for (auto& stage : document["stages"])
+        if (stage["id"] == "room:hall:default")
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "coin-placement")
+                    node["dropSurface"] = {{"kind", "canvas-region"}, {"bounds", node["bounds"]}};
+    document["roomDropSurfaces"]["hall"] = nlohmann::json::parse(R"([
+      {"slotId":"default","node":{"compositionInstances":[],"terminal":["coin-placement"]}}
+    ])");
+}
+
+void bind_hall_drop_surface(RuntimeWorld& world, const core::CompiledProject& project)
+{
+    REQUIRE(project.spatial());
+    auto occurrences = std::make_shared<core::StageOccurrences>();
+    const core::StageMountKey mount{core::RoomPresentationOwner{id<core::RoomId>("hall")},
+                                    id<core::StageMountSlotId>("default")};
+    REQUIRE(occurrences->recompose(*project.spatial(),
+                                   {{mount, id<core::StageId>("room:hall:default")}}));
+    auto evaluated = core::evaluate_stage(occurrences->snapshot().stages.front(), {}, {}, {});
+    REQUIRE(evaluated);
+    world.bind_drop_move_source(
+        [occurrences, nodes = std::move(evaluated).value()]() -> std::optional<DropMoveRequest> {
+            return DropMoveRequest{
+                occurrences->snapshot(),
+                [&nodes](core::StageOccurrenceId occurrence) -> std::optional<core::Mat4> {
+                    const auto entry =
+                        std::ranges::find(nodes, occurrence, &core::EvaluatedStageNode::occurrence);
+                    return entry == nodes.end() ? std::nullopt
+                                                : std::optional{entry->transform.world};
+                },
+                {},
+                0,
+                Vec2{.5f, .5f}};
+        });
 }
 
 core::CompiledProject load_stackable_interactable_fixture()
 {
     auto document = load_fixture_document("comprehensive.json");
-    for (auto& room : document["definitions"]["rooms"])
-        if (room["id"] == "hall")
-            room["fallbackInteractablePlacementId"] = "coin-placement";
+    add_hall_drop_surface(document);
     for (auto& definition : document["definitions"]["interactables"]) {
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
@@ -432,6 +483,7 @@ TEST_CASE("runtime world creates splits merges and transfers stackable Interacta
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
     RuntimeWorld world(project, state);
+    bind_hall_drop_surface(world, project);
 
     const auto dust_definition = id<core::InteractableDefinitionId>("dust");
     const auto dust = id<core::InteractableInstanceId>("dust");
@@ -478,6 +530,7 @@ TEST_CASE("aggregate Interactable transfer preserves whole identities and splits
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
     RuntimeWorld world(project, state);
+    bind_hall_drop_surface(world, project);
 
     const auto dust_definition = id<core::InteractableDefinitionId>("dust");
     const auto declared_dust = id<core::InteractableInstanceId>("dust");
@@ -573,13 +626,10 @@ TEST_CASE(
 }
 
 TEST_CASE(
-    "runtime world resolves Room presentation atomically with authored fallback and none policies")
+    "runtime world resolves Room presentation atomically with authored slot and none policies")
 {
     auto document = load_fixture_document("comprehensive.json");
-    for (auto& room : document["definitions"]["rooms"])
-        if (room["id"] == "hall")
-            room["fallbackInteractablePlacementId"] = "coin-placement";
-    const auto project = decode_fixture(std::move(document), "room-interactable-fallback.json");
+    const auto project = decode_fixture(std::move(document), "room-interactable-slot.json");
     auto state_result = core::SessionState::create(project);
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
@@ -595,7 +645,8 @@ TEST_CASE(
     CHECK(authored->source == InteractableRoomPlacementSource::Authored);
     CHECK(authored->placement == id<core::RoomPlacementId>("key-placement"));
 
-    REQUIRE(world.move_interactable(key, core::compiled::RoomLocation{hall}));
+    REQUIRE(world.move_interactable_to_slot(key, hall, id<core::StageMountSlotId>("default"),
+                                            {id<core::StageNodeId>("coin-placement")}));
     const auto* in_hall = world.interactable_state(key);
     REQUIRE(in_hall != nullptr);
     REQUIRE(in_hall->dynamic_room_occurrence);
@@ -634,7 +685,7 @@ TEST_CASE(
 TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[drop]")
 {
     auto document = load_fixture_document("comprehensive.json");
-    document["stages"] = nlohmann::json::parse(R"json([
+    document["stages"].push_back(nlohmann::json::parse(R"json(
         {"id":"drop-canvas","space":"canvas-2d","nodes":[
             {"id":"parent","transform":{"position":[100,200,0]},"children":[
                 {"id":"surface","transform":{"position":[10,20,0]},"dropSurface":{
@@ -644,9 +695,9 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
                         "minScale":1,"maxScale":3,"painterOrder":[0,10],"zpos":[0,100]}}}
             ]},{"id":"camera","camera":{"projection":"canvas-2d"}}
         ]}
-    ])json");
-    document["roomStageMounts"] = nlohmann::json::parse(R"json(
-        {"hall":[{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]}
+    )json"));
+    document["roomStageMounts"]["hall"] = nlohmann::json::parse(R"json(
+        [{"slotId":"main","stage":{"kind":"stage","id":"drop-canvas"}}]
     )json");
     document["roomDropSurfaces"] = nlohmann::json::parse(R"json(
         {"hall":[{"slotId":"main","node":{"compositionInstances":[],"terminal":["parent","surface"]}}],
@@ -792,9 +843,7 @@ TEST_CASE("Drop move commits Stage-root placement and RNG only on success", "[dr
 TEST_CASE("splitting stackable Interactable in a Room inherits resolved presentation placement")
 {
     auto document = load_fixture_document("comprehensive.json");
-    for (auto& room : document["definitions"]["rooms"])
-        if (room["id"] == "hall")
-            room["fallbackInteractablePlacementId"] = "coin-placement";
+    add_hall_drop_surface(document);
     for (auto& definition : document["definitions"]["interactables"])
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
@@ -805,6 +854,7 @@ TEST_CASE("splitting stackable Interactable in a Room inherits resolved presenta
     REQUIRE(state_result);
     auto state = std::move(state_result).value();
     RuntimeWorld world(project, state);
+    bind_hall_drop_surface(world, project);
 
     const auto hall = id<core::RoomId>("hall");
     auto created = world.create_interactable_quantity(id<core::InteractableDefinitionId>("dust"), 2,
@@ -829,17 +879,11 @@ TEST_CASE("splitting stackable Interactable in a Room inherits resolved presenta
 TEST_CASE("split clone of an authored Room stack remains merge-compatible with its source")
 {
     auto document = load_fixture_document("comprehensive.json");
-    for (auto& room : document["definitions"]["rooms"])
-        if (room["id"] == "hall") {
-            room["fallbackInteractablePlacementId"] = "coin-placement";
-            room["interactables"].push_back(
-                {{"id", "dust"},
-                 {"interactable", {{"id", "dust"}, {"kind", "interactable"}}},
-                 {"condition", {{"kind", "always"}}},
-                 {"placementId", "coin-placement"},
-                 {"visible", true},
-                 {"order", 0}});
-        }
+    document["roomStageMounts"]["hall"][0]["slotClaims"][0]["occupants"].push_back(
+        {{"id", "dust"},
+         {"interactable", {{"id", "dust"}, {"kind", "interactable"}}},
+         {"condition", {{"kind", "always"}}},
+         {"visible", true}});
     for (auto& definition : document["definitions"]["interactables"])
         if (definition["id"] == "dust") {
             definition["stackable"] = true;
@@ -1187,6 +1231,66 @@ TEST_CASE("runtime world creates deterministic typed identities from admitted co
     CHECK(room_provenance->archetype == id<core::ArchetypeId>("runtime-room"));
     CHECK(character_provenance->kind == core::RuntimeInstanceProvenanceKind::CompiledDefinition);
     CHECK(interactable_provenance->kind == core::RuntimeInstanceProvenanceKind::CompiledDefinition);
+}
+
+TEST_CASE(
+    "Runtime Room Stage stacks follow configuration provenance through clone replacement and save",
+    "[spatial][runtime-room]")
+{
+    const auto project = load_fixture_with_runtime_archetypes();
+    auto initial = core::SessionState::create(project);
+    REQUIRE(initial);
+    auto state = std::move(initial).value();
+    RuntimeWorld world(project, state);
+    const auto source =
+        world.create_room(ArchetypeInstanceConfiguration{id<core::ArchetypeId>("runtime-room")});
+    REQUIRE(source);
+    const auto clone = world.create_room(
+        EffectiveInstanceConfiguration{core::GameplayInstanceRef{source.value()}});
+    REQUIRE(clone);
+    const auto* original = world.resolved_configuration(source.value());
+    const auto* copy = world.resolved_configuration(clone.value());
+    REQUIRE(original);
+    REQUIRE(copy);
+    REQUIRE(original->spatial_configuration);
+    REQUIRE(copy->spatial_configuration == original->spatial_configuration);
+    REQUIRE(copy->placements.size() == 1);
+    CHECK(copy->placements.front().id.text() == "drop-placement");
+    const auto& stack = *copy->spatial_configuration;
+    REQUIRE(stack.mounts.size() == 1);
+    REQUIRE(stack.drop_surfaces.size() == 1);
+    CHECK(stack.mounts.front().stage.text() == "archetype:runtime-room:default");
+    const auto a = core::normalize_configured_room_mount(
+        *project.spatial(), core::RoomPresentationOwner{source.value()}, stack.mounts.front());
+    const auto b = core::normalize_configured_room_mount(
+        *project.spatial(), core::RoomPresentationOwner{clone.value()}, stack.mounts.front());
+    CHECK(a != b);
+    REQUIRE(world.replace_structural_configuration(
+        clone.value(),
+        CompiledInstanceConfiguration{core::GameplayInstanceRef{id<core::RoomId>("tower")}}));
+    CHECK(world.resolved_configuration(clone.value())
+              ->spatial_configuration->mounts.front()
+              .stage.text() == "room:tower:default");
+    REQUIRE(world.clear_structural_configuration(clone.value()));
+    CHECK(world.resolved_configuration(clone.value())
+              ->spatial_configuration->mounts.front()
+              .stage.text() == "archetype:runtime-room:default");
+    const auto saved = core::make_save_state(project, state);
+    REQUIRE(saved);
+    const auto encoded = core::encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    const auto decoded =
+        core::decode_save_state(project, encoded.value(), "runtime-room-stage-save");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    RuntimeWorld restored_world(project, restored.value());
+    const auto* restored_room = restored_world.resolved_configuration(clone.value());
+    REQUIRE(restored_room);
+    REQUIRE(restored_room->spatial_configuration);
+    CHECK(restored_room->spatial_configuration->mounts.front().stage.text() ==
+          "archetype:runtime-room:default");
+    CHECK(restored_room->spatial_configuration->drop_surfaces.size() == 1);
 }
 
 TEST_CASE("runtime Interactable creation atomically requires effective Property Values")

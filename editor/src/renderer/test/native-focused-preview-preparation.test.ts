@@ -204,6 +204,12 @@ describe('native focused working transport admission', () => {
       diagnostics: [],
     };
     expect(nativeFocusedWorkingPreparationSchema.safeParse(reply).success).toBe(true);
+    const inline = { ...reply, inlineStageOrigin: { room: 'hall', local: 'layered' } };
+    expect(nativeFocusedWorkingPreparationSchema.safeParse(inline).success).toBe(false);
+    expect(
+      nativeFocusedWorkingPreparationSchema.safeParse({ ...inline, owners: ['rooms/hall'] })
+        .success,
+    ).toBe(true);
     expect(
       nativeFocusedWorkingPreparationSchema.safeParse({ ...reply, graphGeneration: null }).success,
     ).toBe(false);

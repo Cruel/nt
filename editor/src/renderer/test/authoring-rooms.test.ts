@@ -4,63 +4,71 @@ import { defaultCharacterData } from '../../shared/project-schema/authoring-char
 import {
   defaultRoomData,
   parseRoomData,
-  roomAssetRef,
   roomInteractableRef,
   roomRoomRef,
+  roomStageAnchorIds,
   validateRoomData,
 } from '../../shared/project-schema/authoring-rooms';
 
 describe('authoring rooms schema', () => {
-  it('rejects the retired same-version Room shape without camera fields', () => {
+  it('rejects the retired fallback placement even when null', () => {
+    expect(
+      parseRoomData({ ...defaultRoomData('Foyer'), fallbackInteractablePlacementId: null }),
+    ).toBeNull();
+  });
+
+  it('requires the ordered Stage stack and rejects retired Room anchors', () => {
     const current = defaultRoomData('Foyer');
-    const { presentationSpace: _presentationSpace, anchors: _anchors, ...retired } = current;
+    const { stages: _stages, ...retired } = current;
     expect(parseRoomData(retired)).toBeNull();
+    expect(parseRoomData({ ...current, anchors: [] })).toBeNull();
+    expect(parseRoomData({ ...current, background: null })).toBeNull();
+    expect(parseRoomData({ ...current, presentationSpace: {} })).toBeNull();
+    expect(parseRoomData({ ...current, overlays: [] })).toBeNull();
+    expect(parseRoomData({ ...current, environments: [] })).toBeNull();
   });
 
   it('provides typed room defaults', () => {
     expect(defaultRoomData('Foyer')).toMatchObject({
       kind: 'room',
       displayName: 'Foyer',
-      background: { asset: null, materialApplication: null, fit: 'cover' },
       description: { markup: 'active-text', source: { kind: 'inline', text: '' } },
-      presentationSpace: {
-        size: { width: 1920, height: 1080 },
-        bounds: null,
-        edgePolicy: 'contain',
-        defaultView: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-        views: [],
-      },
-      anchors: [],
+      stages: [{ inline: { id: 'default', space: 'canvas-2d', nodes: [] } }],
       lifecycle: {
         canEnter: { kind: 'always' },
         canLeave: { kind: 'always' },
       },
       exits: [],
-      placements: [],
     });
   });
 
   it('authors Room Interactable occurrences against exact declared Instance identities', () => {
     const data = defaultRoomData('Foyer');
-    data.placements = [
+    data.stages = [
       {
-        id: 'key-placement',
-        bounds: { x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    data.interactables = [
-      {
-        id: 'key-occurrence',
-        interactable: roomInteractableRef('key-instance'),
-        condition: { kind: 'always' },
-        placementId: 'key-placement',
-        visible: true,
-        order: 0,
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'key' }] },
+        slotClaims: [
+          {
+            node: ['key'],
+            placementId: 'key-placement',
+            occupants: [
+              {
+                id: 'key-occurrence',
+                interactable: roomInteractableRef('key-instance'),
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
 
-    expect(parseRoomData(data)?.interactables[0]?.interactable).toEqual({
+    const parsed = parseRoomData(data);
+    const mount = parsed?.stages[0];
+    expect(
+      mount && 'slotClaims' in mount && mount.slotClaims?.[0]?.occupants?.[0]?.interactable,
+    ).toEqual({
       $ref: { registry: 'interactableInstances', id: 'key-instance' },
     });
   });
@@ -69,7 +77,7 @@ describe('authoring rooms schema', () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     const data = defaultRoomData('Foyer');
-    data.background.asset = roomAssetRef('missing-bg');
+    data.stages[0]!.camera = 'missing-camera';
     data.exits = [
       {
         id: 'exit',
@@ -88,24 +96,16 @@ describe('authoring rooms schema', () => {
         onRejected: [],
       },
     ];
-    data.placements = [
-      {
-        id: 'lamp',
-        bounds: { x: 0, y: 0, width: 0.1, height: 0.1 },
-        presentation: { label: null, layout: null },
-      },
-      {
-        id: 'lamp',
-        bounds: { x: 0, y: 0, width: 0.1, height: 0.1 },
-        presentation: { label: null, layout: null },
-      },
+    data.stages[0]!.slotClaims = [
+      { node: ['lamp'], placementId: 'lamp' },
+      { node: ['lamp'], placementId: 'lamp' },
     ];
     project.rooms.foyer.data = data;
 
     expect(validateRoomData(project, 'foyer', project.rooms.foyer)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          path: '/rooms/foyer/data/background/asset/$ref',
+          path: '/rooms/foyer/data/stages/0/camera',
           severity: 'error',
         }),
         expect.objectContaining({ path: '/rooms/foyer/data/exits/1/id', severity: 'error' }),
@@ -117,7 +117,10 @@ describe('authoring rooms schema', () => {
           path: '/rooms/foyer/data/exits/0/target/$ref',
           severity: 'error',
         }),
-        expect.objectContaining({ path: '/rooms/foyer/data/placements/1/id', severity: 'error' }),
+        expect.objectContaining({
+          path: '/rooms/foyer/data/stages/0/slotClaims/1',
+          severity: 'error',
+        }),
       ]),
     );
   });
@@ -144,73 +147,112 @@ describe('authoring rooms schema', () => {
     ).toEqual([]);
   });
 
-  it('validates Camera Views, presentation bounds, and Anchor identities', () => {
+  it('validates mounted Camera and Anchor identities', () => {
     const project = createAuthoringProject();
     const data = defaultRoomData('Foyer');
-    data.presentationSpace.bounds = { x: 100, y: 100, width: 1000, height: 700 };
-    data.presentationSpace.defaultView.center = { x: 50, y: 50 };
-    data.presentationSpace.views = [
+    data.stages = [
       {
-        id: 'close-up',
-        view: { center: { x: 400, y: 300 }, zoom: 2, rotationDegrees: 0 },
+        camera: 'close-up',
+        inline: {
+          id: 'first',
+          space: 'canvas-2d',
+          nodes: [
+            { id: 'desk', anchor: true, bounds: { x: 384, y: 432, width: 384, height: 216 } },
+          ],
+        },
       },
       {
-        id: 'close-up',
-        view: { center: { x: 1200, y: 300 }, zoom: 1, rotationDegrees: 0 },
+        camera: 'desk',
+        inline: {
+          id: 'second',
+          space: 'canvas-2d',
+          nodes: [
+            { id: 'desk', anchor: true, bounds: { x: 960, y: 432, width: 384, height: 216 } },
+          ],
+        },
       },
-    ];
-    data.anchors = [
-      { id: 'desk', bounds: { x: 0.2, y: 0.4, width: 0.2, height: 0.2 } },
-      { id: 'desk', bounds: { x: 0.5, y: 0.4, width: 0.2, height: 0.2 } },
     ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data };
 
     expect(validateRoomData(project, 'foyer', project.rooms.foyer)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          path: '/rooms/foyer/data/presentationSpace/views/1/id',
+          path: '/rooms/foyer/data/stages/0/camera',
           severity: 'error',
         }),
-        expect.objectContaining({ path: '/rooms/foyer/data/anchors/1/id', severity: 'error' }),
+        expect.objectContaining({ code: 'spatial.invalid_room_anchor', severity: 'error' }),
         expect.objectContaining({
-          path: '/rooms/foyer/data/presentationSpace/defaultView/center',
-          severity: 'error',
-        }),
-        expect.objectContaining({
-          path: '/rooms/foyer/data/presentationSpace/views/1/view/center',
+          path: '/rooms/foyer/data/stages/1/camera',
           severity: 'error',
         }),
       ]),
     );
   });
 
-  it('validates Room cast pose/expression and Hook Registry resources', () => {
+  it('discovers only unique mounted Canvas Anchors, including nested Stage nodes', () => {
+    const project = createAuthoringProject();
+    const bounds = { x: 100, y: 100, width: 100, height: 100 };
+    project.stages.shared = {
+      id: 'shared',
+      label: 'Shared',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'group', children: [{ id: 'door', anchor: true, bounds }] }],
+      },
+    };
+    const room = defaultRoomData('Foyer');
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            { id: 'desk', anchor: true, bounds },
+            { id: 'unbounded', anchor: true },
+          ],
+        },
+      },
+      { slotId: 'shared', stage: { $ref: { collection: 'stages', id: 'shared' } } },
+      {
+        inline: { id: 'world', space: 'world-3d', nodes: [{ id: 'other', anchor: true, bounds }] },
+      },
+    ];
+    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
+    expect(roomStageAnchorIds(project, 'foyer')).toEqual(['desk', 'door']);
+    room.stages.push({
+      slotId: 'duplicate',
+      stage: { $ref: { collection: 'stages', id: 'shared' } },
+    });
+    expect(roomStageAnchorIds(project, 'foyer')).toEqual(['desk']);
+  });
+
+  it('validates mounted Stage cast pose/expression and Hook Registry resources', () => {
     const project = createAuthoringProject();
     project.characters.guard = { id: 'guard', label: 'Guard', data: defaultCharacterData('Guard') };
     const data = defaultRoomData('Foyer');
-    data.placements = [
+    data.stages = [
       {
-        id: 'doorway',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.4 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    data.cast = [
-      {
-        id: 'guard',
-        character: { $ref: { collection: 'characters', id: 'guard' } },
-        condition: { kind: 'always' },
-        placementId: 'doorway',
-        poseId: 'missing-pose',
-        expressionId: 'missing-expression',
-        idleId: null,
-        visible: true,
-        order: 0,
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [{ id: 'doorway', bounds: { x: 0, y: 0, width: 100, height: 100 } }],
+          cast: [
+            {
+              id: 'guard',
+              node: ['doorway'],
+              character: { $ref: { collection: 'characters', id: 'guard' } },
+              condition: { kind: 'always' },
+              poseId: 'missing-pose',
+              expressionId: 'missing-expression',
+            },
+          ],
+        },
       },
     ];
     data.scriptHooks = [
       {
-        hook: 'compose',
+        hook: 'resolve',
         handler: {
           module: { $ref: { collection: 'scripts', id: 'missing-compose' } },
           export: 'compose',
@@ -221,9 +263,12 @@ describe('authoring rooms schema', () => {
 
     expect(validateRoomData(project, 'foyer', project.rooms.foyer)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ path: '/rooms/foyer/data/cast/0/poseId', severity: 'error' }),
         expect.objectContaining({
-          path: '/rooms/foyer/data/cast/0/expressionId',
+          path: '/rooms/foyer/data/stages/0/inline/cast/0/poseId',
+          severity: 'error',
+        }),
+        expect.objectContaining({
+          path: '/rooms/foyer/data/stages/0/inline/cast/0/expressionId',
           severity: 'error',
         }),
         expect.objectContaining({

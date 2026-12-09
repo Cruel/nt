@@ -5,6 +5,8 @@ import {
   assetRefSchema,
   characterRefSchema,
   conditionSchema,
+  interactableInstanceRefSchema,
+  textContentSchema,
   compositionRefSchema,
   layoutRefSchema,
   roomRefSchema,
@@ -12,7 +14,8 @@ import {
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
-import { hotspotHighlightSchema } from './authoring-hotspots';
+import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
+import { cursorTargetSchema } from './authoring-cursor-vocabulary';
 import { motionTrackSchema } from './authoring-motion-tracks';
 import { namedMessageKeySchema } from './authoring-localization';
 import { withSchemaDocumentation } from './schema-documentation';
@@ -83,6 +86,9 @@ export const reactiveDriverSchema = z.union([
   reactiveFilters(reactiveMaterialTarget, finite, nonnegative),
 ]);
 const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
+export const spatialVisualColorSchema = z
+  .string()
+  .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
 export const spatialTransformSchema = z
   .object({
     position: vec3.optional(),
@@ -100,6 +106,7 @@ export const spatialCameraSchema = z.discriminatedUnion('projection', [
       referenceSize: z.tuple([positive, positive]).optional(),
       zoom: positive.optional(),
       parallaxReferenceDistance: positive.optional(),
+      containment: rect.optional(),
     })
     .strict(),
   z
@@ -163,6 +170,7 @@ const inputRegion = z
     maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
     maskIndex: z.number().int().min(1).max(255).optional(),
     highlight: hotspotHighlightSchema.optional(),
+    cursor: cursorTargetSchema.optional(),
     sampleVisualAlpha: z.boolean().optional(),
     target: inputTarget.optional(),
     signal: compositionSchemas.emission.optional(),
@@ -268,10 +276,27 @@ const nodeFields = z
     bounds: rect.optional(),
     zpos: finite.optional(),
     zzoom: z.boolean().optional(),
+    painterOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+    plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
+    anchor: z.boolean().optional(),
     flatten: z.boolean().optional(),
     gridMesh: spatialGridMeshSchema.optional(),
     flattenMaterialApplication: materialApplicationSchema.optional(),
     visual: visualSchema.optional(),
+    visualColor: spatialVisualColorSchema.optional(),
+    sourceUv: imageNormalizedRectSchema.optional(),
+    visualClock: z.enum(['gameplay', 'unscaled-presentation']).optional(),
+    visualOpacity: finite.min(0).max(1).optional(),
+    scrollPerSecond: z.tuple([finite, finite]).optional(),
+    canvasLayout: z
+      .object({
+        layout: layoutRefSchema,
+        mode: z.enum(['bounds', 'screen']),
+        condition: conditionSchema.optional(),
+        order: z.number().int().min(-2147483648).max(2147483647).optional(),
+      })
+      .strict()
+      .optional(),
     materialApplication: materialApplicationSchema.optional(),
     mesh: mesh.optional(),
     camera: spatialCameraSchema.optional(),
@@ -345,6 +370,11 @@ export const stageDataSchema = z
             node: z.array(entityIdSchema).min(1).max(128),
             character: characterRefSchema,
             condition: conditionSchema,
+            profileId: entityIdSchema.optional(),
+            poseId: entityIdSchema.optional(),
+            expressionId: entityIdSchema.optional(),
+            appearanceId: entityIdSchema.optional(),
+            idleId: entityIdSchema.optional(),
             visible: z.boolean().optional(),
           })
           .strict(),
@@ -378,6 +408,19 @@ export const roomStageMountSchema = z
             node: z.array(entityIdSchema).min(1).max(128),
             placementId: entityIdSchema,
             group: entityIdSchema.optional(),
+            label: textContentSchema.optional(),
+            occupants: z
+              .array(
+                z
+                  .object({
+                    id: entityIdSchema,
+                    interactable: interactableInstanceRefSchema,
+                    condition: conditionSchema,
+                    visible: z.boolean().optional(),
+                  })
+                  .strict(),
+              )
+              .optional(),
           })
           .strict(),
       )
@@ -409,6 +452,80 @@ export const roomStageMountSchema = z
 
 export type StageData = z.infer<typeof stageDataSchema>;
 export type CompositionData = z.infer<typeof compositionDataSchema>;
+
+// Inline Stages use the same node vocabulary as standalone Stages but cannot
+// declare continuity or a standalone record identity. This is the source
+// shape for the Room cutover.
+export const inlineStageDataSchema = stageDataSchema
+  .omit({ kind: true, continuity: true, space: true, nodes: true })
+  .extend({
+    id: entityIdSchema.default('default'),
+    space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
+    nodes: z.array(stageNodeSchema).default([]),
+    background: nodeFields
+      .pick({
+        visual: true,
+        visualColor: true,
+        sourceUv: true,
+        plane: true,
+        materialApplication: true,
+        bounds: true,
+        inputRegion: true,
+        inputRegions: true,
+      })
+      .optional(),
+  });
+
+export const roomInlineStageMountSchema = roomStageMountSchema
+  .omit({ slotId: true, stage: true })
+  .extend({ inline: inlineStageDataSchema });
+
+export type InlineStageData = z.infer<typeof inlineStageDataSchema>;
+export type RoomInlineStageMount = z.infer<typeof roomInlineStageMountSchema>;
+export const roomStageEntrySchema = z.union([roomStageMountSchema, roomInlineStageMountSchema]);
+export type RoomStageEntry = z.infer<typeof roomStageEntrySchema>;
+
+export function roomStageSlotId(mount: RoomStageEntry): string {
+  return 'inline' in mount ? mount.inline.id : mount.slotId;
+}
+
+export function roomStageIdentity(roomId: string, mount: RoomStageEntry): string {
+  return 'inline' in mount ? `room:${roomId}:${mount.inline.id}` : mount.stage.$ref.id;
+}
+
+/** Project a Room-owned Stage onto the same authoring data used by StageEditor. */
+export function normalizeInlineStage(inline: InlineStageData): StageData {
+  const { id: _id, background, nodes, ...fields } = inline;
+  const result: StageData = {
+    ...fields,
+    kind: 'stage',
+    continuity: 'room-local',
+    nodes: [...nodes],
+  };
+  const hasCamera = (items: readonly StageNodeData[]): boolean =>
+    items.some((node) => node.camera || hasCamera(node.children ?? []));
+  if (!hasCamera(nodes) && fields.outputs === undefined) {
+    if (nodes.some((node) => node.id === 'camera'))
+      throw new Error('Inline Stage shorthand reserves the root Camera ID camera.');
+    result.nodes.unshift(defaultStageData(fields.space).nodes[0]!);
+  }
+  if (background) {
+    if (fields.space !== 'canvas-2d')
+      throw new Error('Inline Stage background shorthand requires Canvas2D.');
+    if (nodes.some((node) => node.id === 'background'))
+      throw new Error('Inline Stage background shorthand reserves the root node ID background.');
+    const camera = result.nodes.find((node) => node.camera?.projection === 'canvas-2d')?.camera;
+    const [width, height] =
+      camera?.projection === 'canvas-2d' ? (camera.referenceSize ?? [1920, 1080]) : [1920, 1080];
+    result.nodes.unshift({
+      id: 'background',
+      plane: 'world-background',
+      ...background,
+      bounds: background.bounds ?? { x: 0, y: 0, width, height },
+    });
+  }
+  return result;
+}
 
 export function defaultStageData(space: StageData['space'] = 'canvas-2d'): StageData {
   return {

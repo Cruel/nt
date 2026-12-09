@@ -176,22 +176,20 @@ Result<bool, Diagnostics> publish_stage(StagePresentationBackend& backend,
 {
     auto draft = input;
     compiled::InteractablePresentation interactable;
-    compiled::CustomInteractableHotspots custom;
     for (const auto& hotspot : input.publication.hotspots) {
         if (const auto* shape = std::get_if<compiled::RectHotspotShape>(&hotspot.shape)) {
             const auto* ref = std::get_if<compiled::InteractableHotspotRef>(&hotspot.ref);
             if (ref)
-                custom.hotspots.push_back({{ref->hotspot_id,
-                                            hotspot.label,
-                                            {},
-                                            hotspot.input_order,
-                                            hotspot.highlight,
-                                            compiled::HotspotOwnerTarget{},
-                                            std::nullopt},
-                                           *shape});
+                interactable.input_regions.push_back({{ref->hotspot_id,
+                                                       hotspot.label,
+                                                       {},
+                                                       hotspot.input_order,
+                                                       hotspot.highlight,
+                                                       compiled::HotspotOwnerTarget{},
+                                                       std::nullopt},
+                                                      *shape});
         }
     }
-    interactable.hotspots = std::move(custom);
     RoomStageCatalog catalog{
         viewport,
         [](const compiled::Visual&) -> std::optional<Size> { return Size{64, 32}; },

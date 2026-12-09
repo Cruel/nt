@@ -2891,7 +2891,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             if (const auto current =
                                     m_kernel->state().current_room_presentation_owner())
                                 if (const auto target = core::room_composition_signal_target(
-                                        m_project, value.emission, *current))
+                                        m_project, value.emission, *current,
+                                        m_kernel->m_world.resolved_configuration(current->room)))
                                     result = std::visit(
                                         [&](const auto& action) {
                                             using A = std::decay_t<decltype(action)>;

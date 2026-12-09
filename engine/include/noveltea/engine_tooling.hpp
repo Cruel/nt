@@ -60,7 +60,6 @@ struct FocusedStageToolingSample {
     std::map<core::StageNodeKey, core::StageViewOverride> views;
     core::StageBoundsSamples bounds;
     bool composition_adapter = false;
-    bool room_adapter = false;
 };
 using FocusedStageOverlayDraw = std::function<QuadBatch(const RealizedStageFrame&)>;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -190,29 +189,6 @@ public:
     focused_room_view(const Engine& engine);
     [[nodiscard]] static std::span<const RealizedStageOutput>
     focused_room_pick_outputs(const Engine& engine);
-    struct FocusedRoomSemanticTarget {
-        core::RoomAuthoringTarget target;
-        Rect normalized_bounds;
-        std::int32_t priority = 0;
-    };
-    [[nodiscard]] static std::vector<FocusedRoomSemanticTarget>
-    focused_room_owned_targets(const Engine& engine);
-    [[nodiscard]] static std::optional<core::RoomOverlayId>
-    focused_room_overlay_at(const Engine& engine, Vec2 reference_point);
-    // Separate, generation-bound disposable authority for implicit Room
-    // geometry. External Stage mounts cannot be sampled through this API.
-    [[nodiscard]] static bool set_focused_room_samples(Engine& engine, std::uint64_t generation,
-                                                       core::StageTransformSamples samples,
-                                                       core::StageViewOverrides views = {},
-                                                       core::StageBoundsSamples bounds = {});
-    [[nodiscard]] static core::StageViewOverrides
-    focused_room_workspace_views(const Engine& engine);
-    static void clear_focused_room_samples(Engine& engine) noexcept;
-    [[nodiscard]] static const RealizedStageFrame* focused_room_edit_frame(const Engine& engine);
-    [[nodiscard]] static bool set_focused_room_overlay(Engine& engine, std::uint64_t generation,
-                                                       std::string_view lease_id,
-                                                       FocusedStageOverlayDraw draw);
-    static void clear_focused_room_overlay(Engine& engine) noexcept;
     // The viewport bridge validates overlay IDs and supplies the remaining
     // disposable transform layer when retiring a released gesture.
     [[nodiscard]] static bool apply_stage_transform_delta(

@@ -215,10 +215,7 @@
         ],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspots": [],
-            "kind": "custom"
-          },
+          "inputRegions": [],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -250,9 +247,7 @@
         "inventories": [],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "kind": "none"
-          },
+          "inputRegions": [],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -286,10 +281,7 @@
         "inventories": [],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspots": [],
-            "kind": "custom"
-          },
+          "inputRegions": [],
           "material": null,
           "visual": null
         },
@@ -317,10 +309,7 @@
         ],
         "presentation": {
           "cursor": null,
-          "hotspots": {
-            "hotspots": [],
-            "kind": "custom"
-          },
+          "inputRegions": [],
           "material": {
             "id": "sprite-material",
             "kind": "material"
@@ -591,20 +580,6 @@
     ],
     "rooms": [
       {
-        "anchors": [],
-        "background": {
-          "asset": {
-            "id": "image-main",
-            "kind": "asset"
-          },
-          "color": null,
-          "fit": "contain",
-          "material": {
-            "id": "sprite-material",
-            "kind": "material"
-          }
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -662,11 +637,8 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "hall",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -680,59 +652,6 @@
           },
           "onEnterRejected": [],
           "onLeaveRejected": []
-        },
-        "overlays": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "hall-overlay",
-            "layout": {
-              "id": "hud-inline",
-              "kind": "layout"
-            },
-            "order": 0,
-            "visible": false
-          }
-        ],
-        "placements": [
-          {
-            "bounds": {
-              "height": 0.1,
-              "width": 0.1,
-              "x": 0.6,
-              "y": 0.6
-            },
-            "id": "coin-placement",
-            "presentation": {
-              "label": {
-                "markup": "plain",
-                "source": {
-                  "id": 0,
-                  "kind": "message"
-                }
-              },
-              "layout": null,
-              "layoutOrder": null
-            }
-          }
-        ],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
         },
         "properties": [
           {
@@ -750,27 +669,12 @@
             "value": 2
           }
         ],
-        "props": [],
         "scriptHooks": [],
         "traits": [
           "tense-room"
         ]
       },
       {
-        "anchors": [],
-        "background": {
-          "asset": {
-            "id": "image-main",
-            "kind": "asset"
-          },
-          "color": "#101820",
-          "fit": "cover",
-          "material": {
-            "id": "sprite-material",
-            "kind": "material"
-          }
-        },
-        "cast": [],
         "description": {
           "markup": "active-text",
           "source": {
@@ -812,25 +716,8 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "start",
-        "interactables": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "key",
-            "interactable": {
-              "id": "key",
-              "kind": "interactable"
-            },
-            "order": 0,
-            "placementId": "key-placement",
-            "visible": true
-          }
-        ],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -845,62 +732,6 @@
           },
           "onEnterRejected": [],
           "onLeaveRejected": []
-        },
-        "overlays": [
-          {
-            "condition": {
-              "kind": "always"
-            },
-            "id": "start-overlay",
-            "layout": {
-              "id": "hud-assets",
-              "kind": "layout"
-            },
-            "order": 0,
-            "visible": true
-          }
-        ],
-        "placements": [
-          {
-            "bounds": {
-              "height": 0.2,
-              "width": 0.2,
-              "x": 0.1,
-              "y": 0.2
-            },
-            "id": "key-placement",
-            "presentation": {
-              "label": {
-                "markup": "plain",
-                "source": {
-                  "kind": "lua-expression",
-                  "source": "return key_label()"
-                }
-              },
-              "layout": {
-                "id": "hud-inline",
-                "kind": "layout"
-              },
-              "layoutOrder": 1024
-            }
-          }
-        ],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
         },
         "properties": [
           {
@@ -933,7 +764,6 @@
             "value": 1
           }
         ],
-        "props": [],
         "scriptHooks": [
           {
             "handler": {
@@ -979,14 +809,6 @@
         "traits": []
       },
       {
-        "anchors": [],
-        "background": {
-          "asset": null,
-          "color": null,
-          "fit": "cover",
-          "material": null
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -1023,11 +845,8 @@
             "transition": null
           }
         ],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "tower",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -1042,28 +861,8 @@
           "onEnterRejected": [],
           "onLeaveRejected": []
         },
-        "overlays": [],
-        "placements": [],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
-        },
         "properties": [],
         "propertyAssignments": [],
-        "props": [],
         "scriptHooks": [],
         "traits": []
       }
@@ -2513,7 +2312,79 @@
       }
     ]
   },
-  "saveContract": "sc2:ef6ecb1dbe74341782e191cdf03103bb",
+  "roomStageMounts": {
+    "hall": [
+      {
+        "slotClaims": [
+          {
+            "label": {
+              "markup": "plain",
+              "source": {
+                "id": 0,
+                "kind": "message"
+              }
+            },
+            "node": [
+              "coin-placement"
+            ],
+            "placementId": "coin-placement"
+          }
+        ],
+        "slotId": "default",
+        "stage": {
+          "id": "room:hall:default",
+          "kind": "stage"
+        }
+      }
+    ],
+    "start": [
+      {
+        "slotClaims": [
+          {
+            "label": {
+              "markup": "plain",
+              "source": {
+                "kind": "lua-expression",
+                "source": "return key_label()"
+              }
+            },
+            "node": [
+              "key-placement"
+            ],
+            "occupants": [
+              {
+                "condition": {
+                  "kind": "always"
+                },
+                "id": "key",
+                "interactable": {
+                  "id": "key",
+                  "kind": "interactable"
+                },
+                "visible": true
+              }
+            ],
+            "placementId": "key-placement"
+          }
+        ],
+        "slotId": "default",
+        "stage": {
+          "id": "room:start:default",
+          "kind": "stage"
+        }
+      }
+    ],
+    "tower": [
+      {
+        "slotId": "default",
+        "stage": {
+          "id": "room:tower:default",
+          "kind": "stage"
+        }
+      }
+    ]
+  },
+  "saveContract": "sc2:cfa7d84a99813324731affba77c8ab58",
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
   "settings": {
@@ -2679,6 +2550,290 @@
       }
     }
   },
+  "stages": [
+    {
+      "id": "room:hall:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "bounds": {
+            "height": 1080.0,
+            "width": 1920.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "id": "background",
+          "materialApplication": {
+            "material": {
+              "id": "sprite-material",
+              "kind": "material"
+            },
+            "parameters": [],
+            "textures": []
+          },
+          "plane": "world-background",
+          "visual": {
+            "image": {
+              "id": "image-main",
+              "kind": "asset"
+            },
+            "kind": "image"
+          }
+        },
+        {
+          "canvasLayout": {
+            "condition": {
+              "kind": "always"
+            },
+            "layout": {
+              "id": "hud-inline",
+              "kind": "layout"
+            },
+            "mode": "screen",
+            "order": 0
+          },
+          "id": "hall-overlay",
+          "visible": false
+        },
+        {
+          "bounds": {
+            "height": 108.0,
+            "width": 192.0,
+            "x": 0,
+            "y": 0
+          },
+          "id": "coin-placement",
+          "transform": {
+            "position": [
+              1152.0,
+              648.0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    },
+    {
+      "id": "room:start:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "bounds": {
+            "height": 1080,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+          },
+          "id": "background-color",
+          "plane": "world-background",
+          "visualColor": "#101820"
+        },
+        {
+          "bounds": {
+            "height": 1080,
+            "width": 1920,
+            "x": 0,
+            "y": 0
+          },
+          "id": "background",
+          "materialApplication": {
+            "material": {
+              "id": "sprite-material",
+              "kind": "material"
+            },
+            "parameters": [],
+            "textures": []
+          },
+          "plane": "world-background",
+          "sourceUv": {
+            "height": 1,
+            "width": 1,
+            "x": 0.0,
+            "y": 0.0
+          },
+          "visual": {
+            "image": {
+              "id": "image-main",
+              "kind": "asset"
+            },
+            "kind": "image"
+          }
+        },
+        {
+          "canvasLayout": {
+            "condition": {
+              "kind": "always"
+            },
+            "layout": {
+              "id": "hud-assets",
+              "kind": "layout"
+            },
+            "mode": "screen",
+            "order": 0
+          },
+          "id": "start-overlay",
+          "visible": true
+        },
+        {
+          "bounds": {
+            "height": 216.0,
+            "width": 384.0,
+            "x": 0,
+            "y": 0
+          },
+          "canvasLayout": {
+            "layout": {
+              "id": "hud-inline",
+              "kind": "layout"
+            },
+            "mode": "bounds",
+            "order": 1024
+          },
+          "id": "key-placement",
+          "painterOrder": 0,
+          "transform": {
+            "position": [
+              192.0,
+              216.0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    },
+    {
+      "id": "room:tower:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    }
+  ],
   "traits": [
     {
       "description": "",

@@ -274,21 +274,6 @@ const focusedAnimationResourceSchema = strict({
 
 export const focusedRoomWorldDefinitionSchema = strict({
   animations: z.array(focusedAnimationResourceSchema).default([]),
-  presentationSpace: strict({
-    size: strict({ width: z.number().finite().positive(), height: z.number().finite().positive() }),
-    bounds: focusedWorldRectSchema.nullable(),
-    edgePolicy: z.enum(['contain', 'overscan']),
-    view: focusedCameraViewSchema,
-  }),
-  anchors: z.array(strict({ id: z.string().min(1), bounds: normalizedRect })),
-  background: strict({
-    assetId: z.string().min(1).nullable(),
-    materialId: z.string().min(1).nullable(),
-    materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).default([]),
-    materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).default([]),
-    fit: z.enum(['cover', 'contain', 'stretch', 'center']),
-    color: z.string().nullable(),
-  }),
   placements: z.array(
     strict({
       id: z.string().min(1),
@@ -296,16 +281,6 @@ export const focusedRoomWorldDefinitionSchema = strict({
       layoutOrder: z.number().int().min(-2147483648).max(2147483647).nullable(),
       label: focusedTextSchema.nullable(),
       layoutId: z.string().min(1).nullable(),
-    }),
-  ),
-  persistentCharacters: z.array(
-    strict({
-      characterId: z.string().min(1),
-      placementId: z.string().min(1),
-      enabled: z.boolean(),
-      visible: z.boolean(),
-      order: z.literal(0),
-      visual: focusedCharacterVisualSchema,
     }),
   ),
   cast: z.array(
@@ -319,6 +294,8 @@ export const focusedRoomWorldDefinitionSchema = strict({
       occurrenceVisible: z.boolean(),
       order: z.number().int().min(-2147483648).max(2147483647),
       visual: focusedCharacterVisualSchema,
+      stageSlotId: z.string().min(1),
+      stageNodePath: z.array(z.string().min(1)).min(1).max(128),
     }),
   ),
   interactables: z.array(
@@ -337,36 +314,6 @@ export const focusedRoomWorldDefinitionSchema = strict({
       order: z.number().int().min(-2147483648).max(2147483647),
     }),
   ),
-  props: z.array(
-    strict({
-      propId: z.string().min(1),
-      condition: focusedConditionSchema,
-      placementId: z.string().min(1),
-      assetId: z.string().min(1).nullable(),
-      materialId: z.string().min(1).nullable(),
-      materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).default([]),
-      materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).default([]),
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  environments: z.array(
-    strict({
-      environmentId: z.string().min(1),
-      condition: focusedConditionSchema,
-      visual: focusedVisualSchema.nullable(),
-      materialId: z.string().min(1),
-      materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).default([]),
-      materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).default([]),
-      bounds: normalizedRect,
-      plane: z.enum(['world-background', 'world-content', 'world-overlay']),
-      order: z.number().int().min(-2147483648).max(2147483647),
-      clock: z.enum(['gameplay', 'unscaled-presentation']),
-      scrollPerSecond: vector2,
-      opacity: z.number().finite(),
-      visible: z.boolean(),
-    }),
-  ),
   overlays: z.array(
     strict({
       overlayId: z.string().min(1),
@@ -376,16 +323,15 @@ export const focusedRoomWorldDefinitionSchema = strict({
       order: z.number().int().min(-2147483648).max(2147483647),
     }),
   ),
-  hotspots: z.array(
+  inputRegions: z.array(
     strict({
-      ownerKind: z.enum(['room', 'interactable']),
+      ownerKind: z.literal('interactable'),
       occurrenceId: z.string().min(1).nullable(),
       ownerId: z.string().min(1),
       hotspotId: z.string().min(1),
       label: z.string().min(1),
       condition: focusedConditionSchema,
       inputOrder: z.number().int(),
-      shape: focusedHotspotShapeSchema,
       target: focusedHotspotTargetSchema,
       cursor: z.string().min(1),
       sourceAssetId: z.string().min(1).nullable(),
@@ -423,7 +369,7 @@ export const focusedRoomWorldDefinitionSchema = strict({
         hitTolerance: z.number().finite().min(0).max(64).optional(),
         maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
         maskIndex: z.number().int().min(1).max(255).optional(),
-      }).optional(),
+      }),
     }),
   ),
 });
@@ -608,20 +554,42 @@ export const roomPreviewDocumentSchema = strict({
   ui: focusedRoomUiDefinitionSchema,
   composition: focusedRoomCompositionDefinitionSchema.nullable(),
   // The native spatial decoder validates compiled definitions and resource
-  // closure. An empty explicit stack is distinct from an implicit Room Canvas.
+  // closure. Empty stacks are explicit; implicit Room Canvases are not admitted.
   spatial: strict({
     stages: z.array(z.record(z.string(), z.unknown())),
     mounts: z.array(strict({ slotId: z.string().min(1), stageId: z.string().min(1) })),
+    roomStageMounts: z.record(z.string(), z.array(z.record(z.string(), z.unknown()))),
     compositions: z.array(z.record(z.string(), z.unknown())).optional(),
     motionTracks: z.array(z.record(z.string(), z.unknown())).optional(),
     animations: z.array(z.record(z.string(), z.unknown())).optional(),
     layouts: z.array(z.record(z.string(), z.unknown())).optional(),
     localization: z.record(z.string(), z.unknown()).optional(),
     typography: z.record(z.string(), z.unknown()).optional(),
-  }).optional(),
+  }),
 }).superRefine((document, context) => {
   const issue = (path: (string | number)[], message: string) =>
     context.addIssue({ code: 'custom', path, message });
+  if (!Object.hasOwn(document.spatial.roomStageMounts, document.room.roomId))
+    issue(['spatial', 'roomStageMounts'], 'Room requires its own Stage stack.');
+  else {
+    const stack = document.spatial.roomStageMounts[document.room.roomId]!;
+    if (
+      stack.length !== document.spatial.mounts.length ||
+      stack.some((entry, index) => {
+        const mount = document.spatial.mounts[index];
+        const stage = entry.stage;
+        return (
+          !mount ||
+          entry.slotId !== mount.slotId ||
+          typeof stage !== 'object' ||
+          stage === null ||
+          !('id' in stage) ||
+          stage.id !== mount.stageId
+        );
+      })
+    )
+      issue(['spatial', 'mounts'], 'Preview mounts must match the Room’s ordered Stage stack.');
+  }
   const uniqueIds = <T>(
     values: readonly T[],
     identity: (value: T) => string,
@@ -706,8 +674,6 @@ export const roomPreviewDocumentSchema = strict({
   document.world.overlays.forEach((value) => collectCondition(value.condition));
   document.world.cast.forEach((value) => collectCondition(value.condition));
   document.world.interactables.forEach((value) => collectCondition(value.condition));
-  document.world.props.forEach((value) => collectCondition(value.condition));
-  document.world.environments.forEach((value) => collectCondition(value.condition));
   document.ui.exits.forEach((value) => collectCondition(value.condition));
   const expectedQueryVariables = [
     ...new Set([...admissionVariableIds, ...structuredConditionVariableIds]),
@@ -759,37 +725,20 @@ export const roomPreviewDocumentSchema = strict({
     'world',
     'placements',
   ]);
-  uniqueIds(document.world.persistentCharacters, (value) => value.characterId, [
-    'world',
-    'persistentCharacters',
-  ]);
   uniqueIds(document.world.cast, (value) => value.entryId, ['world', 'cast']);
   uniqueIds(document.world.interactables, (value) => value.occurrenceId, [
     'world',
     'interactables',
   ]);
-  uniqueIds(document.world.props, (value) => value.propId, ['world', 'props']);
-  uniqueIds(document.world.environments, (value) => value.environmentId, ['world', 'environments']);
   const overlayIds = uniqueIds(document.world.overlays, (value) => value.overlayId, [
     'world',
     'overlays',
   ]);
   uniqueIds(document.ui.exits, (value) => value.exitId, ['ui', 'exits']);
-  canonicalKeys(document.world.persistentCharacters, (value) => value.characterId, [
-    'world',
-    'persistentCharacters',
-  ]);
   canonicalKeys(document.world.interactables, (value) => value.occurrenceId, [
     'world',
     'interactables',
   ]);
-  document.world.persistentCharacters.forEach((value, index) => {
-    if (!placements.has(value.placementId))
-      issue(
-        ['world', 'persistentCharacters', index, 'placementId'],
-        'Referenced Room placement does not exist.',
-      );
-  });
   document.world.cast.forEach((value, index) => {
     if (!placements.has(value.placementId))
       issue(['world', 'cast', index, 'placementId'], 'Referenced Room placement does not exist.');
@@ -801,29 +750,19 @@ export const roomPreviewDocumentSchema = strict({
         'Referenced Room placement does not exist.',
       );
   });
-  document.world.hotspots.forEach((hotspot, index) => {
-    if (hotspot.ownerKind === 'room') {
-      if (hotspot.occurrenceId !== null)
-        issue(
-          ['world', 'hotspots', index, 'occurrenceId'],
-          'Room Hotspot occurrenceId must be null.',
-        );
-    } else if (
+  document.world.inputRegions.forEach((region, index) => {
+    if (
       !document.world.interactables.some(
         (occurrence) =>
-          occurrence.occurrenceId === hotspot.occurrenceId &&
-          occurrence.interactableId === hotspot.ownerId &&
-          occurrence.placementId === hotspot.placementId,
+          occurrence.occurrenceId === region.occurrenceId &&
+          occurrence.interactableId === region.ownerId &&
+          occurrence.placementId === region.placementId,
       )
     )
       issue(
-        ['world', 'hotspots', index, 'occurrenceId'],
-        'Hotspot requires its owning Interactable occurrence.',
+        ['world', 'inputRegions', index, 'occurrenceId'],
+        'Input Region requires its owning Interactable occurrence.',
       );
-  });
-  document.world.props.forEach((value, index) => {
-    if (!placements.has(value.placementId))
-      issue(['world', 'props', index, 'placementId'], 'Referenced Room placement does not exist.');
   });
   document.world.placements.forEach((placement, index) => {
     if ((placement.layoutId === null) !== (placement.layoutOrder === null))
@@ -966,20 +905,6 @@ export const roomPreviewDocumentSchema = strict({
     if (materialId !== null && !materialIds.has(materialId))
       issue(path, `Referenced Material '${materialId}' is absent from shaderMaterials.`);
   };
-  checkMaterial(document.world.background.materialId, ['world', 'background', 'materialId']);
-  document.world.persistentCharacters.forEach((value, index) => {
-    value.visual.layers.forEach((layer, layerIndex) =>
-      checkMaterial(layer.materialId, [
-        'world',
-        'persistentCharacters',
-        index,
-        'visual',
-        'layers',
-        layerIndex,
-        'materialId',
-      ]),
-    );
-  });
   document.world.cast.forEach((value, index) => {
     value.visual.layers.forEach((layer, layerIndex) =>
       checkMaterial(layer.materialId, [
@@ -995,12 +920,6 @@ export const roomPreviewDocumentSchema = strict({
   });
   document.world.interactables.forEach((value, index) =>
     checkMaterial(value.materialId, ['world', 'interactables', index, 'materialId']),
-  );
-  document.world.props.forEach((value, index) =>
-    checkMaterial(value.materialId, ['world', 'props', index, 'materialId']),
-  );
-  document.world.environments.forEach((value, index) =>
-    checkMaterial(value.materialId, ['world', 'environments', index, 'materialId']),
   );
 });
 

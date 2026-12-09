@@ -139,7 +139,7 @@ describe('native saved Project Copy As', () => {
         };
         const pendingNumberKey = nativeFieldDraftKey(
           'record:rooms:active-text',
-          '/rooms/active-text/data/presentationSpace/size/width',
+          '/rooms/active-text/data/stages/0/inline/nodes/0/camera/referenceSize/0',
         );
         const pendingNumber = {
           tabId: 'closed-number-view',

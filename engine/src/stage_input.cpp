@@ -115,6 +115,39 @@ const core::PresentationHotspot* StageInputController::hovered_target() const
 {
     return m_hovered ? semantic(*m_hovered) : nullptr;
 }
+std::optional<StageInputController::HoveredCursor> StageInputController::hovered_cursor() const
+{
+    if (!m_hovered)
+        return std::nullopt;
+    if (const auto* hotspot = hovered_target()) {
+        auto owner = std::visit(
+            [](const auto& ref) {
+                using T = std::decay_t<decltype(ref)>;
+                if constexpr (std::is_same_v<T, core::compiled::RoomHotspotRef>)
+                    return std::string("room-hotspot:") + ref.room.text() + ":" +
+                           ref.hotspot_id.text();
+                else
+                    return std::string("interactable-hotspot:") + ref.interactable.text() + ":" +
+                           ref.hotspot_id.text();
+            },
+            hotspot->ref);
+        return HoveredCursor{hotspot->cursor, std::move(owner)};
+    }
+    const auto* frame = m_stages.frame();
+    if (!frame || !m_hovered->authored_target)
+        return std::nullopt;
+    for (const auto& stage : frame->snapshot->stages)
+        for (const auto& node : stage.nodes)
+            if (node.occurrence == m_hovered->node)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* region = std::get_if<core::InputRegion>(&attachment);
+                        region && region->id == m_hovered->region && region->admits_input)
+                        return HoveredCursor{
+                            region->cursor,
+                            "stage-region:" + std::to_string(node.occurrence.number()) + ":" +
+                                region->id.text()};
+    return std::nullopt;
+}
 std::optional<StageHotspotSelection> StageInputController::highlighted() const
 {
     const auto* selected =

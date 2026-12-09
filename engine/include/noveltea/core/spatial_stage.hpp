@@ -148,6 +148,7 @@ struct InputRegion {
     // Realized crop in the authored polygon's normalized envelope. Keeping
     // the original vertices avoids joining disconnected concave components.
     Rect polygon_uv{0, 0, 1, 1};
+    std::optional<compiled::CursorTarget> cursor = std::nullopt;
     [[nodiscard]] bool has_highlight() const noexcept
     {
         return !std::holds_alternative<compiled::NoHotspotHighlight>(highlight);
@@ -352,6 +353,14 @@ struct StageNode {
     bool authoring_layout_placeholder = false;
     std::optional<RoomAuthoringTarget> room_authoring_target = std::nullopt;
     std::optional<RoomPlacementId> room_authoring_placement = std::nullopt;
+    bool anchor = false;
+    struct CanvasLayout {
+        LayoutId layout;
+        bool screen = false;
+        Condition condition;
+        std::int32_t order = 0;
+    };
+    std::optional<CanvasLayout> canvas_layout = std::nullopt;
 };
 
 struct ViewportOutput {
@@ -374,6 +383,11 @@ struct StageCastEntry {
     CharacterId character;
     Condition condition;
     bool visible = true;
+    std::optional<CharacterPresentationProfileId> profile_id = std::nullopt;
+    std::optional<CharacterPoseId> pose_id = std::nullopt;
+    std::optional<CharacterExpressionId> expression_id = std::nullopt;
+    std::optional<CharacterAppearanceId> appearance_id = std::nullopt;
+    std::optional<CharacterIdleId> idle_id = std::nullopt;
 };
 
 struct Stage {
@@ -406,13 +420,30 @@ struct RoomCompositionSignalBinding {
     bool operator==(const RoomCompositionSignalBinding&) const = default;
 };
 
+struct RoomStageSlotOccupant {
+    RoomInteractableEntryId id;
+    InteractableInstanceId interactable;
+    Condition condition;
+    bool visible = true;
+    bool operator==(const RoomStageSlotOccupant&) const = default;
+};
+
 struct RoomStageSlotClaim {
     StageNodePath node;
     // Additive bridge to the current Room placement contract; the Stage node
     // itself supplies the spatial anchor, not the Room's legacy rectangle.
     RoomPlacementId placement;
     std::optional<std::string> group = std::nullopt;
+    std::optional<TextContent> label = std::nullopt;
+    std::vector<RoomStageSlotOccupant> occupants = {};
     bool operator==(const RoomStageSlotClaim&) const = default;
+};
+
+struct RoomStageRegionBinding {
+    StageNodeAddress node;
+    InputRegionId region;
+    compiled::RoomHotspotTarget target;
+    bool operator==(const RoomStageRegionBinding&) const = default;
 };
 
 struct RoomStageMount {
@@ -422,6 +453,7 @@ struct RoomStageMount {
     // An absent camera represents inherit, not an override of the authored output.
     std::optional<StageNodeId> camera = std::nullopt;
     std::vector<RoomStageSlotClaim> slot_claims = {};
+    std::vector<RoomStageRegionBinding> region_bindings = {};
 };
 
 // Derived provenance from the owning Composition contract, not serialized
@@ -590,7 +622,8 @@ validate_mounted_composition_signal(const CompiledProject& project, const StageS
 [[nodiscard]] std::optional<compiled::ResolvedHotspotTarget>
 room_composition_signal_target(const CompiledProject& project,
                                const MountedCompositionSignal& signal,
-                               const CurrentRoomPresentationOwner& current);
+                               const CurrentRoomPresentationOwner& current,
+                               const compiled::RoomDefinition* configuration = nullptr);
 
 struct StageSemanticCounts {
     std::size_t characters = 0;
@@ -775,6 +808,11 @@ struct SpatialPickCandidate {
 [[nodiscard]] std::optional<SpatialHitResult>
 pick_world_hit(const std::vector<SpatialPickCandidate>& candidates);
 
+struct RoomSpatialConfiguration {
+    std::vector<RoomStageMount> mounts;
+    std::vector<DropSurfaceClaim> drop_surfaces;
+};
+
 struct SpatialDefinitions {
     std::map<StageId, Stage> stages;
     std::map<CompositionId, Composition> compositions;
@@ -783,7 +821,24 @@ struct SpatialDefinitions {
     std::map<RoomId, std::vector<RoomStageMount>> room_mounts = {};
     std::map<MotionTrackId, MotionTrack> motion_tracks = {};
     std::map<RoomId, std::vector<DropSurfaceClaim>> room_drop_surfaces = {};
+    std::map<ArchetypeId, RoomSpatialConfiguration> room_archetypes = {};
 };
+
+[[nodiscard]] const std::vector<RoomStageMount>*
+room_configuration_mounts(const SpatialDefinitions& spatial, const RoomId& room,
+                          const compiled::RoomDefinition* configuration);
+[[nodiscard]] const RoomStageMount*
+find_configured_continuous_mount(const SpatialDefinitions& spatial,
+                                 const std::vector<RoomStageMount>* mounts, const StageId& stage);
+[[nodiscard]] const StageNode* find_mounted_stage_node(const SpatialDefinitions& spatial,
+                                                       const RoomStageMount& mount,
+                                                       const StageNodeAddress& address);
+[[nodiscard]] const std::vector<DropSurfaceClaim>*
+room_configuration_drop_surfaces(const SpatialDefinitions& spatial, const RoomId& room,
+                                 const compiled::RoomDefinition* configuration);
+[[nodiscard]] StageMountKey normalize_configured_room_mount(const SpatialDefinitions& spatial,
+                                                            const PresentationOwner& owner,
+                                                            const RoomStageMount& mount);
 
 // Internal lowering boundary. The public Room decoder does not accept inline Stages yet.
 [[nodiscard]] Result<StageMount, Diagnostics>
@@ -813,6 +868,10 @@ lower_inline_room_stage(SpatialDefinitions& spatial, const CurrentRoomPresentati
                                                       const RoomId& room,
                                                       const StageMountSlotId& slot,
                                                       const StageNodeAddress& address);
+[[nodiscard]] const StageNode* find_room_stage_node(const SpatialDefinitions& spatial,
+                                                    const RoomId& room,
+                                                    const StageMountSlotId& slot,
+                                                    const StageNodeAddress& address);
 [[nodiscard]] Result<void, Diagnostics>
 validate_composition_mount_inputs(const CompiledProject& project, const RoomId& room,
                                   const StageMountSlotId& slot, const StageNodeAddress& address,
@@ -886,6 +945,9 @@ public:
     {
         m_snapshot.semantic_bindings = std::move(bindings);
     }
+    [[nodiscard]] bool bind_region_target(const StageNodeKey& key, const InputRegionId& region,
+                                          std::optional<compiled::ResolvedHotspotTarget> target,
+                                          bool admits_input);
 
 private:
     StageSnapshot m_snapshot;

@@ -211,7 +211,9 @@ try {
   const inspect = success(json(['entity', 'inspect', 'rooms', 'start']), 'Room inspection');
   assert.equal(inspect.record.id, 'start');
   assert.equal(inspect.record.data.kind, 'room');
-  assert.deepEqual(inspect.record.data.presentationSpace.size, { width: 1920, height: 1080 });
+  assert.ok(Array.isArray(inspect.record.data.stages));
+  assert.equal(Object.hasOwn(inspect.record.data, 'presentationSpace'), false);
+  assert.equal(Object.hasOwn(inspect.record.data, 'background'), false);
   assert.equal(inspect.record.data.description.source.text, '');
   error(
     json(['entity', 'inspect', 'rooms', 'absent']),

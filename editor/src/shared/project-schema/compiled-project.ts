@@ -36,6 +36,12 @@ export const COMPILED_PROJECT_SAVE_CONTRACT_PATTERN = /^sc2:[0-9a-f]{32}$/u;
 
 const strict = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const id = entityIdSchema;
+const spatialStageId = z.union([
+  id,
+  z
+    .string()
+    .regex(/^(?:room|archetype):[a-z][a-z0-9]*(?:-[a-z0-9]+)*:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u),
+]);
 const finiteNumber = z.number().finite();
 const positiveFiniteNumber = finiteNumber.positive();
 const runtimeMessageRefSchema = strict({
@@ -1352,7 +1358,7 @@ const roomScriptHookMappingSchema = strict({
     'after-enter',
     'before-leave',
     'after-leave',
-    'compose',
+    'resolve',
   ]),
   handler: strict({
     module: scriptReferenceSchema,
@@ -1377,18 +1383,8 @@ const roomDefinitionSchema = strict({
   ...propertyBearingDefinition,
   properties: z.array(ownerPropertyContractSchema),
   reachability: z.array(compiledReachabilityRuleSchema).optional(),
-  background: strict({
-    asset: assetReferenceSchema.nullable(),
-    color: z.string().nullable(),
-    fit: z.enum(['cover', 'contain', 'stretch', 'center']),
-    material: materialReferenceSchema.nullable(),
-    materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-    materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-  }),
   description: compiledTextSchema,
   displayName: compiledTextSchema,
-  presentationSpace: roomPresentationSpaceSchema,
-  anchors: z.array(roomAnchorSchema),
   exits: z.array(roomExitSchema),
   lifecycle: strict({
     canEnter: compiledConditionSchema,
@@ -1400,83 +1396,8 @@ const roomDefinitionSchema = strict({
     onEnterRejected: z.array(compiledGameplayCommandSchema),
     onLeaveRejected: z.array(compiledGameplayCommandSchema),
   }),
-  overlays: z.array(
-    strict({
-      condition: compiledConditionSchema,
-      id,
-      layout: layoutReferenceSchema,
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  cast: z.array(
-    strict({
-      id,
-      character: characterReferenceSchema,
-      condition: compiledConditionSchema,
-      placementId: id,
-      profileId: id.nullable(),
-      poseId: id.nullable(),
-      expressionId: id.nullable(),
-      appearanceId: id.nullable(),
-      idleId: id.nullable().optional(),
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  props: z.array(
-    strict({
-      id,
-      condition: compiledConditionSchema,
-      placementId: id,
-      asset: assetReferenceSchema.nullable(),
-      material: materialReferenceSchema.nullable(),
-      materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-      materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  interactables: z.array(
-    strict({
-      id,
-      interactable: interactableReferenceSchema,
-      condition: compiledConditionSchema,
-      placementId: id,
-      visible: z.boolean(),
-      order: z.number().int().min(-2147483648).max(2147483647),
-    }),
-  ),
-  fallbackInteractablePlacementId: id.nullable(),
-  environments: z
-    .array(
-      strict({
-        id,
-        condition: compiledConditionSchema,
-        visual: compiledVisualSchema.nullable(),
-        material: materialReferenceSchema,
-        materialParameters: z.array(compiledMaterialApplicationParameterOverrideSchema).optional(),
-        materialTextures: z.array(compiledMaterialApplicationTextureOverrideSchema).optional(),
-        bounds: normalizedRectSchema,
-        plane: z.enum(['world-background', 'world-content', 'world-overlay']),
-        order: z.number().int().min(-2147483648).max(2147483647),
-        clock: z.enum(['gameplay', 'unscaled-presentation']),
-        scrollPerSecond: vector2Schema,
-        opacity: finiteNumber.min(0).max(1),
-        visible: z.boolean(),
-      }),
-    )
-    .optional(),
   scriptHooks: z.array(roomScriptHookMappingSchema),
-  placements: z.array(roomPlacementSchema),
   features: z.array(featureDefinitionSchema),
-  hotspots: z.array(
-    strict({
-      ...hotspotCommonShape,
-      shape: strict({ kind: z.literal('rect'), bounds: normalizedRectSchema }),
-      target: roomHotspotTargetSchema,
-    }),
-  ),
 });
 
 const interactableLocationSchema = z.discriminatedUnion('kind', [
@@ -1539,29 +1460,7 @@ const interactableDefinitionSchema = strict({
           maskIndex: z.number().int().min(1).max(255).optional(),
         }),
       )
-      .max(128)
-      .optional(),
-    hotspots: z.discriminatedUnion('kind', [
-      strict({ kind: z.literal('none') }),
-      strict({
-        kind: z.literal('visual-alpha'),
-        hotspot: strict({ ...hotspotCommonShape, target: interactableHotspotTargetSchema }),
-      }),
-      strict({
-        kind: z.literal('custom'),
-        hotspots: z.array(
-          strict({
-            ...hotspotCommonShape,
-            target: interactableHotspotTargetSchema,
-            shape: strict({
-              kind: z.literal('rect'),
-              bounds: normalizedRectSchema,
-              motionTracks: z.array(compiledHotspotMotionTrackSchema),
-            }),
-          }),
-        ),
-      }),
-    ]),
+      .max(128),
   }),
 });
 const interactableInstanceDeclarationSchema = strict({
@@ -2848,6 +2747,7 @@ const spatialInputRegionSchema = strict({
   maskMode: z.enum(['alpha', 'alpha-or-luminance', 'indexed']).optional(),
   maskIndex: z.number().int().min(1).max(255).optional(),
   highlight: hotspotHighlightSchema.optional(),
+  cursor: cursorTargetSchema.optional(),
   sampleVisualAlpha: z.boolean().optional(),
   signal: compiledCompositionSchemas.emission.optional(),
   target: z
@@ -2864,10 +2764,27 @@ const stageNodeWireFields = strict({
   bounds: spatialRectSchema.optional(),
   zpos: finiteNumber.optional(),
   zzoom: z.boolean().optional(),
+  painterOrder: z.number().int().min(-2147483648).max(2147483647).optional(),
+  plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
+  anchor: z.boolean().optional(),
   flatten: z.boolean().optional(),
   gridMesh: spatialGridMeshSchema.optional(),
   flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
   visual: compiledVisualSchema.optional(),
+  visualColor: z
+    .string()
+    .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u)
+    .optional(),
+  sourceUv: normalizedRectSchema.optional(),
+  visualClock: z.enum(['gameplay', 'unscaled-presentation']).optional(),
+  visualOpacity: finiteNumber.min(0).max(1).optional(),
+  scrollPerSecond: z.tuple([finiteNumber, finiteNumber]).optional(),
+  canvasLayout: strict({
+    layout: layoutReferenceSchema,
+    mode: z.enum(['bounds', 'screen']),
+    condition: compiledConditionSchema.optional(),
+    order: z.number().int().min(-2147483648).max(2147483647).optional(),
+  }).optional(),
   materialApplication: spatialMaterialApplicationSchema.optional(),
   mesh: strict({
     primitive: z.enum(['box', 'plane']),
@@ -2923,12 +2840,72 @@ const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
       }),
   ),
 );
+const roomMountMappingSchema = z
+  .record(
+    id,
+    z.array(
+      strict({
+        slotId: id,
+        stage: strict({ kind: z.literal('stage'), id: spatialStageId }),
+        camera: id.optional(),
+        regionBindings: z
+          .array(
+            strict({
+              node: roomDropSurfaceClaimSchema.shape.node,
+              regionId: id,
+              target: roomHotspotTargetSchema,
+            }),
+          )
+          .optional(),
+        slotClaims: z
+          .array(
+            strict({
+              node: z.array(id).min(1).max(128),
+              placementId: id,
+              group: id.optional(),
+              label: compiledTextSchema.optional(),
+              occupants: z
+                .array(
+                  strict({
+                    id,
+                    interactable: interactableReferenceSchema,
+                    condition: compiledConditionSchema,
+                    visible: z.boolean().optional(),
+                  }),
+                )
+                .optional(),
+            }),
+          )
+          .optional(),
+        signalBindings: z
+          .array(
+            strict({
+              instance: strict({
+                compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+                terminal: z.array(id).min(1).max(128),
+              }),
+              signalId: z
+                .string()
+                .min(1)
+                .regex(/^[^./~]+$/u),
+              target: z.discriminatedUnion('kind', [
+                strict({ kind: z.literal('feature'), id }),
+                strict({ kind: z.literal('exit'), id }),
+              ]),
+            }),
+          )
+          .optional(),
+      }),
+    ),
+  )
+  .optional();
+
 export const compiledProjectWireSchema = strict({
   typography: compiledTypographySchema.optional(),
   stages: z
     .array(
       strict({
-        id,
+        id: spatialStageId,
         space: z.enum(['canvas-2d', 'world-3d']),
         continuity: z.enum(['room-local', 'continuous']).optional(),
         cast: z
@@ -2938,6 +2915,11 @@ export const compiledProjectWireSchema = strict({
               node: z.array(id).min(1).max(128),
               character: typedReference('character'),
               condition: compiledConditionSchema,
+              profileId: id.optional(),
+              poseId: id.optional(),
+              expressionId: id.optional(),
+              appearanceId: id.optional(),
+              idleId: id.optional(),
               visible: z.boolean().optional(),
             }),
           )
@@ -2960,45 +2942,9 @@ export const compiledProjectWireSchema = strict({
     )
     .optional(),
   motionTracks: z.array(compiledMotionTrackSchema).optional(),
-  roomStageMounts: z
-    .record(
-      id,
-      z.array(
-        strict({
-          slotId: id,
-          stage: typedReference('stage'),
-          camera: id.optional(),
-          slotClaims: z
-            .array(
-              strict({
-                node: z.array(id).min(1).max(128),
-                placementId: id,
-                group: id.optional(),
-              }),
-            )
-            .optional(),
-          signalBindings: z
-            .array(
-              strict({
-                instance: strict({
-                  compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
-                  terminal: z.array(id).min(1).max(128),
-                }),
-                signalId: z
-                  .string()
-                  .min(1)
-                  .regex(/^[^./~]+$/u),
-                target: z.discriminatedUnion('kind', [
-                  strict({ kind: z.literal('feature'), id }),
-                  strict({ kind: z.literal('exit'), id }),
-                ]),
-              }),
-            )
-            .optional(),
-        }),
-      ),
-    )
-    .optional(),
+  roomStageMounts: roomMountMappingSchema,
+  roomArchetypeStageMounts: roomMountMappingSchema,
+  roomArchetypeDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
   roomDropSurfaces: z.record(id, z.array(roomDropSurfaceClaimSchema)).optional(),
   archetypes: z.array(archetypeDefinitionSchema),
   definitions: strict({
@@ -3072,6 +3018,96 @@ export const compiledProjectWireSchema = strict({
         });
       ids.add(record.id);
     });
+  });
+  const inlineStages = new Set(
+    project.stages
+      ?.filter((stage) => stage.id.startsWith('room:') || stage.id.startsWith('archetype:'))
+      .map((stage) => stage.id),
+  );
+  const ownedInlineStages = new Set<string>();
+  for (const [mapping, prefix, ids] of [
+    ['roomStageMounts', 'room', project.definitions.rooms.map((room) => room.id)],
+    [
+      'roomArchetypeStageMounts',
+      'archetype',
+      project.archetypes.filter((a) => a.instanceKind === 'room').map((a) => a.id),
+    ],
+  ] as const) {
+    const owners = new Set(ids);
+    const stacks = project[mapping] ?? {};
+    for (const owner of owners)
+      if (!Object.hasOwn(stacks, owner))
+        context.addIssue({
+          code: 'custom',
+          message: 'Room configuration requires an explicit Stage stack.',
+          path: [mapping, owner],
+        });
+    for (const [room, mounts] of Object.entries(stacks)) {
+      if (!owners.has(room))
+        context.addIssue({
+          code: 'custom',
+          message: 'Unknown Stage stack owner.',
+          path: [mapping, room],
+        });
+      mounts.forEach((mount, index) => {
+        const bound = new Set<string>();
+        for (const [bindingIndex, binding] of (mount.regionBindings ?? []).entries()) {
+          const findPath = (nodes: StageNodeWire[] | undefined, path: string[]) => {
+            let node: StageNodeWire | undefined;
+            for (const id of path) {
+              node = nodes?.find((item) => item.id === id);
+              if (!node) return undefined;
+              nodes = node.children;
+            }
+            return node;
+          };
+          let nodes = project.stages?.find((stage) => stage.id === mount.stage.id)?.nodes;
+          for (const path of binding.node.compositionInstances) {
+            const instance = findPath(nodes, path);
+            nodes = project.compositions?.find(
+              (composition) => composition.id === instance?.composition?.id,
+            )?.nodes;
+          }
+          const node = findPath(nodes, binding.node.terminal);
+          const region =
+            node?.inputRegions?.find((item) => item.id === binding.regionId) ??
+            (node?.id === binding.regionId ? node.inputRegion : undefined);
+          const identity = JSON.stringify([binding.node, binding.regionId]);
+          if (bound.has(identity) || !region || region.target || region.signal)
+            context.addIssue({
+              code: 'custom',
+              message: 'Binding requires one unique neutral mounted Input Region.',
+              path: [mapping, room, index, 'regionBindings', bindingIndex],
+            });
+          bound.add(identity);
+        }
+        const identity = mount.stage.id;
+        if (!identity.startsWith('room:') && !identity.startsWith('archetype:')) return;
+        if (
+          identity !== `${prefix}:${room}:${mount.slotId}` ||
+          !inlineStages.has(identity) ||
+          ownedInlineStages.has(identity)
+        )
+          context.addIssue({
+            code: 'custom',
+            message:
+              'Inline Stage must exist and be mounted once by its owning Room and local slot.',
+            path: [mapping, room, index, 'stage'],
+          });
+        else ownedInlineStages.add(identity);
+      });
+    }
+  }
+  project.stages?.forEach((stage, index) => {
+    if (
+      (stage.id.startsWith('room:') || stage.id.startsWith('archetype:')) &&
+      (stage.continuity === 'continuous' || !ownedInlineStages.has(stage.id))
+    )
+      context.addIssue({
+        code: 'custom',
+        message: 'Inline Stage must be room-local and have its owning Room mount.',
+        path: ['stages', index, 'id'],
+      });
   });
   const propertyIdentities = new Set<string>();
   project.properties.forEach((property, index) => {
@@ -3356,6 +3392,12 @@ export function computeCompiledProjectSaveContract(
       : {}),
     ...(project.roomStageMounts !== undefined
       ? { roomStageMounts: project.roomStageMounts as CanonicalJson }
+      : {}),
+    ...(project.roomArchetypeStageMounts !== undefined
+      ? { roomArchetypeStageMounts: project.roomArchetypeStageMounts as CanonicalJson }
+      : {}),
+    ...(project.roomArchetypeDropSurfaces !== undefined
+      ? { roomArchetypeDropSurfaces: project.roomArchetypeDropSurfaces as CanonicalJson }
       : {}),
     ...(project.roomDropSurfaces !== undefined
       ? { roomDropSurfaces: project.roomDropSurfaces as CanonicalJson }

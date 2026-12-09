@@ -15,7 +15,9 @@ local function compose_world_lab(_, presentation)
   if err then
     error(err)
   end
-  checked(presentation.set_character_visible('pilot-guide', enabled))
+  checked(noveltea.stage_presentation.set_node_visible('default', 'guide-placement/actor-anchor', enabled))
+  checked(noveltea.stage_presentation.set_node_visible('default', 'conditional-prop-placement', enabled))
+  checked(noveltea.stage_presentation.set_node_visible('default', 'video-unscaled', enabled))
 end
 
 local function lifecycle_can_leave(context)

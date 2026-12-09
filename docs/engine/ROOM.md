@@ -29,14 +29,13 @@ tags, selections, graph coordinates, and preview state are editor-only metadata.
 A continuous Stage is a shared spatial presentation, not a shared Room identity. Mounts on
 participating Rooms may declare `slotClaims`: each claim contains a public Stage Node `node`
 path, an owner-local `placementId`, and an optional `group`. This additive bridge uses the
-Room placement for the entity's authored visual bounds and the Stage Node for its spatial
-anchor. Different Rooms cannot claim the same node on one continuous Stage. The Stage's
+Stage Node for the entity's authored visual bounds and spatial anchor; the Room owns only
+the semantic slot identity and occupants. Different Rooms cannot claim the same node on one continuous Stage. The Stage's
 mounted occurrence persists when navigation changes the Current Room; visible Interactables
 from sibling Rooms with claimed placements remain present. A Stage may also declare `cast`
 entries with `id`, `node`, `character`, `condition`, and optional `visible`. These use the
-Character's default appearance; an overlapping Room cast declaration for the same Character
-and claimed node replaces the Stage declaration, even when the Room condition is false.
-Character Location does not control these appearances.
+Character's default appearance unless a Stage cast selector overrides it. Normalized Room
+cast declarations are retired; Character Location does not control these appearances.
 
 The Current Room's optional `reachability` rules have exactly one match (`subject`,
 `slotGroup`, or `room`) and a `mode`: `full`, `visual-only`, or `distant`. A distant rule must
@@ -123,8 +122,8 @@ owns one reconstructible default `CameraView { center, zoom, rotationDegrees }` 
 stable named Camera Views. These are presentation data only: changing camera coordinates never changes
 Character or Interactable Location.
 
-A Room may additionally own stable `RoomAnchor` regions. Anchors use normalized Room-space bounds and
-exist only as reusable presentation targets. Captured Focus resolves an occurrence or Anchor once at
+A Room exposes stable Anchor identities from bounded Canvas Stage nodes marked `anchor: true`.
+Their geometry is owned by the mounted Stage, and IDs must be unique within the Room. Captured Focus resolves an occurrence or Anchor once at
 operation acceptance and stores those captured world bounds in the finite operation; it does not track
 the source live while the effect is running.
 
@@ -140,10 +139,10 @@ presentation identity that references one exact Interactable Instance. One Insta
 have zero, one, or multiple authored occurrences without duplicating the gameplay object.
 
 Runtime-created or dynamically moved Interactables may own at most one current dynamic occurrence in
-addition to authored occurrences. Each Room may also select zero or one generic fallback Interactable
-placement. Placement resolution is deterministic: dynamic occurrence, authored exact occurrence,
-fallback placement, then none, for Rooms without Drop Surface claims. Ordinary Room moves into a
-Room with claims instead sample a claimed surface before committing semantic Location. A missing
+addition to authored occurrences. Placement resolution uses the current dynamic slot or the authored
+exact occurrence, then an ordered Drop Surface claim if a new placement is required. Explicit Stage
+slot relocation is also supported. The retired generic fallback placement is not a placement source.
+Ordinary Room moves sample a claimed surface when neither dynamic nor authored placement resolves. A missing
 presentation path or rejected Drop rejects the move atomically. An explicit
 advanced no-presentation policy is the only way to leave an Instance semantically in a Room without a
 current occurrence. Dynamic occurrence identity and placement round-trip through SaveState.
@@ -216,14 +215,11 @@ phase is not persisted.
 
 ## Authoring and validation
 
-The current version-4 authoring schema uses strict Room records with typed descriptions,
-conditions/effects, owner-local Features, semantic Hotspot targets, exits and optional transition
-overrides, World Presentation Space, default/named Camera Views, Anchors, placements, cast, props,
-an optional fallback Interactable placement, environment loops, overlays, composition hooks, and required `scriptHooks` storage for zero or more
-direct lifecycle handler mappings. The current compiled-project format atomically contains the resulting
-Room shape: every producer emits World Presentation Space and Anchor fields, and both TypeScript and native
-consumers require that same shape. The canonical default remains a
-1920×1080 centered View with no Anchors. Validation
+The Room record owns typed descriptions, conditions/effects, owner-local Features, exits and
+optional transition overrides, lifecycle hooks, and an explicit stack of mounted Stages. Its spatial
+claims refer to Stage-owned geometry, including slots, Drop Surfaces, and input regions. Room-owned
+presentation is authored through Inline Stages; shared Stages retain their own record identity.
+The retired generic fallback placement is not accepted by the Room schema. Validation
 rejects duplicate nested IDs, duplicate authored presentation orders within a Presentation Plane,
 stale Room/Character/Interactable/Feature/Layout/resource/Script
 references, incompatible Feature Trait/Property assignments, invalid owner-local Feature or Exit
@@ -238,58 +234,13 @@ substituting a default Room when one field fails schema validation. In particula
 Description key may be empty or incomplete during editing without resetting the Room name,
 background, or other fields. This leniency is presentation-only: canonical Room validation and
 runtime compilation still reject invalid keys and other malformed data.
-General, Camera, Composition, Hotspots, Navigation, Contents, and Behavior categories keep only the
-selected group mounted, retain the selected category as Room tab state, and route workbench targets
-to their owning category before reveal. Camera edits the logical presentation-space size, optional
-bounds, Contain/Overscan policy, default/named Views, and Anchors; focused Room preview consumes the
-same values immediately. Composition contains the command-backed Interactable occurrence editor and
-a separate fallback-placement selector. Creating/placing an Instance, adding/removing an occurrence,
-moving an occurrence between Room placements, moving/unplacing the semantic Instance, and destroying
-the Instance are distinct operations; removing an occurrence does not destroy the Instance.
-Hotspots contains nested Feature authoring plus Hotspot semantic-property editing. In Room Edit,
-existing Hotspots are projected through the background source-image mapping and appear as distinct
-selectable overlays. They participate in Contents and right-click disambiguation while ordinary
-overlap clicks retain placement-oriented selection precedence. Selecting a Hotspot opens its normal
-semantic inspector (ID, label, condition, highlight, input order, cursor, and target) without Room-space
-move/resize handles. `Edit geometry` from that inspector, or the general `Edit Hotspots` action, opens the shared Hotspot
-Focus workspace as a full-tab overlay while the normal Room editor remains mounted underneath and
-inert. That workspace is geometry-only: authors can select, repeatedly draw rectangles, move, resize,
-delete, pan, zoom, Fit, and use native 100% view. It keeps a local geometry undo/redo history and
-independent owner/source navigation state. Hotspot Focus itself is animation-agnostic; a reusable Focus
-transition shell owns the presentation around it. Room entry fades a tab-background backdrop plus an
-uncropped source-image clone over the current Room presentation, animates that clone to the measured
-Focus image presentation, then fades the complete Hotspot Focus workspace in as one surface. On exit,
-the shell first positions the clone underneath the Focus image at its current pan/zoom presentation,
-fades the complete Focus workspace out, animates the clone back to the Room endpoint, and finally fades
-the clone and backdrop away to reveal the still-mounted Room editor. The transition shell consumes
-source/destination image presentations rather than Room-specific fit policy so the same flow can be
-reused by other editor previews. The Room adapter preserves authored background fit/crop/stretch and
-Camera rotation while reconstructing the full source image outside the Room frame when needed;
-reduced-motion skips the staged animation. `Done` commits the complete
-Hotspot geometry session as one project undo step and returns with the most recently selected/created
-Hotspot selected when possible; `Cancel` discards it. New Room geometry starts with target `none`, so
-authors can draw and refine geometry before assigning gameplay semantics back in the Room editor.
-Feature editing covers stable ID, label, compatible Traits, and compatible Properties.
-Room background `cover`,
-`contain`, `stretch`, and `center` transforms use the same normalized image-coordinate policy consumed
-by runtime projection. No editor-preview-only manipulation contract exists.
-
-The Room visual pane has persistent `Edit` and `Preview` modes stored with the Room tab state. `Edit`
-is a browser-native authoring surface: it submits the Room world composition through the workbench group's
-shared authoring WebGL authority and keeps authoring overlays in React/DOM. Its canonical projection
-applies the authored World Presentation Space and default Camera View, including `contain` clamping,
-to the same background, placement, Environment, Prop, Interactable, and Character/cast geometry used
-by both layers. Direct Edit renders the agreed base world-composition subset with runtime-equivalent
-background fit, shared Presentation Plane/order stacking, occurrence visibility, Character layer
-composition, Environment opacity/UV motion, engine-2d Material specialization, texture overrides,
-Property parameter bindings, and standard facets. Material animation uses the shared workbench-group
-authoring clock. Every Room placement is outlined even when it has no occupant; a placement-attached
-Layout is represented by a labeled placeholder at that exact projected placement bounds and is
-visually subdued when rendered occupants share the placement. That placeholder represents the same
-spatial footprint used by native placement-attached Layout realization; Edit still does not instantiate
-the RmlUi document itself. `Preview` remains the existing focused
-native engine preview and the authority for realized RmlUi, runtime Hotspot highlight rendering,
-postprocess, transitions, and other player-only effects.
+Room categories expose general settings, Features, navigation, properties, and behavior. Spatial
+editing uses the Stage editor and the shared native viewport authority, with Inline Stage ownership
+qualified by Room and Inline Stage identity. Stage geometry and Room semantic claims are separate:
+removing a slot occupant does not destroy the underlying Interactable Instance or rewrite its
+semantic Location. Feature editing covers stable ID, label, compatible Traits, and compatible
+Properties. The focused native engine preview realizes the mounted stack, including its layouts,
+input regions, and runtime effects. There is no separate browser-native Room geometry editor.
 
 ## Editor preview
 

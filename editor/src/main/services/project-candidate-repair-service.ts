@@ -63,7 +63,7 @@ const signatures: Record<string, string> = {
   interactions: 'rules',
   layouts: 'source',
   materials: 'base',
-  rooms: 'presentationSpace',
+  rooms: 'stages',
   scenes: 'events',
   scripts: 'source',
   tests: 'steps',

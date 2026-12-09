@@ -291,6 +291,34 @@ int main(int argc, char** argv)
                 first_flow_removed.source.find("last: \"keep\"") != std::string::npos &&
                 first_flow_removed.source.find("other: 1 # retained") != std::string::npos,
             "removing the first flow entry preserves following peer spelling and comments");
+    YamlValueEdit remove_inline{"/data/stages/0/inline", ""};
+    remove_inline.operation = YamlEditOperation::Remove;
+    const std::string inline_mount =
+        "data:\n  stages:\n    - inline:\n        nodes:\n          - id: backdrop\n"
+        "            visualColor: \"#ffffff\"\n      slotId: foreground\n"
+        "  label: Retained # unrelated note\n";
+    const auto extracted = edit_yaml_source(inline_mount, {remove_inline});
+    require(extracted.accepted &&
+                extracted.source_json ==
+                    R"({"data":{"stages":[{"slotId":"foreground"}],"label":"Retained"}})" &&
+                extracted.source.find("  label: Retained # unrelated note") != std::string::npos,
+            "removing an unannotated inline block preserves its mount and following siblings");
+    auto annotated_inline = inline_mount;
+    annotated_inline.replace(annotated_inline.find("id: backdrop"), 12,
+                             "id: backdrop # owned note");
+    require(!edit_yaml_source(annotated_inline, {remove_inline}).accepted,
+            "removing an annotated inline block requires comment disposition");
+    YamlValueEdit append_zoom{"/camera/zoom", "1.5"};
+    append_zoom.operation = YamlEditOperation::Add;
+    const auto zoom = edit_yaml_source(
+        "camera:\n  referenceSize: [1920, 1080]\n  containment: {x: 0, 'y': 0}\nnext: retained\n",
+        {append_zoom});
+    require(
+        zoom.accepted &&
+            zoom.source_json ==
+                R"({"camera":{"referenceSize":[1920,1080],"containment":{"x":0,"y":0},"zoom":1.5},"next":"retained"})",
+        "appending an optional camera field after a flow container preserves ordered source "
+        "identity");
     YamlValueEdit remove_only{"/data/only", ""};
     remove_only.operation = YamlEditOperation::Remove;
     const auto empty_flow =

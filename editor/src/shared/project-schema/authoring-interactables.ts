@@ -29,32 +29,8 @@ export const interactableMaterialRefSchema = materialRefSchema;
 export const interactableHotspotBehaviorSchema = strict({
   ...hotspotCommonShape,
   target: interactableHotspotTargetSchema,
+  cursor: cursorTargetSchema.nullable().optional(),
 });
-export const interactableHotspotsSchema = withSchemaDocumentation(
-  z.discriminatedUnion('kind', [
-    strict({ kind: z.literal('none') }),
-    strict({ kind: z.literal('visual-alpha'), hotspot: interactableHotspotBehaviorSchema }),
-    strict({
-      kind: z.literal('custom'),
-      hotspots: z.array(
-        strict({
-          ...hotspotCommonShape,
-          cursor: cursorTargetSchema.nullable().optional(),
-          target: interactableHotspotTargetSchema,
-          shape: motionTrackedRectHotspotShapeSchema,
-        }),
-      ),
-    }),
-  ]),
-  {
-    notes: [
-      'visual-alpha samples the current Visual frame CPU alpha coverage. Custom rectangular Hotspot bounds are normalized to the complete Visual canvas.',
-    ],
-    constraints: [
-      'visual-alpha and non-empty custom Hotspots require an image or raster Animation Visual.',
-    ],
-  },
-);
 export const interactableLocationSchema = withSchemaDocumentation(
   z.discriminatedUnion('kind', [
     strict({ kind: z.literal('unplaced') }),
@@ -165,7 +141,6 @@ export const interactableDataSchema = strict({
     }).optional(),
     materialApplication: materialApplicationSchema.nullable(),
     cursor: cursorTargetSchema.nullable().optional(),
-    hotspots: interactableHotspotsSchema,
     inputRegions: z
       .array(
         strict({
@@ -198,16 +173,19 @@ export const interactableDataSchema = strict({
           maskIndex: z.number().int().min(1).max(255).optional(),
         }),
       )
-      .max(128)
-      .optional(),
+      .max(128),
   }),
   features: z.array(featureDataSchema),
   inventories: z.array(inventoryDefinitionSchema),
 });
 export type InteractableData = z.infer<typeof interactableDataSchema>;
+export type InteractableInputRegion = NonNullable<
+  InteractableData['presentation']['inputRegions']
+>[number];
+export const interactableInputRegionSchema =
+  interactableDataSchema.shape.presentation.shape.inputRegions.element;
 export type InteractableInstanceData = z.infer<typeof interactableInstanceDataSchema>;
 export type InteractableInstanceRef = z.infer<typeof interactableInstanceRefSchema>;
-export type InteractableHotspots = z.infer<typeof interactableHotspotsSchema>;
 export type InteractableFeatureData = z.infer<typeof featureDataSchema>;
 export interface InteractableSchemaDiagnostic {
   severity: 'error' | 'warning' | 'info';
@@ -242,7 +220,7 @@ export function defaultInteractableData(label = 'Interactable'): InteractableDat
       visual: null,
       materialApplication: null,
       cursor: null,
-      hotspots: { kind: 'none' },
+      inputRegions: [],
     },
     features: [],
     inventories: [],
@@ -337,18 +315,10 @@ export function validateInteractableData(
       );
   };
   validateCursor(data.presentation.cursor, `${base}/presentation/cursor`);
-  const motionHotspots = [
-    ...(data.presentation.hotspots.kind === 'custom'
-      ? data.presentation.hotspots.hotspots.map((hotspot, index) => ({
-          hotspot,
-          path: `${base}/presentation/hotspots/hotspots/${index}`,
-        }))
-      : []),
-    ...(data.presentation.inputRegions ?? []).map((hotspot, index) => ({
-      hotspot,
-      path: `${base}/presentation/inputRegions/${index}`,
-    })),
-  ];
+  const motionHotspots = data.presentation.inputRegions.map((hotspot, index) => ({
+    hotspot,
+    path: `${base}/presentation/inputRegions/${index}`,
+  }));
   motionHotspots.forEach(({ hotspot, path }) => {
     validateCursor(hotspot.cursor, `${path}/cursor`);
     if (hotspot.shape.kind !== 'rect') return;

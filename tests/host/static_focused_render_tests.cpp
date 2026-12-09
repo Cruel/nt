@@ -46,7 +46,7 @@ public:
             return Result<runtime::ProjectHookInvocationResult,
                           runtime::ScriptInvocationError>::success({});
         }
-        CHECK(request.hook == runtime::ProjectHookKind::RoomCompose);
+        CHECK(request.hook == runtime::ProjectHookKind::RoomResolve);
         if (stage_calls) {
             auto* draft = capabilities.room_composition_draft();
             REQUIRE(draft);

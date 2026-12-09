@@ -79,7 +79,24 @@ export function structuredMessageId(path: string): string {
   return `${raw.slice(0, 8)}-${raw.slice(8, 12)}-5${raw.slice(13, 16)}-${((Number.parseInt(raw.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, '0')}${raw.slice(18, 20)}-${raw.slice(20, 32)}`;
 }
 
-function semanticArrayToken(value: unknown, index: number): string {
+function semanticArrayToken(value: unknown, index: number, parentPath?: string): string {
+  const stageStack =
+    parentPath?.endsWith('/data/stages') || parentPath?.endsWith('/configuration/stages');
+  if (
+    stageStack &&
+    isRecord(value) &&
+    isRecord(value.inline) &&
+    typeof value.inline.id === 'string'
+  )
+    return `@${escapePointer(value.inline.id)}`;
+  if (stageStack && isRecord(value) && typeof value.slotId === 'string')
+    return `@${escapePointer(value.slotId)}`;
+  if (
+    parentPath?.endsWith('/slotClaims') &&
+    isRecord(value) &&
+    typeof value.placementId === 'string'
+  )
+    return `@${escapePointer(value.placementId)}`;
   if (isRecord(value) && typeof value.id === 'string' && value.id.length > 0)
     return `@${escapePointer(value.id)}`;
   return String(index);
@@ -119,7 +136,7 @@ function buildIndex(project: AuthoringProject): StructuredMessageIndex {
     }
     if (Array.isArray(value)) {
       value.forEach((child, index) =>
-        visit(child, `${path}/${semanticArrayToken(child, index)}`, sourceBacked),
+        visit(child, `${path}/${semanticArrayToken(child, index, path)}`, sourceBacked),
       );
       return;
     }

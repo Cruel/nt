@@ -141,15 +141,23 @@ describe('new entity wizard registry', () => {
     });
     expect(payload.data).toMatchObject({
       kind: 'room',
-      background: {
-        asset: { $ref: { collection: 'assets', id: 'foyer-image' } },
-        materialApplication: {
-          material: { $ref: { collection: 'materials', id: 'painted' } },
-          parameters: {},
-          textures: {},
+      stages: [
+        {
+          inline: {
+            background: {
+              visual: {
+                kind: 'image',
+                image: { $ref: { collection: 'assets', id: 'foyer-image' } },
+              },
+              materialApplication: {
+                material: { $ref: { collection: 'materials', id: 'painted' } },
+                parameters: {},
+                textures: {},
+              },
+            },
+          },
         },
-        fit: 'contain',
-      },
+      ],
       description: { source: { kind: 'inline', text: 'A quiet foyer.' } },
     });
   });
@@ -189,7 +197,7 @@ describe('new entity wizard registry', () => {
     ).toMatchObject({
       data: {
         kind: 'interactable',
-        presentation: { visual: null, hotspots: { kind: 'none' } },
+        presentation: { visual: null, inputRegions: [] },
       },
     });
     project.assets.key = {
@@ -214,7 +222,7 @@ describe('new entity wizard registry', () => {
       data: {
         presentation: {
           visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'key' } } },
-          hotspots: { kind: 'visual-alpha' },
+          inputRegions: [expect.objectContaining({ sampleVisualAlpha: true })],
         },
       },
     });

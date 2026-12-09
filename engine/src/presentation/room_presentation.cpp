@@ -117,7 +117,6 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         .overlays = {},
         .cast = {},
         .interactables = {},
-        .fallback_interactable_placement = room->fallback_interactable_placement,
         .props = {},
         .environments = {},
         .placements = {},
@@ -194,9 +193,6 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         std::erase_if(definition.interactables, [&](const auto& occurrence) {
             return !placement_admitted(occurrence.placement);
         });
-        if (definition.fallback_interactable_placement &&
-            !placement_admitted(*definition.fallback_interactable_placement))
-            definition.fallback_interactable_placement.reset();
         definition.overlays.clear();
         definition.props.clear();
         definition.environments.clear();
@@ -208,9 +204,9 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
         }
     }
     if (const auto* spatial = project.spatial(); spatial && !shared_participant) {
-        const auto mounts = spatial->room_mounts.find(visit.room);
-        if (mounts != spatial->room_mounts.end()) {
-            for (const auto& mount : mounts->second) {
+        const auto* mounts = room_configuration_mounts(*spatial, visit.room, room);
+        if (mounts) {
+            for (const auto& mount : *mounts) {
                 const auto stage = spatial->stages.find(mount.stage);
                 if (stage == spatial->stages.end())
                     return Result<RoomPresentationResolution, Diagnostics>::failure(
@@ -318,8 +314,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
     const auto* current_mounts = [&]() -> const std::vector<RoomStageMount>* {
         if (!spatial)
             return nullptr;
-        const auto found = spatial->room_mounts.find(visit.room);
-        return found == spatial->room_mounts.end() ? nullptr : &found->second;
+        return room_configuration_mounts(*spatial, visit.room, room);
     }();
     // Stage defaults are suppressed by declarations, not just by the currently
     // visible Room cast. A false Room condition must not resurrect the default.
@@ -346,11 +341,15 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                 bool overridden = overrides(visit.room, mount);
                 if (!overridden && mode == RoomPresentationResolveMode::ActiveVisit &&
                     stage->second.continuity == StageContinuity::Continuous)
-                    for (const auto& [sibling, mounts] : spatial->room_mounts) {
+                    for (const auto& record : state.runtime_rooms()) {
+                        const auto& sibling = record.id;
                         if (sibling == visit.room)
                             continue;
-                        if (const auto* participant =
-                                find_continuous_room_mount(*spatial, sibling, mount.stage))
+                        if (const auto* participant = find_configured_continuous_mount(
+                                *spatial,
+                                room_configuration_mounts(*spatial, sibling,
+                                                          &record.effective_configuration()),
+                                mount.stage))
                             overridden = overridden || overrides(sibling, *participant);
                     }
                 const auto* character = state.character_world(cast.character);
@@ -414,7 +413,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                                  const std::vector<ResolvedRoomInteractable>& interactables) {
             for (const auto& mount : mounts) {
                 if (owner != visit.room &&
-                    !find_continuous_room_mount(*spatial, visit.room, mount.stage))
+                    !find_configured_continuous_mount(*spatial, current_mounts, mount.stage))
                     continue;
                 const auto stage = spatial->stages.find(mount.stage);
                 if (stage == spatial->stages.end())
@@ -426,7 +425,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                 const auto draft = std::ranges::find(presentation.stage_drafts, active_mount->slot,
                                                      &RoomStageResolveDraft::slot);
                 const auto durable =
-                    normalize_room_stage_mount(*spatial, RoomPresentationOwner{owner}, mount.slot);
+                    normalize_configured_room_mount(*spatial, RoomPresentationOwner{owner}, mount);
                 for (const auto& occurrence : interactables)
                     if (occurrence.stage_drop && occurrence.stage_drop->mount_key == durable)
                         append_interactable(occurrence, owner, std::nullopt);
@@ -457,13 +456,18 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             }
         };
         collect(visit.room, *current_mounts, presentation.actors, presentation.interactables);
-        for (const auto& [sibling, mounts] : spatial->room_mounts) {
+        for (const auto& record : state.runtime_rooms()) {
+            const auto& sibling = record.id;
             if (sibling == visit.room || !world.resolved_configuration(sibling))
+                continue;
+            const auto* mounts =
+                room_configuration_mounts(*spatial, sibling, &record.effective_configuration());
+            if (!mounts)
                 continue;
             std::vector<RoomPlacementId> placements;
             bool shares_continuous_stage = false;
-            for (const auto& mount : mounts)
-                if (find_continuous_room_mount(*spatial, visit.room, mount.stage)) {
+            for (const auto& mount : *mounts)
+                if (find_configured_continuous_mount(*spatial, current_mounts, mount.stage)) {
                     shares_continuous_stage = true;
                     for (const auto& claim : mount.slot_claims)
                         placements.push_back(claim.placement);
@@ -478,7 +482,7 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
             if (!sibling_result)
                 return sibling_result;
             auto& sibling_presentation = sibling_result.value_if()->presentation;
-            collect(sibling, mounts, sibling_presentation.actors,
+            collect(sibling, *mounts, sibling_presentation.actors,
                     sibling_presentation.interactables);
             presentation.shared_stage_rooms.push_back(
                 {sibling, std::move(sibling_presentation.actors),
@@ -524,10 +528,13 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                 };
                 if (!claim_owner(visit.room, mount) &&
                     stage->second.continuity == StageContinuity::Continuous)
-                    for (const auto& [sibling, mounts] : spatial->room_mounts)
-                        if (sibling != visit.room)
-                            if (const auto* participant =
-                                    find_continuous_room_mount(*spatial, sibling, mount.stage);
+                    for (const auto& record : state.runtime_rooms())
+                        if (const auto& sibling = record.id; sibling != visit.room)
+                            if (const auto* participant = find_configured_continuous_mount(
+                                    *spatial,
+                                    room_configuration_mounts(*spatial, sibling,
+                                                              &record.effective_configuration()),
+                                    mount.stage);
                                 participant && claim_owner(sibling, *participant))
                                 break;
                 append_subject(compiled::CharacterInteractionSubject{cast.character}, owner, group);
@@ -790,19 +797,6 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                  .interactable_occurrence = interactable.occurrence});
             return Result<void, Diagnostics>::success();
         };
-        if (const auto* alpha =
-                std::get_if<compiled::VisualAlphaHotspots>(&definition->presentation.hotspots)) {
-            auto added = append(alpha->hotspot, std::monostate{});
-            if (!added)
-                return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
-        } else if (const auto* custom = std::get_if<compiled::CustomInteractableHotspots>(
-                       &definition->presentation.hotspots)) {
-            for (const auto& hotspot : custom->hotspots) {
-                auto added = append(hotspot, hotspot.shape);
-                if (!added)
-                    return Result<RoomPresentationResolution, Diagnostics>::failure(added.error());
-            }
-        }
         for (const auto& region : definition->presentation.input_regions) {
             // Reuse the semantic Hotspot publication (including condition,
             // cursor and capture identity), but let the Stage own its mask.
@@ -939,23 +933,6 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolverCore::re
                  state_interactable.enabled, state_interactable.visible, 0});
             continue;
         }
-        const bool has_authored_occurrence =
-            std::ranges::any_of(room.interactables, [&](const auto& occurrence) {
-                return occurrence.interactable == state_interactable.interactable;
-            });
-        if (has_authored_occurrence || !room.fallback_interactable_placement)
-            continue;
-        if (std::none_of(room.placements.begin(), room.placements.end(),
-                         [&](const RoomPresentationDefinitionView::Placement& placement) {
-                             return placement.id == *room.fallback_interactable_placement;
-                         }))
-            return Result<RoomPresentationResolution, Diagnostics>::failure(
-                error("room_resolution.invalid_fallback_interactable_placement",
-                      "Room fallback Interactable placement is missing"));
-        draft.interactables.push_back(
-            {FallbackRoomInteractableOccurrenceId{state_interactable.interactable},
-             state_interactable.interactable, *room.fallback_interactable_placement,
-             state_interactable.enabled, state_interactable.visible, 0});
     }
     for (const auto& prop : room.props) {
         auto enabled = evaluate(prop.condition);

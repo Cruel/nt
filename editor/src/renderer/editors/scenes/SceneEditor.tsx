@@ -31,7 +31,7 @@ import { useEffect, useState } from 'react';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
-import { parseRoomData } from '../../../shared/project-schema/authoring-rooms';
+import { roomStageAnchorIds } from '../../../shared/project-schema/authoring-rooms';
 import { isValidEntityId } from '../../../shared/project-schema/authoring-common';
 import {
   defaultSceneData,
@@ -384,11 +384,10 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     ...new Set(data.events.flatMap((step) => (step.type === 'actor-cue' ? [step.slotId] : []))),
   ];
   const roomAnchorOptions = Object.entries(project.rooms).flatMap(([roomId, room]) => {
-    const roomData = parseRoomData(room.data);
-    return (roomData?.anchors ?? []).map((anchor) => ({
+    return roomStageAnchorIds(project, roomId).map((anchorId) => ({
       roomId,
       roomLabel: room.label || roomId,
-      anchorId: anchor.id,
+      anchorId,
     }));
   });
   const replaceStep = (next: SceneStepData) =>

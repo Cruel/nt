@@ -119,6 +119,222 @@ bool valid_rect(const compiled::NormalizedRect& value) noexcept
            value.width > 0.0 && value.width <= 1.0 && value.height > 0.0 && value.height <= 1.0;
 }
 
+// Room slot IDs remain gameplay addresses. Their geometry and occupants are
+// derived from the claimed Stage nodes, never authored again on the Room.
+// Build the existing semantic Room view from these declarations at admission
+// so Location/placement operations and Room view consumers share one source.
+std::optional<compiled::NormalizedRect>
+room_slot_bounds(const Stage& stage, const RoomStageMount& mount, const StageNodePath& path)
+{
+    if (stage.space != StageSpace::Canvas2D)
+        return std::nullopt;
+    const Canvas2D* projection = nullptr;
+    const auto camera = [&](const auto& self, const std::vector<StageNode>& nodes) -> void {
+        for (const auto& node : nodes) {
+            if (!mount.camera || node.id == *mount.camera)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* lens = std::get_if<Camera>(&attachment))
+                        if (const auto* canvas = std::get_if<Canvas2D>(&lens->projection)) {
+                            if (!projection)
+                                projection = canvas;
+                        }
+            self(self, node.children);
+        }
+    };
+    camera(camera, stage.nodes);
+    if (!projection || projection->reference_size.width <= 0 ||
+        projection->reference_size.height <= 0)
+        return std::nullopt;
+    const auto* nodes = &stage.nodes;
+    const StageNode* slot = nullptr;
+    auto world = identity_matrix;
+    for (const auto& id : path) {
+        const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+        if (found == nodes->end() || found->composition)
+            return std::nullopt;
+        slot = &*found;
+        const auto local = local_matrix(slot->transform);
+        if (!local)
+            return std::nullopt;
+        world = multiply(world, *local);
+        nodes = &slot->children;
+    }
+    if (!slot || !slot->canvas_bounds)
+        return std::nullopt;
+    const auto& bounds = *slot->canvas_bounds;
+    const std::array<Vec3, 4> corners{
+        transform_point(world, {bounds.x, bounds.y, 0}),
+        transform_point(world, {bounds.x + bounds.width, bounds.y, 0}),
+        transform_point(world, {bounds.x, bounds.y + bounds.height, 0}),
+        transform_point(world, {bounds.x + bounds.width, bounds.y + bounds.height, 0})};
+    float left = corners[0].x, right = left, top = corners[0].y, bottom = top;
+    for (const auto& point : corners) {
+        left = std::min(left, point.x);
+        right = std::max(right, point.x);
+        top = std::min(top, point.y);
+        bottom = std::max(bottom, point.y);
+    }
+    const compiled::NormalizedRect result{left / projection->reference_size.width,
+                                          top / projection->reference_size.height,
+                                          (right - left) / projection->reference_size.width,
+                                          (bottom - top) / projection->reference_size.height};
+    return valid_rect(result) ? std::optional{result} : std::nullopt;
+}
+
+bool derive_room_slot_views(compiled::CompiledProjectInput& input, Diagnostics& diagnostics)
+{
+    if (!input.spatial)
+        return true;
+    const auto& spatial = *input.spatial;
+    const auto derive = [&](compiled::RoomDefinition& room,
+                            const RoomSpatialConfiguration& configuration) -> bool {
+        room.spatial_configuration =
+            std::make_shared<const RoomSpatialConfiguration>(configuration);
+        for (const auto& mount : configuration.mounts) {
+            const auto stage = spatial.stages.find(mount.stage);
+            if (stage == spatial.stages.end())
+                continue; // diagnosed by mount validation
+            // Existing gameplay camera/anchor operations consume a semantic
+            // view, derived from the first mounted Canvas Stage's lenses.
+            if (&mount == &configuration.mounts.front() &&
+                stage->second.space == StageSpace::Canvas2D) {
+                std::vector<std::pair<StageNodeId, compiled::CameraView>> views;
+                const auto collect = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                         const Mat4& parent) -> void {
+                    for (const auto& node : nodes) {
+                        const auto local = local_matrix(node.transform);
+                        if (!local)
+                            continue;
+                        const auto world = multiply(parent, *local);
+                        for (const auto& attachment : node.attachments)
+                            if (const auto* camera = std::get_if<Camera>(&attachment))
+                                if (const auto* lens = std::get_if<Canvas2D>(&camera->projection)) {
+                                    const auto direction = transform_vector(world, {1, 0, 0});
+                                    compiled::CameraView view{
+                                        {world[12] + lens->reference_size.width / 2,
+                                         world[13] + lens->reference_size.height / 2},
+                                        lens->zoom,
+                                        std::atan2(direction.y, direction.x) *
+                                            57.295779513082320877};
+                                    if (views.empty() ||
+                                        (mount.camera && node.id == *mount.camera)) {
+                                        room.presentation_space = {
+                                            {lens->reference_size.width,
+                                             lens->reference_size.height},
+                                            camera->canvas_containment,
+                                            camera->canvas_containment
+                                                ? compiled::WorldPresentationEdgePolicy::Contain
+                                                : compiled::WorldPresentationEdgePolicy::Overscan,
+                                            view,
+                                            {}};
+                                    }
+                                    views.emplace_back(node.id, view);
+                                }
+                        self(self, node.children, world);
+                    }
+                };
+                collect(collect, stage->second.nodes, identity_matrix);
+                for (const auto& [node, view] : views)
+                    if (const auto id = CameraViewId::create(node.text()); id)
+                        room.presentation_space.views.push_back({id.value(), view});
+            }
+            const auto derive_anchors = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                            StageNodePath parent) -> bool {
+                for (const auto& node : nodes) {
+                    auto path = parent;
+                    path.push_back(node.id);
+                    if (node.anchor && stage->second.space == StageSpace::Canvas2D) {
+                        const auto bounds = room_slot_bounds(stage->second, mount, path);
+                        const auto id = RoomAnchorId::create(node.id.text());
+                        if (!bounds || !id ||
+                            std::ranges::find(room.anchors, id.value(),
+                                              &compiled::RoomAnchor::id) != room.anchors.end()) {
+                            diagnostics.push_back(
+                                {.code = "spatial.invalid_room_anchor",
+                                 .message =
+                                     "Stage Anchor requires unique identity and Canvas bounds: " +
+                                     node.id.text()});
+                            return false;
+                        }
+                        room.anchors.push_back({id.value(), *bounds});
+                    }
+                    if (node.canvas_layout && node.canvas_layout->screen) {
+                        const auto& layout = *node.canvas_layout;
+                        const auto id = RoomOverlayId::create(node.id.text());
+                        if (!id ||
+                            std::ranges::find(room.overlays, id.value(),
+                                              &compiled::RoomOverlay::id) != room.overlays.end()) {
+                            diagnostics.push_back({.code = "spatial.duplicate_canvas_layout",
+                                                   .message = "Screen Canvas Layout identity must "
+                                                              "be unique within its Room"});
+                            return false;
+                        }
+                        room.overlays.push_back({id.value(), layout.layout, layout.condition,
+                                                 node.visible, layout.order});
+                    }
+                    if (!self(self, node.children, std::move(path)))
+                        return false;
+                }
+                return true;
+            };
+            if (!derive_anchors(derive_anchors, stage->second.nodes, {}))
+                return false;
+            for (const auto& claim : mount.slot_claims) {
+                const auto existing = std::ranges::find(room.placements, claim.placement,
+                                                        &compiled::RoomPlacement::id);
+                if (existing != room.placements.end()) {
+                    diagnostics.push_back({.code = "spatial.conflicting_slot_declaration",
+                                           .message = "Slot identity must be owned exclusively by "
+                                                      "the Stage claim."});
+                    return false;
+                }
+                const auto bounds = room_slot_bounds(stage->second, mount, claim.node);
+                const auto* node = find_stage_slot(stage->second, claim.node);
+                if (!bounds || !node) {
+                    diagnostics.push_back(
+                        {.code = "spatial.invalid_slot_geometry",
+                         .message = "Room slot requires valid Stage Canvas bounds: " +
+                                    claim.placement.text()});
+                    return false;
+                }
+                const auto* layout = node->canvas_layout && !node->canvas_layout->screen
+                                         ? &*node->canvas_layout
+                                         : nullptr;
+                room.placements.push_back(
+                    {claim.placement,
+                     *bounds,
+                     {claim.label, layout ? std::optional{layout->layout} : std::nullopt,
+                      layout ? std::optional{layout->order} : std::nullopt}});
+                for (const auto& occupant : claim.occupants)
+                    room.interactables.push_back({occupant.id, occupant.interactable,
+                                                  occupant.condition, claim.placement,
+                                                  occupant.visible, node->canvas.painter_order});
+            }
+        }
+        return true;
+    };
+    for (auto& room : input.rooms) {
+        const auto mounts = spatial.room_mounts.find(room.identity.id);
+        if (mounts == spatial.room_mounts.end())
+            continue;
+        RoomSpatialConfiguration configuration{mounts->second, {}};
+        if (const auto claims = spatial.room_drop_surfaces.find(room.identity.id);
+            claims != spatial.room_drop_surfaces.end())
+            configuration.drop_surfaces = claims->second;
+        if (!derive(room, configuration))
+            return false;
+    }
+    for (auto& archetype : input.archetypes) {
+        const auto configuration = spatial.room_archetypes.find(archetype.id);
+        if (configuration == spatial.room_archetypes.end())
+            continue;
+        auto* room = std::get_if<compiled::RoomDefinition>(&archetype.configuration);
+        if (!room || !derive(*room, configuration->second))
+            return false;
+    }
+    return true;
+}
+
 bool valid_background(const compiled::BackgroundPresentation& value) noexcept
 {
     return enum_at_most(value.fit, compiled::BackgroundFit::Center);
@@ -583,7 +799,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             std::any_of(room.script_hooks.begin(), room.script_hooks.end(),
                         [](const compiled::RoomScriptHookMapping& mapping) {
                             return !enum_at_most(mapping.hook,
-                                                 compiled::RoomScriptHookKind::Compose) ||
+                                                 compiled::RoomScriptHookKind::Resolve) ||
                                    mapping.handler.export_name.empty();
                         })) {
             diagnostics = invalid_model("Room definition is invalid");
@@ -595,22 +811,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             diagnostics = invalid_model("Interactable presentation cursor is invalid");
             return false;
         }
-        const bool hotspots_valid = std::visit(
-            [&](const auto& hotspots) {
-                using Hotspots = std::decay_t<decltype(hotspots)>;
-                if constexpr (std::is_same_v<Hotspots, compiled::NoInteractableHotspots>) {
-                    return true;
-                } else if constexpr (std::is_same_v<Hotspots, compiled::VisualAlphaHotspots>) {
-                    return valid_hotspot_cursor(hotspots.hotspot.cursor);
-                } else {
-                    return std::ranges::all_of(hotspots.hotspots, [&](const auto& hotspot) {
-                        return valid_hotspot_cursor(hotspot.cursor);
-                    });
-                }
-            },
-            interactable.presentation.hotspots);
-        if (!hotspots_valid ||
-            std::ranges::any_of(interactable.presentation.input_regions, [&](const auto& region) {
+        if (std::ranges::any_of(interactable.presentation.input_regions, [&](const auto& region) {
                 return !valid_hotspot_cursor(region.cursor);
             })) {
             diagnostics = invalid_model("Interactable hotspot cursor is invalid");
@@ -777,7 +978,8 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
     if (!valid_save_contract(input.save_contract))
         return Result<CompiledProject, Diagnostics>::failure(
             invalid_model("Compiled Project Save Contract identity is invalid."));
-    if (!validate_structural_model(input, diagnostics))
+    if (!derive_room_slot_views(input, diagnostics) ||
+        !validate_structural_model(input, diagnostics))
         return Result<CompiledProject, Diagnostics>::failure(std::move(diagnostics));
 #define BUILD_INDEX(id_type, member, expression, label)                                            \
     std::unordered_map<id_type, std::size_t> member##_index;                                       \

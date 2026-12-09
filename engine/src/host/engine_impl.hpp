@@ -200,7 +200,6 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
         FocusedStageWorldOverlayDraw world = {};
 #endif
-        bool room_adapter = false;
     };
     std::optional<FocusedStageOverlayRegistration> m_focused_stage_overlay;
     StageTransitionBackend m_stage_transitions;

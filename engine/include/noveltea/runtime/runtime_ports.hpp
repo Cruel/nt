@@ -48,7 +48,7 @@ enum class ProjectHookKind : std::uint8_t {
     RoomAfterEnter,
     RoomBeforeLeave,
     RoomAfterLeave,
-    RoomCompose,
+    RoomResolve,
     StageResolve
 };
 

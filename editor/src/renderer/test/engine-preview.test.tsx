@@ -382,7 +382,7 @@ describe('EnginePreview', () => {
     expect(result.current.stageInputConfiguration()).toBeNull();
   });
 
-  it('preserves implicit Room semantic configuration across retired rebases and revokes full replacements', async () => {
+  it('revokes read-only Room mount authority on every full publication', async () => {
     render(<iframe title="Room rebase transport" />);
     const iframe = screen.getByTitle('Room rebase transport') as HTMLIFrameElement;
     const { result } = renderHook(() =>
@@ -411,8 +411,6 @@ describe('EnginePreview', () => {
       revision: rev1,
       nodePath: [],
       tool: 'select',
-      roomSemantics: true,
-      roomSelection: [{ kind: 'placement', id: 'seat' }],
     };
     const configured = result.current.setStageViewportEdit(config);
     await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
@@ -454,12 +452,10 @@ describe('EnginePreview', () => {
       ok: true,
     });
     await rebased;
-    expect(result.current.stageInputConfiguration()).toMatchObject({
-      configurationId: config.configurationId,
-      revision: rev2,
-      roomSemantics: true,
-    });
-
+    expect(result.current.stageInputConfiguration()).toBeNull();
+    const reconfigured = result.current.setStageViewportEdit({ ...config, revision: rev2 });
+    await resolveLatest(editorPort, previewPort, 'set-stage-viewport-edit');
+    await reconfigured;
     const replaced = result.current.applyFocusedEditorDocument(
       { ...dummyDoc, revision: rev3 } as never,
       3,

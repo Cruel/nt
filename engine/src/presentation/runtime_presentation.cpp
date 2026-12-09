@@ -646,6 +646,85 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
 }
 } // namespace
 
+Result<std::vector<StageCastVisual>, Diagnostics>
+build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeWorld& world,
+                         const SessionState& state, const PresentationOwner& owner,
+                         std::span<const RoomStageResolveDraft> resolved_stages)
+{
+    std::vector<StageCastVisual> result;
+    Diagnostics diagnostics;
+    if (const auto* spatial = project.spatial()) {
+        for (const auto& mount : resolved_stages) {
+            const auto stage = spatial->stages.find(mount.stage);
+            if (stage == spatial->stages.end())
+                continue;
+            for (const auto& cast : stage->second.cast) {
+                if (std::ranges::find(mount.visible_cast, cast.id) == mount.visible_cast.end())
+                    continue;
+                const auto* character = world.resolved_configuration(cast.character);
+                const auto* character_state = state.character_world(cast.character);
+                if (!character || !character_state)
+                    continue;
+                const auto profile = std::ranges::find(
+                    character->profiles, cast.profile_id.value_or(character->defaults.profile_id),
+                    &compiled::CharacterPresentationProfile::id);
+                if (profile == character->profiles.end())
+                    continue;
+                // Inline Stage identities contain colons, which are intentionally
+                // excluded from ordinary StageNode and actor instance IDs. Use a
+                // separate, reversible encoding for qualified Stage identities.
+                const auto& stage_id = mount.stage.text();
+                std::string encoded;
+                if (stage_id.find(':') != std::string::npos) {
+                    constexpr std::string_view digits = "0123456789abcdef";
+                    encoded.reserve(stage_id.size() * 2);
+                    for (const unsigned char byte : stage_id) {
+                        encoded.push_back(digits[byte >> 4]);
+                        encoded.push_back(digits[byte & 15]);
+                    }
+                }
+                const std::array<std::string_view, 2> components{
+                    encoded.empty() ? std::string_view(stage_id) : std::string_view(encoded),
+                    cast.id.text()};
+                auto identity = StrongId<ScopedActorInstanceTag>::create(
+                    stage_qualified_node_id(encoded.empty() ? "stage-cast" : "stage-cast-qualified",
+                                            components)
+                        .text());
+                if (!identity)
+                    return Result<std::vector<StageCastVisual>, Diagnostics>::failure({invalid(
+                        "presentation.invalid_stage_cast", "Invalid Stage cast identity")});
+                PresentationLoweringDraft cast_draft;
+                append_actor(
+                    project, world,
+                    ActorSource{ScopedActorKey{std::move(*identity.value_if())},
+                                cast.character,
+                                profile->id,
+                                cast.pose_id.value_or(profile->default_pose_id),
+                                cast.expression_id.value_or(character->defaults.expression_id),
+                                cast.appearance_id ? cast.appearance_id
+                                                   : character->defaults.appearance_id,
+                                cast.idle_id ? cast.idle_id : character->defaults.idle_id,
+                                {},
+                                std::nullopt,
+                                std::nullopt,
+                                0,
+                                character_state->enabled,
+                                character_state->visible,
+                                true,
+                                false,
+                                false,
+                                normalize_room_stage_mount(*spatial, owner, mount.slot).owner},
+                    cast_draft, diagnostics);
+                if (!cast_draft.actors.empty())
+                    result.push_back({mount.slot, cast.node, std::move(cast_draft.actors.front())});
+            }
+        }
+    }
+    if (!diagnostics.empty())
+        return Result<std::vector<StageCastVisual>, Diagnostics>::failure(std::move(diagnostics));
+    return Result<std::vector<StageCastVisual>, Diagnostics>::success(std::move(result));
+}
+
 RoomPresentationVisualCatalog
 build_room_presentation_visual_catalog(const runtime::RuntimeWorld& world,
                                        const RoomPresentationResolution& resolution)
@@ -1179,7 +1258,8 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                             build_room_presentation_visual_catalog(project, world, sibling));
                         if (!lowered)
                             return lowered;
-                        draft.shared_rooms.push_back({shared.room, std::move(lowered).value()});
+                        draft.shared_rooms.push_back({shared.room, std::move(lowered).value(),
+                                                      world.resolved_configuration(shared.room)});
                     }
                 }
             }
@@ -1389,6 +1469,13 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         effective_camera(world, state, scene_stage_replaced_world ? nullptr : room_presentation);
     if (camera)
         result.camera = camera;
+    const bool background_override =
+        std::ranges::any_of(state.background_overrides(), [&](const auto& value) {
+            return background_precedence(state, value.owner).value_or(0) > 0;
+        });
+    const bool camera_override = std::ranges::any_of(state.camera_views(), [&](const auto& value) {
+        return background_precedence(state, value.owner).value_or(0) > 0;
+    });
 
     for (const auto& desired : state.actors()) {
         if (!state.presentation_owner_is_active(desired.owner))
@@ -2307,57 +2394,14 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                 }
             }
         }
-        if (const auto* spatial = project.spatial())
-            for (auto& draft : stage_drafts)
-                for (const auto& mount : draft.resolved_stages) {
-                    const auto stage = spatial->stages.find(mount.stage);
-                    if (stage == spatial->stages.end())
-                        continue;
-                    for (const auto& cast : stage->second.cast) {
-                        if (std::ranges::find(mount.visible_cast, cast.id) ==
-                            mount.visible_cast.end())
-                            continue;
-                        const auto* character = world.resolved_configuration(cast.character);
-                        const auto* character_state = state.character_world(cast.character);
-                        if (!character || !character_state)
-                            continue;
-                        const auto profile =
-                            std::ranges::find(character->profiles, character->defaults.profile_id,
-                                              &compiled::CharacterPresentationProfile::id);
-                        if (profile == character->profiles.end())
-                            continue;
-                        auto identity = StrongId<ScopedActorInstanceTag>::create(
-                            stage_semantic_node("stage-cast", mount.stage, cast.id).text());
-                        if (!identity)
-                            return Result<PresentationLoweringDraft, Diagnostics>::failure({invalid(
-                                "presentation.invalid_stage_cast", "Invalid Stage cast identity")});
-                        PresentationLoweringDraft cast_draft;
-                        append_actor(project, world,
-                                     ActorSource{ScopedActorKey{std::move(*identity.value_if())},
-                                                 cast.character,
-                                                 character->defaults.profile_id,
-                                                 profile->default_pose_id,
-                                                 character->defaults.expression_id,
-                                                 character->defaults.appearance_id,
-                                                 character->defaults.idle_id,
-                                                 {},
-                                                 std::nullopt,
-                                                 std::nullopt,
-                                                 0,
-                                                 character_state->enabled,
-                                                 character_state->visible,
-                                                 true,
-                                                 false,
-                                                 false,
-                                                 normalize_room_stage_mount(*spatial, draft.owner,
-                                                                            mount.slot)
-                                                     .owner},
-                                     cast_draft, diagnostics);
-                        if (!cast_draft.actors.empty())
-                            draft.stage_cast.push_back(
-                                {mount.slot, cast.node, std::move(cast_draft.actors.front())});
-                    }
-                }
+        for (auto& draft : stage_drafts) {
+            auto cast =
+                build_stage_cast_visuals(project, world, state, draft.owner, draft.resolved_stages);
+            if (!cast)
+                return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                    std::move(cast.error()));
+            draft.stage_cast = std::move(cast).value();
+        }
         std::vector<RoomStageSource> sources;
         sources.reserve(stage_drafts.size());
         for (std::size_t index = 0; index < stage_drafts.size(); ++index) {
@@ -2379,7 +2423,9 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                                draft.shared_rooms,
                                draft.reachability,
                                draft.region_targets,
-                               draft.stage_cast});
+                               draft.stage_cast,
+                               visible && background_override,
+                               visible && camera_override});
         }
         const SpatialDefinitions empty_spatial;
         const auto* authored = project.spatial();

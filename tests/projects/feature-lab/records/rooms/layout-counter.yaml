@@ -7,22 +7,28 @@ localProperties:
     value: Room-owned label
 data:
   displayName: Reusable Layout control panel
-  background:
-    asset: pilot-room-backdrop
-    color: "#151827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
   description:
     source:
       kind: inline
       text: Four reusable panels have independent owners and explicit State Slots. Continue the Scene to end Flow; leave and revisit to end Visit. Reopen panels after hiding or unmounting.
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
   lifecycle:
     afterEnter:
       - id: begin

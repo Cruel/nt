@@ -67,9 +67,9 @@ const fixture: NativeSemanticGraph = nativeSemanticGraphSchema.parse({
       id: 'room-backdrop',
       source: origin,
       target,
-      sourcePath: '/rooms/foyer/data/background/asset',
+      sourcePath: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image',
       targetPath: '/assets/backdrop',
-      role: 'room-background',
+      role: 'stage-visual',
       facets: ['reference-integrity', 'tooling-reference', 'preview-visual', 'resource'],
       targetImpactPaths: ['/assets/backdrop/data/source/path'],
       repair: { kind: 'blocked', reason: 'Author chooses a replacement.' },
@@ -576,10 +576,23 @@ describe('revision-pinned native graph presentation-only queries', () => {
       possible: 1,
     });
   });
-  it('accepts an authored nullable reference repair and safe structured rename without guessing source bytes', () => {
+  it('blocks unsafe Stage Visual deletion and permits safe structured rename without guessing source bytes', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.background.asset = { $ref: { collection: 'assets', id: 'backdrop' } };
+    room.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [
+            {
+              id: 'background',
+              visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'backdrop' } } },
+            },
+          ],
+        },
+      },
+    ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
     project.assets.backdrop = {
       id: 'backdrop',
@@ -598,8 +611,11 @@ describe('revision-pinned native graph presentation-only queries', () => {
       edges: [
         {
           ...fixture.edges[0]!,
-          sourcePath: '/rooms/foyer/data/background/asset/$ref',
-          repair: { kind: 'set-null', path: '/rooms/foyer/data/background/asset' },
+          sourcePath: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image/$ref',
+          repair: {
+            kind: 'blocked',
+            reason: 'No proven native automatic repair for this reference.',
+          },
         },
       ],
     };
@@ -611,15 +627,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
       target,
       deletePath: '/assets/backdrop',
     });
-    expect(plan).toMatchObject({
-      status: 'ready',
-      plan: {
-        patches: expect.arrayContaining([
-          { op: 'replace', path: '/rooms/foyer/data/background/asset', value: null },
-          { op: 'remove', path: '/assets/backdrop' },
-        ]),
-      },
-    });
+    expect(plan).toMatchObject({ status: 'blocked' });
     const renamed = entityRenameIdCommand({
       document: toJsonValue(project),
       savedDocument: null,
@@ -637,7 +645,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
     expect(renamed.diagnostics?.filter((item) => item.severity === 'error') ?? []).toEqual([]);
     expect(renamed.patches).toContainEqual({
       op: 'replace',
-      path: '/rooms/foyer/data/background/asset/$ref',
+      path: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image/$ref',
       value: { collection: 'assets', id: 'sky' },
     });
     const blockingRepair = projectNativeGraphForRenderer(
@@ -669,7 +677,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
     });
     expect(renameThroughStructuredReference.patches).toContainEqual({
       op: 'replace',
-      path: '/rooms/foyer/data/background/asset/$ref',
+      path: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image/$ref',
       value: { collection: 'assets', id: 'sky' },
     });
   });
@@ -692,7 +700,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
     const snapshot = projectNativeGraphForRenderer(fixture, 'renderer-A', 17);
     const usages = semanticUsagesForTarget(snapshot, target);
     expect(usages.map((usage) => usage.role)).toEqual([
-      'room-background',
+      'stage-visual',
       'source-recognized-reference',
       'source-recognized-reference',
       'lua-possible-reference',
@@ -761,7 +769,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
       possible: 1,
       recognized: 2,
     });
-    expect(usages.confirmed.map((item) => item.role)).toEqual(['room-background']);
+    expect(usages.confirmed.map((item) => item.role)).toEqual(['stage-visual']);
     expect(usages.recognized.map((item) => item.classification)).toEqual([
       'exact-rewriteable',
       'exact-manual',
@@ -804,7 +812,7 @@ describe('revision-pinned native graph presentation-only queries', () => {
       nativeGraphCommandPreflight({ ...input, operation: 'rename', confirmManualRename: true }),
     ).toMatchObject({
       kind: 'ready',
-      confirmed: [{ role: 'room-background' }],
+      confirmed: [{ role: 'stage-visual' }],
     });
     expect(
       nativeGraphCommandPreflight({

@@ -153,10 +153,8 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_motion(MotionReque
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, core::RoomInteractableEntryId>)
                     return value;
-                else if constexpr (std::is_same_v<T, core::DynamicRoomInteractableOccurrenceId>)
-                    return core::DynamicInteractableMotionOccurrence{value.interactable};
                 else
-                    return core::FallbackInteractableMotionOccurrence{value.interactable};
+                    return core::DynamicInteractableMotionOccurrence{value.interactable};
             },
             *selected->occurrence);
     const auto* visual =

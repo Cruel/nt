@@ -153,7 +153,22 @@ export function minimalGoldenProject(): AuthoringProject {
 export function runtimePresentationDemoProject(): AuthoringProject {
   const project = minimalGoldenProject();
   addAsset(project, 'demo-notification', 'audio', 'audio/notification.mp3');
-  project.rooms.start!.data.background.color = '#204060';
+  project.rooms.start!.data.stages = [
+    {
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'background-color',
+            plane: 'world-background',
+            visualColor: '#204060',
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+          },
+        ],
+      },
+    },
+  ];
   return project;
 }
 
@@ -588,7 +603,7 @@ export function comprehensiveGoldenProject(): AuthoringProject {
       textures: {},
     },
     cursor: null,
-    hotspots: { kind: 'none' },
+    inputRegions: [],
   };
   project.interactables.credits = {
     id: 'credits',
@@ -641,7 +656,7 @@ export function comprehensiveGoldenProject(): AuthoringProject {
   };
 
   const key = defaultInteractableData('Key');
-  key.presentation.hotspots = { kind: 'custom', hotspots: [] };
+  key.presentation.inputRegions = [];
   key.presentation = {
     visual: { kind: 'image', image: interactableAssetRef('image-main') },
     materialApplication: {
@@ -650,7 +665,7 @@ export function comprehensiveGoldenProject(): AuthoringProject {
       textures: {},
     },
     cursor: null,
-    hotspots: key.presentation.hotspots,
+    inputRegions: key.presentation.inputRegions,
   };
   key.inventories = [{ id: 'hidden', label: 'Hidden Compartment' }];
   project.interactables.key = {
@@ -671,7 +686,7 @@ export function comprehensiveGoldenProject(): AuthoringProject {
 
   const coin = defaultInteractableData('Coin');
   coin.inventories = [{ id: 'pouch', label: 'Coin Pouch' }];
-  coin.presentation.hotspots = { kind: 'custom', hotspots: [] };
+  coin.presentation.inputRegions = [];
   coin.presentation = {
     visual: { kind: 'image', image: interactableAssetRef('image-main') },
     materialApplication: {
@@ -680,12 +695,12 @@ export function comprehensiveGoldenProject(): AuthoringProject {
       textures: {},
     },
     cursor: null,
-    hotspots: coin.presentation.hotspots,
+    inputRegions: coin.presentation.inputRegions,
   };
   project.interactables.coin = { id: 'coin', label: 'Coin', data: coin };
 
   const dust = defaultInteractableData('Dust');
-  dust.presentation.hotspots = { kind: 'custom', hotspots: [] };
+  dust.presentation.inputRegions = [];
   project.interactables.dust = { id: 'dust', label: 'Dust', data: dust };
   project.interactableInstances.key = defaultInteractableInstanceData('key', 'key', {
     kind: 'room',
@@ -695,44 +710,62 @@ export function comprehensiveGoldenProject(): AuthoringProject {
   project.interactableInstances.dust = defaultInteractableInstanceData('dust', 'dust');
 
   const start = defaultRoomData('Start');
-  start.background = {
-    asset: roomAssetRef('image-main'),
-    materialApplication: emptyMaterialApplication('sprite-material'),
-    fit: 'cover',
-    color: '#101820',
-  };
-  start.description = { markup: 'active-text', source: { kind: 'localized', key: 'room.start' } };
-  start.overlays = [
+  start.stages = [
     {
-      id: 'start-overlay',
-      layout: roomLayoutRef('hud-assets'),
-      condition: { kind: 'always' },
-      visible: true,
-      order: 0,
-    },
-  ];
-  start.placements = [
-    {
-      id: 'key-placement',
-      bounds: { x: 0.1, y: 0.2, width: 0.2, height: 0.2 },
-      presentation: {
-        label: {
-          markup: 'plain',
-          source: { kind: 'lua-expression', source: 'return key_label()' },
-        },
-        layout: roomLayoutRef('hud-inline'),
-        layoutOrder: 1024,
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'background-color',
+            plane: 'world-background',
+            visualColor: '#101820',
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+          },
+          {
+            id: 'background',
+            plane: 'world-background',
+            visual: { kind: 'image', image: roomAssetRef('image-main') },
+            materialApplication: emptyMaterialApplication('sprite-material'),
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+          },
+        ],
       },
     },
   ];
-  start.interactables = [
-    {
-      id: 'key',
-      interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+  start.description = { markup: 'active-text', source: { kind: 'localized', key: 'room.start' } };
+  const startMount = start.stages[0]!;
+  if (!('inline' in startMount)) throw new Error('Golden fixture requires an Inline Stage.');
+  startMount.inline.nodes.push({
+    id: 'start-overlay',
+    plane: 'world-overlay',
+    canvasLayout: {
+      layout: roomLayoutRef('hud-assets'),
+      mode: 'screen',
       condition: { kind: 'always' },
-      placementId: 'key-placement',
-      visible: true,
       order: 0,
+    },
+  });
+  startMount.inline.nodes.push({
+    id: 'key-node',
+    bounds: { x: 192, y: 216, width: 384, height: 216 },
+  });
+  startMount.slotClaims = [
+    {
+      node: ['key-node'],
+      placementId: 'key-placement',
+      label: {
+        markup: 'plain',
+        source: { kind: 'lua-expression', source: 'return key_label()' },
+      },
+      occupants: [
+        {
+          id: 'key',
+          interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+          condition: { kind: 'always' },
+          visible: true,
+        },
+      ],
     },
   ];
   start.exits = [
@@ -808,33 +841,49 @@ export function comprehensiveGoldenProject(): AuthoringProject {
   };
 
   const hall = defaultRoomData('Hall');
-  hall.background = {
-    asset: roomAssetRef('image-main'),
-    materialApplication: emptyMaterialApplication('sprite-material'),
-    fit: 'contain',
-    color: null,
-  };
+  hall.stages = [
+    {
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'background',
+            plane: 'world-background',
+            visual: { kind: 'image', image: roomAssetRef('image-main') },
+            materialApplication: emptyMaterialApplication('sprite-material'),
+            bounds: { x: 240, y: 0, width: 1440, height: 1080 },
+          },
+        ],
+      },
+    },
+  ];
   hall.description = {
     markup: 'plain',
     source: { kind: 'lua-expression', source: 'return hall_description()' },
   };
-  hall.overlays = [
-    {
-      id: 'hall-overlay',
+  const hallMount = hall.stages[0]!;
+  if (!('inline' in hallMount)) throw new Error('Golden fixture requires an Inline Stage.');
+  hallMount.inline.nodes.push({
+    id: 'hall-overlay',
+    plane: 'world-overlay',
+    visible: false,
+    canvasLayout: {
       layout: roomLayoutRef('hud-inline'),
+      mode: 'screen',
       condition: { kind: 'always' },
-      visible: false,
       order: 0,
     },
-  ];
-  hall.placements = [
+  });
+  hallMount.inline.nodes.push({
+    id: 'coin-node',
+    bounds: { x: 1152, y: 648, width: 192, height: 108 },
+  });
+  hallMount.slotClaims = [
     {
-      id: 'coin-placement',
-      bounds: { x: 0.6, y: 0.6, width: 0.1, height: 0.1 },
-      presentation: {
-        label: { markup: 'plain', source: { kind: 'inline', text: 'Coin' } },
-        layout: null,
-      },
+      node: ['coin-node'],
+      placementId: 'coin-placement',
+      label: { markup: 'plain', source: { kind: 'inline', text: 'Coin' } },
     },
   ];
   hall.exits = [
@@ -1764,23 +1813,47 @@ export function interactionProgramGoldenProject(): AuthoringProject {
       inventories: [{ id: 'mail-slot', label: 'Mail Slot' }],
     },
   ];
-  start.hotspots = [
+  const startMount = start.stages?.[0];
+  if (!startMount || !('inline' in startMount)) throw new Error('Expected starting Inline Stage.');
+  const background = startMount.inline.nodes.find((node) => node.id === 'background');
+  const inputRegions = [
     {
       id: 'inspect-door',
-      label: 'Inspect Door',
-      condition: { kind: 'always' },
       inputOrder: 10,
-      highlight: { kind: 'default' },
-      shape: { kind: 'rect', bounds: { x: 0.7, y: 0.1, width: 0.2, height: 0.5 } },
-      target: { kind: 'owner-feature', featureId: 'door' },
+      highlight: { kind: 'default' as const },
+      shape: 'rect' as const,
+      rect: { x: 1344, y: 108, width: 384, height: 540 },
     },
     {
       id: 'north-door',
-      label: 'North Door',
-      condition: { kind: 'always' },
       inputOrder: 20,
-      highlight: { kind: 'none' },
-      shape: { kind: 'rect', bounds: { x: 0.72, y: 0.12, width: 0.16, height: 0.46 } },
+      highlight: { kind: 'none' as const },
+      shape: 'rect' as const,
+      rect: { x: 1382.4, y: 129.6, width: 307.2, height: 496.8 },
+    },
+  ];
+  if (background) background.inputRegions = inputRegions;
+  else
+    startMount.inline.nodes.push({
+      id: 'background',
+      visual: { kind: 'image', image: roomAssetRef('image-main') },
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      plane: 'world-background',
+      sourceUv: { x: 0, y: 0, width: 1, height: 1 },
+      materialApplication: emptyMaterialApplication('sprite-material'),
+      inputRegions,
+    });
+  start.regionBindings = [
+    {
+      slotId: startMount.inline.id,
+      node: { compositionInstances: [], terminal: ['background'] },
+      regionId: 'inspect-door',
+      target: { kind: 'owner-feature', featureId: 'door' },
+    },
+    {
+      slotId: startMount.inline.id,
+      node: { compositionInstances: [], terminal: ['background'] },
+      regionId: 'north-door',
       target: { kind: 'exit', exitId: 'north-exit' },
     },
   ];
@@ -1796,17 +1869,18 @@ export function interactionProgramGoldenProject(): AuthoringProject {
       inventories: [{ id: 'groove', label: 'Key Groove' }],
     },
   ];
-  key.presentation.hotspots = {
-    kind: 'visual-alpha',
-    hotspot: {
+  key.presentation.inputRegions = [
+    {
       id: 'key-alpha',
       label: 'Key',
       condition: { kind: 'always' },
       inputOrder: 0,
       highlight: { kind: 'default' },
       target: { kind: 'owner-feature', featureId: 'surface' },
+      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+      sampleVisualAlpha: true,
     },
-  };
+  ];
   const coin = project.interactables.coin!.data;
   coin.features = [
     {
@@ -1818,32 +1892,29 @@ export function interactionProgramGoldenProject(): AuthoringProject {
       inventories: [],
     },
   ];
-  coin.presentation.hotspots = {
-    kind: 'custom',
-    hotspots: [
-      {
-        id: 'coin-front',
-        label: 'Coin Front',
-        condition: { kind: 'always' },
-        inputOrder: 1,
-        highlight: {
-          kind: 'material',
-          materialApplication: emptyMaterialApplication('hotspot-overlay'),
-        },
-        target: { kind: 'owner-feature', featureId: 'face' },
-        shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.7, height: 0.7 } },
+  coin.presentation.inputRegions = [
+    {
+      id: 'coin-front',
+      label: 'Coin Front',
+      condition: { kind: 'always' },
+      inputOrder: 1,
+      highlight: {
+        kind: 'material',
+        materialApplication: emptyMaterialApplication('hotspot-overlay'),
       },
-      {
-        id: 'coin-center',
-        label: 'Coin Center',
-        condition: { kind: 'always' },
-        inputOrder: 2,
-        highlight: { kind: 'none' },
-        target: { kind: 'owner-feature', featureId: 'face' },
-        shape: { kind: 'rect', bounds: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 } },
-      },
-    ],
-  };
+      target: { kind: 'owner-feature', featureId: 'face' },
+      shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.7, height: 0.7 } },
+    },
+    {
+      id: 'coin-center',
+      label: 'Coin Center',
+      condition: { kind: 'always' },
+      inputOrder: 2,
+      highlight: { kind: 'none' },
+      target: { kind: 'owner-feature', featureId: 'face' },
+      shape: { kind: 'rect', bounds: { x: 0.3, y: 0.3, width: 0.4, height: 0.4 } },
+    },
+  ];
 
   const unlock = defaultVerbData('Unlock');
   unlock.slots = [
@@ -2754,9 +2825,9 @@ export function canonicalExplorationGoldenProject(): AuthoringProject {
   delete project.scenes.vocabulary;
   delete project.dialogues['cue-vocabulary'];
   delete project.materials['layout-decorator-material'];
-  const coinHotspots = project.interactables.coin?.data.presentation.hotspots;
-  if (coinHotspots?.kind === 'custom')
-    coinHotspots.hotspots = coinHotspots.hotspots.map((hotspot) => ({
+  const coinPresentation = project.interactables.coin?.data.presentation;
+  if (coinPresentation)
+    coinPresentation.inputRegions = coinPresentation.inputRegions.map((hotspot) => ({
       ...hotspot,
       highlight: hotspot.highlight.kind === 'material' ? { kind: 'default' } : hotspot.highlight,
     }));
@@ -2771,7 +2842,28 @@ export function canonicalExplorationGoldenProject(): AuthoringProject {
     },
   };
 
-  project.rooms.start!.data.fallbackInteractablePlacementId = 'key-placement';
+  const start = project.rooms.start!.data;
+  const mount = start.stages?.[0];
+  if (!mount || !('inline' in mount)) throw new Error('Expected the inline starting Stage.');
+  const keySlot = mount.inline.nodes.find((node) => node.id === 'key-placement');
+  const dropSurface = {
+    kind: 'canvas-region' as const,
+    bounds: { x: 191, y: 107, width: 2, height: 2 },
+  };
+  if (keySlot) keySlot.dropSurface = dropSurface;
+  else
+    mount.inline.nodes.push({
+      id: 'key-placement',
+      transform: { position: [192, 216, 0] },
+      bounds: { x: 0, y: 0, width: 384, height: 216 },
+      dropSurface,
+    });
+  start.dropSurfaces = [
+    {
+      slotId: mount.inline.id,
+      node: { compositionInstances: [], terminal: ['key-placement'] },
+    },
+  ];
 
   const mutation = defaultSceneData('Exploration Mutation');
   mutation.stage = { kind: 'inherited' };

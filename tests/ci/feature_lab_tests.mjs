@@ -89,11 +89,12 @@ test('Feature Lab HUD preserves world input and presents active Dialogue text', 
     kind: 'inline',
     text: 'The bedroom door is locked. Press the wall button, then try the door again.',
   });
-  assert.equal(workshop.data.hotspots.some((hotspot) => hotspot.id === 'gate-lever-hotspot'), false);
-  const doorHotspot = workshop.data.hotspots.find((hotspot) => hotspot.id === 'east-gate-control-hotspot');
+  assert.equal(workshop.data.regionBindings.some((binding) => binding.regionId === 'gate-lever-hotspot'), false);
+  const doorHotspot = workshop.data.regionBindings.find((binding) => binding.regionId === 'east-gate-control-hotspot');
   assert.deepEqual(doorHotspot?.target, { kind: 'exit', exitId: 'east-gate' });
-  assert.equal(gateLever.data.presentation.hotspots.kind, 'visual-alpha');
-  assert.deepEqual(gateLever.data.presentation.hotspots.hotspot.target, { kind: 'owner' });
+  assert.equal(gateLever.data.presentation.inputRegions.length, 1);
+  assert.equal(gateLever.data.presentation.inputRegions[0].sampleVisualAlpha, true);
+  assert.deepEqual(gateLever.data.presentation.inputRegions[0].target, { kind: 'owner' });
 });
 
 test('validator rejects duplicate IDs, broken references, invalid statuses, and non-UTC timestamps', async () => {

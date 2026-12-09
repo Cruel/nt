@@ -139,23 +139,15 @@ nlohmann::json focused_room_document()
           {"hotspotCursor", "pointer"},
           {"named", nlohmann::json::array()}}},
         {"world",
-         {{"presentationSpace",
-           {{"size", {{"width", 1920.0}, {"height", 1080.0}}},
-            {"bounds", nullptr},
-            {"edgePolicy", "contain"},
-            {"view",
-             {{"center", {{"x", 960.0}, {"y", 540.0}}}, {"zoom", 1.0}, {"rotationDegrees", 0.0}}}}},
-          {"anchors", nlohmann::json::array()},
-          {"background",
-           {{"assetId", nullptr}, {"materialId", nullptr}, {"fit", "cover"}, {"color", nullptr}}},
-          {"placements", nlohmann::json::array()},
-          {"persistentCharacters", nlohmann::json::array()},
+         {{"placements", nlohmann::json::array()},
           {"cast", nlohmann::json::array()},
           {"interactables", nlohmann::json::array()},
-          {"props", nlohmann::json::array()},
-          {"environments", nlohmann::json::array()},
           {"overlays", nlohmann::json::array()},
-          {"hotspots", nlohmann::json::array()}}},
+          {"inputRegions", nlohmann::json::array()}}},
+        {"spatial",
+         {{"stages", nlohmann::json::array()},
+          {"mounts", nlohmann::json::array()},
+          {"roomStageMounts", {{"foyer", nlohmann::json::array()}}}}},
         {"layouts", nlohmann::json::array()},
         {"ui",
          {{"description", {{"markup", "plain"}, {"source", {{"kind", "resolved"}, {"text", ""}}}}},
@@ -183,14 +175,12 @@ TEST_CASE("focused Room decoder admits the strict native contract")
     CHECK_FALSE(decode_editor_room_preview_document_text(open.dump()));
 }
 
-TEST_CASE("focused Room spatial stack distinguishes empty explicit and implicit Canvas")
+TEST_CASE("focused Room spatial stack requires explicit ordered mounts")
 {
     auto document = focused_room_document();
-    auto implicit = decode_editor_room_preview_document_text(document.dump());
-    REQUIRE(implicit);
-    CHECK_FALSE(implicit.value().spatial);
-    document["spatial"] = {{"stages", nlohmann::json::array()},
-                           {"mounts", nlohmann::json::array()}};
+    auto implicit = document;
+    implicit.erase("spatial");
+    CHECK_FALSE(decode_editor_room_preview_document_text(implicit.dump()));
     auto empty = decode_editor_room_preview_document_text(document.dump());
     REQUIRE(empty);
     REQUIRE(empty.value().spatial);
@@ -205,12 +195,19 @@ TEST_CASE("focused Room spatial stack distinguishes empty explicit and implicit 
     document["spatial"]["mounts"] =
         nlohmann::json::array({{{"slotId", "back"}, {"stageId", "canvas"}},
                                {{"slotId", "front"}, {"stageId", "canvas"}}});
+    document["spatial"]["roomStageMounts"]["foyer"] = nlohmann::json::parse(R"([
+        {"slotId":"back","stage":{"kind":"stage","id":"canvas"}},
+        {"slotId":"front","stage":{"kind":"stage","id":"canvas"}}
+    ])");
     auto stacked = decode_editor_room_preview_document_text(document.dump());
     REQUIRE(stacked);
     REQUIRE(stacked.value().spatial->mounts.size() == 2);
     CHECK(stacked.value().spatial->mounts[0].slot.text() == "back");
     CHECK(stacked.value().spatial->mounts[1].slot.text() == "front");
     auto invalid = document;
+    std::swap(invalid["spatial"]["mounts"][0], invalid["spatial"]["mounts"][1]);
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
     invalid["spatial"]["mounts"][1]["slotId"] = "back";
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
     invalid = document;
@@ -237,25 +234,6 @@ TEST_CASE("focused Room decoder carries raster Animation Visual resources")
          {"defaultMotionId", "fall"},
          {"motions", motions}},
     });
-    document["world"]["environments"] = nlohmann::json::array(
-        {{{"environmentId", "rain"},
-          {"condition", {{"kind", "always"}}},
-          {"visual",
-           {{"kind", "animation"},
-            {"animationId", "rain"},
-            {"motionId", nullptr},
-            {"playback", nullptr}}},
-          {"materialId", "rain-material"},
-          {"materialParameters", nlohmann::json::array()},
-          {"materialTextures", nlohmann::json::array()},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"plane", "world-overlay"},
-          {"order", 2},
-          {"clock", "unscaled-presentation"},
-          {"scrollPerSecond", {{"x", 0.0}, {"y", 0.0}}},
-          {"opacity", 1.0},
-          {"visible", true}}});
-
     document["world"]["placements"] =
         nlohmann::json::array({{{"id", "place"},
                                 {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
@@ -298,25 +276,17 @@ TEST_CASE("focused Room decoder carries raster Animation Visual resources")
     CHECK(animation.motions.front().frames[1].asset_id == "rain-b");
     CHECK(animation.motions.front().frames[1].duration_ms == 125);
 
-    REQUIRE(result.value().world.environments.size() == 1);
-    const auto& environment = result.value().world.environments.front();
-    REQUIRE(environment.visual);
-    CHECK(environment.visual->kind == "animation");
-    CHECK(environment.visual->resource_id == "rain");
-    CHECK_FALSE(environment.visual->motion_id);
-    CHECK(environment.clock == "unscaled-presentation");
-
     SECTION("semantic playback policy and markers are strict reconstructible inputs")
     {
         document["world"]["animations"][0]["motions"][0]["markers"] =
             nlohmann::json::array({{{"id", "settled"}, {"timeMs", 75}}});
-        auto& policy = document["world"]["environments"][0]["visual"]["playback"];
+        auto& policy = document["world"]["interactables"][0]["visual"]["playback"];
         policy = {
             {"repeat", "once"}, {"rate", 2.0}, {"clock", "gameplay"}, {"initialMarker", "settled"}};
         auto selected = decode_editor_room_preview_document_text(document.dump());
         REQUIRE(selected);
-        REQUIRE(selected.value().world.environments.front().visual->playback);
-        CHECK(selected.value().world.environments.front().visual->playback->initial_marker ==
+        REQUIRE(selected.value().world.interactables.front().visual->playback);
+        CHECK(selected.value().world.interactables.front().visual->playback->initial_marker ==
               "settled");
         policy["initialMarker"] = "missing";
         CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
@@ -327,9 +297,9 @@ TEST_CASE("focused Room decoder carries raster Animation Visual resources")
         policy["elapsedMs"] = 3;
         CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
         policy.erase("elapsedMs");
-        document["world"]["environments"][0]["visual"].erase("playback");
+        document["world"]["interactables"][0]["visual"].erase("playback");
         CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
-        document["world"]["environments"][0]["visual"]["playback"] = nullptr;
+        document["world"]["interactables"][0]["visual"]["playback"] = nullptr;
         document["world"]["animations"][0]["motions"][0].erase("markers");
         CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
     }
@@ -358,8 +328,6 @@ TEST_CASE("focused Room decoder carries raster Animation Visual resources")
         rejects("/world/animations/0/motions", nlohmann::json::array({motions[0], motions[0]}));
         rejects("/world/animations", nlohmann::json::array({document["world"]["animations"][0],
                                                             document["world"]["animations"][0]}));
-        rejects("/world/environments/0/visual/animationId", "missing");
-        rejects("/world/environments/0/visual/motionId", "missing");
         rejects("/world/interactables/0/visual/animationId", "missing");
         rejects("/world/interactables/0/visual/motionId", "missing");
         auto replaced = document;
@@ -385,18 +353,23 @@ TEST_CASE("focused Room decoder enforces exact Material integer literals")
     };
 
     auto boundary = focused_room_document();
-    boundary["world"]["background"]["materialId"] = "indexed";
-    boundary["world"]["background"]["materialParameters"] =
+    boundary["world"]["interactables"] = nlohmann::json::parse(R"([{
+        "occurrenceId":"key-instance","interactableId":"key","condition":{"kind":"always"},
+        "placementId":"key-placement","visual":null,"materialId":"indexed",
+        "materialParameters":[],"materialTextures":[],"enabled":true,"visible":true,
+        "occurrenceVisible":true,"order":0
+    }])");
+    boundary["world"]["interactables"][0]["materialParameters"] =
         nlohmann::json::array({parameter(noveltea::core::compiled::material_int_exact_limit)});
     CHECK(decode_editor_room_preview_document_text(boundary.dump()));
 
     auto overflow = boundary;
-    overflow["world"]["background"]["materialParameters"] =
+    overflow["world"]["interactables"][0]["materialParameters"] =
         nlohmann::json::array({parameter(noveltea::core::compiled::material_int_exact_limit + 1)});
     CHECK_FALSE(decode_editor_room_preview_document_text(overflow.dump()));
 
     auto underflow = boundary;
-    underflow["world"]["background"]["materialParameters"] =
+    underflow["world"]["interactables"][0]["materialParameters"] =
         nlohmann::json::array({parameter(-noveltea::core::compiled::material_int_exact_limit - 1)});
     CHECK_FALSE(decode_editor_room_preview_document_text(underflow.dump()));
 }
@@ -460,7 +433,7 @@ TEST_CASE("focused Room decoder admits project-file composition and rejects Asse
     CHECK_FALSE(decode_editor_room_preview_document_text(obsolete.dump()));
 }
 
-TEST_CASE("focused Room decoder carries cursor settings and projected Hotspots")
+TEST_CASE("focused Room decoder carries cursor settings and rejects retired Room Hotspots")
 {
     auto document = focused_room_document();
     document["cursors"]["hotspotCursor"] = "inspect";
@@ -471,6 +444,11 @@ TEST_CASE("focused Room decoder carries cursor settings and projected Hotspots")
                                 {"height", 24},
                                 {"hotspotX", 2},
                                 {"hotspotY", 3}}});
+    auto result = decode_editor_room_preview_document_text(document.dump());
+    REQUIRE(result);
+    CHECK(result.value().cursors.hotspot_cursor == "inspect");
+    REQUIRE(result.value().cursors.named.size() == 1);
+    CHECK(result.value().cursors.named.front().id == "inspect");
     document["world"]["hotspots"] = nlohmann::json::array(
         {{{"ownerKind", "room"},
           {"occurrenceId", nullptr},
@@ -489,51 +467,7 @@ TEST_CASE("focused Room decoder carries cursor settings and projected Hotspots")
           {"sourceHeight", 1080},
           {"placementId", nullptr}}});
 
-    auto result = decode_editor_room_preview_document_text(document.dump());
-    REQUIRE(result);
-    CHECK(result.value().cursors.hotspot_cursor == "inspect");
-    REQUIRE(result.value().cursors.named.size() == 1);
-    CHECK(result.value().cursors.named.front().id == "inspect");
-    REQUIRE(result.value().world.hotspots.size() == 1);
-    const auto& hotspot = result.value().world.hotspots.front();
-    CHECK(hotspot.owner_kind == "room");
-    CHECK(hotspot.hotspot_id == "desk");
-    CHECK(hotspot.cursor == "inspect");
-    CHECK(hotspot.target.kind == "room-feature");
-    REQUIRE(hotspot.target.secondary_id);
-    CHECK(*hotspot.target.secondary_id == "desk");
-    REQUIRE(hotspot.bounds);
-    CHECK(hotspot.bounds->x == 0.1);
-}
-
-TEST_CASE("focused Room decoder admits inert Hotspot targets")
-{
-    auto document = focused_room_document();
-    document["world"]["hotspots"] = nlohmann::json::array(
-        {{{"ownerKind", "room"},
-          {"occurrenceId", nullptr},
-          {"ownerId", "foyer"},
-          {"hotspotId", "draft"},
-          {"label", "Draft"},
-          {"condition", {{"kind", "always"}}},
-          {"inputOrder", 0},
-          {"shape",
-           {{"kind", "rect"},
-            {"bounds", {{"x", 0.1}, {"y", 0.2}, {"width", 0.3}, {"height", 0.4}}}}},
-          {"target", {{"kind", "none"}}},
-          {"cursor", "pointer"},
-          {"sourceAssetId", "room-image"},
-          {"sourceWidth", 1920},
-          {"sourceHeight", 1080},
-          {"placementId", nullptr}}});
-
-    auto result = decode_editor_room_preview_document_text(document.dump());
-    REQUIRE(result);
-    REQUIRE(result.value().world.hotspots.size() == 1);
-    const auto& hotspot = result.value().world.hotspots.front();
-    CHECK(hotspot.target.kind == "none");
-    CHECK(hotspot.target.primary_id.empty());
-    CHECK_FALSE(hotspot.target.secondary_id);
+    CHECK_FALSE(decode_editor_room_preview_document_text(document.dump()));
 }
 
 TEST_CASE("focused Room decoder preserves inert additive Interactable Input Regions",
@@ -554,7 +488,7 @@ TEST_CASE("focused Room decoder preserves inert additive Interactable Input Regi
                                 {"occurrenceVisible", true},
                                 {"order", 0}}});
     const nlohmann::json bounds{{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}};
-    document["world"]["hotspots"] = nlohmann::json::array(
+    document["world"]["inputRegions"] = nlohmann::json::array(
         {{{"ownerKind", "interactable"},
           {"occurrenceId", "key-instance"},
           {"ownerId", "key"},
@@ -562,7 +496,6 @@ TEST_CASE("focused Room decoder preserves inert additive Interactable Input Regi
           {"label", "Draft"},
           {"condition", {{"kind", "always"}}},
           {"inputOrder", 3},
-          {"shape", {{"kind", "rect"}, {"bounds", bounds}}},
           {"target", {{"kind", "none"}}},
           {"cursor", "pointer"},
           {"sourceAssetId", "key-image"},
@@ -592,17 +525,20 @@ TEST_CASE("focused Room decoder preserves inert additive Interactable Input Regi
     CHECK_FALSE(lowered.admits_input);
     CHECK(lowered.polygon.size() == 3);
     auto invalid = document;
-    invalid["world"]["hotspots"][0]["inputRegion"]["maskIndex"] = 0;
+    invalid["world"]["inputRegions"][0]["inputRegion"]["maskIndex"] = 0;
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
     invalid = document;
-    invalid["world"]["hotspots"][0]["inputRegion"]["hitTolerance"] = -1;
+    invalid["world"]["inputRegions"][0]["inputRegion"]["hitTolerance"] = -1;
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
     invalid = document;
-    invalid["world"]["hotspots"][0]["inputRegion"]["polygon"][1]["x"] = 2;
+    invalid["world"]["inputRegions"][0]["inputRegion"]["polygon"][1]["x"] = 2;
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
     invalid = document;
-    invalid["world"]["hotspots"][0]["inputRegion"]["shape"]["motionTracks"] =
+    invalid["world"]["inputRegions"][0]["inputRegion"]["shape"]["motionTracks"] =
         nlohmann::json::array({{{"motionId", "invalid"}, {"keyframes", nlohmann::json::array()}}});
+    CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
+    invalid = document;
+    invalid["world"]["inputRegions"][0].erase("inputRegion");
     CHECK_FALSE(decode_editor_room_preview_document_text(invalid.dump()));
 }
 
@@ -1660,7 +1596,7 @@ TEST_CASE("typed debug snapshot encoder has stable external shape")
          .inventory = inventory_ref,
          .effective_room = room_id.value(),
          .display_name = "Key",
-         .presentation = {.hotspots = compiled::CustomInteractableHotspots{}},
+         .presentation = {},
          .quantity = 1,
          .stackable = false,
          .enabled = true,

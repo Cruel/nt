@@ -598,6 +598,9 @@ void compact_spatial_reference(Json& value, std::string_view family)
 
 void compact_spatial_fields(Json& value, std::string_view field, bool room_mount)
 {
+    // The inline definition is a Stage source tree, not mount metadata.
+    if (room_mount && field == "inline")
+        room_mount = false;
     // Composition values are polymorphic, even when an input or payload field
     // happens to have the same name as a statically typed spatial reference.
     if (!room_mount &&
@@ -608,15 +611,10 @@ void compact_spatial_fields(Json& value, std::string_view field, bool room_mount
             compact_spatial_reference(value, "stages");
     } else {
         static const std::map<std::string_view, std::string_view> references{
-            {"composition", "compositions"},
-            {"image", "assets"},
-            {"animation", "animations"},
-            {"texture", "assets"},
-            {"alphaMask", "assets"},
-            {"layout", "layouts"},
-            {"room", "rooms"},
-            {"material", "materials"},
-            {"source", "assets"},
+            {"composition", "compositions"}, {"image", "assets"},       {"animation", "animations"},
+            {"texture", "assets"},           {"alphaMask", "assets"},   {"mask", "assets"},
+            {"layout", "layouts"},           {"room", "rooms"},         {"character", "characters"},
+            {"track", "motion-tracks"},      {"material", "materials"}, {"source", "assets"},
         };
         if (const auto target = references.find(field); target != references.end())
             compact_spatial_reference(value, target->second);
@@ -1421,6 +1419,15 @@ RoomSession::stage_new_record(const std::filesystem::path& project_root, std::st
                 }
             } else if (data.contains("kind") && family != "assets") {
                 data.erase("kind");
+                if (family == "rooms") {
+                    // The equality proof below rejects any non-default
+                    // compatibility data removed from an effective record.
+                    for (const auto* field :
+                         {"background", "presentationSpace", "anchors", "overlays", "cast",
+                          "interactables", "fallbackInteractablePlacementId", "props",
+                          "environments", "placements", "hotspots"})
+                        data.erase(field);
+                }
                 converted_effective_record = true;
             }
         }
@@ -2658,7 +2665,8 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
         std::set<std::tuple<std::string, std::string, std::string>> diagnostic_keys;
         for (const auto& diagnostic : result.diagnostics)
             diagnostic_keys.emplace(diagnostic.code, diagnostic.path, diagnostic.severity);
-        for (const auto& family : {"rooms/", "maps/", "interactables/"}) {
+        for (const auto& family :
+             {"rooms/", "maps/", "interactables/", "stages/", "compositions/"}) {
             // Ordered prefix ranges avoid scanning unrelated normalized
             // records; diagnostic publication still visits cached owners.
             for (auto it = validation_normalized_records_.lower_bound(family);
@@ -5029,7 +5037,7 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
             add(family + "/" + id, "/");
             add("editor", "/recordMetadata/" + family + "/" + id);
             if (!dirty_instance_ids.empty() && (family == "rooms" || family == "interactables")) {
-                // The Room editor owns exact Instances by placement, not only
+                // The Room editor owns exact Instances by Stage slot claim, not only
                 // by their runtime world location. Those may intentionally
                 // differ (e.g. a staged lever placed in Scene Director while
                 // its gameplay location is another Room). Include current and
@@ -5042,21 +5050,31 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                             return;
                         const auto room = Json::parse(source);
                         if (!room.is_object() || !room.contains("data") ||
-                            !room.at("data").is_object() ||
-                            !room.at("data").contains("interactables") ||
-                            !room.at("data").at("interactables").is_array())
+                            !room.at("data").is_object() || !room.at("data").contains("stages") ||
+                            !room.at("data").at("stages").is_array())
                             return;
-                        for (const auto& placed :
-                             room.at("data").at("interactables").array_range()) {
-                            if (!placed.is_object() || !placed.contains("interactable"))
+                        for (const auto& mount : room.at("data").at("stages").array_range()) {
+                            if (!mount.is_object() || !mount.contains("slotClaims") ||
+                                !mount.at("slotClaims").is_array())
                                 continue;
-                            const auto& target = placed.at("interactable");
-                            if (!target.is_object() || !target.contains("$ref") ||
-                                !target.at("$ref").is_object() ||
-                                !target.at("$ref").contains("id") ||
-                                !target.at("$ref").at("id").is_string())
-                                continue;
-                            room_placements.insert(target.at("$ref").at("id").as<std::string>());
+                            for (const auto& claim : mount.at("slotClaims").array_range()) {
+                                if (!claim.is_object() || !claim.contains("occupants") ||
+                                    !claim.at("occupants").is_array())
+                                    continue;
+                                for (const auto& occupant : claim.at("occupants").array_range()) {
+                                    if (!occupant.is_object() || !occupant.contains("interactable"))
+                                        continue;
+                                    const auto& target = occupant.at("interactable");
+                                    if (target.is_string())
+                                        room_placements.insert(target.as<std::string>());
+                                    else if (target.is_object() && target.contains("$ref") &&
+                                             target.at("$ref").is_object() &&
+                                             target.at("$ref").contains("id") &&
+                                             target.at("$ref").at("id").is_string())
+                                        room_placements.insert(
+                                            target.at("$ref").at("id").as<std::string>());
+                                }
+                            }
                         }
                     };
                     const auto room_owner = "rooms/" + id;
@@ -5064,6 +5082,8 @@ ProjectSession::resolve_save_units(const std::vector<std::string>& save_unit_ids
                         const auto room = found->second->snapshot();
                         collect(room.source_json);
                         collect(room.baseline_json);
+                        collect(room.normalized_json);
+                        collect(room.normalized_baseline_json);
                     } else {
                         // In a cold Project session the Room might not have
                         // been inspected yet. Resolve its native record once
@@ -7824,11 +7844,14 @@ RoomSessionResult RoomSession::patch(std::uint64_t expected_working_revision,
                     }
                     return false;
                 };
-                if (room_mount || (spatial_node && !contract_value(concrete.path))) {
+                const bool inline_node =
+                    room_mount && concrete.path.find("/inline/") != std::string::npos;
+                if ((room_mount && !inline_node) ||
+                    ((spatial_node || inline_node) && !contract_value(concrete.path))) {
                     auto replacement = Json::parse(concrete.value_json);
                     compact_spatial_fields(replacement,
                                            concrete.path.substr(concrete.path.rfind('/') + 1),
-                                           room_mount);
+                                           room_mount && !inline_node);
                     concrete.value_json = replacement.to_string();
                 }
             }

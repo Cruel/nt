@@ -60,13 +60,8 @@ struct DynamicInteractableMotionOccurrence {
     InteractableInstanceId interactable;
     bool operator==(const DynamicInteractableMotionOccurrence&) const = default;
 };
-struct FallbackInteractableMotionOccurrence {
-    InteractableInstanceId interactable;
-    bool operator==(const FallbackInteractableMotionOccurrence&) const = default;
-};
 using InteractableMotionOperationOccurrence =
-    std::variant<RoomInteractableEntryId, DynamicInteractableMotionOccurrence,
-                 FallbackInteractableMotionOccurrence>;
+    std::variant<RoomInteractableEntryId, DynamicInteractableMotionOccurrence>;
 struct InteractableMotionOperationTarget {
     InteractableInstanceId interactable;
     compiled::RoomPlacementRef placement;

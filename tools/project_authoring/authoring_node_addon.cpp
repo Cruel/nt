@@ -1118,6 +1118,12 @@ napi_value call(napi_env env, napi_callback_info info)
             result["textOverlays"] = as_object(prepared.text_overlays);
             result["shaderOverlays"] = as_object(prepared.shader_overlays);
             result["localizedAssets"] = as_object(prepared.localized_assets);
+            if (prepared.inline_stage_origin) {
+                Json origin = Json::object();
+                origin["room"] = prepared.inline_stage_origin->room;
+                origin["local"] = prepared.inline_stage_origin->local;
+                result["inlineStageOrigin"] = std::move(origin);
+            }
             result["diagnostics"] =
                 Json::parse(
                     noveltea::authoring::validation_result_json(

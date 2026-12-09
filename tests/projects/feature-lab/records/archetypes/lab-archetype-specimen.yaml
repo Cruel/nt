@@ -4,18 +4,20 @@ data:
   instanceKind: interactable
   overrides:
     /data/displayName: Archetype specimen
-    /data/presentation/hotspots:
-      hotspot:
+    /data/presentation/inputRegions:
+      - id: archetype-backed
         condition:
           kind: always
         highlight:
           kind: default
-        id: archetype-backed
         inputOrder: 0
         label: Archetype-backed specimen
         target:
           kind: owner
-      kind: visual-alpha
+        shape:
+          kind: rect
+          bounds: {x: 0, "y": 0, width: 1, height: 1}
+        sampleVisualAlpha: true
     /data/presentation/visual:
       image:
         $ref:

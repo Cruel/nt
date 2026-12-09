@@ -8,16 +8,20 @@ function projectWithRoom() {
   const project = createAuthoringProject({ id: 'structured-localization', name: 'Structured' });
   const room = defaultRoomData('Foyer');
   room.description = inlineTextContent('A quiet foyer.');
-  room.placements = [
+  room.stages = [
     {
-      id: 'door',
-      bounds: { x: 0, y: 0, width: 0.2, height: 0.3 },
-      presentation: { label: inlineTextContent('Door', 'plain'), layout: null },
-    },
-    {
-      id: 'window',
-      bounds: { x: 0.5, y: 0, width: 0.2, height: 0.3 },
-      presentation: { label: inlineTextContent('Window', 'plain'), layout: null },
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          { id: 'door', bounds: { x: 0, y: 0, width: 200, height: 300 } },
+          { id: 'window', bounds: { x: 500, y: 0, width: 200, height: 300 } },
+        ],
+      },
+      slotClaims: [
+        { node: ['door'], placementId: 'door', label: inlineTextContent('Door', 'plain') },
+        { node: ['window'], placementId: 'window', label: inlineTextContent('Window', 'plain') },
+      ],
     },
   ];
   project.rooms.foyer = { id: 'foyer', label: 'Editor-only room label', data: room };
@@ -40,12 +44,12 @@ describe('structured localization Messages', () => {
 
   it('uses nested semantic IDs so reordering structured records does not change Message identity', () => {
     const project = projectWithRoom();
-    const doorPath = '/rooms/foyer/data/placements/@door/presentation/label';
+    const doorPath = '/rooms/foyer/data/stages/@default/slotClaims/@door/label';
     const before = structuredMessageForPath(project, doorPath);
     expect(before?.source).toBe('Door');
 
     const reordered = structuredClone(project);
-    reordered.rooms.foyer!.data.placements.reverse();
+    reordered.rooms.foyer!.data.stages[0]!.slotClaims!.reverse();
     const after = structuredMessageForPath(reordered, doorPath);
     expect(after?.id).toBe(before?.id);
   });

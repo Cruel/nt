@@ -5,6 +5,7 @@ import {
 } from '@/commands/speculative-gesture';
 import { useCommandStore } from '@/commands/command-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { spatialEditSaveUnit } from '@/project/spatial-edit-owner';
 import { useProjectStore } from '@/project/project-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { buildMotionTrackDetailTab } from '@/workbench/editor-registry';
@@ -861,7 +862,10 @@ export function MotionTrackTimeline({
   const disabled = !edit || busy || !!referenced;
   useEffect(() => {
     const unregister = registerSpeculativeQueue({
-      saveUnitId: recordSaveUnitId(owner.collection, owner.id),
+      saveUnitId:
+        owner.collection === 'motion-tracks'
+          ? recordSaveUnitId(owner.collection, owner.id)
+          : spatialEditSaveUnit(owner.collection, owner.id),
       pending: () => !!pending.current,
       flush: async () => {
         await pending.current;

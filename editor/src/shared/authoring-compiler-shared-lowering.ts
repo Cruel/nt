@@ -10,7 +10,13 @@ import type {
   CompiledText,
   StageNodeWire,
 } from './project-schema/compiled-project';
-import type { StageNodeData } from './project-schema/authoring-spatial';
+import {
+  normalizeInlineStage,
+  roomStageIdentity,
+  roomStageSlotId,
+  type StageData,
+  type StageNodeData,
+} from './project-schema/authoring-spatial';
 import type { MotionTrackData } from './project-schema/authoring-motion-tracks';
 import {
   COMPILED_PROJECT_SCHEMA,
@@ -269,46 +275,6 @@ function compileInteractableHotspotTarget(target: InteractableHotspotTarget) {
   return { kind: 'subject' as const, subject: compileInteractionSubject(target.subject) };
 }
 
-function compileInteractableHotspots(
-  definition: InteractableData['presentation']['hotspots'],
-): SharedInteractableDefinition['presentation']['hotspots'] {
-  if (definition.kind === 'none') return { kind: 'none' };
-  if (definition.kind === 'visual-alpha')
-    return {
-      kind: 'visual-alpha',
-      hotspot: {
-        ...definition.hotspot,
-        cursor: null,
-        condition: compileCondition(definition.hotspot.condition),
-        highlight: compileHighlight(definition.hotspot.highlight),
-        target: compileInteractableHotspotTarget(definition.hotspot.target),
-      },
-    };
-  return {
-    kind: 'custom',
-    hotspots: definition.hotspots.map((hotspot) => ({
-      id: hotspot.id,
-      label: hotspot.label,
-      condition: compileCondition(hotspot.condition),
-      inputOrder: hotspot.inputOrder,
-      highlight: compileHighlight(hotspot.highlight),
-      cursor: hotspot.cursor ?? null,
-      target: compileInteractableHotspotTarget(hotspot.target),
-      shape: {
-        kind: 'rect',
-        bounds: { ...hotspot.shape.bounds },
-        motionTracks: (hotspot.shape.motionTracks ?? []).map((track) => ({
-          motionId: track.motionId,
-          keyframes: track.keyframes.map((keyframe) => ({
-            ...keyframe,
-            bounds: { ...keyframe.bounds },
-          })),
-        })),
-      },
-    })),
-  };
-}
-
 function compileInteractableInputRegions(
   regions: NonNullable<InteractableData['presentation']['inputRegions']>,
 ) {
@@ -446,7 +412,13 @@ export function lowerSpatialAuthoringProject(
   project: AuthoringProject,
 ): Pick<
   CompiledProjectWire,
-  'stages' | 'compositions' | 'roomStageMounts' | 'roomDropSurfaces' | 'motionTracks'
+  | 'stages'
+  | 'compositions'
+  | 'roomStageMounts'
+  | 'roomDropSurfaces'
+  | 'roomArchetypeStageMounts'
+  | 'roomArchetypeDropSurfaces'
+  | 'motionTracks'
 > {
   type AuthoredSignal = NonNullable<NonNullable<StageNodeData['inputRegion']>['signal']>;
   const lowerSignal = (signal: AuthoredSignal) => ({
@@ -519,6 +491,7 @@ export function lowerSpatialAuthoringProject(
       inputRegion,
       inputRegions,
       layoutSurface,
+      canvasLayout,
       dropSurface,
       text,
       composition,
@@ -529,6 +502,18 @@ export function lowerSpatialAuthoringProject(
     } = node;
     return {
       ...common,
+      ...(canvasLayout
+        ? {
+            canvasLayout: {
+              layout: { kind: 'layout' as const, id: canvasLayout.layout.$ref.id },
+              mode: canvasLayout.mode,
+              ...(canvasLayout.order !== undefined ? { order: canvasLayout.order } : {}),
+              ...(canvasLayout.condition
+                ? { condition: compileCondition(canvasLayout.condition) }
+                : {}),
+            },
+          }
+        : {}),
       ...(text
         ? {
             text: {
@@ -612,7 +597,7 @@ export function lowerSpatialAuthoringProject(
       ...(children ? { children: children.map(lowerNode) } : {}),
     };
   };
-  const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => {
+  const lowerStage = (id: string, data: StageData) => {
     const { kind: _kind, nodes, motionTracks, cast, ...rest } = data;
     return {
       id,
@@ -629,7 +614,8 @@ export function lowerSpatialAuthoringProject(
         : {}),
       ...(motionTracks?.length ? { motionTracks: motionTracks.map(lowerTrack) } : {}),
     };
-  });
+  };
+  const stages = sortedEntries(project.stages ?? {}).map(([id, { data }]) => lowerStage(id, data));
   const compositions = sortedEntries(project.compositions ?? {}).map(([id, { data }]) => ({
     id,
     nodes: data.nodes.map(lowerNode),
@@ -652,17 +638,81 @@ export function lowerSpatialAuthoringProject(
   });
   const roomStageMounts: NonNullable<CompiledProjectWire['roomStageMounts']> = {};
   const roomDropSurfaces: NonNullable<CompiledProjectWire['roomDropSurfaces']> = {};
-  for (const [id, record] of sortedEntries(project.rooms)) {
-    const data = parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
-    if (data?.dropSurfaces !== undefined) roomDropSurfaces[id] = data.dropSurfaces;
+  const roomArchetypeStageMounts: NonNullable<CompiledProjectWire['roomArchetypeStageMounts']> = {};
+  const roomArchetypeDropSurfaces: NonNullable<CompiledProjectWire['roomArchetypeDropSurfaces']> =
+    {};
+  const lowerRoomStack = (
+    id: string,
+    data: ReturnType<typeof parseRoomData>,
+    archetype: boolean,
+  ) => {
+    const mounts = archetype ? roomArchetypeStageMounts : roomStageMounts;
+    const drops = archetype ? roomArchetypeDropSurfaces : roomDropSurfaces;
+    const base = archetype ? `/archetypes/${id}/configuration` : `/rooms/${id}/data`;
+    if (data?.dropSurfaces !== undefined) drops[id] = data.dropSurfaces;
     if (data?.stages !== undefined)
-      roomStageMounts[id] = data.stages.map((mount) => ({
-        slotId: mount.slotId,
-        stage: { kind: 'stage', id: mount.stage.$ref.id },
-        ...(mount.camera !== undefined ? { camera: mount.camera } : {}),
-        ...(mount.slotClaims !== undefined ? { slotClaims: mount.slotClaims } : {}),
-        ...(mount.signalBindings?.length ? { signalBindings: mount.signalBindings } : {}),
-      }));
+      mounts[id] = data.stages.map((mount) => {
+        const stageId =
+          archetype && 'inline' in mount
+            ? `archetype:${id}:${mount.inline.id}`
+            : roomStageIdentity(id, mount);
+        if ('inline' in mount) stages.push(lowerStage(stageId, normalizeInlineStage(mount.inline)));
+        return {
+          slotId: roomStageSlotId(mount),
+          stage: { kind: 'stage' as const, id: stageId },
+          ...(mount.camera !== undefined ? { camera: mount.camera } : {}),
+          ...(mount.slotClaims !== undefined
+            ? {
+                slotClaims: mount.slotClaims.map(({ occupants, label, ...claim }) => ({
+                  ...claim,
+                  ...(label
+                    ? {
+                        label: compileMessageText(
+                          project,
+                          label,
+                          `${base}/stages/@${roomStageSlotId(mount)}/slotClaims/@${claim.placementId}/label`,
+                        ),
+                      }
+                    : {}),
+                  ...(occupants
+                    ? {
+                        occupants: occupants.map((occupant) => ({
+                          ...occupant,
+                          interactable: {
+                            kind: 'interactable' as const,
+                            id: occupant.interactable.$ref.id,
+                          },
+                          condition: compileCondition(occupant.condition),
+                        })),
+                      }
+                    : {}),
+                })),
+              }
+            : {}),
+          ...(mount.signalBindings?.length ? { signalBindings: mount.signalBindings } : {}),
+          ...(data.regionBindings?.some((binding) => binding.slotId === roomStageSlotId(mount))
+            ? {
+                regionBindings: data.regionBindings
+                  .filter((binding) => binding.slotId === roomStageSlotId(mount))
+                  .map(({ slotId: _slot, target, ...binding }) => ({
+                    ...binding,
+                    target: compileRoomHotspotTarget(target),
+                  })),
+              }
+            : {}),
+        };
+      });
+  };
+  for (const [id, record] of sortedEntries(project.rooms))
+    lowerRoomStack(
+      id,
+      parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data),
+      false,
+    );
+  for (const [id, record] of sortedEntries(project.archetypes)) {
+    const configuration = resolveArchetypeConfiguration(project, id);
+    if (record.data.instanceKind === 'room' && configuration)
+      lowerRoomStack(id, parseRoomData(configuration.data), true);
   }
   return {
     ...(stages.length ? { stages } : {}),
@@ -670,6 +720,8 @@ export function lowerSpatialAuthoringProject(
     ...(motionTracks.length ? { motionTracks } : {}),
     ...(Object.keys(roomStageMounts).length ? { roomStageMounts } : {}),
     ...(Object.keys(roomDropSurfaces).length ? { roomDropSurfaces } : {}),
+    ...(Object.keys(roomArchetypeStageMounts).length ? { roomArchetypeStageMounts } : {}),
+    ...(Object.keys(roomArchetypeDropSurfaces).length ? { roomArchetypeDropSurfaces } : {}),
   };
 }
 
@@ -1282,115 +1334,10 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         return compileConcreteOwnerContracts(project, inherited, record.localProperties ?? []);
       })(),
       displayName: compileStructuredString(data.displayName, `/rooms/${id}/data/displayName`),
-      background: {
-        asset: assetRef(data.background.asset),
-        ...compileMaterialApplication(data.background.materialApplication),
-        fit: data.background.fit,
-        color: data.background.color,
-      },
       description: compileText(data.description, `/rooms/${id}/data/description`),
-      presentationSpace: {
-        size: { ...data.presentationSpace.size },
-        bounds: data.presentationSpace.bounds ? { ...data.presentationSpace.bounds } : null,
-        edgePolicy: data.presentationSpace.edgePolicy,
-        defaultView: {
-          center: { ...data.presentationSpace.defaultView.center },
-          zoom: data.presentationSpace.defaultView.zoom,
-          rotationDegrees: data.presentationSpace.defaultView.rotationDegrees,
-        },
-        views: data.presentationSpace.views.map((entry) => ({
-          id: entry.id,
-          view: {
-            center: { ...entry.view.center },
-            zoom: entry.view.zoom,
-            rotationDegrees: entry.view.rotationDegrees,
-          },
-        })),
-      },
-      anchors: data.anchors.map((anchor) => ({ id: anchor.id, bounds: { ...anchor.bounds } })),
-      overlays: data.overlays.map((overlay) => ({
-        id: overlay.id,
-        layout: layoutRef(overlay.layout)!,
-        condition: compileCondition(overlay.condition),
-        visible: overlay.visible,
-        order: overlay.order,
-      })),
-      placements: data.placements.map((placement) => ({
-        id: placement.id,
-        bounds: { ...placement.bounds },
-        presentation: {
-          label: placement.presentation.label
-            ? compileText(
-                placement.presentation.label,
-                `/rooms/${id}/data/placements/@${placement.id}/presentation/label`,
-              )
-            : null,
-          layout: layoutRef(placement.presentation.layout),
-          layoutOrder: placement.presentation.layout ? placement.presentation.layoutOrder : null,
-        },
-      })),
       features: data.features.map((feature) => compileFeature(project, feature, 'value')),
-      hotspots: data.hotspots.map((hotspot) => ({
-        id: hotspot.id,
-        label: hotspot.label,
-        condition: compileCondition(hotspot.condition),
-        inputOrder: hotspot.inputOrder,
-        highlight: compileHighlight(hotspot.highlight),
-        cursor: hotspot.cursor ?? null,
-        shape: { kind: 'rect', bounds: { ...hotspot.shape.bounds } },
-        target: compileRoomHotspotTarget(hotspot.target),
-      })),
-      cast: data.cast.map((entry) => ({
-        id: entry.id,
-        character: characterRef(entry.character)!,
-        condition: compileCondition(entry.condition),
-        placementId: entry.placementId,
-        profileId: entry.profileId ?? null,
-        poseId: entry.poseId,
-        expressionId: entry.expressionId,
-        appearanceId: entry.appearanceId ?? null,
-        ...(entry.idleId ? { idleId: entry.idleId } : {}),
-        visible: entry.visible,
-        order: entry.order,
-      })),
-      props: data.props.map((entry) => ({
-        id: entry.id,
-        condition: compileCondition(entry.condition),
-        placementId: entry.placementId,
-        asset: assetRef(entry.asset),
-        ...compileMaterialApplication(entry.materialApplication),
-        visible: entry.visible,
-        order: entry.order,
-      })),
-      interactables: data.interactables.map((entry) => ({
-        id: entry.id,
-        interactable: { kind: 'interactable', id: entry.interactable.$ref.id },
-        condition: compileCondition(entry.condition),
-        placementId: entry.placementId,
-        visible: entry.visible,
-        order: entry.order,
-      })),
-      fallbackInteractablePlacementId: data.fallbackInteractablePlacementId,
       ...(data.reachability !== undefined
         ? { reachability: compileReachability(data.reachability) }
-        : {}),
-      ...(data.environments.length > 0
-        ? {
-            environments: data.environments.map((entry) => ({
-              id: entry.id,
-              condition: compileCondition(entry.condition),
-              visual: compileVisual(entry.visual),
-              ...compileMaterialApplication(entry.materialApplication),
-              material: materialRef(entry.materialApplication.material)!,
-              bounds: { ...entry.bounds },
-              plane: entry.plane,
-              order: entry.order,
-              clock: entry.clock,
-              scrollPerSecond: { ...entry.scrollPerSecond },
-              opacity: entry.opacity,
-              visible: entry.visible,
-            })),
-          }
         : {}),
       scriptHooks: data.scriptHooks.map((mapping) => ({
         hook: mapping.hook,
@@ -1462,13 +1409,10 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         visual: compileVisual(data.presentation.visual),
         ...compileMaterialApplication(data.presentation.materialApplication),
         cursor: data.presentation.cursor ?? null,
-        hotspots: compileInteractableHotspots(data.presentation.hotspots),
         ...(data.presentation.mesh
           ? { mesh: compileInteractableMesh(data.presentation.mesh) }
           : {}),
-        ...(data.presentation.inputRegions
-          ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
-          : {}),
+        inputRegions: compileInteractableInputRegions(data.presentation.inputRegions ?? []),
       },
     });
   }
@@ -1708,32 +1652,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
           data.displayName,
           `/archetypes/${id}/configuration/displayName`,
         ),
-        background: {
-          asset: assetRef(data.background.asset),
-          ...compileMaterialApplication(data.background.materialApplication),
-          fit: data.background.fit,
-          color: data.background.color,
-        },
         description: compileText(data.description, `/archetypes/${id}/configuration/description`),
-        presentationSpace: {
-          size: { ...data.presentationSpace.size },
-          bounds: data.presentationSpace.bounds ? { ...data.presentationSpace.bounds } : null,
-          edgePolicy: data.presentationSpace.edgePolicy,
-          defaultView: {
-            center: { ...data.presentationSpace.defaultView.center },
-            zoom: data.presentationSpace.defaultView.zoom,
-            rotationDegrees: data.presentationSpace.defaultView.rotationDegrees,
-          },
-          views: data.presentationSpace.views.map((entry) => ({
-            id: entry.id,
-            view: {
-              center: { ...entry.view.center },
-              zoom: entry.view.zoom,
-              rotationDegrees: entry.view.rotationDegrees,
-            },
-          })),
-        },
-        anchors: data.anchors.map((anchor) => ({ id: anchor.id, bounds: { ...anchor.bounds } })),
         exits: data.exits.map((exit) => ({
           id: exit.id,
           label: compileText(
@@ -1756,61 +1675,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
           onEnterRejected: [],
           onLeaveRejected: [],
         },
-        overlays: data.overlays.map((overlay) => ({
-          id: overlay.id,
-          layout: layoutRef(overlay.layout)!,
-          condition: compileCondition(overlay.condition),
-          visible: overlay.visible,
-          order: overlay.order,
-        })),
-        cast: data.cast.map((entry) => ({
-          id: entry.id,
-          character: characterRef(entry.character)!,
-          condition: compileCondition(entry.condition),
-          placementId: entry.placementId,
-          profileId: entry.profileId ?? null,
-          poseId: entry.poseId,
-          expressionId: entry.expressionId,
-          appearanceId: entry.appearanceId ?? null,
-          ...(entry.idleId ? { idleId: entry.idleId } : {}),
-          visible: entry.visible,
-          order: entry.order,
-        })),
-        props: data.props.map((entry) => ({
-          id: entry.id,
-          condition: compileCondition(entry.condition),
-          placementId: entry.placementId,
-          asset: assetRef(entry.asset),
-          ...compileMaterialApplication(entry.materialApplication),
-          visible: entry.visible,
-          order: entry.order,
-        })),
-        interactables: data.interactables.map((entry) => ({
-          id: entry.id,
-          interactable: { kind: 'interactable' as const, id: entry.interactable.$ref.id },
-          condition: compileCondition(entry.condition),
-          placementId: entry.placementId,
-          visible: entry.visible,
-          order: entry.order,
-        })),
-        fallbackInteractablePlacementId: data.fallbackInteractablePlacementId,
         ...(data.reachability !== undefined
           ? { reachability: compileReachability(data.reachability) }
           : {}),
-        environments: data.environments.map((entry) => ({
-          id: entry.id,
-          condition: compileCondition(entry.condition),
-          visual: compileVisual(entry.visual),
-          ...compileMaterialApplication(entry.materialApplication),
-          material: materialRef(entry.materialApplication.material)!,
-          bounds: { ...entry.bounds },
-          plane: entry.plane,
-          order: entry.order,
-          clock: entry.clock,
-          scrollPerSecond: { ...entry.scrollPerSecond },
-          opacity: entry.opacity,
-          visible: entry.visible,
-        })),
         scriptHooks: data.scriptHooks.map((mapping) => ({
           hook: mapping.hook,
           handler: {
@@ -1818,31 +1685,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             export: mapping.handler.export.trim(),
           },
         })),
-        placements: data.placements.map((placement) => ({
-          id: placement.id,
-          bounds: { ...placement.bounds },
-          presentation: {
-            label: placement.presentation.label
-              ? compileText(
-                  placement.presentation.label,
-                  `/archetypes/${id}/configuration/placements/@${placement.id}/presentation/label`,
-                )
-              : null,
-            layout: layoutRef(placement.presentation.layout),
-            layoutOrder: placement.presentation.layout ? placement.presentation.layoutOrder : null,
-          },
-        })),
         features: data.features.map((feature) => compileFeature(project, feature, 'value')),
-        hotspots: data.hotspots.map((hotspot) => ({
-          id: hotspot.id,
-          label: hotspot.label,
-          condition: compileCondition(hotspot.condition),
-          inputOrder: hotspot.inputOrder,
-          highlight: compileHighlight(hotspot.highlight),
-          cursor: hotspot.cursor ?? null,
-          shape: { kind: 'rect' as const, bounds: { ...hotspot.shape.bounds } },
-          target: compileRoomHotspotTarget(hotspot.target),
-        })),
       };
       archetypes.push({ id, instanceKind: 'room', configuration: declared });
     } else if (kind === 'character') {
@@ -2019,13 +1862,10 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
             visual: compileVisual(data.presentation.visual),
             ...compileMaterialApplication(data.presentation.materialApplication),
             cursor: data.presentation.cursor ?? null,
-            hotspots: compileInteractableHotspots(data.presentation.hotspots),
             ...(data.presentation.mesh
               ? { mesh: compileInteractableMesh(data.presentation.mesh) }
               : {}),
-            ...(data.presentation.inputRegions
-              ? { inputRegions: compileInteractableInputRegions(data.presentation.inputRegions) }
-              : {}),
+            inputRegions: compileInteractableInputRegions(data.presentation.inputRegions ?? []),
           },
         },
       });

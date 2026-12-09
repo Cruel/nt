@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { selectProjectDirty, useProjectStore } from '../project/project-store';
 import { nativePathIsDirty } from '../project/native-dirty-index';
 import { useProjectSourceStore } from '../project/project-source-store';
@@ -77,6 +78,38 @@ function patchAck(name: string, revision: number, accepted = true) {
 }
 
 describe('native-backed renderer commands', () => {
+  it('auto-commits inline Stage extraction through both physical owner paths, including Undo and Redo', async () => {
+    const project = createAuthoringProject();
+    const room = defaultRoomData('Hall');
+    room.stages = [{ inline: { id: 'foreground', space: 'canvas-2d', nodes: [] } }];
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: room };
+    const fixture = admitNativeRendererCommandFixture(project);
+    const extract = () =>
+      useCommandStore.getState().executeCommandAsync({
+        type: 'room.extractInlineStage',
+        payload: { roomId: 'hall', slotId: 'foreground', stageId: 'hall-foreground' },
+        originSaveUnitId: 'structure:rooms',
+        persistencePolicy: 'auto-commit',
+      });
+    const result = await extract();
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+    const owners = { 'rooms/hall': ['/data/stages'], 'stages/hall-foreground': ['/'] };
+    expect(fixture.save.mock.calls[0]?.[3]?.structuralPathsByOwner).toMatchObject(owners);
+    expect(useProjectStore.getState().savedDocument).toMatchObject({
+      stages: { 'hall-foreground': { id: 'hall-foreground' } },
+      rooms: { hall: { data: { stages: [{ slotId: 'foreground' }] } } },
+    });
+    expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    expect(fixture.save.mock.calls[1]?.[3]?.structuralPathsByOwner).toMatchObject(owners);
+    expect(useProjectStore.getState().savedDocument).toMatchObject({
+      stages: {},
+      rooms: { hall: { data: room } },
+    });
+    expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    expect(fixture.save.mock.calls[2]?.[3]?.structuralPathsByOwner).toMatchObject(owners);
+    expect((await extract()).ok).toBe(false);
+    expect(fixture.save.mock.calls).toHaveLength(3);
+  });
   it('publishes a matching native graph proof with the acknowledged command without graph IPC', async () => {
     setProject();
     useCommandStore.getState().enableNativeCommandMode(0);

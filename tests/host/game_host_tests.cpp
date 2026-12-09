@@ -1813,7 +1813,7 @@ TEST_CASE("Rejected runtime package validation does not advance the live asset g
          {"source",
           {{"kind", "project-file"}, {"path", "project:/scripts/candidate-compose.lua"}}}});
     candidate_project["definitions"]["rooms"][0]["scriptHooks"].push_back(
-        {{"hook", "compose"},
+        {{"hook", "resolve"},
          {"handler",
           {{"module", {{"id", "candidate-compose"}, {"kind", "script"}}}, {"export", "compose"}}}});
     const auto candidate_fixture = candidate_project.dump();

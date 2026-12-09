@@ -987,6 +987,11 @@ export async function runPackagedFieldBenchmark(
           },
         ],
       },
+      {
+        collection: 'interactables' as const,
+        entityId: 'lab-supply',
+        fields: [],
+      },
     ]) {
       await openRecord(record.collection, record.entityId);
       if (record.collection === 'rooms') {
@@ -1017,19 +1022,15 @@ export async function runPackagedFieldBenchmark(
           });
         }
       }
-      if (record.collection === 'rooms' && !result.diagnosticOnly) {
+      if (record.entityId === 'lab-supply' && !result.diagnosticOnly) {
         // The numeric control has a different parser and buffered-input
         // contract. Replace its selected contents with one valid numeric
         // insertion instead of sending nonsensical alphabetic characters.
-        const numericSelector = 'input[aria-label="World presentation width"]';
-        await evaluate(
-          window,
-          `document.querySelector('nav[aria-label="Room editor categories"] button[aria-label="Camera"]').click(); true`,
-        );
+        const numericSelector = '#interactable-quantity-supply-aggregate-a';
         await waitUntil(
           window,
           `document.querySelector(${JSON.stringify(numericSelector)}) !== null`,
-          'Room Camera numeric input',
+          'Stackable Instance quantity numeric input',
         );
         for (const delayMs of [0, 1000]) {
           controls.setAcknowledgmentDelay(delayMs);
@@ -1056,10 +1057,10 @@ export async function runPackagedFieldBenchmark(
             keyCode: 'A',
             modifiers: [selectionModifier],
           });
-          const next = delayMs === 0 ? '1877' : '1888';
+          const next = delayMs === 0 ? '3' : '4';
           await window.webContents.insertText(next);
           await sleep(Math.max(2600, delayMs * 3 + 500));
-          const numericPath = '/rooms/feature-lab-home/data/presentationSpace/size/width';
+          const numericPath = '/interactableInstances/supply-aggregate-a/quantity';
           const measurements = await evaluate<{
             input: number[];
             acknowledgment: number[];
@@ -1077,8 +1078,8 @@ export async function runPackagedFieldBenchmark(
             }))()`,
           );
           const entry: RunResult = {
-            surface: 'rooms',
-            field: 'camera-width-selection-replacement',
+            surface: 'interactables',
+            field: 'instance-quantity-selection-replacement',
             delayMs,
             baseline: false,
             inputMode: 'numeric-selection-replacement',
@@ -1096,7 +1097,9 @@ export async function runPackagedFieldBenchmark(
             entry.patchCalls < 1 ||
             entry.patchCalls > 3
           ) {
-            throw new Error(`Room numeric selection replacement failed: ${JSON.stringify(entry)}`);
+            throw new Error(
+              `Instance numeric selection replacement failed: ${JSON.stringify(entry)}`,
+            );
           }
         }
       }
@@ -1108,8 +1111,13 @@ export async function runPackagedFieldBenchmark(
       for (const field of record.fields) {
         await verifySaved(field.saveFile, expectedByField.get(field.field)!);
       }
-      if (record.collection === 'rooms' && !result.diagnosticOnly) {
-        await verifySaved('records/rooms/feature-lab-home.yaml', 'width: 1888');
+      if (record.entityId === 'lab-supply' && !result.diagnosticOnly) {
+        const manifest = await readFile(path.join(fixture!, 'project.yaml'), 'utf8');
+        const instance = manifest
+          .split(/\n  supply-aggregate-a:\s*\n/u)[1]
+          ?.split(/\n  [^ \n]+:/u)[0];
+        if (!instance?.includes('quantity: 4'))
+          throw new Error('Saved exact Instance quantity did not match the numeric edit.');
       }
     }
     result.savedReadback = true;

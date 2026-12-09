@@ -3,7 +3,7 @@ import { buildJsonPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { resolveGameplayInstanceRecord } from '../../shared/project-schema/authoring-archetypes';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
-import { parseRoomData, type RoomData } from '../../shared/project-schema/authoring-rooms';
+import { parseRoomData } from '../../shared/project-schema/authoring-rooms';
 import { overridesForGameplayInstanceEdit } from './archetype-operations';
 import type { EntityOperationDiagnostic, EntityOperationResult } from './entity-operations';
 import type { JsonPatchOperation } from './json-patch';
@@ -26,11 +26,6 @@ function pathForRoomData(roomId: string) {
   return buildJsonPointer(['rooms', roomId, 'data']);
 }
 
-interface PlacementChanges {
-  nextIds: Set<string>;
-  renamed: Map<string, string>;
-}
-
 function renamedSemanticIds(
   previous: readonly { id: string }[],
   next: readonly { id: string }[],
@@ -46,44 +41,8 @@ function renamedSemanticIds(
   );
 }
 
-function placementChanges(previous: RoomData, next: RoomData): PlacementChanges {
-  const nextIds = new Set(next.placements.map((placement) => placement.id));
-  return {
-    nextIds,
-    renamed: renamedSemanticIds(previous.placements, next.placements),
-  };
-}
-
 function escapeSemanticPathToken(value: string) {
   return value.replaceAll('~', '~0').replaceAll('/', '~1');
-}
-
-function repairedPlacementId(placementId: string, changes: PlacementChanges) {
-  return changes.nextIds.has(placementId)
-    ? placementId
-    : (changes.renamed.get(placementId) ?? null);
-}
-
-function repairLocalPlacementReferences(data: RoomData, changes: PlacementChanges): RoomData {
-  return {
-    ...data,
-    fallbackInteractablePlacementId: data.fallbackInteractablePlacementId
-      ? (repairedPlacementId(data.fallbackInteractablePlacementId, changes) ??
-        data.fallbackInteractablePlacementId)
-      : null,
-    cast: data.cast.map((entry) => ({
-      ...entry,
-      placementId: repairedPlacementId(entry.placementId, changes) ?? entry.placementId,
-    })),
-    props: data.props.map((entry) => ({
-      ...entry,
-      placementId: repairedPlacementId(entry.placementId, changes) ?? entry.placementId,
-    })),
-    interactables: data.interactables.flatMap((entry) => {
-      const placementId = repairedPlacementId(entry.placementId, changes);
-      return placementId ? [{ ...entry, placementId }] : [];
-    }),
-  };
 }
 
 export function replaceRoomDataPatches(
@@ -106,8 +65,7 @@ export function replaceRoomDataPatches(
     };
   const previousRecord = resolveGameplayInstanceRecord(document, 'room', record) ?? record;
   const previous = parseRoomData(previousRecord.data);
-  const changes = previous ? placementChanges(previous, incoming) : null;
-  const data = changes ? repairLocalPlacementReferences(incoming, changes) : incoming;
+  const data = incoming;
   const overrides = overridesForGameplayInstanceEdit(document, 'rooms', payload.roomId, {
     ...record,
     data,
@@ -118,13 +76,9 @@ export function replaceRoomDataPatches(
       diagnostics: [error('Room Archetype configuration cannot be resolved.')],
     };
   const roomMessageBase = `/rooms/${escapeSemanticPathToken(payload.roomId)}/data`;
-  const identityMoves = changes
+  const identityMoves = previous
     ? [
-        ...[...changes.renamed].map(([fromId, toId]) => ({
-          fromPrefix: `${roomMessageBase}/placements/@${escapeSemanticPathToken(fromId)}`,
-          toPrefix: `${roomMessageBase}/placements/@${escapeSemanticPathToken(toId)}`,
-        })),
-        ...[...renamedSemanticIds(previous?.exits ?? [], data.exits)].map(([fromId, toId]) => ({
+        ...[...renamedSemanticIds(previous.exits, data.exits)].map(([fromId, toId]) => ({
           fromPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(fromId)}`,
           toPrefix: `${roomMessageBase}/exits/@${escapeSemanticPathToken(toId)}`,
         })),

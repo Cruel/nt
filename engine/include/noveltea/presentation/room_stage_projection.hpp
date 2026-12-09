@@ -41,6 +41,7 @@ struct RoomStageCatalog {
 struct SharedStageRoomVisuals {
     RoomId room;
     PresentationLoweringDraft presentation;
+    const compiled::RoomDefinition* configuration = nullptr;
 };
 
 struct StageCastVisual {
@@ -48,6 +49,11 @@ struct StageCastVisual {
     StageNodePath node;
     PresentationActor actor;
 };
+
+[[nodiscard]] Result<std::vector<StageCastVisual>, Diagnostics>
+build_stage_cast_visuals(const CompiledProject& project, const runtime::RuntimeWorld& world,
+                         const SessionState& state, const PresentationOwner& owner,
+                         std::span<const RoomStageResolveDraft> resolved_stages);
 
 // Borrowed, already-resolved Room presentation. Explicit mounts replace the legacy Canvas.
 struct RoomStageSource {
@@ -68,6 +74,8 @@ struct RoomStageSource {
     std::span<const ResolvedSubjectReachability> reachability = {};
     std::span<const ResolvedStageRegionTarget> region_targets = {};
     std::span<const StageCastVisual> stage_cast = {};
+    bool background_override = false;
+    bool camera_override = false;
 };
 
 // The caller owns the occurrence lifetime. Failed resolution leaves the old stack intact.

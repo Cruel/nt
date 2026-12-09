@@ -19,6 +19,7 @@ import type { ToolDiagnostic } from '../../shared/editor-tooling';
 import type { ProjectSourceFile } from '../../shared/project-source-files';
 import type { AuthoringProject } from '../../shared/project-schema/authoring-project';
 import { parseRoomData } from '../../shared/project-schema/authoring-rooms';
+import { resolveGameplayInstanceRecord } from '../../shared/project-schema/authoring-archetypes';
 import { parseAssetData } from '../../shared/project-schema/authoring-assets';
 
 function decodePointerSegment(segment: string) {
@@ -156,11 +157,16 @@ export function resolveProjectDiagnosticTarget(
     if (instance.location.kind === 'room') {
       const roomId = instance.location.room.$ref.id;
       const room = project.rooms[roomId];
-      const roomData = room ? parseRoomData(room.data) : null;
-      const roomEntry = roomData?.interactables.find(
-        (entry) => entry.interactable.$ref.id === navigation.instanceId,
-      );
-      if (room && roomEntry) {
+      const roomData = room
+        ? parseRoomData(resolveGameplayInstanceRecord(project, 'room', room)?.data)
+        : null;
+      const claim = roomData?.stages
+        .flatMap((mount) => mount.slotClaims ?? [])
+        .find((slot) =>
+          slot.occupants?.some((entry) => entry.interactable.$ref.id === navigation.instanceId),
+        );
+      const placementId = claim?.placementId;
+      if (room && placementId) {
         return rowTarget(
           buildRoomDetailTabForRecord(roomId, recordLabel(project, 'rooms', roomId)),
           targetId,
@@ -168,7 +174,7 @@ export function resolveProjectDiagnosticTarget(
             kind: navigation.kind,
             instanceId: navigation.instanceId,
             propertyId: navigation.propertyId,
-            placementId: roomEntry.placementId,
+            placementId,
           },
         );
       }
@@ -376,66 +382,52 @@ export function resolveProjectDiagnosticTarget(
   if (collection === 'rooms' && project.rooms[id]) {
     const tab = buildRoomDetailTabForRecord(id, recordLabel(project, 'rooms', id));
     const data = dataRecord(project, 'rooms', id);
-    if (scope === 'data' && field === 'placements') {
-      const index = indexedSegment(segments[4]);
-      const rowId = arrayItemId(data, 'placements', index);
-      if (rowId)
-        return rowTarget(tab, `room.placement.${rowId}`, { kind: 'room-placement', index, rowId });
-    }
     if (scope === 'data' && field === 'exits') {
       const index = indexedSegment(segments[4]);
       const rowId = arrayItemId(data, 'exits', index);
       if (rowId) return rowTarget(tab, `room.exit.${rowId}`, { kind: 'room-exit', index, rowId });
     }
-    if (scope === 'data' && field === 'hotspots') {
+    if (scope === 'data' && field === 'features') {
       const index = indexedSegment(segments[4]);
-      const rowId = arrayItemId(data, 'hotspots', index);
-      if (rowId)
-        return rowTarget(tab, `room.hotspot.${rowId}`, { kind: 'room-hotspot', index, rowId });
+      const rowId = arrayItemId(data, 'features', index);
+      if (rowId) return target(tab, `room.feature.${rowId}`);
     }
     if (scope === 'traits' || scope === 'localProperties') {
       return target(tab, 'room.properties');
     }
-    const anchor =
-      scope === 'data'
-        ? field === 'description'
-          ? 'room.description'
-          : field === 'background'
-            ? 'room.background'
-            : field === 'exits'
-              ? 'room.exits'
-              : field === 'placements'
-                ? 'room.placements'
-                : field === 'hotspots'
-                  ? 'room.hotspots'
-                  : field === 'overlays'
-                    ? 'room.overlays'
-                    : field === 'lifecycle'
-                      ? 'room.lifecycle'
-                      : 'room.summary'
-        : 'room.summary';
-    return target(tab, anchor);
+    if (scope === 'data') {
+      switch (field) {
+        case 'description':
+        case 'stages':
+        case 'regionBindings':
+        case 'dropSurfaces':
+        case 'reachability':
+        case 'exits':
+        case 'features':
+        case 'lifecycle':
+          return target(tab, `room.${field}`);
+        case 'scriptHooks':
+          return target(tab, 'room.script-hooks');
+      }
+    }
+    return target(tab, 'room.summary');
   }
 
   if (collection === 'interactables' && project.interactables[id]) {
     const tab = buildInteractableDetailTabForRecord(id, recordLabel(project, 'interactables', id));
     const data = dataRecord(project, 'interactables', id);
-    if (scope === 'data' && field === 'presentation' && segments[4] === 'hotspots') {
-      if (segments[5] === 'kind') return fieldTarget(tab, 'interactable.hotspot-mode');
-      const hotspotContainer = data?.presentation;
-      const presentation =
-        typeof hotspotContainer === 'object' && hotspotContainer !== null
-          ? (hotspotContainer as Record<string, unknown>)
-          : null;
-      const hotspotMode = presentation?.hotspots;
-      if (typeof hotspotMode === 'object' && hotspotMode !== null && !Array.isArray(hotspotMode)) {
-        const mode = hotspotMode as Record<string, unknown>;
-        const rowId =
-          mode.kind === 'visual-alpha'
-            ? typeof (mode.hotspot as { id?: unknown } | undefined)?.id === 'string'
-              ? ((mode.hotspot as { id: string }).id ?? null)
-              : null
-            : arrayItemId(mode, 'hotspots', indexedSegment(segments[6]));
+    if (scope === 'data' && field === 'presentation' && segments[4] === 'inputRegions') {
+      const presentation = data?.presentation;
+      if (
+        typeof presentation === 'object' &&
+        presentation !== null &&
+        !Array.isArray(presentation)
+      ) {
+        const rowId = arrayItemId(
+          presentation as Record<string, unknown>,
+          'inputRegions',
+          indexedSegment(segments[5]),
+        );
         if (rowId)
           return rowTarget(tab, `interactable.hotspot.${rowId}`, {
             kind: 'interactable-hotspot',

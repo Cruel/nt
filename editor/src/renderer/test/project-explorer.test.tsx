@@ -404,16 +404,13 @@ describe('ProjectExplorer', () => {
             kind: 'image',
             image: { $ref: { collection: 'assets', id: 'template-sprite' } },
           },
-          '/data/presentation/hotspots': {
-            kind: 'custom',
-            hotspots: [
+          '/data/presentation/inputRegions': [
               {
                 ...defaultHotspotBehavior('Template Hotspot'),
                 id: 'template-hotspot',
                 shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
               },
-            ],
-          },
+          ],
         },
       },
     };
@@ -473,10 +470,7 @@ describe('ProjectExplorer', () => {
         inventories: [{ id: 'pocket', label: 'Pocket' }],
         presentation: {
           visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'key-sprite' } } },
-          hotspots: {
-            kind: 'custom',
-            hotspots: [expect.objectContaining({ id: 'template-hotspot' })],
-          },
+          inputRegions: [expect.objectContaining({ id: 'template-hotspot' })],
         },
       },
     });
@@ -518,10 +512,7 @@ describe('ProjectExplorer', () => {
               kind: 'image',
               image: { $ref: { collection: 'assets', id: 'template-sprite' } },
             },
-            hotspots: {
-              kind: 'custom',
-              hotspots: [expect.objectContaining({ id: 'template-hotspot' })],
-            },
+            inputRegions: [expect.objectContaining({ id: 'template-hotspot' })],
           },
         },
       },

@@ -145,6 +145,45 @@ int main(int argc, char** argv)
                                         return diagnostic.code == "map.connection.room-missing";
                                     }),
                         "deleted Room must revalidate dependent Map Connection");
+
+                const auto region_project = Json::parse(R"({
+                    "assets":{"mask":{"data":{"kind":"image","sampling":"linear"}}},
+                    "interactables":{"board":{"data":{"presentation":{
+                        "mesh":{"primitive":"plane"},
+                        "inputRegions":[{
+                            "id":"badge","shape":{"kind":"rect"},
+                            "target":{"kind":"owner-feature","featureId":"missing"},
+                            "highlight":{"kind":"none"},
+                            "alphaMask":{"$ref":{"collection":"assets","id":"mask"}},
+                            "maskMode":"indexed","maskIndex":1
+                        },{
+                            "id":"badge","shape":{"kind":"rect"},
+                            "target":{"kind":"owner"},"highlight":{"kind":"none"},
+                            "alphaMask":{"$ref":{"collection":"assets","id":"mask"}},
+                            "maskMode":"indexed","maskIndex":1
+                        }]
+                    }}}}
+                })");
+                const auto region_result =
+                    noveltea::authoring::validate_normalized_room_map_project(region_project);
+                const auto has_region_diagnostic = [&](std::string_view code,
+                                                       std::string_view suffix) {
+                    return std::any_of(region_result.diagnostics.begin(),
+                                       region_result.diagnostics.end(), [&](const auto& issue) {
+                                           return issue.code == code &&
+                                                  issue.path.ends_with(suffix);
+                                       });
+                };
+                require(
+                    !region_result.accepted &&
+                        has_region_diagnostic("hotspot.authoring.target.feature-missing",
+                                              "/inputRegions/0/target/featureId") &&
+                        has_region_diagnostic("spatial.indexed_mask_requires_nearest",
+                                              "/inputRegions/0/alphaMask") &&
+                        has_region_diagnostic("hotspot.authoring.id.duplicate",
+                                              "/inputRegions/1/id") &&
+                        has_region_diagnostic("spatial.duplicate_mask_index", "/inputRegions/1"),
+                    "Unified Input Regions must receive native semantic diagnostics");
             }
             const auto source = mode == "--self-test"
                                     ? std::string("# map owner\nid: world\nlabel: World\n"

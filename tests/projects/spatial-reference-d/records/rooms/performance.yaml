@@ -3,10 +3,6 @@ label: Text-heavy frame budget
 data:
   displayName: Text-heavy frame budget
   description: {markup: plain, source: {kind: inline, text: "Dense text and animated glyph Material workload."}}
-  background: {color: "#101018"}
-  presentationSpace:
-    size: {width: 1920, height: 1080}
-    defaultView: {center: {x: 960, "y": 540}}
   stages:
     - {slotId: text, stage: performance}
   exits:

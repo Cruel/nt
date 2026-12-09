@@ -722,21 +722,23 @@ describe('BottomPanel', () => {
   it('uses semantic diagnostic navigation to open a room-placed Instance Property', () => {
     const project = createAuthoringProject();
     const room = defaultRoomData('Foyer');
-    room.placements = [
+    room.stages = [
       {
-        id: 'key-placement',
-        bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-        presentation: { label: null, layout: null },
-      },
-    ];
-    room.interactables = [
-      {
-        id: 'key-entry',
-        interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
-        condition: { kind: 'always' },
-        placementId: 'key-placement',
-        visible: true,
-        order: 0,
+        inline: { id: 'default', space: 'canvas-2d', nodes: [{ id: 'key-node' }] },
+        slotClaims: [
+          {
+            node: ['key-node'],
+            placementId: 'key-placement',
+            occupants: [
+              {
+                id: 'key-entry',
+                interactable: { $ref: { registry: 'interactableInstances', id: 'key-instance' } },
+                condition: { kind: 'always' },
+                visible: true,
+              },
+            ],
+          },
+        ],
       },
     ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };

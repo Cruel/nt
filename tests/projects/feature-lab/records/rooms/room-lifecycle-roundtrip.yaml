@@ -6,31 +6,37 @@ traits: []
 localProperties: []
 data:
   displayName: Lifecycle Round Trip Destination
-  background:
-    asset: pilot-room-backdrop
-    fit: contain
-    color: "#10212a"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#10212a"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 12, width: 1920, height: 1056}
+          - id: guide
+            transform: {position: [960, 972, 0]}
+            painterOrder: 10
+        cast:
+          - id: guide
+            node: [guide]
+            character: pilot-guide
+            condition: always
+            profileId: stage
+            poseId: standing
+            expressionId: smile
   description:
     source:
       kind: inline
       text: Return to the lifecycle start, or enter the child-flow room.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  cast:
-    - id: guide
-      character: pilot-guide
-      placementId: guide
-      profileId: stage
-      poseId: standing
-      expressionId: smile
-      appearanceId: null
-      order: 10
   scriptHooks:
     - hook: before-enter
       handler:
@@ -98,13 +104,3 @@ data:
       label: Self loop
       direction: north
       target: room-lifecycle-roundtrip
-  placements:
-    - id: guide
-      bounds:
-        x: 0.38
-        "y": 0.18
-        width: 0.24
-        height: 0.72
-      presentation:
-        label: null
-        layout: null

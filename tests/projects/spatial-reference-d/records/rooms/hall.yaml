@@ -3,10 +3,6 @@ label: Typography gallery
 data:
   displayName: Typography gallery
   description: {markup: plain, source: {kind: inline, text: "Typography samples in Canvas2D."}}
-  background: {color: "#101018"}
-  presentationSpace:
-    size: {width: 1920, height: 1080}
-    defaultView: {center: {x: 960, "y": 540}}
   stages:
     - {slotId: gallery, stage: gallery}
   exits:

@@ -33,6 +33,13 @@ import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { invokeWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
+import {
+  captureInteractableVisualFocus,
+  interactableRegionGeometry,
+  interactableFocusItem,
+  updateInteractableFocusGeometry,
+  projectInteractableVisualFocus,
+} from '@/components/hotspots/interactable-visual-focus';
 
 const noWebGlBackend = () => null;
 
@@ -73,6 +80,169 @@ beforeEach(() => {
 });
 
 describe('InteractableEditor', () => {
+  it('keeps authored polygon vertices relative to the runtime envelope when editing the full image', () => {
+    const region = {
+      ...defaultHotspotBehavior('Handle'),
+      shape: {
+        kind: 'rect' as const,
+        bounds: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+        motionTracks: [
+          {
+            motionId: 'move',
+            keyframes: [
+              {
+                timeMs: 0,
+                active: true,
+                interpolation: 'hold' as const,
+                bounds: { x: 0, y: 0, width: 0.5, height: 0.5 },
+              },
+            ],
+          },
+        ],
+      },
+      polygon: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 0, y: 1 },
+      ],
+    };
+    const geometry = interactableRegionGeometry(region);
+    expect(geometry.polygon).toEqual([
+      [0.25, 0.25],
+      [0.75, 0.25],
+      [0.25, 0.75],
+    ]);
+    const item = interactableFocusItem(region);
+    const maskEdit = updateInteractableFocusGeometry(item, { ...geometry, hitTolerance: 4 });
+    expect(maskEdit.interactableRegion).toEqual({ ...region, hitTolerance: 4 });
+    const polygonEdit = updateInteractableFocusGeometry(item, {
+      ...geometry,
+      polygon: [
+        [0.25, 0.25],
+        [0.5, 0.25],
+        [0.25, 0.75],
+      ],
+    });
+    expect(polygonEdit.interactableRegion).toEqual({
+      ...region,
+      polygon: [
+        { x: 0, y: 0 },
+        { x: 0.5, y: 0 },
+        { x: 0, y: 1 },
+      ],
+    });
+    expect(
+      interactableRegionGeometry(region, { x: 0, y: 0, width: 0.5, height: 0.5 }).polygon,
+    ).toEqual([
+      [0, 0],
+      [0.5, 0],
+      [0, 0.5],
+    ]);
+  });
+  it('persists unified polygon, indexed mask and tolerance geometry in one Interactable undo unit', async () => {
+    const project = createAuthoringProject();
+    for (const id of ['sprite', 'mask']) {
+      project.assets[id] = {
+        id,
+        label: id,
+        data: {
+          kind: 'image',
+          aliases: [],
+          sampling: 'nearest',
+          source: { type: 'project-file', path: `assets/${id}.png` },
+          imageMetadata: { width: 64, height: 32, orientation: 1, hasAlpha: true },
+        },
+      };
+    }
+    const data = defaultInteractableData('Door');
+    data.presentation.visual = {
+      kind: 'image',
+      image: { $ref: { collection: 'assets', id: 'sprite' } },
+    };
+    const region = {
+      ...defaultHotspotBehavior('Handle'),
+      id: 'handle',
+      cursor: { kind: 'none' as const },
+      shape: { kind: 'rect' as const, bounds: { x: 0, y: 0, width: 1, height: 1 } },
+    };
+    data.presentation.inputRegions = [region];
+    project.interactables.door = { id: 'door', label: 'Door', traits: [], data };
+    vi.mocked(window.noveltea.resolveProjectOriginalAssetUrl).mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/test/sprite',
+      contentHash: `sha256:${'a'.repeat(64)}`,
+      byteSize: 123,
+    });
+    admitNativeRendererCommandFixture(project, '11111111-1111-4111-8111-111111111111');
+    renderEditor();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Edit geometry' }));
+    const focus = useHotspotFocusStore.getState();
+    expect(focus.sessionsByTabId[tab.id]?.mode).toBe('regions');
+    expect(screen.getByRole('button', { name: 'Polygon' })).toBeVisible();
+    act(() => {
+      focus.setSelection(tab.id, 'handle');
+      focus.setStageRegion(tab.id, {
+        ...interactableRegionGeometry(region),
+        shape: 'polygon',
+        polygon: [
+          [0, 0],
+          [1, 0],
+          [0, 1],
+        ],
+        alphaMask: { $ref: { collection: 'assets', id: 'mask' } },
+        maskMode: 'indexed',
+        maskIndex: 3,
+      });
+    });
+    fireEvent.change(screen.getByLabelText('Hit tolerance (logical px)'), {
+      target: { value: '8' },
+    });
+    const current = () =>
+      captureInteractableVisualFocus(useProjectStore.getState().admittedProject!, 'door')?.regions;
+    expect(current()).toEqual([region]);
+    const session = useHotspotFocusStore.getState().sessionsByTabId[tab.id]!;
+    const changed = structuredClone(project);
+    changed.assets.sprite!.data.contentHash = `sha256:${'b'.repeat(64)}`;
+    expect(
+      projectInteractableVisualFocus(
+        changed,
+        session.interactableVisual!.baseline,
+        session.history.present.map((item) => item.interactableRegion!),
+        session.interactableVisual!.maskSources,
+      ),
+    ).toBeNull();
+    act(() => focus.undo(tab.id));
+    expect(
+      useHotspotFocusStore.getState().sessionsByTabId[tab.id]?.history.present[0]
+        ?.interactableRegion?.hitTolerance,
+    ).toBeUndefined();
+    act(() => focus.redo(tab.id));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(useHotspotFocusStore.getState().sessionsByTabId[tab.id]).toBeUndefined(),
+    );
+    expect(current()).toEqual([
+      {
+        ...region,
+        polygon: [
+          { x: 0, y: 0 },
+          { x: 1, y: 0 },
+          { x: 0, y: 1 },
+        ],
+        alphaMask: { $ref: { collection: 'assets', id: 'mask' } },
+        maskMode: 'indexed',
+        maskIndex: 3,
+        hitTolerance: 8,
+      },
+    ]);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:interactables:door',
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current()).toEqual([region]);
+  });
   it('keeps exact Instance label and quantity edits immediate under a delayed native patch', async () => {
     const project = createAuthoringProject();
     const data = defaultInteractableData('Door');
@@ -285,9 +455,7 @@ describe('InteractableEditor', () => {
       motionId: null,
       playback: null,
     };
-    data.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [
+    data.presentation.inputRegions = [
         {
           ...defaultHotspotBehavior('Moving'),
           id: 'moving',
@@ -296,19 +464,10 @@ describe('InteractableEditor', () => {
             bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
           },
         },
-      ],
-    };
+      ];
     project.interactables.door = { id: 'door', label: 'Door', traits: [], data };
     admitNativeRendererCommandFixture(project, '11111111-1111-4111-8111-111111111111');
-    useHotspotFocusStore.getState().start({
-      tabId: tab.id,
-      ownerKind: 'interactable',
-      ownerId: 'door',
-      assetId: 'frame-a',
-      mode: 'rectangles',
-      items: data.presentation.hotspots.hotspots,
-      selectedHotspotId: 'moving',
-    });
+    expect(useHotspotFocusStore.getState().startInteractableVisual(tab.id, 'door', 'moving')).toBe(true);
 
     renderEditor();
 
@@ -386,10 +545,7 @@ describe('InteractableEditor', () => {
       kind: 'image',
       image: { $ref: { collection: 'assets', id: 'sprite' } },
     };
-    data.presentation.hotspots = {
-      kind: 'visual-alpha',
-      hotspot: defaultHotspotBehavior('Door'),
-    };
+    data.presentation.inputRegions = [{ ...defaultHotspotBehavior('Door'), shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } }, sampleVisualAlpha: true }];
     project.interactables.door = {
       id: 'door',
       label: 'Door',
@@ -406,7 +562,7 @@ describe('InteractableEditor', () => {
 
     try {
       const view = renderEditor();
-      await userEvent.setup().click(screen.getByRole('button', { name: 'Inspect geometry' }));
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Edit geometry' }));
 
       await waitFor(() =>
         expect(window.noveltea.resolveProjectOriginalAssetUrl).toHaveBeenCalledWith(
@@ -414,20 +570,19 @@ describe('InteractableEditor', () => {
           'sprite',
         ),
       );
-      expect(window.noveltea.resolveProjectOriginalAssetUrl).toHaveBeenCalledTimes(1);
+      // Focus pins the physical source identity independently of loading it.
+      expect(window.noveltea.resolveProjectOriginalAssetUrl).toHaveBeenCalledTimes(2);
       expect(view.container.querySelector('[data-image-layer] img')).toHaveAttribute(
         'src',
         'noveltea-asset://source/11111111-1111-4111-8111-111111111111/sprite',
       );
-      expect(screen.getByRole('button', { name: /DoorOrder 0/ })).toBeInTheDocument();
-      await userEvent.setup().click(screen.getByRole('button', { name: /DoorOrder 0/ }));
+      await userEvent.setup().click(screen.getByRole('button', { name: 'primary' }));
       expect(useHotspotFocusStore.getState().sessionsByTabId[tab.id]?.selectedHotspotId).toBe(
         'primary',
       );
-      await waitFor(() => expect(putImageData).toHaveBeenCalled());
-      expect(coveragePixels.data).toEqual(
-        new Uint8ClampedArray([255, 255, 255, 255, 255, 255, 255, 0]),
-      );
+      await waitFor(() => expect(window.noveltea.readProjectMaskRaster).toHaveBeenCalledWith(
+        '11111111-1111-4111-8111-111111111111', 'sprite',
+      ));
     } finally {
       getContext.mockRestore();
       Object.defineProperty(window, 'Image', { configurable: true, value: originalImage });
@@ -718,9 +873,7 @@ describe('InteractableEditor', () => {
   it('selects an exact hotspot when workbench diagnostic navigation targets it', () => {
     const project = createAuthoringProject();
     const data = defaultInteractableData('Door');
-    data.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [
+    data.presentation.inputRegions = [
         {
           id: 'handle',
           label: 'Handle',
@@ -730,8 +883,7 @@ describe('InteractableEditor', () => {
           target: { kind: 'owner' },
           shape: { kind: 'rect', bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 } },
         },
-      ],
-    };
+      ];
     project.interactables.door = {
       id: 'door',
       label: 'Door',

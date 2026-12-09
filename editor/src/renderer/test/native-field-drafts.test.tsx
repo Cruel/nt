@@ -9,7 +9,6 @@ import {
 } from '@/commands/use-project-field';
 import {
   GameplayFieldCheckbox,
-  GameplayFieldNumber,
   GameplayFieldSelect,
   gameplayFieldOptions,
 } from '@/commands/gameplay-record-fields';
@@ -990,15 +989,19 @@ describe('shared buffered native field intents', () => {
       });
     }
   });
-  it('preserves a pending Room field when a placement is renamed from an older render', async () => {
+  it('preserves a pending Room field when a Stage slot claim is renamed from an older render', async () => {
     const project = createAuthoringProject();
     const initial = defaultRoomData('Foyer');
-    const placement = {
-      id: 'desk',
-      bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
-      presentation: { label: null, layout: null },
-    };
-    initial.placements = [placement];
+    initial.stages = [
+      {
+        inline: {
+          id: 'default',
+          space: 'canvas-2d',
+          nodes: [{ id: 'desk', bounds: { x: 0, y: 0, width: 200, height: 200 } }],
+        },
+        slotClaims: [{ node: ['desk'], placementId: 'desk' }],
+      },
+    ];
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: initial };
     admitNativeRendererCommandFixture(project);
     projectEdits.field({
@@ -1011,8 +1014,14 @@ describe('shared buffered native field intents', () => {
     const plan = projectEdits.recordData({
       record: { collection: 'rooms', id: 'foyer' },
       before: initial,
-      after: { ...initial, placements: [{ ...placement, id: 'writing-desk' }] },
-      label: 'Rename Room placement',
+      after: {
+        ...initial,
+        stages: initial.stages.map((mount) => ({
+          ...mount,
+          slotClaims: mount.slotClaims?.map((claim) => ({ ...claim, placementId: 'writing-desk' })),
+        })),
+      },
+      label: 'Rename Room Stage slot claim',
     });
     const result = await projectEdits.execute(plan!);
     expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
@@ -1021,7 +1030,11 @@ describe('shared buffered native field intents', () => {
     if (isAuthoringProjectView(acknowledged))
       expect(parseRoomData(acknowledged.rooms.foyer?.data)).toMatchObject({
         displayName: 'Latest display name',
-        placements: [expect.objectContaining({ id: 'writing-desk' })],
+        stages: [
+          expect.objectContaining({
+            slotClaims: [expect.objectContaining({ placementId: 'writing-desk' })],
+          }),
+        ],
       });
   });
   it('preserves pending destination Room fields when inserting and correcting a reciprocal exit', async () => {
@@ -1162,7 +1175,7 @@ describe('shared buffered native field intents', () => {
       { op: 'replace', path: '/project/author', value: 'Another author' },
     ]);
   });
-  it('keeps gameplay camera numbers and Character toggles immediate during blocked native work', async () => {
+  it('keeps display resolution numbers and gameplay fields immediate during blocked native work', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
     project.characters.iris = {
@@ -1194,22 +1207,30 @@ describe('shared buffered native field intents', () => {
         : null;
       return (
         <>
-          <GameplayFieldNumber
+          <ProjectFieldNumber
             aria-label="Camera width"
             tabId="room-view"
-            record={{ collection: 'rooms', id: 'foyer' }}
-            field="/presentationSpace/size/width"
-            value={room?.presentationSpace.size.width ?? 0}
+            saveUnitId={PROJECT_SETTINGS_SAVE_UNIT_ID}
+            path="/settings/display/referenceResolution/width"
+            value={
+              isAuthoringProjectView(document)
+                ? document.settings.display.referenceResolution.width
+                : 0
+            }
             label="Update camera width"
             mode="decimal"
             min={1}
           />
-          <GameplayFieldNumber
+          <ProjectFieldNumber
             aria-label="Camera height"
             tabId="room-view"
-            record={{ collection: 'rooms', id: 'foyer' }}
-            field="/presentationSpace/size/height"
-            value={room?.presentationSpace.size.height ?? 0}
+            saveUnitId={PROJECT_SETTINGS_SAVE_UNIT_ID}
+            path="/settings/display/referenceResolution/height"
+            value={
+              isAuthoringProjectView(document)
+                ? document.settings.display.referenceResolution.height
+                : 0
+            }
             label="Update camera height"
             mode="decimal"
             min={1}
@@ -1217,16 +1238,16 @@ describe('shared buffered native field intents', () => {
           <GameplayFieldSelect
             tabId="room-view"
             record={{ collection: 'rooms', id: 'foyer' }}
-            field="/presentationSpace/edgePolicy"
-            value={room?.presentationSpace.edgePolicy ?? 'contain'}
-            label="Update camera edge policy"
+            field="/description/markup"
+            value={room?.description.markup ?? 'active-text'}
+            label="Update Room description markup"
           >
             <SelectTrigger aria-label="Camera edge policy">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="contain">Contain</SelectItem>
-              <SelectItem value="overscan">Overscan</SelectItem>
+              <SelectItem value="active-text">Active text</SelectItem>
+              <SelectItem value="plain">Plain</SelectItem>
             </SelectContent>
           </GameplayFieldSelect>
           <GameplayFieldCheckbox
@@ -1252,26 +1273,18 @@ describe('shared buffered native field intents', () => {
     fireEvent.click(enabled);
     const user = userEvent.setup();
     await user.click(edgePolicy);
-    await user.click(screen.getByRole('option', { name: 'Overscan' }));
+    await user.click(screen.getByRole('option', { name: 'Plain' }));
     expect(width).toHaveValue('2450');
     expect(height).toHaveValue('1550');
     expect(enabled).not.toBeChecked();
-    expect(edgePolicy).toHaveTextContent('Overscan');
+    expect(edgePolicy).toHaveTextContent('Plain');
     expect(native.patch).not.toHaveBeenCalled();
     await act(async () => release!());
     await waitFor(() => {
       const latest = useProjectStore.getState().document;
       expect(latest).toMatchObject({
-        rooms: {
-          foyer: {
-            data: {
-              presentationSpace: {
-                size: { width: 2450, height: 1550 },
-                edgePolicy: 'overscan',
-              },
-            },
-          },
-        },
+        settings: { display: { referenceResolution: { width: 2450, height: 1550 } } },
+        rooms: { foyer: { data: { description: { markup: 'plain' } } } },
         characters: { iris: { data: { initialWorldState: { enabled: false } } } },
       });
     });
@@ -1281,17 +1294,17 @@ describe('shared buffered native field intents', () => {
   it('derives canonical gameplay paths and rejects positional field identities', () => {
     const options = gameplayFieldOptions({
       record: { collection: 'rooms', id: 'foyer/upper~level' },
-      field: '/presentationSpace/defaultView/zoom',
+      field: '/description/markup',
       tabId: 'view-a',
-      label: 'Set zoom',
-      value: 1,
+      label: 'Set markup',
+      value: 'plain',
     });
-    expect(options.path).toBe('/rooms/foyer~1upper~0level/data/presentationSpace/defaultView/zoom');
+    expect(options.path).toBe('/rooms/foyer~1upper~0level/data/description/markup');
     expect(options.saveUnitId).toBe('record:rooms:foyer/upper~level');
     expect(() =>
       gameplayFieldOptions({
         record: { collection: 'rooms', id: 'foyer' },
-        field: '/presentationSpace/views/0/view/zoom',
+        field: '/stages/0/inline/nodes/0/camera/zoom',
         tabId: 'view-a',
         label: 'Set zoom',
         value: 1,

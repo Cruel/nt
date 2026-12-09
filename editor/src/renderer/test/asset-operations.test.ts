@@ -246,50 +246,27 @@ describe('asset operations', () => {
     ]);
   });
 
-  it('repairs nullable referenced asset fields and preserves Force Delete', () => {
+  it('blocks deletion of a referenced Stage Visual and preserves Force Delete', () => {
     const project = projectWithAsset();
     project.rooms.foyer = {
       id: 'foyer',
       label: 'Foyer',
       data: {
-        kind: 'room',
-        displayName: 'Foyer',
-        background: {
-          asset: { $ref: { collection: 'assets', id: 'click' } },
-          materialApplication: null,
-          fit: 'cover',
-          color: null,
-        },
-        description: { source: { kind: 'inline', text: '' }, markup: 'plain' },
-        presentationSpace: {
-          size: { width: 1920, height: 1080 },
-          bounds: null,
-          edgePolicy: 'contain',
-          defaultView: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-          views: [],
-        },
-        anchors: [],
-        lifecycle: {
-          canEnter: { kind: 'always' },
-          canLeave: { kind: 'always' },
-          beforeEnter: [],
-          afterEnter: [],
-          beforeLeave: [],
-          afterLeave: [],
-          onEnterRejected: [],
-          onLeaveRejected: [],
-        },
-        exits: [],
-        placements: [],
-        fallbackInteractablePlacementId: null,
-        overlays: [],
-        cast: [],
-        props: [],
-        interactables: [],
-        environments: [],
-        scriptHooks: [],
-        features: [],
-        hotspots: [],
+        ...defaultRoomData('Foyer'),
+        stages: [
+          {
+            inline: {
+              id: 'default',
+              space: 'canvas-2d',
+              nodes: [
+                {
+                  id: 'background',
+                  visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'click' } } },
+                },
+              ],
+            },
+          },
+        ],
       },
     };
     const state = {
@@ -300,12 +277,15 @@ describe('asset operations', () => {
             id: 'native-room-background',
             source: { kind: 'record', collection: 'rooms', id: 'foyer' },
             target: { kind: 'record', collection: 'assets', id: 'click' },
-            sourcePath: '/rooms/foyer/data/background/asset',
+            sourcePath: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image/$ref',
             targetPath: '/assets/click',
-            role: 'room-background',
+            role: 'stage-visual',
             facets: ['reference-integrity', 'tooling-reference'],
             targetImpactPaths: ['/assets/click'],
-            repair: { kind: 'set-null', path: '/rooms/foyer/data/background/asset' },
+            repair: {
+              kind: 'blocked',
+              reason: 'No proven native automatic repair for this reference.',
+            },
           },
         ],
       }),
@@ -316,14 +296,8 @@ describe('asset operations', () => {
       type: 'asset.deleteAsset',
       payload: { assetId: 'click' },
     });
-    expect(repaired.ok).toBe(true);
-    expect(
-      (repaired.state.document as ReturnType<typeof projectWithAsset>).rooms.foyer.data.background
-        .asset,
-    ).toBeNull();
-    expect(
-      (repaired.state.document as ReturnType<typeof projectWithAsset>).assets.click,
-    ).toBeUndefined();
+    expect(repaired.ok).toBe(false);
+    expect(repaired.state.document).toEqual(state.document);
     const forced = executeCommand(state, {
       type: 'asset.deleteAsset',
       payload: { assetId: 'click', force: true },

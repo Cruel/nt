@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { importedAnimationSchema } from '../../shared/asset-import';
-import { editorI18n } from '@/i18n';
 import {
   assignAssetAliasPatches,
   importAssetRecordsPatches,
@@ -40,31 +39,17 @@ import { replaceCharacterDataPatches } from '@/project/character-operations';
 import { replaceInteractableDataPatches } from '@/project/interactable-operations';
 import { replaceDialogueDataPatches } from '@/project/dialogue-operations';
 import { replaceRoomDataPatches } from '@/project/room-operations';
+import { extractInlineStagePatches } from '@/project/room-stage-operations';
 import {
-  addRoomPresentationContentPatches,
   addInteractableOccurrencePatches,
-  deleteRoomSelectionPatches,
-  destroyInteractableInstancePatches,
-  detachInteractablePlacementPatches,
-  moveInteractableToPlacementPatches,
-  placeInteractablePatches,
-  reorderRoomPresentationPatches,
-  reorderRoomPresentationSelectionPatches,
-  resizeRoomSelectionPatches,
   removeInteractableOccurrencePatches,
-  setRoomFallbackInteractablePlacementPatches,
-  setRoomPlacementBoundsPatches,
-  setRoomPresentationOrderPatches,
-  translateRoomSelectionPatches,
   unplaceInteractableInstancePatches,
+  destroyInteractableInstancePatches,
 } from '@/project/room-placement-operations';
 import {
   deleteInteractableHotspot,
-  deleteRoomHotspot,
   renameHotspot,
-  setInteractableHotspotMode,
   updateInteractableHotspots,
-  updateRoomHotspots,
   validBounds,
 } from '@/project/hotspot-operations';
 import { generateAuthoringRepairPlan, recordTarget } from '@/project/authoring-repair';
@@ -120,15 +105,11 @@ import {
   systemCursorNames,
 } from '../../shared/project-schema/authoring-cursor-vocabulary';
 import { imageAssetMetadataSchema } from '../../shared/project-schema/authoring-assets';
-import {
-  roomHotspotDataSchema,
-  roomNavigationTransitionSchema,
-} from '../../shared/project-schema/authoring-rooms';
-import { roomNormalizedRectSchema } from '../../shared/project-schema/authoring-rooms';
+import { roomNavigationTransitionSchema } from '../../shared/project-schema/authoring-rooms';
 import { interactionProgramSchema } from '../../shared/project-schema/authoring-interaction-programs';
 import {
   interactableHotspotBehaviorSchema,
-  interactableHotspotsSchema,
+  interactableInputRegionSchema,
 } from '../../shared/project-schema/authoring-interactables';
 import {
   buildReferenceIndexFromGraph,
@@ -237,13 +218,17 @@ function propertyMap(document: JsonValue): Record<string, JsonValue> {
 }
 
 function placementIds(document: JsonValue, roomId: string): Set<string> {
-  const path = buildJsonPointer(['rooms', roomId, 'data', 'placements']);
+  const path = buildJsonPointer(['rooms', roomId, 'data', 'stages']);
   if (!hasJsonAtPointer(document, path)) return new Set();
-  const placements = getJsonAtPointer(document, path);
-  if (!isJsonArray(placements)) return new Set();
+  const mounts = getJsonAtPointer(document, path);
+  if (!isJsonArray(mounts)) return new Set();
   return new Set(
-    placements.flatMap((placement) =>
-      isJsonObject(placement) && typeof placement.id === 'string' ? [placement.id] : [],
+    mounts.flatMap((mount) =>
+      isJsonObject(mount) && isJsonArray(mount.slotClaims)
+        ? mount.slotClaims.flatMap((claim) =>
+            isJsonObject(claim) && typeof claim.placementId === 'string' ? [claim.placementId] : [],
+          )
+        : [],
     ),
   );
 }
@@ -335,11 +320,11 @@ function preflightStructuralPatches(
         placementId,
       });
       if (preflight.kind === 'blocked')
-        return [error(preflight.reason, buildJsonPointer(['rooms', roomId, 'data', 'placements']))];
+        return [error(preflight.reason, buildJsonPointer(['rooms', roomId, 'data', 'stages']))];
       if (preflight.kind === 'ready' && preflight.warnings.length > 0) {
         diagnostics.push({
           severity: 'warning',
-          path: buildJsonPointer(['rooms', roomId, 'data', 'placements']),
+          path: buildJsonPointer(['rooms', roomId, 'data', 'stages']),
           message: `${preflight.warnings.length} possible Lua reference${preflight.warnings.length === 1 ? '' : 's'} may require manual review.`,
         });
       }
@@ -756,121 +741,6 @@ const dialogueReplaceDataSchema = z.object({
   semanticOwnerMoves: z.array(semanticOwnerMoveSchema).optional(),
 });
 const roomReplaceDataSchema = z.object({ roomId: entityIdSchema, data: z.unknown() });
-const roomHotspotSchema = z.object({ roomId: entityIdSchema, hotspotId: entityIdSchema });
-const roomAddHotspotSchema = z.object({ roomId: entityIdSchema, hotspot: roomHotspotDataSchema });
-const roomRenameHotspotSchema = roomHotspotSchema.extend({ nextId: entityIdSchema });
-const roomUpdateHotspotSchema = roomHotspotSchema.extend({
-  hotspot: roomHotspotDataSchema.omit({ id: true, shape: true }),
-});
-const roomSetHotspotBoundsSchema = roomHotspotSchema.extend({ bounds: z.unknown() });
-const roomReorderHotspotsSchema = z.object({
-  roomId: entityIdSchema,
-  hotspotIds: z.array(entityIdSchema),
-});
-const roomSetPlacementBoundsSchema = z.object({
-  roomId: entityIdSchema,
-  placementId: entityIdSchema,
-  bounds: roomNormalizedRectSchema,
-});
-const roomManipulationSelectionSchema = z.object({
-  kind: z.enum([
-    'placement',
-    'anchor',
-    'placement-layout',
-    'interactable',
-    'prop',
-    'cast',
-    'environment',
-    'overlay',
-    'hotspot',
-  ]),
-  id: entityIdSchema,
-});
-const roomTranslateSelectionSchema = z.object({
-  roomId: entityIdSchema,
-  selection: z.array(roomManipulationSelectionSchema).min(1),
-  delta: z.object({ x: z.number().finite(), y: z.number().finite() }),
-});
-const roomResizeSelectionSchema = z.object({
-  roomId: entityIdSchema,
-  selection: roomManipulationSelectionSchema,
-  bounds: roomNormalizedRectSchema,
-});
-const roomDeleteSelectionSchema = z.object({
-  roomId: entityIdSchema,
-  selection: z.array(roomManipulationSelectionSchema).min(1),
-});
-const roomAddPresentationContentSchema = z.discriminatedUnion('kind', [
-  z.object({
-    roomId: entityIdSchema,
-    kind: z.literal('placement'),
-    point: z.object({ x: z.number().finite(), y: z.number().finite() }),
-  }),
-  z.object({
-    roomId: entityIdSchema,
-    kind: z.literal('prop'),
-    point: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
-    placementId: entityIdSchema.optional(),
-    assetId: entityIdSchema.optional(),
-    materialId: entityIdSchema.optional(),
-  }),
-  z.object({
-    roomId: entityIdSchema,
-    kind: z.literal('cast'),
-    point: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
-    placementId: entityIdSchema.optional(),
-    characterId: entityIdSchema,
-  }),
-  z.object({
-    roomId: entityIdSchema,
-    kind: z.literal('interactable'),
-    point: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
-    placementId: entityIdSchema.optional(),
-    source: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('new'), definitionId: entityIdSchema }),
-      z.object({ kind: z.literal('existing'), instanceId: entityIdSchema }),
-    ]),
-  }),
-  z.object({
-    roomId: entityIdSchema,
-    kind: z.literal('environment'),
-    point: z.object({ x: z.number().finite(), y: z.number().finite() }),
-    materialId: entityIdSchema,
-    assetId: entityIdSchema.optional(),
-  }),
-]);
-const roomPresentationOrderTargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('cast'), id: entityIdSchema }),
-  z.object({ kind: z.literal('prop'), id: entityIdSchema }),
-  z.object({ kind: z.literal('interactable'), id: entityIdSchema }),
-  z.object({ kind: z.literal('environment'), id: entityIdSchema }),
-  z.object({ kind: z.literal('overlay'), id: entityIdSchema }),
-  z.object({ kind: z.literal('placement-layout'), id: entityIdSchema }),
-]);
-const roomReorderPresentationSchema = z.object({
-  roomId: entityIdSchema,
-  target: roomPresentationOrderTargetSchema,
-  action: z.enum(['forward', 'backward', 'front', 'back']),
-});
-const roomReorderPresentationSelectionSchema = z.object({
-  roomId: entityIdSchema,
-  targets: z.array(roomPresentationOrderTargetSchema).min(1),
-  action: z.enum(['forward', 'backward', 'front', 'back']),
-});
-const roomSetPresentationOrderSchema = z.object({
-  roomId: entityIdSchema,
-  target: roomPresentationOrderTargetSchema,
-  order: z.number().int().min(-2147483648).max(2147483647),
-});
-const roomPlaceInteractableSchema = z.object({
-  roomId: entityIdSchema,
-  interactableId: entityIdSchema,
-  instanceId: entityIdSchema,
-  occurrenceId: entityIdSchema.optional(),
-  placementId: entityIdSchema,
-  bounds: roomNormalizedRectSchema,
-  count: z.number().int().positive().safe().optional(),
-});
 const roomAddInteractableOccurrenceSchema = z.object({
   roomId: entityIdSchema,
   instanceId: entityIdSchema,
@@ -883,28 +753,13 @@ const roomRemoveInteractableOccurrenceSchema = z.object({
   occurrenceId: entityIdSchema,
 });
 const roomInteractableInstanceSchema = z.object({ instanceId: entityIdSchema });
-const roomSetFallbackInteractablePlacementSchema = z.object({
-  roomId: entityIdSchema,
-  placementId: entityIdSchema.nullable(),
-});
-const roomMoveInteractableToPlacementSchema = z.object({
-  roomId: entityIdSchema,
-  occurrenceId: entityIdSchema,
-  placementId: entityIdSchema,
-});
-const roomDetachInteractablePlacementSchema = z.object({
-  roomId: entityIdSchema,
-  occurrenceId: entityIdSchema,
-  sourcePlacementId: entityIdSchema,
-  placementId: entityIdSchema,
-});
 const interactableHotspotSchema = z.object({
   interactableId: entityIdSchema,
   hotspotId: entityIdSchema,
 });
 const interactableAddHotspotSchema = z.object({
   interactableId: entityIdSchema,
-  hotspot: interactableHotspotsSchema.options[2].shape.hotspots.element,
+  hotspot: interactableInputRegionSchema,
 });
 const interactableRenameHotspotSchema = interactableHotspotSchema.extend({
   nextId: entityIdSchema,
@@ -918,10 +773,6 @@ const interactableSetHotspotBoundsSchema = interactableHotspotSchema.extend({
 const interactableReorderHotspotsSchema = z.object({
   interactableId: entityIdSchema,
   hotspotIds: z.array(entityIdSchema),
-});
-const interactableSetHotspotModeSchema = z.object({
-  interactableId: entityIdSchema,
-  kind: z.enum(['none', 'visual-alpha', 'custom']),
 });
 const sceneReplaceDataSchema = z.object({
   sceneId: entityIdSchema,
@@ -1441,96 +1292,13 @@ export const roomReplaceDataCommand: CommandHandler = ({ document, payload }) =>
     replaceRoomDataPatches(document, parsed),
   );
 
-export const roomAddHotspotCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomAddHotspotSchema, payload, ({ roomId, hotspot }) =>
-    updateRoomHotspots(document, roomId, (data) =>
-      data.hotspots.some((item) => item.id === hotspot.id)
-        ? null
-        : { ...data, hotspots: [...data.hotspots, hotspot] },
-    ),
-  );
-export const roomDeleteHotspotCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomHotspotSchema, payload, ({ roomId, hotspotId }) =>
-    deleteRoomHotspot(document, roomId, hotspotId),
-  );
-export const roomRenameHotspotCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomRenameHotspotSchema, payload, ({ roomId, hotspotId, nextId }) =>
-    renameHotspot(document, 'room', roomId, hotspotId, nextId),
-  );
-export const roomUpdateHotspotCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomUpdateHotspotSchema, payload, ({ roomId, hotspotId, hotspot }) =>
-    updateRoomHotspots(document, roomId, (data) => ({
-      ...data,
-      hotspots: data.hotspots.map((item) =>
-        item.id === hotspotId ? { ...item, ...hotspot } : item,
-      ),
-    })),
-  );
-export const roomSetHotspotBoundsCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomSetHotspotBoundsSchema, payload, ({ roomId, hotspotId, bounds }) =>
-    validBounds(bounds)
-      ? updateRoomHotspots(document, roomId, (data) => ({
-          ...data,
-          hotspots: data.hotspots.map((item) =>
-            item.id === hotspotId
-              ? { ...item, shape: { kind: 'rect', bounds: bounds as never } }
-              : item,
-          ),
-        }))
-      : { patches: [], diagnostics: [error('Hotspot bounds are invalid.')] },
-  );
-export const roomReorderHotspotsCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomReorderHotspotsSchema, payload, ({ roomId, hotspotIds }) =>
-    updateRoomHotspots(document, roomId, (data) => {
-      if (
-        hotspotIds.length !== data.hotspots.length ||
-        new Set(hotspotIds).size !== hotspotIds.length
-      )
-        return null;
-      const byId = new Map(data.hotspots.map((item) => [item.id, item]));
-      const hotspots = hotspotIds.map((id) => byId.get(id));
-      return hotspots.every(Boolean)
-        ? { ...data, hotspots: hotspots as typeof data.hotspots }
-        : null;
-    }),
+export const roomExtractInlineStageCommand: CommandHandler = ({ document, payload }) =>
+  parseEntityCommand(
+    z.object({ roomId: entityIdSchema, slotId: entityIdSchema, stageId: entityIdSchema }).strict(),
+    payload,
+    (parsed) => extractInlineStagePatches(document, parsed),
   );
 
-export const roomSetPlacementBoundsCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomSetPlacementBoundsSchema, payload, (parsed) =>
-    setRoomPlacementBoundsPatches(document, parsed),
-  );
-export const roomTranslateSelectionCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomTranslateSelectionSchema, payload, (parsed) =>
-    translateRoomSelectionPatches(document, parsed),
-  );
-export const roomResizeSelectionCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomResizeSelectionSchema, payload, (parsed) =>
-    resizeRoomSelectionPatches(document, parsed),
-  );
-export const roomDeleteSelectionCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomDeleteSelectionSchema, payload, (parsed) =>
-    deleteRoomSelectionPatches(document, parsed),
-  );
-export const roomAddPresentationContentCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomAddPresentationContentSchema, payload, (parsed) =>
-    addRoomPresentationContentPatches(document, parsed),
-  );
-export const roomReorderPresentationCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomReorderPresentationSchema, payload, (parsed) =>
-    reorderRoomPresentationPatches(document, parsed),
-  );
-export const roomReorderPresentationSelectionCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomReorderPresentationSelectionSchema, payload, (parsed) =>
-    reorderRoomPresentationSelectionPatches(document, parsed),
-  );
-export const roomSetPresentationOrderCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomSetPresentationOrderSchema, payload, (parsed) =>
-    setRoomPresentationOrderPatches(document, parsed),
-  );
-export const roomPlaceInteractableCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomPlaceInteractableSchema, payload, (parsed) =>
-    placeInteractablePatches(document, parsed),
-  );
 export const roomAddInteractableOccurrenceCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(roomAddInteractableOccurrenceSchema, payload, (parsed) =>
     addInteractableOccurrencePatches(document, parsed),
@@ -1566,7 +1334,9 @@ export const roomDestroyInteractableInstanceCommand: CommandHandler = ({
 
     const remaining = preflight.usages.filter((usage) => {
       const repairedRoomOccurrence =
-        /^\/rooms\/[^/]+\/data\/interactables\/\d+\/interactable\/\$ref$/.test(usage.sourcePath);
+        /^\/rooms\/[^/]+\/data\/stages\/\d+\/slotClaims\/\d+\/occupants\/\d+\/interactable\/\$ref$/.test(
+          usage.sourcePath,
+        );
       return !repairedRoomOccurrence && usage.edge.facets.includes('reference-integrity');
     });
     if (remaining.length > 0)
@@ -1590,36 +1360,17 @@ export const roomDestroyInteractableInstanceCommand: CommandHandler = ({
       ? result
       : { ...result, diagnostics: [...(result.diagnostics ?? []), ...diagnostics] };
   });
-export const roomSetFallbackInteractablePlacementCommand: CommandHandler = ({
-  document,
-  payload,
-}) =>
-  parseEntityCommand(roomSetFallbackInteractablePlacementSchema, payload, (parsed) =>
-    setRoomFallbackInteractablePlacementPatches(document, parsed),
-  );
-export const roomMoveInteractableToPlacementCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomMoveInteractableToPlacementSchema, payload, (parsed) =>
-    moveInteractableToPlacementPatches(document, parsed),
-  );
-export const roomDetachInteractablePlacementCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(roomDetachInteractablePlacementSchema, payload, (parsed) =>
-    detachInteractablePlacementPatches(document, parsed),
-  );
-
 export const interactableAddHotspotCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(interactableAddHotspotSchema, payload, ({ interactableId, hotspot }) =>
     updateInteractableHotspots(document, interactableId, (data) =>
-      data.presentation.hotspots.kind !== 'custom' ||
-      data.presentation.hotspots.hotspots.some((item) => item.id === hotspot.id)
+      data.presentation.inputRegions.some((item) => item.id === hotspot.id) ||
+      data.presentation.inputRegions.length >= 128
         ? null
         : {
             ...data,
             presentation: {
               ...data.presentation,
-              hotspots: {
-                kind: 'custom',
-                hotspots: [...data.presentation.hotspots.hotspots, hotspot],
-              },
+              inputRegions: [...data.presentation.inputRegions, hotspot],
             },
           },
     ),
@@ -1640,26 +1391,19 @@ export const interactableUpdateHotspotCommand: CommandHandler = ({ document, pay
     interactableUpdateHotspotSchema,
     payload,
     ({ interactableId, hotspotId, hotspot }) =>
-      updateInteractableHotspots(document, interactableId, (data) => {
-        const current = data.presentation.hotspots;
-        if (current.kind === 'none') return null;
-        const hotspots =
-          current.kind === 'visual-alpha'
-            ? {
-                kind: 'visual-alpha' as const,
-                hotspot:
-                  current.hotspot.id === hotspotId
-                    ? { id: hotspotId, ...hotspot }
-                    : current.hotspot,
-              }
-            : {
-                kind: 'custom' as const,
-                hotspots: current.hotspots.map((item) =>
+      updateInteractableHotspots(document, interactableId, (data) =>
+        data.presentation.inputRegions.some((item) => item.id === hotspotId)
+          ? {
+              ...data,
+              presentation: {
+                ...data.presentation,
+                inputRegions: data.presentation.inputRegions.map((item) =>
                   item.id === hotspotId ? { ...item, ...hotspot } : item,
                 ),
-              };
-        return { ...data, presentation: { ...data.presentation, hotspots } };
-      }),
+              },
+            }
+          : null,
+      ),
   );
 export const interactableSetHotspotBoundsCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(
@@ -1668,30 +1412,28 @@ export const interactableSetHotspotBoundsCommand: CommandHandler = ({ document, 
     ({ interactableId, hotspotId, bounds }) =>
       validBounds(bounds)
         ? updateInteractableHotspots(document, interactableId, (data) =>
-            data.presentation.hotspots.kind !== 'custom'
-              ? null
-              : {
+            data.presentation.inputRegions.some(
+              (item) => item.id === hotspotId && item.shape.kind === 'rect',
+            )
+              ? {
                   ...data,
                   presentation: {
                     ...data.presentation,
-                    hotspots: {
-                      kind: 'custom',
-                      hotspots: data.presentation.hotspots.hotspots.map((item) =>
-                        item.id === hotspotId
-                          ? { ...item, shape: { kind: 'rect', bounds: bounds as never } }
-                          : item,
-                      ),
-                    },
+                    inputRegions: data.presentation.inputRegions.map((item) =>
+                      item.id === hotspotId && item.shape.kind === 'rect'
+                        ? { ...item, shape: { ...item.shape, bounds: bounds as never } }
+                        : item,
+                    ),
                   },
-                },
+                }
+              : null,
           )
         : { patches: [], diagnostics: [error('Hotspot bounds are invalid.')] },
   );
 export const interactableReorderHotspotsCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(interactableReorderHotspotsSchema, payload, ({ interactableId, hotspotIds }) =>
     updateInteractableHotspots(document, interactableId, (data) => {
-      if (data.presentation.hotspots.kind !== 'custom') return null;
-      const current = data.presentation.hotspots.hotspots;
+      const current = data.presentation.inputRegions;
       if (hotspotIds.length !== current.length || new Set(hotspotIds).size !== hotspotIds.length)
         return null;
       const byId = new Map(current.map((item) => [item.id, item]));
@@ -1701,17 +1443,12 @@ export const interactableReorderHotspotsCommand: CommandHandler = ({ document, p
             ...data,
             presentation: {
               ...data.presentation,
-              hotspots: { kind: 'custom', hotspots: hotspots as typeof current },
+              inputRegions: hotspots as typeof current,
             },
           }
         : null;
     }),
   );
-export const interactableSetHotspotModeCommand: CommandHandler = ({ document, payload }) =>
-  parseEntityCommand(interactableSetHotspotModeSchema, payload, ({ interactableId, kind }) =>
-    setInteractableHotspotMode(document, interactableId, kind),
-  );
-
 export const sceneReplaceDataCommand: CommandHandler = ({ document, payload }) =>
   parseEntityCommand(sceneReplaceDataSchema, payload, (parsed) =>
     replaceSceneDataPatches(document, parsed),
@@ -1894,35 +1631,17 @@ export function createBuiltinCommandHandlers(): Record<string, CommandHandler> {
     'interactable.replaceData': interactableReplaceDataCommand,
     'dialogue.replaceData': dialogueReplaceDataCommand,
     'room.replaceData': roomReplaceDataCommand,
-    'room.addHotspot': roomAddHotspotCommand,
-    'room.deleteHotspot': roomDeleteHotspotCommand,
-    'room.renameHotspot': roomRenameHotspotCommand,
-    'room.updateHotspot': roomUpdateHotspotCommand,
-    'room.setHotspotBounds': roomSetHotspotBoundsCommand,
-    'room.reorderHotspots': roomReorderHotspotsCommand,
-    'room.setPlacementBounds': roomSetPlacementBoundsCommand,
-    'room.translateSelection': roomTranslateSelectionCommand,
-    'room.resizeSelection': roomResizeSelectionCommand,
-    'room.deleteSelection': roomDeleteSelectionCommand,
-    'room.addPresentationContent': roomAddPresentationContentCommand,
-    'room.reorderPresentation': roomReorderPresentationCommand,
-    'room.reorderPresentationSelection': roomReorderPresentationSelectionCommand,
-    'room.setPresentationOrder': roomSetPresentationOrderCommand,
-    'room.placeInteractable': roomPlaceInteractableCommand,
+    'room.extractInlineStage': roomExtractInlineStageCommand,
     'room.addInteractableOccurrence': roomAddInteractableOccurrenceCommand,
     'room.removeInteractableOccurrence': roomRemoveInteractableOccurrenceCommand,
     'room.unplaceInteractableInstance': roomUnplaceInteractableInstanceCommand,
     'room.destroyInteractableInstance': roomDestroyInteractableInstanceCommand,
-    'room.setFallbackInteractablePlacement': roomSetFallbackInteractablePlacementCommand,
-    'room.moveInteractableToPlacement': roomMoveInteractableToPlacementCommand,
-    'room.detachInteractablePlacement': roomDetachInteractablePlacementCommand,
     'interactable.addHotspot': interactableAddHotspotCommand,
     'interactable.deleteHotspot': interactableDeleteHotspotCommand,
     'interactable.renameHotspot': interactableRenameHotspotCommand,
     'interactable.updateHotspot': interactableUpdateHotspotCommand,
     'interactable.setHotspotBounds': interactableSetHotspotBoundsCommand,
     'interactable.reorderHotspots': interactableReorderHotspotsCommand,
-    'interactable.setHotspotMode': interactableSetHotspotModeCommand,
     'scene.replaceData': sceneReplaceDataCommand,
     'test.replaceData': testReplaceDataCommand,
     'verb.replaceData': verbReplaceDataCommand,
@@ -2021,24 +1740,8 @@ export function labelForCommand(type: string): string {
       return 'Update dialogue';
     case 'room.replaceData':
       return 'Update room';
-    case 'room.setPlacementBounds':
-      return 'Update room placement bounds';
-    case 'room.translateSelection':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.moveSelection');
-    case 'room.resizeSelection':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.resizeSelection');
-    case 'room.deleteSelection':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.deleteSelection');
-    case 'room.addPresentationContent':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.addPresentationContent');
-    case 'room.reorderPresentation':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.reorderPresentation');
-    case 'room.reorderPresentationSelection':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.reorderPresentationSelection');
-    case 'room.setPresentationOrder':
-      return editorI18n.t('workspace:roomEditor.commandFallbacks.setPresentationOrder');
-    case 'room.placeInteractable':
-      return 'Place interactable';
+    case 'room.extractInlineStage':
+      return 'Extract to Standalone Stage';
     case 'room.addInteractableOccurrence':
       return 'Add interactable occurrence';
     case 'room.removeInteractableOccurrence':
@@ -2047,12 +1750,6 @@ export function labelForCommand(type: string): string {
       return 'Remove interactable from Room';
     case 'room.destroyInteractableInstance':
       return 'Destroy interactable instance';
-    case 'room.setFallbackInteractablePlacement':
-      return 'Set fallback interactable placement';
-    case 'room.moveInteractableToPlacement':
-      return 'Move interactable occurrence';
-    case 'room.detachInteractablePlacement':
-      return 'Create dedicated interactable placement';
     case 'scene.replaceData':
       return 'Update scene';
     case 'test.replaceData':

@@ -13,6 +13,11 @@ public:
 
     [[nodiscard]] WorldPointerEventResult handle(const WorldPointerEvent& event);
     [[nodiscard]] const core::PresentationHotspot* hovered_target() const;
+    struct HoveredCursor {
+        std::optional<core::compiled::CursorTarget> cursor;
+        std::string owner;
+    };
+    [[nodiscard]] std::optional<HoveredCursor> hovered_cursor() const;
     [[nodiscard]] std::optional<StageHotspotSelection> highlighted() const;
     [[nodiscard]] bool highlight_pressed() const noexcept
     {

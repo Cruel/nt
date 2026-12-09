@@ -189,7 +189,7 @@ describe('pre-admission Project Candidate repair', () => {
         for (const name of ['hall', 'library']) {
           await writeFile(
             path.join(outside, 'rooms', `${name}.yaml`),
-            `id: ${name}\nlabel: ${name}\ndata:\n  presentationSpace: {}\n`,
+            `id: ${name}\nlabel: ${name}\ndata:\n  stages: []\n`,
           );
         }
         await symlink(outside, path.join(root, 'records'), 'dir');

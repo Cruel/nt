@@ -1048,41 +1048,14 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
         if (record.contains("archetype"))
             collect_native_usages(record.at("archetype"), "/" + owner + "/archetype", owner, id,
                                   collection, usages);
-        if (owner.starts_with("rooms/") && collection == "assets" && record.contains("data") &&
-            record.at("data").is_object()) {
-            const auto& data = record.at("data");
-            if (data.contains("background") && data.at("background").is_object() &&
-                data.at("background").contains("asset") &&
-                data.at("background").at("asset").is_object() &&
-                data.at("background").at("asset").contains("$ref") &&
-                data.at("background").at("asset").at("$ref").is_object() &&
-                data.at("background").at("asset").at("$ref").value("id", std::string{}) == id &&
-                data.contains("hotspots") && data.at("hotspots").is_array()) {
-                const auto room_id = owner.substr(sizeof("rooms/") - 1);
-                const auto target_key = Json::array({"record", collection, id}).dump();
-                const auto pointer = "/" + owner + "/data/background/asset/$ref";
-                for (const auto& hotspot : data.at("hotspots")) {
-                    if (!hotspot.is_object() || !hotspot.contains("id") ||
-                        !hotspot.at("id").is_string())
-                        continue;
-                    const auto source_key =
-                        Json::array({"nested", "rooms", room_id, "room-hotspot", hotspot.at("id")})
-                            .dump();
-                    usages.push_back({{"edgeId", Json::array({source_key, pointer, target_key,
-                                                              "hotspot-source-image"})
-                                                     .dump()},
-                                      {"role", "hotspot-source-image"},
-                                      {"sourcePath", pointer}});
-                }
-            }
-        }
         if (owner.starts_with("interactables/") &&
             (collection == "assets" || collection == "animations") && record.contains("data") &&
             record.at("data").is_object() && record.at("data").contains("presentation") &&
             record.at("data").at("presentation").is_object()) {
             const auto& presentation = record.at("data").at("presentation");
             if (presentation.contains("visual") && presentation.at("visual").is_object() &&
-                presentation.contains("hotspots") && presentation.at("hotspots").is_object()) {
+                presentation.contains("inputRegions") &&
+                presentation.at("inputRegions").is_array()) {
                 const auto& visual = presentation.at("visual");
                 const auto field =
                     visual.value("kind", std::string{}) == "animation" ? "animation" : "image";
@@ -1091,19 +1064,10 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
                     visual.contains(field) && visual.at(field).is_object() &&
                     visual.at(field).contains("$ref") && visual.at(field).at("$ref").is_object() &&
                     visual.at(field).at("$ref").value("id", std::string{}) == id) {
-                    const auto& definition = presentation.at("hotspots");
-                    Json hotspots = Json::array();
-                    if (definition.value("kind", std::string{}) == "visual-alpha" &&
-                        definition.contains("hotspot") && definition.at("hotspot").is_object())
-                        hotspots.push_back(definition.at("hotspot"));
-                    else if (definition.value("kind", std::string{}) == "custom" &&
-                             definition.contains("hotspots") &&
-                             definition.at("hotspots").is_array())
-                        hotspots = definition.at("hotspots");
                     const auto target_key = Json::array({"record", collection, id}).dump();
                     const auto pointer =
                         "/" + owner + "/data/presentation/visual/" + field + "/$ref";
-                    for (const auto& hotspot : hotspots) {
+                    for (const auto& hotspot : presentation.at("inputRegions")) {
                         if (!hotspot.is_object() || !hotspot.contains("id") ||
                             !hotspot.at("id").is_string())
                             continue;

@@ -91,7 +91,7 @@ def check_input_region_export():
             "features": [], "inventories": [],
             "presentation": {
                 "visual": {"kind": "image", "image": asset_ref("white")},
-                "materialApplication": None, "hotspots": {"kind": "none"},
+                "materialApplication": None, "inputRegions": [],
                 "inputRegions": [{
                     "id": "export-region", "label": "Export region",
                     "condition": {"kind": "always"}, "inputOrder": 0,

@@ -95,6 +95,10 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
             entry.edges.insert(texture.source);
     };
     material_edges(node.flatten_material);
+    if constexpr (requires { node.canvas_layout; }) {
+        if (node.canvas_layout)
+            entry.edges.insert(node.canvas_layout->layout);
+    }
     for (const auto& attachment : node.attachments) {
         std::visit(
             [&](const auto& feature) {
@@ -581,14 +585,19 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             if (marker.composition_signal)
                 append_signal_values(entry.edges, *marker.composition_signal);
     }
-    for (const auto& [room, mounts] : definitions.room_mounts) {
+    std::vector<std::pair<std::string, const std::vector<RoomStageMount>*>> room_stacks;
+    for (const auto& [room, mounts] : definitions.room_mounts)
+        room_stacks.emplace_back(room.text(), &mounts);
+    for (const auto& [archetype, configuration] : definitions.room_archetypes)
+        room_stacks.emplace_back("archetype:" + archetype.text(), &configuration.mounts);
+    for (const auto& [room, stack] : room_stacks) {
+        const auto& mounts = *stack;
         std::set<StageMountSlotId> slots;
         std::set<StageId> continuous_stages;
         for (const auto& mount : mounts) {
             if (!slots.insert(mount.slot).second)
-                return graph_error<FeatureContractGraph>("spatial.duplicate_mount",
-                                                         "Duplicate Stage mount slot in Room: " +
-                                                             room.text());
+                return graph_error<FeatureContractGraph>(
+                    "spatial.duplicate_mount", "Duplicate Stage mount slot in Room: " + room);
             const auto stage = definitions.stages.find(mount.stage);
             if (stage == definitions.stages.end())
                 return graph_error<FeatureContractGraph>(
@@ -597,7 +606,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 !continuous_stages.insert(mount.stage).second)
                 return graph_error<FeatureContractGraph>("spatial.duplicate_continuous_mount",
                                                          "Duplicate continuous Stage in Room: " +
-                                                             room.text());
+                                                             room);
             if (mount.camera) {
                 const auto count_cameras = [&](const auto& self,
                                                const std::vector<StageNode>& nodes) -> size_t {
@@ -621,17 +630,23 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         }
     }
 
+    std::vector<std::pair<const std::vector<RoomStageMount>*, const std::vector<DropSurfaceClaim>*>>
+        drop_stacks;
     for (const auto& [room, claims] : definitions.room_drop_surfaces) {
-        const auto mounts = definitions.room_mounts.find(room);
+        const auto found = definitions.room_mounts.find(room);
+        drop_stacks.emplace_back(found == definitions.room_mounts.end() ? nullptr : &found->second,
+                                 &claims);
+    }
+    for (const auto& [archetype, configuration] : definitions.room_archetypes)
+        drop_stacks.emplace_back(&configuration.mounts, &configuration.drop_surfaces);
+    for (const auto& [mounts, drops] : drop_stacks) {
         std::set<std::pair<StageMountSlotId, StageNodeAddress>> seen;
-        for (const auto& claim : claims) {
-            if (mounts == definitions.room_mounts.end() ||
-                !seen.emplace(claim.mount, claim.node).second)
+        for (const auto& claim : *drops) {
+            if (!mounts || !seen.emplace(claim.mount, claim.node).second)
                 return graph_error<FeatureContractGraph>(
                     "spatial.invalid_drop_claim", "Missing mount or duplicate Drop Surface claim");
-            const auto mount =
-                std::ranges::find(mounts->second, claim.mount, &RoomStageMount::slot);
-            if (mount == mounts->second.end())
+            const auto mount = std::ranges::find(*mounts, claim.mount, &RoomStageMount::slot);
+            if (mount == mounts->end())
                 return graph_error<FeatureContractGraph>(
                     "spatial.invalid_drop_claim", "Drop Surface claim references an unknown mount");
             const auto stage = definitions.stages.find(mount->stage);

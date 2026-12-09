@@ -216,6 +216,72 @@ TEST_CASE("Mounted Stage identity survives recomposition but never remount", "[s
     CHECK(occurrences.resolve(live));
 }
 
+TEST_CASE("Room region targets bind exact mounted Composition occurrences", "[spatial]")
+{
+    auto source = definitions();
+    auto& leaf = source.compositions.find(id<CompositionId>("inner"))->second.nodes.front();
+    const auto region = id<InputRegionId>("zone");
+    leaf.attachments.emplace_back(
+        InputRegion{.id = region, .shape = Rect{0, 0, 1, 1}, .admits_input = false});
+    auto& stage = source.stages.find(id<StageId>("canvas"))->second;
+    stage.continuity = StageContinuity::Continuous;
+    const auto first = mount(ContinuousStagePresentationOwner{stage.id}, "continuous", "canvas");
+    const StageNodeKey a{first.key, address({"leaf-a"}, {{"instance-a"}, {"nested"}})};
+    const StageNodeKey b{first.key, address({"leaf-a"}, {{"instance-b"}, {"nested"}})};
+    const compiled::ResolvedHotspotTarget hall =
+        compiled::RoomExitRef{id<RoomId>("hall"), id<RoomExitId>("door")};
+    const compiled::ResolvedHotspotTarget lobby =
+        compiled::RoomExitRef{id<RoomId>("lobby"), id<RoomExitId>("door")};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {first}));
+    const auto old = occurrences.resolve(a)->occurrence;
+    REQUIRE(occurrences.bind_region_target(a, region, hall, true));
+    const auto input = [&](const StageNodeKey& key) -> const InputRegion& {
+        return std::get<InputRegion>(occurrences.resolve(key)->attachments.front());
+    };
+    CHECK(input(a).target == hall);
+    CHECK(input(a).admits_input);
+    CHECK_FALSE(input(b).target);
+    CHECK_FALSE(std::get<InputRegion>(leaf.attachments.front()).target);
+    REQUIRE(occurrences.recompose(source, {first}));
+    CHECK(occurrences.resolve(a)->occurrence == old);
+    CHECK_FALSE(input(a).target);
+    REQUIRE(occurrences.bind_region_target(a, region, lobby, true));
+    CHECK(input(a).target == lobby);
+    CHECK_FALSE(input(b).target);
+    CHECK_FALSE(occurrences.bind_region_target(a, id<InputRegionId>("missing"), hall, true));
+}
+
+TEST_CASE("Authored Canvas containment clamps gameplay cameras but not workspace cameras",
+          "[spatial]")
+{
+    SpatialDefinitions source;
+    const auto stage_id = id<StageId>("canvas");
+    auto camera = node("camera");
+    camera.transform.position = {100, -100, 0};
+    camera.attachments.emplace_back(
+        Camera{Canvas2D{{100, 100}, 2}, compiled::WorldPresentationRect{0, 0, 100, 100}});
+    source.stages.emplace(
+        stage_id,
+        Stage{stage_id, StageSpace::Canvas2D, {camera}, {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "canvas")}));
+    const auto& snapshot = occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto& output = snapshot.outputs.front();
+    const auto contained =
+        evaluate_canvas_output(stage, output, {0, 0, 100, 100}, snapshot.desired);
+    REQUIRE(contained);
+    CHECK(contained.value().camera_world[12] == Approx(25));
+    CHECK(contained.value().camera_world[13] == Approx(-25));
+    const StageViewOverride workspace{Canvas2D{{100, 100}, 2}, *local_matrix(camera.transform)};
+    const auto unconstrained = evaluate_canvas_output(
+        stage, output, {0, 0, 100, 100}, snapshot.desired, StageEvaluationSamples{}, &workspace);
+    REQUIRE(unconstrained);
+    CHECK(unconstrained.value().camera_world[12] == Approx(100));
+    CHECK(unconstrained.value().camera_world[13] == Approx(-100));
+}
+
 TEST_CASE("Canvas output uses the same affine projection for sprites and alpha picking",
           "[spatial]")
 {

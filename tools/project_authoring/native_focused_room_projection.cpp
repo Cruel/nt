@@ -1,4 +1,7 @@
 #include "native_focused_room_projection.hpp"
+#include "contracts.hpp"
+
+#include <noveltea/core/spatial_math.hpp>
 
 #include "localization_semantics.hpp"
 #include "native_authoring_messages.hpp"
@@ -46,6 +49,157 @@ Json first_or(const Json& values, const Json& value)
     if (values.empty())
         throw std::runtime_error("Focused Character has no resolvable presentation choice.");
     return values.front();
+}
+
+// This is a disposable query/visual catalogue, not a second accepted Room
+// source format. Only Stage geometry and the Room's claims supply its slots.
+Json focused_room_slot_catalogue(const Json& project, const Json& room)
+{
+    Json result{{"placements", Json::array()},
+                {"interactables", Json::array()},
+                {"cast", Json::array()},
+                {"overlays", Json::array()}};
+    const auto transform = [](const Json& node) {
+        const auto value = node.value("transform", Json::object());
+        const auto vec = [&](const char* name, Vec3 fallback) {
+            if (!value.contains(name))
+                return fallback;
+            const auto& v = value.at(name);
+            return Vec3{v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+        };
+        return core::Transform{vec("position", {}), core::euler_yxz_degrees(vec("rotationDeg", {})),
+                               vec("scale", {1, 1, 1}), vec("pivot", {})};
+    };
+    for (const auto& mount : room.at("stages")) {
+        Json stage;
+        std::string slot;
+        if (mount.contains("inline")) {
+            const auto normalized =
+                authoring::normalize_inline_stage_data(mount.at("inline").dump());
+            if (!normalized.accepted)
+                throw std::runtime_error("Invalid focused Inline Stage.");
+            stage = Json::parse(normalized.effective_json);
+            slot = mount.at("inline").at("id").get<std::string>();
+        } else {
+            stage =
+                project.at("stages").at(ref_id(mount.at("stage")).get<std::string>()).at("data");
+            slot = mount.at("slotId").get<std::string>();
+        }
+        const auto& roots = stage.at("nodes");
+        const Json* lens = nullptr;
+        const auto cameras = [&](const auto& self, const Json& nodes) -> void {
+            for (const auto& node : nodes) {
+                if (!lens && node.contains("camera") &&
+                    node.at("camera").at("projection") == "canvas-2d" &&
+                    (!mount.contains("camera") || mount.at("camera") == node.at("id")))
+                    lens = &node.at("camera");
+                if (node.contains("children"))
+                    self(self, node.at("children"));
+            }
+        };
+        cameras(cameras, roots);
+        const auto find_path = [&](const Json& path, core::Mat4& world) -> const Json* {
+            const auto* nodes = &roots;
+            const Json* node = nullptr;
+            for (const auto& part : path) {
+                if (!nodes)
+                    return nullptr;
+                const auto found = std::ranges::find_if(
+                    *nodes, [&](const auto& value) { return value.at("id") == part; });
+                if (found == nodes->end())
+                    return nullptr;
+                node = &*found;
+                const auto local = core::local_matrix(transform(*node));
+                if (!local)
+                    return nullptr;
+                world = core::multiply(world, *local);
+                nodes = node->contains("children") ? &node->at("children") : nullptr;
+            }
+            return node;
+        };
+        for (const auto& claim : mount.value("slotClaims", Json::array())) {
+            auto world = core::identity_matrix;
+            const auto* node = find_path(claim.at("node"), world);
+            if (!lens || !node || !node->contains("bounds"))
+                continue;
+            const auto& bounds = node->at("bounds");
+            const auto& size = lens->at("referenceSize");
+            const auto x = bounds.at("x").get<float>(), y = bounds.at("y").get<float>();
+            const auto w = bounds.at("width").get<float>(), h = bounds.at("height").get<float>();
+            const auto sw = size[0].get<float>(), sh = size[1].get<float>();
+            const auto a = core::transform_point(world, {x, y, 0});
+            float left = a.x, right = a.x, top = a.y, bottom = a.y;
+            for (const auto dx : {0.f, w})
+                for (const auto dy : {0.f, h}) {
+                    const auto p = core::transform_point(world, {x + dx, y + dy, 0});
+                    left = std::min(left, p.x);
+                    right = std::max(right, p.x);
+                    top = std::min(top, p.y);
+                    bottom = std::max(bottom, p.y);
+                }
+            const auto layout = node->value("canvasLayout", Json::object());
+            const bool bounded = layout.value("mode", "") == "bounds";
+            result["placements"].push_back(
+                {{"id", claim.at("placementId")},
+                 {"slotId", slot},
+                 {"bounds",
+                  {{"x", left / sw},
+                   {"y", top / sh},
+                   {"width", (right - left) / sw},
+                   {"height", (bottom - top) / sh}}},
+                 {"presentation",
+                  {{"label", nullable(claim, "label")},
+                   {"layout", bounded ? layout.at("layout") : Json(nullptr)},
+                   {"layoutOrder", bounded ? layout.value("order", 0) : 0}}}});
+            for (auto occupant : claim.value("occupants", Json::array())) {
+                occupant["placementId"] = claim.at("placementId");
+                occupant["visible"] = occupant.value("visible", true);
+                occupant["order"] = node->value("painterOrder", 0);
+                result["interactables"].push_back(std::move(occupant));
+            }
+        }
+        const auto layouts = [&](const auto& self, const Json& nodes) -> void {
+            for (const auto& node : nodes) {
+                if (node.contains("canvasLayout") &&
+                    node.at("canvasLayout").at("mode") == "screen") {
+                    const auto& layout = node.at("canvasLayout");
+                    result["overlays"].push_back(
+                        {{"id", node.at("id")},
+                         {"layout", layout.at("layout")},
+                         {"condition", layout.value("condition", Json{{"kind", "always"}})},
+                         {"visible", node.value("visible", true)},
+                         {"order", layout.value("order", 0)}});
+                }
+                if (node.contains("children"))
+                    self(self, node.at("children"));
+            }
+        };
+        layouts(layouts, roots);
+        for (auto cast : stage.value("cast", Json::array())) {
+            auto world = core::identity_matrix;
+            const auto* node = find_path(cast.at("node"), world);
+            if (!node)
+                continue;
+            // The synthetic slot exists only in the bounded resolver's visual
+            // catalogue; actual positioning uses the Stage cast node path.
+            const auto cast_id = cast.at("id").get<std::string>();
+            const auto entry_id = "stage-" + slot + "-" + cast_id;
+            const auto placement = entry_id + "-preview";
+            result["placements"].push_back(
+                {{"id", placement},
+                 {"slotId", slot},
+                 {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                 {"presentation", {{"label", nullptr}, {"layout", nullptr}, {"layoutOrder", 0}}}});
+            cast["id"] = entry_id;
+            cast["stageSlotId"] = slot;
+            cast["stageNodePath"] = cast.at("node");
+            cast["placementId"] = placement;
+            cast["visible"] = cast.value("visible", true);
+            cast["order"] = node->value("painterOrder", 0);
+            result["cast"].push_back(std::move(cast));
+        }
+    }
+    return result;
 }
 
 std::string cursor_name(const Json& target)
@@ -300,6 +454,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
     FocusedRoomSemantics output;
     const auto record = effective_focused_authoring_record(project, "rooms", room_id);
     const auto& room = record.at("data");
+    const auto catalogue = focused_room_slot_catalogue(project, room);
     const auto path = "/rooms/" + room_id + "/data";
     const RoomText texts(project, locale);
     const auto collect_explicit = [&](const auto& self, const Json& value) -> void {
@@ -332,22 +487,10 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
         {"displayName", texts.structured(path + "/displayName", room.at("displayName"))},
         {"visit", {{"visitIndex", 1}, {"sourceRoomId", nullptr}, {"entryExitId", nullptr}}}};
     auto& world = output.world;
-    for (const auto* name : {"animations", "anchors", "placements", "persistentCharacters", "cast",
-                             "interactables", "props", "environments", "overlays", "hotspots"})
+    for (const auto* name :
+         {"animations", "placements", "cast", "interactables", "overlays", "inputRegions"})
         world[name] = Json::array();
-    const auto& space = room.at("presentationSpace");
-    world["presentationSpace"] = {{"size", space.at("size")},
-                                  {"bounds", space.at("bounds")},
-                                  {"edgePolicy", space.at("edgePolicy")},
-                                  {"view", space.at("defaultView")}};
-    for (const auto& anchor : room.at("anchors"))
-        world["anchors"].push_back({{"id", anchor.at("id")}, {"bounds", anchor.at("bounds")}});
-    const auto& background = room.at("background");
-    world["background"] = lower_focused_material_application(background.at("materialApplication"));
-    world["background"].update({{"assetId", ref_id(background.at("asset"))},
-                                {"fit", background.at("fit")},
-                                {"color", background.at("color")}});
-    for (const auto& placement : room.at("placements")) {
+    for (const auto& placement : catalogue.at("placements")) {
         const auto& presentation = placement.at("presentation");
         const auto layout_id = ref_id(presentation.at("layout"));
         const auto label = presentation.at("label");
@@ -356,18 +499,18 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
              {"bounds", placement.at("bounds")},
              {"layoutOrder", layout_id.is_null() ? Json(nullptr) : presentation.at("layoutOrder")},
              {"layoutId", layout_id},
-             {"label", label.is_null() ? Json(nullptr)
-                                       : lower_text(path + "/placements/@" +
-                                                        placement.at("id").get<std::string>() +
-                                                        "/presentation/label",
-                                                    label)}});
+             {"label",
+              label.is_null()
+                  ? Json(nullptr)
+                  : lower_text(path + "/stages/@" + placement.at("slotId").get<std::string>() +
+                                   "/slotClaims/@" + placement.at("id").get<std::string>() +
+                                   "/label",
+                               label)}});
     }
-    for (const auto& entry : room.at("cast")) {
+    for (const auto& entry : catalogue.at("cast")) {
         const auto id = ref_id(entry.at("character")).get<std::string>();
         const auto data = effective_focused_authoring_record(project, "characters", id).at("data");
         const auto& state = data.at("initialWorldState");
-        if (!located_in(state.at("location"), room_id))
-            continue;
         world["cast"].push_back({{"entryId", entry.at("id")},
                                  {"characterId", id},
                                  {"condition", lower_condition(entry.at("condition"))},
@@ -376,6 +519,8 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                                  {"visible", state.at("visible")},
                                  {"occurrenceVisible", entry.at("visible")},
                                  {"order", entry.at("order")},
+                                 {"stageSlotId", entry.at("stageSlotId")},
+                                 {"stageNodePath", entry.at("stageNodePath")},
                                  {"visual", character_visual(data, entry, output.animation_ids)}});
     }
     const auto& cursor_defaults = project.at("settings").at("cursors").at("defaults");
@@ -385,10 +530,10 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
     const auto append_hotspot = [&](const Json& hotspot, const std::string& family, const Json& id,
                                     const Json& occurrence, const Json& placement,
                                     const Json& source, const Json& extent,
-                                    const std::string& fallback_cursor, bool alpha) {
+                                    const std::string& fallback_cursor) {
         const auto cursor = nullable(hotspot, "cursor");
         collect_explicit(collect_explicit, hotspot.at("condition"));
-        world["hotspots"].push_back(
+        world["inputRegions"].push_back(
             {{"ownerKind", family},
              {"ownerId", id},
              {"occurrenceId", occurrence},
@@ -396,9 +541,6 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
              {"label", hotspot.at("label")},
              {"condition", condition(hotspot.at("condition"), nullptr)},
              {"inputOrder", hotspot.at("inputOrder")},
-             {"shape", alpha
-                           ? Json{{"kind", "alpha"}}
-                           : Json{{"kind", "rect"}, {"bounds", hotspot.at("shape").at("bounds")}}},
              {"target", hotspot_target(hotspot.at("target"), family, id)},
              {"cursor", cursor.is_null() ? fallback_cursor : cursor_name(cursor)},
              {"sourceAssetId", source},
@@ -406,14 +548,7 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
              {"sourceHeight", extent.at("height")},
              {"placementId", placement}});
     };
-    if (!room.at("hotspots").empty()) {
-        const auto asset = ref_id(background.at("asset"));
-        const auto extent = source_extent(project, asset);
-        for (const auto& hotspot : room.at("hotspots"))
-            append_hotspot(hotspot, "room", room_id, nullptr, nullptr, asset, extent,
-                           default_cursor, false);
-    }
-    auto occurrences = room.at("interactables");
+    auto occurrences = catalogue.at("interactables");
     std::sort(occurrences.begin(), occurrences.end(),
               [](const Json& left, const Json& right) { return left.at("id") < right.at("id"); });
     for (const auto& occurrence : occurrences) {
@@ -441,9 +576,8 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                      {"occurrenceVisible", occurrence.at("visible")},
                      {"order", occurrence.at("order")}});
         world["interactables"].push_back(std::move(item));
-        const auto& hotspots = presentation.at("hotspots");
-        const auto regions = presentation.value("inputRegions", Json::array());
-        if (presentation.contains("mesh") || (hotspots.at("kind") == "none" && regions.empty()))
+        const auto& regions = presentation.at("inputRegions");
+        if (presentation.contains("mesh") || regions.empty())
             continue;
         const auto& authored_visual = presentation.at("visual");
         Json source = nullptr, extent;
@@ -459,14 +593,9 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
         }
         const auto cursor = nullable(presentation, "cursor");
         const auto fallback = cursor.is_null() ? default_cursor : cursor_name(cursor);
-        const bool alpha = hotspots.at("kind") == "visual-alpha";
-        for (const auto& hotspot : alpha ? Json::array({hotspots.at("hotspot")})
-                                         : hotspots.value("hotspots", Json::array()))
-            append_hotspot(hotspot, "interactable", id, occurrence.at("id"),
-                           occurrence.at("placementId"), source, extent, fallback, alpha);
         for (const auto& region : regions) {
             append_hotspot(region, "interactable", id, occurrence.at("id"),
-                           occurrence.at("placementId"), source, extent, fallback, false);
+                           occurrence.at("placementId"), source, extent, fallback);
             Json geometry{{"shape", region.at("shape")}};
             if (!geometry["shape"].contains("motionTracks"))
                 geometry["shape"]["motionTracks"] = Json::array();
@@ -476,30 +605,10 @@ FocusedRoomSemantics lower_focused_room_semantics(const Json& project, const std
                     geometry[field] = region.at(field);
             if (region.contains("alphaMask"))
                 geometry["alphaMask"] = ref_id(region.at("alphaMask"));
-            world["hotspots"].back()["inputRegion"] = std::move(geometry);
+            world["inputRegions"].back()["inputRegion"] = std::move(geometry);
         }
     }
-    for (const auto& prop : room.at("props")) {
-        auto item = lower_focused_material_application(prop.at("materialApplication"));
-        item.update({{"propId", prop.at("id")},
-                     {"condition", lower_condition(prop.at("condition"))},
-                     {"placementId", prop.at("placementId")},
-                     {"assetId", ref_id(prop.at("asset"))},
-                     {"visible", prop.at("visible")},
-                     {"order", prop.at("order")}});
-        world["props"].push_back(std::move(item));
-    }
-    for (const auto& environment : room.at("environments")) {
-        auto item = lower_focused_material_application(environment.at("materialApplication"));
-        item.update({{"environmentId", environment.at("id")},
-                     {"condition", lower_condition(environment.at("condition"))},
-                     {"visual", lower_visual(environment.at("visual"))}});
-        for (const auto* field :
-             {"bounds", "plane", "order", "clock", "scrollPerSecond", "opacity", "visible"})
-            item[field] = environment.at(field);
-        world["environments"].push_back(std::move(item));
-    }
-    for (const auto& overlay : room.at("overlays"))
+    for (const auto& overlay : catalogue.at("overlays"))
         world["overlays"].push_back({{"overlayId", overlay.at("id")},
                                      {"condition", lower_condition(overlay.at("condition"))},
                                      {"layoutId", ref_id(overlay.at("layout"))},
@@ -637,7 +746,7 @@ FocusedRoomExecution lower_focused_room_execution(
     };
     std::vector<Hook> hooks;
     for (const auto& mapping : room.at("scriptHooks"))
-        if (mapping.at("hook") == "compose") {
+        if (mapping.at("hook") == "resolve") {
             const auto& handler = mapping.at("handler");
             auto name = handler.at("export").get<std::string>();
             const auto begin = name.find_first_not_of(" \t\r\n");
@@ -668,9 +777,12 @@ FocusedRoomExecution lower_focused_room_execution(
             scripts.at(id).at("data").at("source").at("kind") != "inline-lua")
             return;
         const auto& analysis = script_analysis(id);
-        for (const auto& hook : analysis.literal_room_hooks)
+        for (const auto& hook : analysis.literal_room_hooks) {
             if (hook.hook == "compose")
+                throw std::runtime_error("Retired Room hook 'compose'; use 'resolve'.");
+            if (hook.hook == "resolve")
                 hooks.push_back({hook.selector, hook.module, hook.export_name});
+        }
         for (const auto& ref : analysis.recognized_references)
             if (ref.recognized_by == "noveltea.script-module-import")
                 visit_bootstrap(ref.id);
@@ -693,7 +805,7 @@ FocusedRoomExecution lower_focused_room_execution(
         if (!rank)
             continue;
         if (!selectors.insert(selector).second)
-            throw std::runtime_error("Duplicate focused Room compose registration: " + selector);
+            throw std::runtime_error("Duplicate focused Room resolve registration: " + selector);
         if (!winner || rank > best) {
             best = rank;
             winner = hook;
@@ -790,7 +902,7 @@ FocusedRoomExecution lower_focused_room_execution(
     };
     if (winner) {
         if (!scripts.contains(winner->module) || winner->export_name.empty())
-            throw std::runtime_error("Focused Room compose handler is missing.");
+            throw std::runtime_error("Focused Room resolve handler is missing.");
         const auto& module = scripts.at(winner->module).at("data").at("source");
         result.composition = {
             {"moduleId", winner->module},
@@ -856,7 +968,7 @@ end}
             bundle += "return __nt_import(" + Json(winner->module).dump() + ")\n";
             if (bundle.size() > 4 * 1024 * 1024)
                 throw std::runtime_error(
-                    "Focused Room Compose module closure exceeds the source limit.");
+                    "Focused Room Resolve module closure exceeds the source limit.");
             result.composition["source"] = {{"kind", "inline"}, {"text", std::move(bundle)}};
         } else if (module.at("kind") == "inline-lua") {
             result.composition["source"]["text"] = executable_source(winner->module);
@@ -945,8 +1057,8 @@ end}
         for (const auto& path : scripts)
             admit(analyze(path, read_pinned_source(path)), false);
     }
-    for (const auto& occurrence : room.at("interactables")) {
-        const auto id = ref_id(occurrence.at("interactable")).get<std::string>();
+    for (const auto& occurrence : semantics.world.at("interactables")) {
+        const auto id = occurrence.at("interactableId").get<std::string>();
         if (!instances.contains(id))
             continue;
         const auto& instance = instances.at(id);

@@ -6,20 +6,22 @@ traits: []
 localProperties: []
 data:
   displayName: Feature Lab
-  background:
-    color: "#071018"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#071018"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
   description:
     source:
       kind: localized
       key: feature_lab.empty
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
   scriptHooks:
     - hook: after-enter
       handler:

@@ -5,9 +5,12 @@ import {
   clearGameplayInstanceArchetypeOverridesPatches,
   setGameplayInstanceArchetypePatches,
 } from '@/project/archetype-operations';
-import { renameHotspot, setInteractableHotspotMode } from '@/project/hotspot-operations';
-import { setRoomPlacementBoundsPatches } from '@/project/room-placement-operations';
-import { lowerSharedAuthoringProject } from '../../shared/authoring-compiler-shared-lowering';
+import { deleteInteractableHotspot } from '@/project/hotspot-operations';
+import { replaceRoomDataPatches } from '@/project/room-operations';
+import {
+  lowerSharedAuthoringProject,
+  lowerSpatialAuthoringProject,
+} from '../../shared/authoring-compiler-shared-lowering';
 import {
   buildCharacterPreviewDocumentData,
   characterPreviewRevision,
@@ -26,7 +29,7 @@ import {
   createAuthoringProject,
   type AuthoringProject,
 } from '../../shared/project-schema/authoring-project';
-import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultRoomData, parseRoomData } from '../../shared/project-schema/authoring-rooms';
 
 function addArchetype(
   project: AuthoringProject,
@@ -54,17 +57,52 @@ function applyResult(
 }
 
 describe('Archetype authoring semantics', () => {
+  it('rejects retired Room spatial overrides and whole-data replacement', () => {
+    const project = createAuthoringProject();
+    for (const path of [
+      '/data',
+      '/data/background/color',
+      '/data/presentationSpace',
+      '/data/anchors',
+      '/data/overlays',
+      '/data/cast',
+      '/data/interactables',
+      '/data/props',
+      '/data/environments',
+      '/data/placements',
+      '/data/hotspots',
+      '/data/fallbackInteractablePlacementId',
+      '/data/fallbackInteractablePlacement',
+    ]) {
+      addArchetype(project, 'bad-room', 'room', { overrides: { [path]: null } });
+      expect(resolveArchetypeConfiguration(project, 'bad-room')).toBeNull();
+    }
+  });
   it('resolves one same-kind Archetype chain and overlays only explicit instance overrides', () => {
     const project = createAuthoringProject();
     addArchetype(project, 'room-base', 'room', {
       overrides: {
         '/data/displayName': 'Inherited Room',
-        '/data/background/fit': 'contain',
+        '/data/stages': [
+          {
+            inline: {
+              id: 'default',
+              space: 'canvas-2d',
+              nodes: [
+                {
+                  id: 'background',
+                  visualColor: '#ffffff',
+                  bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+                },
+              ],
+            },
+          },
+        ],
       },
     });
     addArchetype(project, 'room-child', 'room', {
       base: 'room-base',
-      overrides: { '/data/background/color': '#102030' },
+      overrides: { '/data/stages/0/inline/nodes/0/visualColor': '#102030' },
     });
     project.rooms.foyer = {
       id: 'foyer',
@@ -80,11 +118,11 @@ describe('Archetype authoring semantics', () => {
 
     expect(archetype?.data).toMatchObject({
       displayName: 'Inherited Room',
-      background: { fit: 'contain', color: '#102030' },
+      stages: [{ inline: { nodes: [{ visualColor: '#102030' }] } }],
     });
     expect(effective?.data).toMatchObject({
       displayName: 'Authored Foyer',
-      background: { fit: 'contain', color: '#102030' },
+      stages: [{ inline: { nodes: [{ visualColor: '#102030' }] } }],
     });
   });
 
@@ -216,7 +254,7 @@ describe('Archetype authoring semantics', () => {
     });
   });
 
-  it('routes hotspot and placement edits through effective Archetype configuration', () => {
+  it('routes Stage and Interactable Input Region edits through effective Archetype configuration', () => {
     let project = createAuthoringProject();
     addArchetype(project, 'room-base', 'room', {
       overrides: {
@@ -230,25 +268,14 @@ describe('Archetype authoring semantics', () => {
             inventories: [],
           },
         ],
-        '/data/hotspots': [
+        '/data/stages': [
           {
-            id: 'desk',
-            label: 'Desk',
-            condition: { kind: 'always' },
-            inputOrder: 0,
-            highlight: { kind: 'default' },
-            shape: {
-              kind: 'rect',
-              bounds: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+            inline: {
+              id: 'default',
+              space: 'canvas-2d',
+              nodes: [{ id: 'desk', bounds: { x: 0, y: 0, width: 20, height: 20 } }],
             },
-            target: { kind: 'owner-feature', featureId: 'desk-surface' },
-          },
-        ],
-        '/data/placements': [
-          {
-            id: 'desk-slot',
-            bounds: { x: 0.2, y: 0.2, width: 0.2, height: 0.2 },
-            presentation: { label: null, layout: null },
+            slotClaims: [{ node: ['desk'], placementId: 'desk-slot' }],
           },
         ],
       },
@@ -262,41 +289,42 @@ describe('Archetype authoring semantics', () => {
       traits: [],
     };
 
-    const renamed = renameHotspot(project, 'room', 'foyer', 'desk', 'writing-desk');
-    expect(renamed.diagnostics).toBeUndefined();
-    project = parsedProject(applyJsonPatch(toJsonValue(project), renamed.patches).document);
-    expect(
+    const effective = parseRoomData(
       resolveGameplayInstanceRecord(project, 'room', project.rooms.foyer!)?.data,
-    ).toMatchObject({ hotspots: [{ id: 'writing-desk' }] });
-    expect(resolveArchetypeConfiguration(project, 'room-base')?.data).toMatchObject({
-      hotspots: [{ id: 'desk' }],
-    });
-
-    const moved = setRoomPlacementBoundsPatches(project, {
-      roomId: 'foyer',
-      placementId: 'desk-slot',
-      bounds: { x: 0.4, y: 0.3, width: 0.2, height: 0.2 },
-    });
+    )!;
+    const mount = effective.stages![0]!;
+    if (!('inline' in mount)) throw new Error('Expected inline Stage');
+    mount.inline.nodes[0]!.transform = { position: [40, 30, 0] };
+    const moved = replaceRoomDataPatches(project, { roomId: 'foyer', data: effective });
     expect(moved.diagnostics).toBeUndefined();
     project = parsedProject(applyJsonPatch(toJsonValue(project), moved.patches).document);
     expect(
       resolveGameplayInstanceRecord(project, 'room', project.rooms.foyer!)?.data,
-    ).toMatchObject({ placements: [{ id: 'desk-slot', bounds: { x: 0.4, y: 0.3 } }] });
+    ).toMatchObject({
+      stages: [{ inline: { nodes: [{ id: 'desk', transform: { position: [40, 30, 0] } }] } }],
+    });
+    expect(resolveArchetypeConfiguration(project, 'room-base')?.data).toMatchObject({
+      stages: [{ inline: { nodes: [{ id: 'desk' }] } }],
+    });
+    expect(
+      parseRoomData(resolveArchetypeConfiguration(project, 'room-base')?.data)?.stages?.[0],
+    ).not.toMatchObject({ inline: { nodes: [{ transform: { position: [40, 30, 0] } }] } });
 
     addArchetype(project, 'prop-base', 'interactable', {
       overrides: {
         '/traits': ['template-trait'],
-        '/data/presentation/hotspots': {
-          kind: 'visual-alpha',
-          hotspot: {
+        '/data/presentation/inputRegions': [
+          {
             id: 'primary',
             label: 'Prop',
             condition: { kind: 'always' },
             inputOrder: 0,
             highlight: { kind: 'default' },
             target: { kind: 'owner' },
+            shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
+            sampleVisualAlpha: true,
           },
-        },
+        ],
       },
     });
     project.interactables.prop = {
@@ -307,18 +335,18 @@ describe('Archetype authoring semantics', () => {
       archetypeOverrides: {},
       traits: [],
     };
-    const mode = setInteractableHotspotMode(project, 'prop', 'custom');
+    const mode = deleteInteractableHotspot(project, 'prop', 'primary');
     expect(mode.diagnostics).toBeUndefined();
     project = parsedProject(applyJsonPatch(toJsonValue(project), mode.patches).document);
     expect(
       resolveGameplayInstanceRecord(project, 'interactable', project.interactables.prop!),
     ).toMatchObject({
       traits: ['template-trait'],
-      data: { presentation: { hotspots: { kind: 'custom', hotspots: [] } } },
+      data: { presentation: { inputRegions: [] } },
     });
     expect(project.interactables.prop!.archetypeOverrides).not.toHaveProperty('/traits');
     expect(resolveArchetypeConfiguration(project, 'prop-base')?.data).toMatchObject({
-      presentation: { hotspots: { kind: 'visual-alpha' } },
+      presentation: { inputRegions: [expect.objectContaining({ sampleVisualAlpha: true })] },
     });
   });
 
@@ -327,7 +355,21 @@ describe('Archetype authoring semantics', () => {
     addArchetype(project, 'room-base', 'room', {
       overrides: {
         '/data/displayName': 'Compiled inherited room',
-        '/data/background/fit': 'contain',
+        '/data/stages': [
+          {
+            inline: {
+              id: 'default',
+              space: 'canvas-2d',
+              nodes: [
+                {
+                  id: 'background',
+                  visualColor: '#ffffff',
+                  bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+                },
+              ],
+            },
+          },
+        ],
       },
     });
     project.rooms.start = {
@@ -335,7 +377,7 @@ describe('Archetype authoring semantics', () => {
       label: 'Start',
       data: defaultRoomData('Stale local snapshot'),
       archetype: { $ref: { collection: 'archetypes', id: 'room-base' } },
-      archetypeOverrides: { '/data/background/color': '#123456' },
+      archetypeOverrides: { '/data/stages/0/inline/nodes/0/visualColor': '#123456' },
       traits: [],
     };
     project.entrypoint = { kind: 'room', id: 'start' };
@@ -349,7 +391,16 @@ describe('Archetype authoring semantics', () => {
         markup: 'plain',
         source: expect.objectContaining({ kind: 'message' }),
       }),
-      background: { fit: 'contain', color: '#123456' },
+    });
+    expect(room).not.toHaveProperty('background');
+    const spatial = lowerSpatialAuthoringProject(project);
+    expect(spatial.roomStageMounts?.start).toMatchObject([
+      { slotId: 'default', stage: { id: 'room:start:default' } },
+    ]);
+    expect(spatial.stages?.find((stage) => stage.id === 'room:start:default')).toMatchObject({
+      nodes: expect.arrayContaining([
+        expect.objectContaining({ id: 'background', visualColor: '#123456' }),
+      ]),
     });
     expect(lowered.draft?.archetypes).toEqual([
       expect.objectContaining({
@@ -360,11 +411,20 @@ describe('Archetype authoring semantics', () => {
             markup: 'plain',
             source: expect.objectContaining({ kind: 'message' }),
           }),
-          background: expect.objectContaining({ fit: 'contain' }),
         }),
       }),
     ]);
     expect(lowered.draft?.definitions).not.toHaveProperty('archetypes');
+    expect(spatial.roomArchetypeStageMounts?.['room-base']).toMatchObject([
+      { slotId: 'default', stage: { id: 'archetype:room-base:default' } },
+    ]);
+    expect(
+      spatial.stages?.find((stage) => stage.id === 'archetype:room-base:default'),
+    ).toMatchObject({
+      nodes: expect.arrayContaining([
+        expect.objectContaining({ id: 'background', visualColor: '#ffffff' }),
+      ]),
+    });
   });
 
   it('resolves Trait, Archetype Default, and concrete Value Property precedence', () => {

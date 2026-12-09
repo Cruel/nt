@@ -35,15 +35,8 @@
     let dprMediaQuery = null;
     let previewMode = 'runtime';
     let stageEditConfiguration = null;
-    let suspendedRoomConfiguration = null;
     let roomPickDown = null;
     let roomLastPick = null;
-    let roomSemanticSelection = [];
-    let roomSemanticDrag = null;
-    let roomSemanticReleasedIds = [];
-    let roomSemanticPan = null;
-    let roomSemanticMarquee = false;
-    let roomGestureSequence = 0;
     let stageDrag = null;
     let stageReleasedIds = [];
     let stageDragSequence = 0;
@@ -123,8 +116,6 @@
     }
 
     function cancelStageDrag(notify = true) {
-      if (stageEditConfiguration?.roomSemantics)
-        cancelRoomSemanticDrag(stageEditConfiguration, notify);
       roomPickDown = null;
       roomLastPick = null;
       clearStageFly();
@@ -138,8 +129,7 @@
         const canvas=document.getElementById('canvas');
         if (canvas.hasPointerCapture(navigation.pointerId)) canvas.releasePointerCapture(navigation.pointerId);
       }
-      if (!stageEditConfiguration?.roomSemantics && !suspendedRoomConfiguration &&
-          runtimeReady && nativeExportAvailable('noveltea_viewport_edit_cancel'))
+      if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_cancel'))
         Module.ccall('noveltea_viewport_edit_cancel', null, [], []);
       if (!drag) return;
       const canvas = document.getElementById('canvas');
@@ -148,13 +138,6 @@
     }
 
     function clearStageOverlays() {
-      const room=stageEditConfiguration || suspendedRoomConfiguration;
-      if (room?.roomSemantics) {
-        cancelRoomSemanticDrag(room);
-        roomSemanticNative(room,{action:'clear'});
-        roomSemanticReleasedIds=[];
-        return;
-      }
       roomPickDown = null;
       roomLastPick = null;
       cancelStageDrag();
@@ -174,27 +157,8 @@
     function rebaseStageEditConfiguration(revision, retiredOverlayIds, disposition = 'applied') {
       const config = { ...stageEditConfiguration, revision };
       if (config.ownerKind === 'room-preview') {
-        // The replacement can switch to implicit Canvas, so revoke the
-        // read-only lease until the renderer admits the new Room proof.
-        if (config.roomSemantics) {
-          const retired=(retiredOverlayIds||[]).filter(id=>roomSemanticReleasedIds.includes(id));
-          if (retired.length && roomSemanticNative(stageEditConfiguration,{action:'rebase',revision,retired})) {
-            roomSemanticReleasedIds=roomSemanticReleasedIds.filter(id=>!retired.includes(id));
-            stageEditConfiguration=config;
-            return true;
-          }
-          if (!retired.length && disposition==='unchanged' && revision===stageEditConfiguration.revision) return true;
-          roomSemanticNative(stageEditConfiguration,{action:'suspend'});
-          cancelRoomSemanticDrag(stageEditConfiguration);
-          roomSemanticReleasedIds=[];
-          suspendedRoomConfiguration=stageEditConfiguration;
-          stageEditConfiguration=null;
-          roomLastPick=null;
-          const url=new URL(window.location.href);
-          url.searchParams.delete('stageViewport');
-          window.history.replaceState(null,'',url);
-          return retired.length===0;
-        } else setStageEditConfiguration(null);
+        // Every full Room publication revokes mount navigation authority.
+        setStageEditConfiguration(null);
         return true;
       }
       const retired = (retiredOverlayIds || []).filter(id => stageReleasedIds.includes(id));
@@ -227,68 +191,35 @@
               Math.fround(snap[k])>0 && Number.isFinite(Math.fround(snap[k]))))
           throw new Error('Invalid Stage snap settings.');
       }
-      const previous = stageEditConfiguration || suspendedRoomConfiguration;
+      const previous = stageEditConfiguration;
       const url = new URL(window.location.href);
       url.searchParams.delete('stageViewport');
       const room = configuration?.ownerKind === 'room-preview';
-      const semantic = room && configuration.roomSemantics === true;
+      if (configuration && ('roomSemantics' in configuration || 'roomSelection' in configuration))
+        throw new Error('Retired Room viewport configuration.');
       if (room && (previewMode !== 'room' || !configuration.hostInput ||
           configuration.tool !== 'select' || configuration.nodePath?.length !== 0 ||
           configuration.selectionPath !== undefined || configuration.selectionPaths !== undefined ||
-          (semantic
-            ? (!Array.isArray(configuration.roomSelection) ||
-               !nativeExportAvailable('noveltea_room_viewport_semantics') ||
-               !nativeExportAvailable('noveltea_room_viewport_gesture'))
-            : !nativeExportAvailable('noveltea_room_viewport_pick'))))
+          !nativeExportAvailable('noveltea_room_viewport_pick')))
         throw new Error('Invalid read-only Room viewport configuration.');
       if (configuration && !room && (!nativeExportAvailable('noveltea_viewport_edit_begin') ||
           !nativeExportAvailable('noveltea_viewport_edit_configure') ||
           !nativeExportAvailable('noveltea_viewport_edit_hover')))
         throw new Error('Native Stage viewport editing is not compiled into this preview.');
-      if (previous?.roomSemantics && configuration && !room && runtimeReady)
-        roomSemanticNative(previous,{action:'deconfigure'});
-      if ((!previous?.roomSemantics || (configuration && !room)) && runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
+      if (runtimeReady && nativeExportAvailable('noveltea_viewport_edit_configure')) {
         const config=room ? null : configuration;
         const ok=Module.ccall('noveltea_viewport_edit_configure','number',
           ['string','string','string','string','string','string','string','string','number','number','string'],
           config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
       }
-      if (room && !semantic && runtimeReady && !Module.ccall('noveltea_room_viewport_pick','string',
+      if (room && runtimeReady && !Module.ccall('noveltea_room_viewport_pick','string',
           ['string','string','string','number','number'],
           [configuration.projectInstanceId,configuration.recordId,configuration.revision,-1,-1]))
         throw new Error('Native Room revision no longer matches the Edit configuration.');
       roomPickDown = null;
       roomLastPick = null;
-      const sameRoomWorkspace=semantic && previous?.roomSemantics &&
-        previous.projectInstanceId===configuration.projectInstanceId &&
-        previous.recordId===configuration.recordId && previous.routeId===configuration.routeId;
-      if (sameRoomWorkspace && stageEditConfiguration && previous.revision===configuration.revision &&
-          previous.configurationId===configuration.configurationId) {
-        if (!roomSemanticDrag && roomSemanticNative(configuration,
-            {action:'select',selection:configuration.roomSelection}))
-          roomSemanticSelection=configuration.roomSelection;
-        stageEditConfiguration=configuration;
-        return;
-      }
-      if (previous?.roomSemantics && runtimeReady) {
-        if (sameRoomWorkspace) {
-          roomSemanticNative(previous,{action:'suspend'});
-          cancelRoomSemanticDrag(previous);
-        } else {
-          cancelRoomSemanticDrag(previous);
-          roomSemanticNative(previous,{action:'deconfigure'});
-        }
-        roomSemanticReleasedIds=[];
-      } else cancelStageDrag();
-      suspendedRoomConfiguration=null;
-      roomSemanticSelection = [];
-      if (semantic) {
-        roomSemanticSelection = configuration.roomSelection;
-        if (!runtimeReady || !roomSemanticNative(configuration,
-            {action:'configure',selection:roomSemanticSelection}))
-          throw new Error('Native implicit Room edit lease rejected.');
-      }
+      cancelStageDrag();
       if (!configuration || !previous || configuration.routeId !== previous.routeId ||
           configuration.projectInstanceId !== previous.projectInstanceId ||
           configuration.recordId !== previous.recordId ||
@@ -303,13 +234,8 @@
     // The Room lease is read-only for authored Stage mounts. No Stage edit
     // native export (including camera, drag or drop) is reachable from it.
     function applyRoomHostInput(message, config) {
-      if (config.roomSemantics) {
-        applyRoomSemanticInput(message,config);
-        return;
-      }
-      const emit=(mount,open=false,target=undefined)=>send({version:protocolVersion,type:'room-viewport-selection',
-        configurationId:config.configurationId,routeId:config.routeId,revision:config.revision,mount,
-        ...(target ? {target} : {}),open});
+      const emit=(mount,open=false)=>send({version:protocolVersion,type:'room-viewport-selection',
+        configurationId:config.configurationId,routeId:config.routeId,revision:config.revision,mount,open});
       if (message.kind === 'cancel' || message.kind === 'clear-selection') {
         roomPickDown=null; roomLastPick=null;
         if (message.kind === 'clear-selection') emit(null);
@@ -333,9 +259,8 @@
           [config.projectInstanceId,config.recordId,config.revision,...point]);
         if (!json) {roomLastPick=null;return;}
         const picked=JSON.parse(json);
-        if (picked && picked.target) {
+        if (picked && (!picked.slotId || !picked.stageId || picked.target !== undefined)) {
           roomLastPick=null;
-          emit(null,false,picked.target);
           return;
         }
         const mount=picked;
@@ -344,215 +269,6 @@
           distance(roomLastPick.point,point)<=4 && JSON.stringify(roomLastPick.mount)===JSON.stringify(mount));
         roomLastPick=mount&&!open ? {mount,time,point} : null;
         emit(mount,open);
-      }
-    }
-
-    function roomSemanticNative(config,request) {
-      if (!runtimeReady || !nativeExportAvailable('noveltea_room_viewport_gesture')) return '';
-      return Module.ccall('noveltea_room_viewport_gesture','string',
-        ['string','string','string','string','string'],
-        [config.projectInstanceId,config.recordId,config.revision,config.routeId,JSON.stringify(request)]);
-    }
-
-    function emitRoomSemantic(config,phase,payload={}) {
-      send({version:protocolVersion,type:'room-viewport-semantic',
-        configurationId:config.configurationId,routeId:config.routeId,revision:config.revision,
-        phase,...payload});
-    }
-
-    function cancelRoomSemanticDrag(config,notify=true) {
-      const id=roomSemanticDrag?.gestureId;
-      roomSemanticDrag=null;
-      roomSemanticPan=null;
-      if (roomSemanticMarquee) {
-        roomSemanticMarquee=false;
-        roomSemanticNative(config,{action:'marquee',mode:'end'});
-      }
-      roomPickDown=null;
-      if (id) {
-        roomSemanticNative(config,{action:'cancel',id});
-        if (notify) emitRoomSemantic(config,'cancel',{gestureId:id});
-      }
-    }
-
-    function roomSemanticQuery(config,start,end=start) {
-      const result=Module.ccall('noveltea_room_viewport_semantics','string',
-        ['string','string','string','number','number','number','number'],
-        [config.projectInstanceId,config.recordId,config.revision,...start,...end]);
-      return result ? JSON.parse(result) : null;
-    }
-
-    function applyRoomSemanticInput(message,config) {
-      const key=item=>item.kind+':'+item.id;
-      const target=item=>({kind:item.kind,id:item.id});
-      const equal=(a,b)=>a&&b&&key(a)===key(b);
-      const selected=item=>roomSemanticSelection.some(value=>equal(value,item));
-      const union=(left,right)=>[...new Map([...left,...right].map(item=>[key(item),target(item)])).values()];
-      const select=selection=>{
-        if (!roomSemanticNative(config,{action:'select',selection})) return false;
-        roomSemanticSelection=selection;
-        emitRoomSemantic(config,'selection',{selection});
-        return true;
-      };
-      if (message.kind==='cancel') {
-        cancelRoomSemanticDrag(config);
-        return;
-      }
-      if (message.kind==='room-select') {
-        if (Array.isArray(message.selection)) cancelRoomSemanticDrag(config);
-        if (Array.isArray(message.selection) &&
-            roomSemanticNative(config,{action:'select',selection:message.selection}))
-          roomSemanticSelection=message.selection;
-        return;
-      }
-      if (message.kind==='room-fit') {
-        if (roomSemanticDrag) cancelRoomSemanticDrag(config);
-        roomSemanticPan=null;
-        const cam=roomSemanticNative(config,{action:'camera',mode:'reset'});
-        if (cam) {
-          const parsed=JSON.parse(cam);
-          if (typeof parsed?.zoom==='number' && Number.isFinite(parsed.zoom))
-            emitRoomSemantic(config,'camera',{zoom:parsed.zoom,
-              ...(Number.isSafeInteger(message.fitSignal)&&message.fitSignal>=0?{fitSignal:message.fitSignal}:{})});
-        }
-        return;
-      }
-      if (message.kind==='wheel') {
-        const point=message.point;
-        if (roomSemanticDrag || roomSemanticPan || !Array.isArray(point) || point.length!==2 ||
-            !point.every(Number.isFinite) || !Number.isFinite(message.delta)) return;
-        const dz=-Math.max(-300,Math.min(300,message.delta))*.002;
-        const cam=roomSemanticNative(config,{action:'camera',mode:'zoom',x:point[0],y:point[1],dz});
-        if (cam) {
-          const parsed=JSON.parse(cam);
-          if (typeof parsed?.zoom==='number' && Number.isFinite(parsed.zoom))
-            emitRoomSemantic(config,'camera',{zoom:parsed.zoom});
-        }
-        return;
-      }
-      if (message.kind==='drop') {
-        const record=message.record;
-        const point=message.point;
-        if (roomSemanticDrag || roomSemanticPan || !record ||
-            record.projectInstanceId!==config.projectInstanceId ||
-            !['assets','animations','compositions','characters','interactables','materials'].includes(record.collection) ||
-            typeof record.id!=='string' || !/^[a-z][a-z0-9-]*$/.test(record.id) ||
-            !Array.isArray(point) || point.length!==2 || !point.every(Number.isFinite)) return;
-        const hit=roomSemanticQuery(config,point);
-        if (!hit || !Array.isArray(hit.point) || hit.point.length!==2 ||
-            !hit.point.every(Number.isFinite)) return;
-        send({version:protocolVersion,type:'stage-viewport-drop',configurationId:config.configurationId,
-          routeId:config.routeId,revision:config.revision,record,point:hit.point});
-        return;
-      }
-      if (message.kind==='room-project-point') {
-        const point=message.point;
-        if (!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)) return;
-        const hit=roomSemanticQuery(config,point);
-        if (hit && Array.isArray(hit.point) && hit.point.length===2 &&
-            hit.point.every(Number.isFinite))
-          emitRoomSemantic(config,'project-point',{point:hit.point});
-        return;
-      }
-      if (message.kind==='clear-selection') {
-        if (!roomSemanticDrag) select([]);
-        return;
-      }
-      const point=message.point;
-      if (!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)) return;
-      const distance=(a,b)=>Math.hypot((a[0]-b[0])*window.innerWidth,(a[1]-b[1])*window.innerHeight);
-      const coords=p=>({x:p[0],y:p[1]});
-      if (message.kind==='down') {
-        const pan=Number.isSafeInteger(message.pointerId) &&
-          (message.button===1 || (message.button===0 && message.spaceKey===true));
-        if (pan && !roomSemanticDrag) {
-          roomSemanticPan={id:message.pointerId,button:message.button,point};
-          return;
-        }
-        if (message.button!==0||message.spaceKey||message.altKey||!Number.isSafeInteger(message.pointerId)) return;
-        const hit=roomSemanticQuery(config,point);
-        if (!hit || !Array.isArray(hit.candidates)) return;
-        const candidate=hit.defaultIndex==null?null:hit.candidates[hit.defaultIndex];
-        const additive=Boolean(message.shiftKey||message.ctrlKey||message.metaKey);
-        const existing=hit.candidates.find(item=>item.kind!=='hotspot'&&selected(item));
-        const direct=existing||candidate;
-        const corner=hit.resizeCorner;
-        const selection=corner?roomSemanticSelection:direct
-          ? selected(direct)?roomSemanticSelection:additive?union(roomSemanticSelection,[direct]):[target(direct)]
-          : [];
-        roomPickDown={id:message.pointerId,point,candidate,selection,corner,additive};
-        return;
-      }
-      if (roomSemanticPan && message.pointerId===roomSemanticPan.id) {
-        if (message.kind==='move') {
-          const dx=(point[0]-roomSemanticPan.point[0])*window.innerWidth;
-          const dy=(point[1]-roomSemanticPan.point[1])*window.innerHeight;
-          roomSemanticPan.point=point;
-          roomSemanticNative(config,{action:'camera',mode:'pan',x:point[0],y:point[1],dx,dy});
-        } else if (message.kind==='up' && message.button===roomSemanticPan.button) {
-          roomSemanticPan=null;
-        }
-        return;
-      }
-      const down=roomPickDown;
-      if (!down||message.pointerId!==down.id) return;
-      if (message.kind==='move' && distance(down.point,point)>4 && !roomSemanticDrag &&
-          (down.corner||down.candidate)) {
-        if (!select(down.selection)) {roomPickDown=null;return;}
-        const gestureId='room-'+(++roomGestureSequence);
-        const request={action:'begin',id:gestureId,selection:down.selection,...coords(down.point),
-          ...(down.corner?{corner:down.corner}:{})};
-        if (!roomSemanticNative(config,request)) {roomPickDown=null;return;}
-        roomSemanticDrag={gestureId};
-        emitRoomSemantic(config,'begin',{gestureId:roomSemanticDrag.gestureId,selection:down.selection});
-      }
-      if (message.kind==='move' && !roomSemanticDrag && !down.candidate && !down.corner &&
-          distance(down.point,point)>4) {
-        if (!roomSemanticMarquee) {
-          roomSemanticMarquee=true;
-          roomSemanticNative(config,{action:'marquee',mode:'begin',...coords(down.point)});
-        }
-        roomSemanticNative(config,{action:'marquee',mode:'update',...coords(point)});
-      }
-      if (message.kind==='move' && roomSemanticDrag) {
-        if (!roomSemanticNative(config,{action:'update',...coords(point)}))
-          cancelRoomSemanticDrag(config);
-      } else if (message.kind==='up'&&message.button===0) {
-        roomPickDown=null;
-        if (roomSemanticMarquee) {
-          roomSemanticMarquee=false;
-          roomSemanticNative(config,{action:'marquee',mode:'end'});
-        }
-        if (roomSemanticDrag) {
-          const gestureId=roomSemanticDrag.gestureId;
-          const result=roomSemanticNative(config,{action:'release',...coords(point)});
-          if (!result) {cancelRoomSemanticDrag(config);return;}
-          roomSemanticDrag=null;
-          const intent=JSON.parse(result);
-          if (intent.noop===true) {
-            emitRoomSemantic(config,'cancel',{gestureId});
-            return;
-          }
-          roomSemanticReleasedIds.push(gestureId);
-          emitRoomSemantic(config,'release',{gestureId,intent});
-        } else if (distance(down.point,point)>4&&!down.candidate&&!down.corner) {
-          const hit=roomSemanticQuery(config,down.point,point);
-          if (!hit) return;
-          const candidates=hit.candidates.filter(item=>['placement','anchor','environment'].includes(item.kind)).map(target);
-          select(down.additive?union(roomSemanticSelection,candidates):union([],candidates));
-        } else if (distance(down.point,point)<=4&&!down.corner) {
-          const candidate=down.candidate;
-          const time=performance.now();
-          const open=candidate&&roomLastPick&&time-roomLastPick.time<=400&&
-            distance(roomLastPick.point,point)<=4&&equal(roomLastPick.candidate,candidate);
-          roomLastPick=candidate&&!open?{candidate,time,point}:null;
-          const hit=open?roomSemanticQuery(config,point):null;
-          const exact=hit?.candidates.find(item=>!['placement','anchor','hotspot'].includes(item.kind));
-          const item=exact||candidate;
-          select(item?(down.additive
-            ? selected(item)?roomSemanticSelection.filter(value=>!equal(value,item)):union(roomSemanticSelection,[item])
-            : [target(item)]):down.additive?roomSemanticSelection:[]);
-        }
       }
     }
 
@@ -2762,9 +2478,8 @@ thead, tbody, tfoot {
           currentRunning = false;
         } else if (message.type === 'set-preview-mode') {
           previewMode = message.mode || 'runtime';
-          if ((stageEditConfiguration &&
-              previewMode !== (stageEditConfiguration.ownerKind === 'room-preview' ? 'room' : 'stage')) ||
-              (suspendedRoomConfiguration && previewMode !== 'room'))
+          if (stageEditConfiguration &&
+              previewMode !== (stageEditConfiguration.ownerKind === 'room-preview' ? 'room' : 'stage'))
             setStageEditConfiguration(null);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'set-stage-viewport-edit') {
@@ -2794,16 +2509,7 @@ thead, tbody, tfoot {
           const ok=navigateStageCamera('reset',stageLastPointer);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok });
         } else if (message.type === 'finish-stage-viewport-drag') {
-          if (stageEditConfiguration?.roomSemantics && stageEditConfiguration.configurationId===message.configurationId) {
-            if (roomSemanticDrag?.gestureId===message.dragId)
-              cancelRoomSemanticDrag(stageEditConfiguration,false);
-            else if (roomSemanticReleasedIds.includes(message.dragId)) {
-              if (roomSemanticNative(stageEditConfiguration,{action:'discard-from',id:message.dragId})) {
-                roomSemanticReleasedIds.splice(roomSemanticReleasedIds.indexOf(message.dragId));
-                cancelRoomSemanticDrag(stageEditConfiguration);
-              } else clearStageOverlays();
-            }
-          } else if (stageDrag && stageDrag.configurationId === message.configurationId &&
+          if (stageDrag && stageDrag.configurationId === message.configurationId &&
               stageDrag.dragId === message.dragId) cancelStageDrag(false);
           else if (stageEditConfiguration?.configurationId === message.configurationId &&
                    stageReleasedIds.includes(message.dragId)) {
@@ -2817,7 +2523,7 @@ thead, tbody, tfoot {
           }
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'clear-stage-viewport-overlays') {
-          if ((stageEditConfiguration || suspendedRoomConfiguration)?.configurationId === message.configurationId) clearStageOverlays();
+          if (stageEditConfiguration?.configurationId === message.configurationId) clearStageOverlays();
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'load-preview-document' || message.type === 'update-preview-document') {
           await applyPreviewDocument(message);
@@ -3038,10 +2744,7 @@ thead, tbody, tfoot {
             send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
             return;
           }
-        } else if (stageEditConfiguration || (suspendedRoomConfiguration &&
-            (completion.kind !== 'room-preview' ||
-             completion.projectInstanceId !== suspendedRoomConfiguration.projectInstanceId ||
-             completion.recordId !== suspendedRoomConfiguration.recordId))) setStageEditConfiguration(null);
+        } else if (stageEditConfiguration) setStageEditConfiguration(null);
         hideFailure();
         send({
           version: protocolVersion,

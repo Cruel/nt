@@ -2,7 +2,7 @@ import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-edi
 import { buildJsonPointer } from '@/project/json-pointer';
 import { toJsonValue } from '@/project/json-value';
 import { useProjectStore } from '@/project/project-store';
-import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { spatialEditOwner } from '@/project/spatial-edit-owner';
 import {
   projectStageVisualFocus,
   type StageVisualFocusBaseline,
@@ -24,10 +24,12 @@ export function commitStageVisualFocus(
       throw new Error('stale-source');
     const projection = projectStageVisualFocus(state.admittedProject, baseline, draft, maskSources);
     if (!projection.ok) throw new Error(projection.reason);
+    const owner = spatialEditOwner(state.admittedProject, 'stages', baseline.origin.stageId);
+    if (!owner) throw new Error('stale-source');
     return defaultProjectFieldCommand(
       {
-        path: buildJsonPointer(['stages', baseline.origin.stageId, 'data', 'nodes']),
-        saveUnitId: recordSaveUnitId('stages', baseline.origin.stageId),
+        path: buildJsonPointer([...owner.dataPath, 'nodes']),
+        saveUnitId: owner.saveUnitId,
         label,
       },
       toJsonValue(projection.nodes),

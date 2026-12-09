@@ -1044,12 +1044,13 @@ bool valid_saved_stage_key(const CompiledProject& project, const SaveState& save
     if (const auto* room = std::get_if<SavedCurrentRoomPresentationOwner>(&key.owner)) {
         const auto* spatial = project.spatial();
         if (spatial) {
-            const auto mounts = spatial->room_mounts.find(room->room);
-            if (mounts != spatial->room_mounts.end()) {
-                const auto mount =
-                    std::ranges::find(mounts->second, key.slot, &RoomStageMount::slot);
-                if (mount != mounts->second.end() &&
-                    find_continuous_room_mount(*spatial, room->room, mount->stage))
+            const auto configuration = resolved_room(project, save, room->room);
+            const auto* mounts = room_configuration_mounts(
+                *spatial, room->room, configuration ? &*configuration : nullptr);
+            if (mounts) {
+                const auto mount = std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
+                if (mount != mounts->end() &&
+                    find_configured_continuous_mount(*spatial, mounts, mount->stage))
                     return false; // Room aliases are not durable continuous ownership.
             }
         }
@@ -1871,12 +1872,14 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 const auto* spatial = project.spatial();
                 bool valid_mount = false;
                 if (spatial) {
-                    const auto mounts = spatial->room_mounts.find(room_location->room);
-                    if (mounts != spatial->room_mounts.end())
-                        valid_mount = std::ranges::any_of(mounts->second, [&](const auto& mount) {
-                            return normalize_room_stage_mount(
+                    const auto configuration = resolved_room(project, save, room_location->room);
+                    const auto* mounts = room_configuration_mounts(
+                        *spatial, room_location->room, configuration ? &*configuration : nullptr);
+                    if (mounts)
+                        valid_mount = std::ranges::any_of(*mounts, [&](const auto& mount) {
+                            return normalize_configured_room_mount(
                                        *spatial, RoomPresentationOwner{room_location->room},
-                                       mount.slot) == drop->mount_key;
+                                       mount) == drop->mount_key;
                         });
                 }
                 const auto& p = drop->stage_position;

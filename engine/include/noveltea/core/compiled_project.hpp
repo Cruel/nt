@@ -27,6 +27,7 @@
 
 namespace noveltea::core {
 struct SpatialDefinitions;
+struct RoomSpatialConfiguration;
 class FeatureContractGraph;
 enum class PresentationPlane : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
@@ -1120,9 +1121,6 @@ struct InteractableHotspotBehavior {
     InteractableHotspotTarget target;
     std::optional<CursorTarget> cursor;
 };
-struct InteractableCustomHotspot : InteractableHotspotBehavior {
-    RectHotspotShape shape;
-};
 // A normalized raster envelope (Canvas Visual or World Plane) or a
 // World-local InputBox. Polygon vertices are normalized within that envelope.
 struct InteractableInputRegion : InteractableHotspotBehavior {
@@ -1135,15 +1133,6 @@ struct InteractableInputRegion : InteractableHotspotBehavior {
     InputMaskMode mask_mode = InputMaskMode::Alpha;
     std::optional<std::uint8_t> mask_index = std::nullopt;
 };
-struct NoInteractableHotspots {};
-struct VisualAlphaHotspots {
-    InteractableHotspotBehavior hotspot;
-};
-struct CustomInteractableHotspots {
-    std::vector<InteractableCustomHotspot> hotspots;
-};
-using InteractableHotspots =
-    std::variant<NoInteractableHotspots, VisualAlphaHotspots, CustomInteractableHotspots>;
 struct RoomPlacementPresentation {
     std::optional<TextContent> label;
     std::optional<LayoutId> layout;
@@ -1283,7 +1272,7 @@ enum class RoomScriptHookKind : std::uint8_t {
     AfterEnter,
     BeforeLeave,
     AfterLeave,
-    Compose
+    Resolve
 };
 struct ScriptHookHandlerReference {
     ScriptId module;
@@ -1305,7 +1294,6 @@ struct RoomDefinition {
     std::vector<RoomOverlay> overlays;
     std::vector<RoomCastEntry> cast;
     std::vector<RoomInteractableEntry> interactables;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
     std::vector<RoomProp> props;
     std::vector<RoomEnvironment> environments;
     std::vector<RoomScriptHookMapping> script_hooks;
@@ -1314,6 +1302,9 @@ struct RoomDefinition {
     std::vector<FeatureDefinition> features;
     std::vector<RoomHotspot> hotspots;
     std::vector<ReachabilityRule> reachability = {};
+    // Immutable admitted Stage claims travel with configuration provenance,
+    // not the live Room identity. Runtime clones share definitions only.
+    std::shared_ptr<const RoomSpatialConfiguration> spatial_configuration = {};
 };
 
 using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;
@@ -1330,7 +1321,6 @@ struct InteractablePresentation {
     std::vector<MaterialApplicationParameterOverride> material_parameters;
     std::vector<MaterialApplicationTextureOverride> material_textures;
     std::optional<Visual> visual;
-    InteractableHotspots hotspots;
     std::optional<CursorTarget> cursor;
     std::vector<InteractableInputRegion> input_regions = {};
     std::optional<InteractableMesh> mesh = std::nullopt;

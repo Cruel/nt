@@ -69,7 +69,7 @@ describe('authoring schema strictness', () => {
             condition: { kind: 'always' },
             asset: null,
             visual: null,
-            materialApplication: room.background.materialApplication,
+            materialApplication: null,
             bounds: { x: 0, y: 0, width: 1, height: 1 },
             plane: 'world-background',
             order: 0,
@@ -136,7 +136,7 @@ describe('authoring schema strictness', () => {
         name: 'rooms',
         accepted: roomDataSchema.safeParse({
           ...room,
-          background: { ...room.background, unexpected: true },
+          stages: [{ inline: { id: 'default', nodes: [{ id: 'background', unexpected: true }] } }],
         }).success,
       },
       {

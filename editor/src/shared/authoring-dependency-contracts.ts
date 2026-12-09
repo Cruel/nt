@@ -62,6 +62,7 @@ export const AUTHORING_DEPENDENCY_ROLES = [
   'material-base',
   'material-texture',
   'stage-text-material',
+  'stage-visual',
   'typography-family',
   'typography-style',
   'character-pose-visual',

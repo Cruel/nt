@@ -2012,55 +2012,64 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
           {"hotspotCursor", "pointer"},
           {"named", nlohmann::json::array()}}},
         {"world",
-         {{"presentationSpace",
-           {{"size", {{"width", 1920.0}, {"height", 1080.0}}},
-            {"bounds", nullptr},
-            {"edgePolicy", "contain"},
-            {"view",
-             {{"center", {{"x", 960.0}, {"y", 540.0}}}, {"zoom", 1.0}, {"rotationDegrees", 0.0}}}}},
-          {"anchors", nlohmann::json::array()},
-          {"background",
-           {{"assetId", nullptr}, {"materialId", nullptr}, {"fit", "cover"}, {"color", nullptr}}},
-          {"placements", nlohmann::json::array()},
-          {"persistentCharacters", nlohmann::json::array()},
+         {{"placements", nlohmann::json::array()},
           {"cast", nlohmann::json::array()},
           {"interactables", nlohmann::json::array()},
-          {"props", nlohmann::json::array()},
-          {"environments", nlohmann::json::array()},
           {"overlays", nlohmann::json::array()},
-          {"hotspots",
-           nlohmann::json::array(
-               {{{"ownerKind", "room"},
-                 {"occurrenceId", nullptr},
-                 {"ownerId", "foyer"},
-                 {"hotspotId", "draft"},
-                 {"label", "Draft"},
-                 {"condition",
-                  {{"kind", "lua-predicate"},
-                   {"source", "error('inert hotspot condition must not execute')"}}},
-                 {"inputOrder", 0},
-                 {"shape",
-                  {{"kind", "rect"},
-                   {"bounds", {{"x", 0.1}, {"y", 0.1}, {"width", 0.2}, {"height", 0.2}}}}},
-                 {"target", {{"kind", "none"}}},
-                 {"cursor", "pointer"},
-                 {"sourceAssetId", "room-image"},
-                 {"sourceWidth", 1920},
-                 {"sourceHeight", 1080},
-                 {"placementId", nullptr}}})}}},
+          {"inputRegions", nlohmann::json::array()}}},
+        {"spatial", nlohmann::json::parse(R"({
+            "stages":[{"id":"canvas","space":"canvas-2d","nodes":[
+                {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}},
+                {"id":"draft","bounds":{"x":192,"y":108,"width":384,"height":216},
+                 "inputRegion":{"shape":"bounds","admitsInput":false}}
+            ]}],
+            "mounts":[{"slotId":"default","stageId":"canvas"}],
+            "roomStageMounts":{"foyer":[{"slotId":"default","stage":{"kind":"stage","id":"canvas"}}]}
+        })")},
         {"layouts", nlohmann::json::array()},
         {"ui",
          {{"description", {{"markup", "plain"}, {"source", {{"kind", "resolved"}, {"text", ""}}}}},
           {"exits", nlohmann::json::array()}}},
         {"composition", nullptr},
     };
+    const auto declare_slot = [](nlohmann::json& value, const char* placement,
+                                 const char* occurrence, const char* instance) {
+        value["spatial"]["stages"][0]["nodes"].push_back(
+            {{"id", placement},
+             {"bounds", {{"x", 0}, {"y", 0}, {"width", 1920}, {"height", 1080}}}});
+        value["spatial"]["roomStageMounts"]["foyer"][0]["slotClaims"].push_back(
+            {{"node", nlohmann::json::array({placement})},
+             {"placementId", placement},
+             {"occupants", nlohmann::json::array(
+                               {{{"id", occurrence},
+                                 {"interactable", {{"kind", "interactable"}, {"id", instance}}},
+                                 {"condition", {{"kind", "always"}}}}})}});
+    };
+    const auto declare_cast = [](nlohmann::json& value, const char* entry, const char* character) {
+        value["spatial"]["stages"][0]["nodes"].push_back(
+            {{"id", "actor-anchor"}, {"transform", {{"position", {960, 1080, 0}}}}});
+        value["spatial"]["stages"][0]["cast"] =
+            nlohmann::json::array({{{"id", entry},
+                                    {"node", nlohmann::json::array({"actor-anchor"})},
+                                    {"character", {{"kind", "character"}, {"id", character}}},
+                                    {"condition", {{"kind", "always"}}}}});
+        value["world"]["cast"][0]["stageSlotId"] = "default";
+        value["world"]["cast"][0]["stageNodePath"] = nlohmann::json::array({"actor-anchor"});
+    };
+    const auto declare_animation_catalog = [](nlohmann::json& value) {
+        auto animations = value["world"]["animations"];
+        for (auto& animation : animations)
+            for (auto& motion : animation["motions"])
+                for (auto& frame : motion["frames"]) {
+                    frame["image"] = {{"kind", "asset"}, {"id", frame.at("assetId")}};
+                    frame.erase("assetId");
+                }
+        value["spatial"]["animations"] = std::move(animations);
+    };
     SECTION("opaque video focused publication prepares only its seed and samples natively")
     {
         ui_values_succeed = true;
         auto video_room = room;
-        video_room["world"]["hotspots"] = nlohmann::json::array();
-        video_room["world"]["background"]["materialParameters"] = nlohmann::json::array();
-        video_room["world"]["background"]["materialTextures"] = nlohmann::json::array();
         video_room["world"]["placements"] = nlohmann::json::array(
             {{{"id", "table"},
               {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
@@ -2098,7 +2107,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                     {"occurrenceVisible", true},
                                     {"order", 0}}});
         const nlohmann::json region_bounds{{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}};
-        video_room["world"]["hotspots"] = nlohmann::json::array(
+        video_room["world"]["inputRegions"] = nlohmann::json::array(
             {{{"ownerKind", "interactable"},
               {"occurrenceId", "key-occurrence"},
               {"ownerId", "key"},
@@ -2108,7 +2117,6 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                {{"kind", "lua-predicate"},
                 {"source", "error('inert region condition must not execute')"}}},
               {"inputOrder", 2},
-              {"shape", {{"kind", "rect"}, {"bounds", region_bounds}}},
               {"target", {{"kind", "none"}}},
               {"cursor", "pointer"},
               {"sourceAssetId", nullptr},
@@ -2128,6 +2136,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                                                {"bounds", region_bounds}}})}}})}}},
                 {"polygon", {{{"x", 0}, {"y", 0}}, {{"x", 1}, {"y", 0}}, {{"x", 0}, {"y", 1}}}},
                 {"hitTolerance", 3}}}}});
+        declare_slot(video_room, "table", "key-occurrence", "key");
+        declare_animation_catalog(video_room);
         auto video_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-video", video_room, 2);
         video_request.resources = {
@@ -2233,14 +2243,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         for (const auto& node : stage.nodes)
             for (const auto& attachment : node.attachments)
                 if (const auto* region = std::get_if<core::InputRegion>(&attachment);
-                    region && region->room_authoring_hotspot) {
-                    CHECK(region->room_authoring_hotspot->text() == "draft");
+                    region && region->id.text() == "draft") {
                     CHECK_FALSE(region->admits_input);
                     found_inert_draft = true;
                 }
     CHECK(found_inert_draft);
 
-    SECTION("Explicit Room stack replaces the implicit Canvas and retains slot identity")
+    SECTION("Explicit Room stack retains slot identity")
     {
         auto explicit_room = room;
         explicit_room["spatial"] = {
@@ -2260,6 +2269,11 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             {"mounts", nlohmann::json::array({{{"slotId", "back"}, {"stageId", "canvas"}},
                                               {{"slotId", "middle"}, {"stageId", "world"}},
                                               {{"slotId", "front"}, {"stageId", "canvas"}}})}};
+        explicit_room["spatial"]["roomStageMounts"]["foyer"] = nlohmann::json::parse(R"([
+            {"slotId":"back","stage":{"kind":"stage","id":"canvas"}},
+            {"slotId":"middle","stage":{"kind":"stage","id":"world"}},
+            {"slotId":"front","stage":{"kind":"stage","id":"canvas"}}
+        ])");
         auto submit = [&](std::uint64_t sequence) {
             REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                                  "explicit-room", explicit_room, sequence)));
@@ -2295,6 +2309,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         const auto back = mounted[0].nodes.front().occurrence;
         const auto front = mounted[2].nodes.front().occurrence;
         std::swap(explicit_room["spatial"]["mounts"][0], explicit_room["spatial"]["mounts"][2]);
+        std::swap(explicit_room["spatial"]["roomStageMounts"]["foyer"][0],
+                  explicit_room["spatial"]["roomStageMounts"]["foyer"][2]);
         submit(7);
         const auto& reordered = world_backend.frame()->snapshot->stages;
         REQUIRE(reordered.size() == 3);
@@ -2305,6 +2321,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         stage_admission_succeeds = false;
         explicit_room["spatial"]["mounts"] = nlohmann::json::array();
         explicit_room["spatial"]["stages"] = nlohmann::json::array();
+        explicit_room["spatial"]["roomStageMounts"]["foyer"] = nlohmann::json::array();
         explicit_room["spatial"]["layouts"] = nlohmann::json::array();
         REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                              "empty-rejected", explicit_room, 8)));
@@ -2620,33 +2637,31 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
           {"layoutOrder", 0},
           {"label", nullptr},
           {"layoutId", "focused-layout"}}});
-    const auto focused_prop = [](std::string id, nlohmann::json condition, std::int32_t order) {
-        return nlohmann::json{{"propId", std::move(id)},
+    const auto focused_overlay = [&](std::string id, nlohmann::json condition, int order) {
+        lua_predicate_room["spatial"]["stages"][0]["nodes"].push_back(
+            {{"id", id},
+             {"canvasLayout",
+              {{"layout", {{"kind", "layout"}, {"id", "focused-layout"}}},
+               {"mode", "screen"},
+               {"condition", condition},
+               {"order", order}}}});
+        return nlohmann::json{{"overlayId", std::move(id)},
                               {"condition", std::move(condition)},
-                              {"placementId", "condition-slot"},
-                              {"assetId", nullptr},
-                              {"materialId", nullptr},
-                              {"materialParameters", nlohmann::json::array()},
-                              {"materialTextures", nlohmann::json::array()},
+                              {"layoutId", "focused-layout"},
                               {"visible", true},
                               {"order", order}};
     };
-    lua_predicate_room["world"]["props"] = nlohmann::json::array(
-        {focused_prop("lua-true", {{"kind", "lua-predicate"}, {"source", "true"}}, 1),
-         focused_prop("lua-false", {{"kind", "lua-predicate"}, {"source", "false"}}, 2),
-         focused_prop(
+    lua_predicate_room["world"]["overlays"] = nlohmann::json::array(
+        {focused_overlay("lua-true", {{"kind", "lua-predicate"}, {"source", "true"}}, 1),
+         focused_overlay("lua-false", {{"kind", "lua-predicate"}, {"source", "false"}}, 2),
+         focused_overlay(
              "not-lua-true",
              {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "true"}}}}, 3),
-         focused_prop(
+         focused_overlay(
              "not-lua-false",
-             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "false"}}}},
-             4)});
-    lua_predicate_room["world"]["overlays"] = nlohmann::json::array(
-        {{{"overlayId", "focused-overlay"},
-          {"condition", {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}},
-          {"layoutId", "focused-layout"},
-          {"visible", true},
-          {"order", 0}}});
+             {{"kind", "not"}, {"condition", {{"kind", "lua-predicate"}, {"source", "false"}}}}, 4),
+         focused_overlay("focused-overlay",
+                         {{"kind", "lua-predicate"}, {"source", "Game.prop('count') == 2"}}, 5)});
     const auto predicate_applied =
         presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                      "room-lua-predicate", lua_predicate_room, 8));
@@ -2655,22 +2670,14 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     presenter.update();
     CHECK(presenter.committed_owner().apply_sequence == 8);
     REQUIRE(presenter.committed_room_resolution_for_testing() != nullptr);
-    REQUIRE(presenter.committed_room_resolution_for_testing()->view.overlays.size() == 1);
-    CHECK(presenter.committed_room_resolution_for_testing()->view.overlays.front().layout.text() ==
-          "focused-layout");
-    REQUIRE(presenter.committed_room_resolution_for_testing()->presentation.props.size() == 2);
-    CHECK(presenter.committed_room_resolution_for_testing()->presentation.props[0].prop.text() ==
-          "lua-true");
-    CHECK(presenter.committed_room_resolution_for_testing()->presentation.props[1].prop.text() ==
-          "not-lua-false");
+    const auto& resolved_overlays =
+        presenter.committed_room_resolution_for_testing()->view.overlays;
+    REQUIRE(resolved_overlays.size() == 3);
+    CHECK(resolved_overlays[0].overlay.text() == "lua-true");
+    CHECK(resolved_overlays[1].overlay.text() == "not-lua-false");
+    CHECK(resolved_overlays[2].overlay.text() == "focused-overlay");
     REQUIRE(world_backend.frame());
     REQUIRE(world_backend.frame()->snapshot->stages.size() == 1);
-    const auto& room_nodes = world_backend.frame()->snapshot->stages.front().nodes;
-    const auto placeholder = std::ranges::find_if(
-        room_nodes, [](const auto& node) { return node.authoring_layout_placeholder; });
-    REQUIRE(placeholder != room_nodes.end());
-    CHECK(placeholder->canvas_bounds == Rect{0, 0, 1920, 1080});
-    CHECK(placeholder->attachments.empty());
 
     auto composition_room = room;
     composition_room["world"]["placements"] = nlohmann::json::array(
@@ -2710,6 +2717,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                   {"idleId", nullptr},
                                   {"layers", nlohmann::json::array()},
                                   {"idle", nullptr}}}}});
+    declare_slot(composition_room, "table", "key-occurrence", "key");
+    declare_cast(composition_room, "hero-cast", "hero");
     composition_room["luaAdmission"]["compositionDraftCharacterIds"] =
         nlohmann::json::array({"hero"});
     composition_room["luaAdmission"]["compositionDraftInteractableIds"] =
@@ -2954,22 +2963,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                             {"frames", nlohmann::json::array(
                                            {{{"assetId", "frame-a"}, {"durationMs", 50}},
                                             {{"assetId", "frame-b"}, {"durationMs", 100}}})}}})}}});
-    animated_room["world"]["environments"] = nlohmann::json::array(
-        {{{"environmentId", "rain"},
-          {"condition", {{"kind", "always"}}},
-          {"visual",
-           {{"kind", "animation"},
-            {"animationId", "rain"},
-            {"motionId", nullptr},
-            {"playback", nullptr}}},
-          {"materialId", "panel"},
-          {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-          {"plane", "world-overlay"},
-          {"order", 2},
-          {"clock", "unscaled-presentation"},
-          {"scrollPerSecond", {{"x", 0.0}, {"y", 0.0}}},
-          {"opacity", 1.0},
-          {"visible", true}}});
+    animated_room["spatial"]["stages"][0]["nodes"].push_back(nlohmann::json::parse(R"({
+        "id":"rain","bounds":{"x":0,"y":0,"width":1920,"height":1080},
+        "visual":{"kind":"animation","id":"rain","motionId":null,"playback":null},
+        "materialApplication":{"material":{"kind":"material","id":"panel"},"parameters":[],"textures":[]},
+        "plane":"world-overlay","painterOrder":2,"visualClock":"unscaled-presentation"
+    })"));
+    declare_animation_catalog(animated_room);
     animated_room["world"]["placements"] = composition_room["world"]["placements"];
     animated_room["world"]["interactables"] = composition_room["world"]["interactables"];
     animated_room["world"]["interactables"][0]["visual"] = {{"kind", "animation"},
@@ -3011,6 +3011,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                                            {"motionId", nullptr},
                                            {"playback", nullptr}}),
                   character_layer("face", {{"kind", "image"}, {"assetId", "frame-a"}})})}}}}});
+    declare_slot(animated_room, "table", "key-occurrence", "key");
+    declare_cast(animated_room, "guide-cast", "guide");
     auto animation_request = make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                           "room-animation", animated_room, 20);
     animation_request.resources = {

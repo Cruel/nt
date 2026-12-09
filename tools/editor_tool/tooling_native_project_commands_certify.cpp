@@ -1091,8 +1091,11 @@ void certify(const std::filesystem::path& source)
     auto room_source = read(room_path);
     const auto insert = room_source.find("data:\n");
     require(insert != std::string::npos, "Fixture has expected Room data source.");
-    room_source.insert(insert + std::string("data:\n").size(),
-                       "  anchors: []\n  fallbackInteractablePlacementId: null # keep my note\n");
+    room_source.insert(insert + std::string("data:\n").size(), "  features: []\n");
+    const auto exit_direction = room_source.find("      direction: west\n");
+    require(exit_direction != std::string::npos, "Fixture has an exit with omitted defaults.");
+    room_source.insert(exit_direction + std::string("      direction: west\n").size(),
+                       "      onRejected: [] # keep my note\n");
     {
         std::ofstream out(room_path, std::ios::binary | std::ios::trunc);
         out << room_source;
@@ -1134,9 +1137,8 @@ void certify(const std::filesystem::path& source)
                                     {"check", false},
                                     {"sourceRevision", before_revision}});
     require(formatted.value("ok", false) && formatted.at("writes") == Json::array({physical}) &&
-                read(room_path).find("  anchors: []") == std::string::npos &&
-                read(room_path).find("fallbackInteractablePlacementId: null # keep my note") !=
-                    std::string::npos,
+                read(room_path).find("  features: []") == std::string::npos &&
+                read(room_path).find("onRejected: [] # keep my note") != std::string::npos,
             "Sparse compaction atomically omits only unannotated default values.");
     const auto after_fmt = command({{"action", "entity-inspect"},
                                     {"projectRoot", root},

@@ -40,9 +40,6 @@ export interface StageViewportEditConfig {
   showGrid?: boolean;
   pivotEdit?: boolean;
   snap?: StageViewportSnapConfig;
-  /** Implicit Canvas Room edit lease. Explicit Stage stacks remain read-only. */
-  roomSemantics?: boolean;
-  roomSelection?: RoomViewportTarget[];
 }
 
 export interface StageViewportSnapConfig {
@@ -193,9 +190,6 @@ export type StageViewportInput = {
   | { kind: 'drop'; point: [number, number]; record: CanvasDropRecord }
   | { kind: 'fly'; delta: [number, number, number] }
   | { kind: 'frame' | 'clear-selection' }
-  | { kind: 'room-fit'; fitSignal?: number }
-  | { kind: 'room-select'; selection: RoomViewportTarget[] }
-  | { kind: 'room-project-point'; point: [number, number] }
   | { kind: 'cancel' }
 );
 
@@ -286,88 +280,8 @@ export type RoomViewportSelectionEvent = {
   routeId: string;
   revision: string;
   mount: RoomViewportMount | null;
-  target?: RoomViewportTarget;
   open: boolean;
 };
-export const ROOM_VIEWPORT_TARGET_KINDS = [
-  'placement',
-  'placement-layout',
-  'anchor',
-  'interactable',
-  'prop',
-  'cast',
-  'environment',
-  'overlay',
-  'hotspot',
-] as const;
-export type RoomViewportTargetKind = (typeof ROOM_VIEWPORT_TARGET_KINDS)[number];
-const roomViewportTargetKindSet: ReadonlySet<string> = new Set(ROOM_VIEWPORT_TARGET_KINDS);
-export type RoomViewportTarget = {
-  kind: RoomViewportTargetKind;
-  id: string;
-};
-export type RoomViewportGeometryIntent =
-  | { kind: 'translate'; delta: PreviewPosition }
-  | { kind: 'resize'; bounds: ViewportBounds };
-export type RoomViewportSemanticEvent = {
-  version: 1;
-  type: 'room-viewport-semantic';
-  configurationId: string;
-  routeId: string;
-  revision: string;
-} & (
-  | { phase: 'selection'; selection: RoomViewportTarget[] }
-  | { phase: 'camera'; zoom: number; fitSignal?: number }
-  | { phase: 'project-point'; point: [number, number] }
-  | { phase: 'begin'; gestureId: string; selection: RoomViewportTarget[] }
-  | { phase: 'release'; gestureId: string; intent: RoomViewportGeometryIntent }
-  | { phase: 'cancel'; gestureId: string }
-);
-export function isRoomViewportSelection(value: unknown): value is RoomViewportTarget[] {
-  if (!Array.isArray(value)) return false;
-  const keys = new Set<string>();
-  return value.every((item) => {
-    if (
-      !isRecord(item) ||
-      Object.keys(item).length !== 2 ||
-      typeof item.kind !== 'string' ||
-      !roomViewportTargetKindSet.has(item.kind) ||
-      typeof item.id !== 'string' ||
-      !/^[a-z][a-z0-9-]*$/.test(item.id)
-    )
-      return false;
-    const key = item.kind + ':' + item.id;
-    if (keys.has(key)) return false;
-    keys.add(key);
-    return true;
-  });
-}
-export function isRoomViewportGeometryIntent(value: unknown): value is RoomViewportGeometryIntent {
-  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
-  if (value.kind === 'translate') {
-    const delta = value.delta;
-    return isRecord(delta) && Object.keys(delta).length === 2 && finite(delta.x) && finite(delta.y);
-  }
-  if (value.kind === 'resize') {
-    const b = value.bounds;
-    return (
-      isRecord(b) &&
-      Object.keys(b).length === 4 &&
-      finite(b.x) &&
-      finite(b.y) &&
-      finite(b.width) &&
-      finite(b.height) &&
-      b.x >= 0 &&
-      b.y >= 0 &&
-      b.width > 0 &&
-      b.height > 0 &&
-      b.x + b.width <= 1 &&
-      b.y + b.height <= 1
-    );
-  }
-  return false;
-}
 export const CANVAS_DROP_MIME = 'application/x-noveltea-canvas-record';
 export type CanvasDropRecord = {
   projectInstanceId: string;
@@ -455,7 +369,6 @@ export type StageViewportEvent =
   | StageViewportDragEvent
   | StageViewportSelectionEvent
   | RoomViewportSelectionEvent
-  | RoomViewportSemanticEvent
   | StageViewportDropEvent
   | StageViewportHoverEvent
   | StageViewportShortcutEvent;
@@ -564,11 +477,8 @@ function isStageViewportEditConfig(value: unknown): value is StageViewportEditCo
         value.nodePath.length === 0 &&
         value.selectionPath === undefined &&
         value.selectionPaths === undefined)) &&
-    (value.roomSemantics === undefined ||
-      (value.ownerKind === 'room-preview' &&
-        value.roomSemantics === true &&
-        isRoomViewportSelection(value.roomSelection))) &&
-    (value.roomSelection === undefined || value.roomSemantics === true) &&
+    !Object.hasOwn(value, 'roomSemantics') &&
+    !Object.hasOwn(value, 'roomSelection') &&
     Array.isArray(value.nodePath) &&
     value.nodePath.length <= 128 &&
     (value.nodePath.length === 0 || isViewportEditPath(value.nodePath)) &&
@@ -3308,16 +3218,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
       );
     case 'room-viewport-selection': {
       const mount = value.mount;
-      const target = value.target;
       const id = (candidate: unknown) =>
         typeof candidate === 'string' && /^[a-z][a-z0-9-]*$/.test(candidate);
-      const validTarget =
-        target === undefined ||
-        (mount === null &&
-          isRecord(target) &&
-          Object.keys(target).length === 2 &&
-          (target.kind === 'anchor' || target.kind === 'hotspot' || target.kind === 'overlay') &&
-          id(target.id));
       return (
         typeof value.configurationId === 'string' &&
         value.configurationId.length > 0 &&
@@ -3326,7 +3228,7 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         typeof value.revision === 'string' &&
         /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
         typeof value.open === 'boolean' &&
-        validTarget &&
+        !Object.hasOwn(value, 'target') &&
         (mount === null
           ? !value.open
           : isRecord(mount) &&
@@ -3334,40 +3236,15 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
               ['slotId', 'stageId', 'compositionId'].includes(key),
             ) &&
             id(mount.slotId) &&
-            id(mount.stageId) &&
+            (id(mount.stageId) ||
+              (typeof mount.stageId === 'string' &&
+                /^room:[a-z][a-z0-9]*(?:-[a-z0-9]+)*:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(
+                  mount.stageId,
+                ) &&
+                mount.stageId.endsWith(`:${mount.slotId}`))) &&
             (mount.compositionId === undefined || id(mount.compositionId)))
       );
     }
-    case 'room-viewport-semantic':
-      return (
-        typeof value.configurationId === 'string' &&
-        value.configurationId.length > 0 &&
-        typeof value.routeId === 'string' &&
-        value.routeId.length > 0 &&
-        typeof value.revision === 'string' &&
-        /^sha256:[0-9a-f]{64}$/.test(value.revision) &&
-        (value.phase === 'selection'
-          ? isRoomViewportSelection(value.selection)
-          : value.phase === 'camera'
-            ? typeof value.zoom === 'number' &&
-              Number.isFinite(value.zoom) &&
-              value.zoom > 0 &&
-              (value.fitSignal === undefined ||
-                (typeof value.fitSignal === 'number' &&
-                  Number.isSafeInteger(value.fitSignal) &&
-                  value.fitSignal >= 0))
-            : value.phase === 'project-point'
-              ? Array.isArray(value.point) &&
-                value.point.length === 2 &&
-                value.point.every((v) => typeof v === 'number' && Number.isFinite(v))
-              : typeof value.gestureId === 'string' &&
-                value.gestureId.length > 0 &&
-                ((value.phase === 'begin' &&
-                  isRoomViewportSelection(value.selection) &&
-                  value.selection.length > 0) ||
-                  (value.phase === 'release' && isRoomViewportGeometryIntent(value.intent)) ||
-                  value.phase === 'cancel'))
-      );
     case 'stage-viewport-drag':
       return (
         typeof value.configurationId === 'string' &&

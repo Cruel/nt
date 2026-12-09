@@ -125,6 +125,10 @@ export class FocusedPreviewFreshnessCoordinator {
       throw new Error(
         'Authored Shader focused previews were removed; shader source previews use source tabs.',
       );
+    if (state.root.kind === 'stage-preview' && state.root.recordId.startsWith('room:'))
+      return serializeAuthoringDependencyNodeKey(
+        recordNodeKey('rooms', state.root.recordId.split(':')[1]!),
+      );
     const collection =
       state.root.kind === 'layout-preview'
         ? 'layouts'

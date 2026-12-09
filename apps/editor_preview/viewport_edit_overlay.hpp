@@ -81,83 +81,11 @@ pick_viewport_node(const core::StageSnapshot& snapshot, std::span<const Viewport
                                          std::size_t output_index, Rect visible_viewport,
                                          Vec2 point);
 
-// Resolve a visual child to the Room record that authored it. A synthetic
-// node or a mounted external Stage is not a Room mutation target.
-[[nodiscard]] const core::MountedStageNode* room_authoring_node(const core::MountedStage& stage,
-                                                                core::StageOccurrenceId occurrence);
-
-struct RoomSemanticPick {
-    core::RoomAuthoringTarget target;
-    std::optional<core::RoomPlacementId> placement;
-    bool layout_placeholder = false;
-    bool operator==(const RoomSemanticPick&) const = default;
-};
-// Front-to-back semantic candidates. A zero-size rectangle represents a point.
-[[nodiscard]] std::vector<RoomSemanticPick>
-pick_room_semantics(const core::MountedStage& stage, const ViewportPickOutput& output,
-                    Rect selection, std::optional<core::RoomOverlayId> overlay_hit = std::nullopt);
-[[nodiscard]] std::optional<RoomSemanticPick>
-default_room_semantic_pick(std::span<const RoomSemanticPick> hits, bool exact);
-// Camera-projected pointer in normalized Room coordinates. Captured motion
-// may extend outside the viewport; clamping belongs to the Room transaction.
-[[nodiscard]] std::optional<Vec2>
-project_room_normalized_point(const core::CanvasStageOutputFrame& output, Vec2 point,
-                              bool captured = false);
-
-// Room geometry intent is normalized in authored Room space, not in a
-// synthetic Stage node's local coordinates. A plan is disposable and never
-// changes the admitted snapshot or grants external Stage write authority.
-struct RoomGeometrySample {
-    core::StageTransformSamples transforms;
-    core::StageBoundsSamples bounds;
-    // Speculative Room-space geometry and placement membership. A provisional
-    // split has no authored marker until publication, but its occupants have
-    // an independent effective placement for subsequent gestures.
-    std::map<core::StageOccurrenceId, Rect> effective_bounds;
-    std::map<core::StageOccurrenceId, std::string> placement_groups;
-    Vec2 delta{};
-    std::optional<Rect> resized;
-    bool changed = false;
-    void merge(const RoomGeometrySample& next);
-};
-class RoomGeometryGesture {
-public:
-    [[nodiscard]] static std::optional<RoomGeometryGesture>
-    begin(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
-          std::span<const core::RoomAuthoringTarget> selection,
-          std::optional<BoundsCorner> corner = std::nullopt,
-          const RoomGeometrySample* prior = nullptr, std::string_view gesture_id = {});
-    [[nodiscard]] std::optional<RoomGeometrySample> sample(Vec2 normalized_delta) const;
-
-private:
-    struct Node {
-        core::StageOccurrenceId occurrence;
-        Vec3 position;
-        std::optional<Rect> bounds;
-        Rect effective_bounds;
-        std::optional<std::string> split_group;
-        bool cast = false;
-    };
-    Size m_size;
-    std::vector<Rect> m_source_bounds;
-    std::vector<Node> m_nodes;
-    std::optional<BoundsCorner> m_corner;
-};
-
 struct RoomMountPick {
     core::StageMountSlotId slot;
     core::StageId stage;
     std::optional<core::CompositionId> composition;
 };
-struct RoomOwnedTargetBounds {
-    core::RoomAuthoringTarget target;
-    Rect normalized_bounds;
-    std::int32_t priority = 0;
-};
-// Room-owned semantic targets (Hotspots by descending inputOrder, then Anchors)
-// take hit priority over mounted Stage slots in explicit Stage-mounted Rooms.
-[[nodiscard]] std::optional<core::RoomAuthoringTarget>
-pick_room_owned_target(std::span<const RoomOwnedTargetBounds> targets, Rect viewport, Vec2 point);
 [[nodiscard]] std::optional<RoomMountPick>
 pick_room_mount(const core::StageSnapshot& snapshot, std::span<const ViewportPickOutput> outputs,
                 Rect visible_viewport, Vec2 point, const core::RoomId& room);

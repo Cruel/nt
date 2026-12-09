@@ -702,6 +702,40 @@ bool RuntimeWorld::runtime_created(const core::GameplayInstanceRef& instance) co
         instance);
 }
 
+// A reusable configuration may share a continuous Stage definition, but
+// cannot claim a slot already owned by another live Room.
+static bool conflicts_with_live_stage_claims(const core::CompiledProject& project,
+                                             const core::SessionState& state,
+                                             const core::compiled::RoomDefinition& configuration,
+                                             const std::optional<core::RoomId>& replacing)
+{
+    const auto* spatial = project.spatial();
+    if (!spatial || !configuration.spatial_configuration)
+        return false;
+    for (const auto& mount : configuration.spatial_configuration->mounts) {
+        const auto stage = spatial->stages.find(mount.stage);
+        if (stage == spatial->stages.end() ||
+            stage->second.continuity != core::StageContinuity::Continuous)
+            continue;
+        for (const auto& record : state.runtime_rooms()) {
+            if (replacing && record.id == *replacing)
+                continue;
+            const auto* other = core::find_configured_continuous_mount(
+                *spatial,
+                core::room_configuration_mounts(*spatial, record.id,
+                                                &record.effective_configuration()),
+                mount.stage);
+            if (other && std::ranges::any_of(mount.slot_claims, [&](const auto& claim) {
+                    return std::ranges::any_of(other->slot_claims, [&](const auto& candidate) {
+                        return claim.node == candidate.node;
+                    });
+                }))
+                return true;
+        }
+    }
+    return false;
+}
+
 core::Result<core::RoomId, core::Diagnostics>
 RuntimeWorld::create_room(RuntimeInstanceConfigurationRequest source)
 {
@@ -709,6 +743,10 @@ RuntimeWorld::create_room(RuntimeInstanceConfigurationRequest source)
     auto* request = resolved.value_if();
     if (request == nullptr)
         return core::Result<core::RoomId, core::Diagnostics>::failure(resolved.error());
+    if (conflicts_with_live_stage_claims(m_project, m_state, request->configuration, std::nullopt))
+        return core::Result<core::RoomId, core::Diagnostics>::failure(
+            world_error("spatial.conflicting_slot_claim",
+                        "Room creation would duplicate a continuous Stage slot claim"));
     auto property_requirements =
         validate_room_property_requirements(m_project, request->configuration);
     if (!property_requirements)
@@ -795,6 +833,10 @@ RuntimeWorld::create_character(RuntimeInstanceConfigurationRequest source,
 core::Result<void, core::Diagnostics> RuntimeWorld::validate_room_configuration_change(
     const core::RoomId& id, const core::compiled::RoomDefinition& configuration) const
 {
+    if (conflicts_with_live_stage_claims(m_project, m_state, configuration, id))
+        return core::Result<void, core::Diagnostics>::failure(
+            world_error("spatial.conflicting_slot_claim",
+                        "Room replacement would duplicate a continuous Stage slot claim"));
     auto property_state = validate_configuration_property_overrides(
         m_project, m_state.m_property_overrides, core::PropertyOwnerRef{id}, configuration.identity,
         configuration.properties);
@@ -1948,12 +1990,6 @@ RuntimeWorld::resolve_interactable_room_placement(const core::InteractableInstan
         return ResolvedInteractableRoomPlacement{
             authored->placement_id, InteractableRoomPlacementSource::Authored, authored->id};
 
-    if (configuration->fallback_interactable_placement &&
-        has_room_placement(core::compiled::RoomPlacementRef{
-            room, *configuration->fallback_interactable_placement}))
-        return ResolvedInteractableRoomPlacement{*configuration->fallback_interactable_placement,
-                                                 InteractableRoomPlacementSource::Fallback,
-                                                 std::nullopt};
     return std::nullopt;
 }
 
@@ -2633,27 +2669,27 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
     const auto* spatial = m_project.spatial();
     if (!spatial || !drop.evaluated_matrix)
         return reject("Drop requires evaluated Stage data");
-    const auto claims = spatial->room_drop_surfaces.find(location.room);
-    const auto mounts = spatial->room_mounts.find(location.room);
-    if (claims == spatial->room_drop_surfaces.end() || claims->second.empty() ||
-        mounts == spatial->room_mounts.end())
+    const auto* configuration = resolved_configuration(location.room);
+    const auto* claims =
+        core::room_configuration_drop_surfaces(*spatial, location.room, configuration);
+    const auto* mounts = core::room_configuration_mounts(*spatial, location.room, configuration);
+    if (!claims || claims->empty() || !mounts)
         return reject("Destination Room has no claimed Drop Surface");
     if ((drop.target && !drop.claim_index) ||
-        (drop.claim_index && *drop.claim_index >= claims->second.size()))
+        (drop.claim_index && *drop.claim_index >= claims->size()))
         return reject("Explicit Drop must identify a claimed surface");
 
     // Every candidate starts from the same session state. Only the selected
     // candidate's final RNG state is committed, together with the Location.
-    for (std::size_t i = 0; i < claims->second.size(); ++i) {
+    for (std::size_t i = 0; i < claims->size(); ++i) {
         if (drop.claim_index && *drop.claim_index != i)
             continue;
-        const auto& claim = claims->second[i];
-        const auto mount =
-            std::ranges::find(mounts->second, claim.mount, &core::RoomStageMount::slot);
-        if (mount == mounts->second.end())
+        const auto& claim = (*claims)[i];
+        const auto mount = std::ranges::find(*mounts, claim.mount, &core::RoomStageMount::slot);
+        if (mount == mounts->end())
             continue;
-        const auto durable_key = core::normalize_room_stage_mount(
-            *spatial, core::RoomPresentationOwner{location.room}, claim.mount);
+        const auto durable_key = core::normalize_configured_room_mount(
+            *spatial, core::RoomPresentationOwner{location.room}, *mount);
         const auto stage = std::ranges::find_if(drop.stages.stages, [&](const auto& candidate) {
             if (candidate.stage != mount->stage)
                 return false;
@@ -2734,10 +2770,15 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
             const bool has_claims = [&] {
                 if (!spatial)
                     return false;
-                const auto claims = spatial->room_drop_surfaces.find(room->room);
-                return claims != spatial->room_drop_surfaces.end() && !claims->second.empty();
+                const auto* claims = core::room_configuration_drop_surfaces(
+                    *spatial, room->room, resolved_configuration(room->room));
+                return claims && !claims->empty();
             }();
-            if (presentation == InteractableRoomPresentationPolicy::Drop || has_claims) {
+            const auto resolved = presentation == InteractableRoomPresentationPolicy::Resolve
+                                      ? resolve_interactable_room_placement(id, room->room)
+                                      : std::nullopt;
+            if (presentation == InteractableRoomPresentationPolicy::Drop ||
+                (!resolved && has_claims)) {
                 auto request = m_drop_move_source ? m_drop_move_source() : std::nullopt;
                 if (!request)
                     return core::Result<void, core::Diagnostics>::failure(world_error(
@@ -2748,14 +2789,12 @@ RuntimeWorld::move_interactable(const core::InteractableInstanceId& id,
                 }
                 return move_interactable(id, *room, *request);
             }
-            const auto resolved = resolve_interactable_room_placement(id, room->room);
             if (!resolved)
                 return core::Result<void, core::Diagnostics>::failure(
                     world_error("runtime.interactable_presentation_unresolved",
-                                "Interactable Room move requires an authored occurrence or "
-                                "fallback placement"));
-            if (resolved->source == InteractableRoomPlacementSource::Dynamic ||
-                resolved->source == InteractableRoomPlacementSource::Fallback)
+                                "Interactable Room move requires an authored occurrence, "
+                                "explicit Stage slot, or Drop Surface"));
+            if (resolved->source == InteractableRoomPlacementSource::Dynamic)
                 dynamic_occurrence =
                     core::InteractableState::DynamicRoomOccurrence{room->room, resolved->placement};
         }
@@ -2798,10 +2837,11 @@ core::Result<void, core::Diagnostics> RuntimeWorld::move_interactable_to_slot(
     if (!spatial || found == m_state.m_interactables.end() || !resolved_configuration(room))
         return core::Result<void, core::Diagnostics>::failure(world_error(
             "runtime.invalid_slot_move", "Slot relocation requires a live Interactable and Room"));
-    const auto mounts = spatial->room_mounts.find(room);
-    if (mounts != spatial->room_mounts.end()) {
-        const auto selected = std::ranges::find(mounts->second, mount, &core::RoomStageMount::slot);
-        if (selected != mounts->second.end()) {
+    const auto* mounts =
+        core::room_configuration_mounts(*spatial, room, resolved_configuration(room));
+    if (mounts) {
+        const auto selected = std::ranges::find(*mounts, mount, &core::RoomStageMount::slot);
+        if (selected != mounts->end()) {
             const auto claim =
                 std::ranges::find(selected->slot_claims, node, &core::RoomStageSlotClaim::node);
             if (claim != selected->slot_claims.end() &&

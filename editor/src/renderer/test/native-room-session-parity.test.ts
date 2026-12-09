@@ -55,14 +55,14 @@ describe.skipIf(!executable)('native Room session / Zod effective Project differ
   it('reports precise semantic Room errors without treating an invalid source as valid', () => {
     const original = readFileSync(fixture, 'utf8');
     const source = original.replace(
-      '  presentationSpace:',
-      '  presentationSpace:\n    edgePolicy: unsupported',
+      '              projection: canvas-2d',
+      '              projection: canvas-2d\n              zoom: 0',
     );
     expect(roomRecordSchema.safeParse(decodeSparseRecordYaml('rooms', source)).success).toBe(false);
     const native = validate(source);
     expect(native.valid).toBe(false);
     expect(native.diagnostics.map((diagnostic) => diagnostic.path)).toContain(
-      '/data/presentationSpace/edgePolicy',
+      '/data/stages/0/inline/nodes/0/camera/zoom',
     );
   });
 
@@ -133,7 +133,11 @@ describe.skipIf(!executable)('native Room session / Zod effective Project differ
     const baseline = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', values.beforeSource));
     const expected = structuredClone(baseline);
     expected.label = 'Native Room session';
-    expected.data.presentationSpace.edgePolicy = 'overscan';
+    const mount = expected.data.stages![0]!;
+    if (!('inline' in mount)) throw new Error('Expected inline Stage');
+    const camera = mount.inline.nodes[0]!.camera!;
+    if (camera.projection !== 'canvas-2d') throw new Error('Expected Canvas camera');
+    camera.zoom = 1.5;
     const reopened = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', values.savedSource));
 
     expect(reopened).toEqual(roomRecordSchema.parse(expected));

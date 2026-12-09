@@ -10,13 +10,15 @@ data:
   stackLimit: null
   presentation:
     visual: {kind: image, image: red}
-    hotspots:
-      kind: visual-alpha
-      hotspot:
-        id: notice
+    inputRegions:
+      - id: notice
         label: Notice
         condition: always
         inputOrder: 0
         highlight: {kind: default}
         target: {kind: owner}
+        shape:
+          kind: rect
+          bounds: {x: 0, "y": 0, width: 1, height: 1}
+        sampleVisualAlpha: true
   features: []

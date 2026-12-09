@@ -385,7 +385,7 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
             "Reopening must read the final saved Room display name");
 
     // Native Project Patch must not dirty a different Room because an editor
-    // submitted its fully normalized Interactable array. This also exercises
+    // submitted its fully normalized Slot Claim array. This also exercises
     // the scoped native Save boundary and physical YAML preservation.
     const std::string inventory_owner = "rooms/inventory-workbench";
     const auto inventory_path = temp.root / "records/rooms/inventory-workbench.yaml";
@@ -395,10 +395,11 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
             "Sparse Inventory Room is admitted for native Project Patch");
     const auto inventory_baseline = reopened->record_snapshots().at(inventory_owner);
     const auto original_items =
-        Json::parse(inventory_baseline.normalized_json).at("data").at("interactables");
+        Json::parse(inventory_baseline.normalized_json).at("data").at("stages").at(0).at("slotClaims");
+    const std::string claim_path = "/rooms/inventory-workbench/data/stages/0/slotClaims";
     const auto revision = reopened->working_revision();
     const auto no_op = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, "/rooms/inventory-workbench/data/interactables",
+        revision, {{RoomPatch::Operation::Replace, claim_path,
                     original_items.to_string()}});
     require(no_op.accepted && no_op.affected_records.empty() &&
                 no_op.snapshot.working_revision == revision &&
@@ -406,41 +407,69 @@ void presentation_edit_roundtrip(const std::filesystem::path& fixture)
                 read(inventory_path) == inventory_bytes,
             "Normalized nested array no-op neither patches nor dirties the native Project");
     auto edited_items = original_items;
-    edited_items[0]["order"] = 211;
+    edited_items[0]["occupants"][0]["visible"] = false;
     const auto changed = reopened->patch(
-        revision, {{RoomPatch::Operation::Replace, "/rooms/inventory-workbench/data/interactables",
+        revision, {{RoomPatch::Operation::Replace, claim_path,
                     edited_items.to_string()}});
     const auto working = reopened->record_snapshots().at(inventory_owner);
-    require(changed.accepted &&
-                changed.affected_records == std::vector<std::string>{inventory_owner} &&
-                working.dirty && working.dirty_patches.size() == 1 &&
-                working.dirty_patches.front().path == "/data/interactables" &&
+    require(changed.accepted, "Slot claim patch accepted: " + changed.error);
+    require(changed.affected_records == std::vector<std::string>{inventory_owner},
+            "Slot claim patch affects only Inventory Room");
+    require(working.dirty && working.dirty_patches.size() == 1 &&
+                (working.dirty_patches.front().path == "/data/stages" ||
+                 working.dirty_patches.front().path.starts_with("/data/stages/0/slotClaims")),
+            "Slot claim patch retains one Stage-stack dirty attribution");
+    auto expected_source = Json::parse(inventory_baseline.source_json);
+    expected_source["data"]["stages"][0]["slotClaims"][0]["occupants"][0]["visible"] = false;
+    require(Json::parse(working.source_json) == expected_source,
+            "Slot claim patch changes only the selected occupant's visibility");
+    require(
                 !Json::parse(working.source_json)
                      .at("data")
-                     .at("interactables")
-                     .at(0)
-                     .contains("visible") &&
-                read(inventory_path) == inventory_bytes && read(room_path) == unrelated_bytes,
-            "Native Project Patch changes only the selected Room and retains sparse defaults");
+                     .at("stages").at(0).at("slotClaims").at(1).at("occupants").at(0)
+                     .contains("visible"),
+            "Slot claim patch retains omission of an untouched occupant's visibility");
+    require(read(inventory_path) == inventory_bytes && read(room_path) == unrelated_bytes,
+            "Native Project Patch does not write physical source before Save");
     const auto save = reopened->save_owners(reopened->working_revision(), {inventory_owner}, false,
                                             TransactionDecision::KeepComments);
     const auto saved_bytes = read(inventory_path);
     require(save.accepted && !reopened->record_snapshots().at(inventory_owner).dirty &&
                 saved_bytes != inventory_bytes &&
-                saved_bytes.find("order: 211") != std::string::npos &&
-                saved_bytes.find("visible:") == std::string::npos &&
-                saved_bytes.find("condition:") == std::string::npos &&
+                saved_bytes.find("visible: false") != std::string::npos &&
                 read(room_path) == unrelated_bytes,
             "Scoped native Save writes only the real Interactable edit, never implicit defaults");
     auto cold = ProjectSession::open(temp.root, error);
     require(cold && cold->inspect_record(inventory_owner).accepted &&
                 Json::parse(cold->record_snapshots().at(inventory_owner).normalized_json)
                         .at("data")
-                        .at("interactables")
-                        .at(0)
-                        .at("order") == 211 &&
+                        .at("stages").at(0).at("slotClaims").at(0).at("occupants").at(0)
+                        .at("visible") == false &&
                 read(inventory_path) == saved_bytes,
             "Reopening scoped Save retains the exact sparse authored Room");
+
+    // The gate lever is rendered in the Director Room but semantically located
+    // in the Workshop. Its dirty manifest fields belong to either Room's Save
+    // scope, including while the Director claim is removed but not yet saved.
+    const auto lever_edit = cold->patch(
+        cold->working_revision(),
+        {{RoomPatch::Operation::Replace, "/interactableInstances/gate-lever-1/visible", "false"}});
+    require(lever_edit.accepted, "Stage-claimed Instance edit must be accepted");
+    const auto includes_lever = [&] {
+        const auto paths = cold->resolve_save_units({"record:rooms:scene-director"});
+        const auto manifest = paths.find("project");
+        return manifest != paths.end() &&
+               std::ranges::find(manifest->second, "/interactableInstances/gate-lever-1") !=
+                   manifest->second.end();
+    };
+    require(includes_lever(), "Cold Room Save resolves Stage-claimed Instance");
+    require(cold->inspect_record("rooms/scene-director").accepted,
+            "Director Room is admitted for claim editing");
+    const auto remove_claim = cold->patch(
+        cold->working_revision(),
+        {{RoomPatch::Operation::Replace, "/rooms/scene-director/data/stages/0/slotClaims", "[]"}});
+    require(remove_claim.accepted && includes_lever(),
+            "Room Save retains dirty Instance ownership from the saved Stage claims");
 }
 
 void single_file_save_intent_roundtrip(const std::filesystem::path& fixture)

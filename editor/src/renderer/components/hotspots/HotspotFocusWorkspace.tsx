@@ -49,6 +49,7 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
 import { useFocusedPreviewSampleTime } from '@/preview/use-focused-preview-sample-time';
 import { useStageMaskFeedback } from './use-stage-mask-feedback';
+import { interactableRegionGeometry } from './interactable-visual-focus';
 import type { FocusTransitionImagePresentation } from '@/components/focus-transition/focus-transition-presentation';
 
 export interface HotspotFocusWorkspaceHandle {
@@ -118,7 +119,6 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         });
       });
     }, [projectSessionId]);
-    const [alphaCoverage, setAlphaCoverage] = useState<ImageData | null>(null);
     const [imageRect, setImageRect] = useState<StageRect | null>(null);
     const [motionTimeMs, setMotionTimeMs] = useState(0);
     const [showNativeFocusPreview, setShowNativeFocusPreview] = useState(true);
@@ -249,45 +249,6 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     useEffect(() => onImageUrlChange?.(imageUrl), [imageUrl, onImageUrlChange]);
 
     useEffect(() => {
-      let cancelled = false;
-      setAlphaCoverage(null);
-      if (
-        session?.mode !== 'visual-alpha' ||
-        assetData?.kind !== 'image' ||
-        !imageUrl ||
-        !imageSize
-      )
-        return undefined;
-      const image = new Image();
-      image.onload = () => {
-        if (cancelled) return;
-        const canvas = document.createElement('canvas');
-        canvas.width = imageSize.width;
-        canvas.height = imageSize.height;
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        if (!context) return;
-        context.drawImage(image, 0, 0, imageSize.width, imageSize.height);
-        const source = context.getImageData(0, 0, imageSize.width, imageSize.height);
-        const coverage = context.createImageData(imageSize.width, imageSize.height);
-        for (let index = 0; index < source.data.length; index += 4) {
-          const alpha = source.data[index + 3] ?? 0;
-          coverage.data[index] = 255;
-          coverage.data[index + 1] = 255;
-          coverage.data[index + 2] = 255;
-          coverage.data[index + 3] = alpha;
-        }
-        if (!cancelled) setAlphaCoverage(coverage);
-      };
-      image.onerror = () => {
-        if (!cancelled) setAlphaCoverage(null);
-      };
-      image.src = imageUrl;
-      return () => {
-        cancelled = true;
-      };
-    }, [assetData?.kind, imageSize, imageUrl, session?.mode]);
-
-    useEffect(() => {
       if (
         !session ||
         session.cameraInitialized ||
@@ -367,9 +328,24 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
       return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [tabId]);
 
-    const selectedRegion = session?.history.present.find(
+    const regionVisual = session?.stageVisual ?? session?.interactableVisual;
+    const selectedItem = session?.history.present.find(
       (item) => item.id === session.selectedHotspotId,
-    )?.stageRegion;
+    );
+    const selectedSample =
+      selectedItem?.shape && motion
+        ? sampleHotspotMotionTrack(
+            selectedItem.shape.bounds,
+            selectedItem.shape.motionTracks,
+            motion.motion.id,
+            motionTimeMs,
+          )
+        : selectedItem?.shape?.bounds;
+    const selectedRegion = selectedItem?.interactableRegion
+      ? selectedSample
+        ? interactableRegionGeometry(selectedItem.interactableRegion, selectedSample)
+        : undefined
+      : selectedItem?.stageRegion;
     const selectedMaskAsset = selectedRegion?.alphaMask?.$ref.id;
     const feedbackAsset = selectedMaskAsset ?? displayAssetId;
     const feedbackAssetData = feedbackAsset
@@ -382,7 +358,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     const maskFeedback = useStageMaskFeedback(
       projectSessionId,
       selectedRegion,
-      session?.stageVisual?.baseline.bounds,
+      regionVisual?.baseline.bounds,
       assetData?.kind === 'image' ? displayAssetId : null,
       maskAssetRevision,
     );
@@ -428,12 +404,16 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     if (!session) return null;
     const hotspots = session.history.present;
     const stageVisual = session.stageVisual;
-    const canDraw = session.mode !== 'visual-alpha';
+    const interactableVisual = session.interactableVisual;
+    const canDraw = true;
     const canCreate =
       canDraw &&
-      (!stageVisual ||
-        (hotspots.length < 128 &&
-          (stageVisual.baseline.storage === 'named' || hotspots.length === 0)));
+      (!regionVisual ||
+        (hotspots.length +
+          (interactableVisual?.baseline.regions.filter((region) => region.shape.kind === 'box')
+            .length ?? 0) <
+          128 &&
+          (!stageVisual || stageVisual.baseline.storage === 'named' || hotspots.length === 0)));
     const sampledHotspots = hotspots.flatMap((item) => {
       if (stageVisual) return [stageFocusGeometry(item, stageVisual.baseline.bounds)];
       if (!item.shape) return [{ id: item.id, label: item.label, inputOrder: item.inputOrder }];
@@ -446,7 +426,18 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
           )
         : item.shape.bounds;
       return bounds
-        ? [{ id: item.id, label: item.label, inputOrder: item.inputOrder, bounds }]
+        ? [
+            interactableVisual
+              ? stageFocusGeometry(
+                  {
+                    ...item,
+                    shape: { ...item.shape, bounds },
+                    stageRegion: interactableRegionGeometry(item.interactableRegion!, bounds),
+                  },
+                  interactableVisual.baseline.bounds,
+                )
+              : { id: item.id, label: item.label, inputOrder: item.inputOrder, bounds },
+          ]
         : [];
     });
     const requestClose = (action: () => boolean | Promise<boolean>) => {
@@ -456,7 +447,12 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
     const nextId = () => {
       if (stageVisual?.baseline.storage === 'single')
         return stageVisual.baseline.origin.nodePath.at(-1)!;
-      const ids = new Set(hotspots.map((item) => item.id));
+      const ids = new Set([
+        ...hotspots.map((item) => item.id),
+        ...(interactableVisual?.baseline.regions
+          .filter((region) => region.shape.kind === 'box')
+          .map((region) => region.id) ?? []),
+      ]);
       for (let index = 1; ; index += 1) {
         const id = index === 1 ? 'hotspot' : `hotspot-${index}`;
         if (!ids.has(id)) return id;
@@ -468,12 +464,12 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
         hotspots.reduce((maximum, item) => Math.max(maximum, item.inputOrder), -1) + 1,
       );
     const addStageRegion = (region: Omit<StageVisualRegion, 'id'>) => {
-      if (!stageVisual || !canCreate) return;
+      if (!regionVisual || !canCreate) return;
       add(
         tabId,
         stageFocusItem(
           { ...region, id: nextId(), inputOrder: nextInputOrder() },
-          stageVisual.baseline.bounds,
+          regionVisual.baseline.bounds,
         ),
       );
     };
@@ -492,7 +488,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
           <div className="mr-auto min-w-0">
             <div className="truncate text-sm font-medium">{t('hotspots.focus.title')}</div>
             <div className="truncate text-xs text-muted-foreground">
-              {stageVisual
+              {regionVisual
                 ? t('hotspots.focus.regionHelp')
                 : canDraw
                   ? t('hotspots.focus.rectangleHelp')
@@ -691,7 +687,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               {t('hotspots.focus.rectangle')}
             </Button>
           ) : null}
-          {stageVisual && canCreate && (
+          {regionVisual && canCreate && (
             <Button
               type="button"
               size="sm"
@@ -807,8 +803,6 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               selectedHotspotId={session.selectedHotspotId}
               tool={session.tool}
               camera={session.camera}
-              alphaVisualization={session.mode === 'visual-alpha'}
-              alphaCoverage={alphaCoverage}
               maskFeedback={maskFeedback}
               snapToImagePixels={session.snapToPixels}
               onViewportChange={setViewport}
@@ -817,14 +811,14 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               onCameraChange={(camera) => setCamera(tabId, camera)}
               onCreate={(bounds) => {
                 if (!canCreate) return;
-                if (stageVisual) {
+                if (regionVisual) {
                   addStageRegion({ shape: 'normalized-rect', rect: bounds });
                   return;
                 }
                 add(tabId, createHotspot(nextId(), nextInputOrder(), bounds));
               }}
               onCreatePolygon={
-                stageVisual
+                regionVisual
                   ? (vertices) =>
                       addStageRegion({
                         shape: 'polygon',
@@ -833,14 +827,47 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
                   : undefined
               }
               onCommitPolygon={
-                stageVisual
+                regionVisual
                   ? (id, vertices) => {
                       const region = hotspots.find((item) => item.id === id)?.stageRegion;
-                      if (region?.shape === 'polygon')
+                      if (region?.shape === 'polygon') {
+                        const item = hotspots.find((item) => item.id === id);
+                        // Vertex edits on an animated occurrence are authored in
+                        // the base envelope, not baked into a sampled pose.
+                        const sampled =
+                          item?.shape && motion
+                            ? sampleHotspotMotionTrack(
+                                item.shape.bounds,
+                                item.shape.motionTracks,
+                                motion.motion.id,
+                                motionTimeMs,
+                              )
+                            : null;
+                        const base = item?.shape?.bounds;
+                        const normalized =
+                          interactableVisual && sampled && base
+                            ? vertices.map(({ x, y }) => ({
+                                x: Math.max(
+                                  0,
+                                  Math.min(
+                                    1,
+                                    base.x + ((x - sampled.x) / sampled.width) * base.width,
+                                  ),
+                                ),
+                                y: Math.max(
+                                  0,
+                                  Math.min(
+                                    1,
+                                    base.y + ((y - sampled.y) / sampled.height) * base.height,
+                                  ),
+                                ),
+                              }))
+                            : vertices;
                         setStageRegion(tabId, {
                           ...region,
-                          polygon: vertices.map(({ x, y }) => [x, y]),
+                          polygon: normalized.map(({ x, y }) => [x, y]),
                         });
+                      }
                     }
                   : undefined
               }
@@ -863,7 +890,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
               keyboardDeleteEnabled={canDraw}
               deferSpatialLayersUntilImageReady
             />
-            {stageVisual && isAuthoringProjectView(project) && (
+            {regionVisual && isAuthoringProjectView(project) && (
               <div className="flex min-h-0 w-72 shrink-0 flex-col overflow-y-auto border-l">
                 {selectedRegion &&
                   (selectedRegion.alphaMask || selectedRegion.sampleVisualAlpha) && (
@@ -876,15 +903,18 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
                         : t('hotspots.focus.maskFeedbackUnavailable')}
                     </p>
                   )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-pressed={showNativeFocusPreview}
-                  onClick={() => setShowNativeFocusPreview((value) => !value)}
-                >
-                  {t('hotspots.focus.nativePreview')}
-                </Button>
-                {showNativeFocusPreview &&
+                {stageVisual && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={showNativeFocusPreview}
+                    onClick={() => setShowNativeFocusPreview((value) => !value)}
+                  >
+                    {t('hotspots.focus.nativePreview')}
+                  </Button>
+                )}
+                {stageVisual &&
+                  showNativeFocusPreview &&
                   (focusPreviewInputs ? (
                     <DerivedPreviewPane
                       ownerTabId={tabId}
@@ -901,7 +931,7 @@ export const HotspotFocusWorkspace = forwardRef<HotspotFocusWorkspaceHandle, Pro
                       {t('hotspots.focus.previewUnavailable')}
                     </p>
                   ))}
-                {showNativeFocusPreview && focusSampleError && (
+                {stageVisual && showNativeFocusPreview && focusSampleError && (
                   <p role="alert" className="px-3 py-2 text-xs text-destructive">
                     {focusSampleError}
                   </p>

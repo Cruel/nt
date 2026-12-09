@@ -83,13 +83,12 @@ using DropMoveSource = std::function<std::optional<DropMoveRequest>()>;
 
 enum class InteractableRoomPlacementSource : std::uint8_t {
     Dynamic,
-    Authored,
-    Fallback
+    Authored
 };
 
 struct ResolvedInteractableRoomPlacement {
     core::RoomPlacementId placement;
-    InteractableRoomPlacementSource source = InteractableRoomPlacementSource::Fallback;
+    InteractableRoomPlacementSource source = InteractableRoomPlacementSource::Authored;
     std::optional<core::RoomInteractableEntryId> authored_occurrence;
 };
 

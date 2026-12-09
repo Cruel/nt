@@ -1204,7 +1204,7 @@ describe('WorkspacePage new project modal', () => {
       patches: [{ op: 'replace', path: '/rooms/hall/label', value: 'Unsaved Room' }],
       affectedPaths: ['/rooms/hall/label'],
       pendingRawInputByPath: {
-        '/rooms/hall/data/presentationSpace/size/width': { value: '-' },
+        '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0': { value: '-' },
       },
       atomicTransactionGroupIds: [],
     };
@@ -1273,7 +1273,7 @@ describe('WorkspacePage new project modal', () => {
           saveUnitsById: {
             'record:rooms:hall': {
               pendingRawInputByPath: {
-                '/rooms/hall/data/presentationSpace/size/width': { value: '-' },
+                '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0': { value: '-' },
               },
             },
           },
@@ -1287,7 +1287,10 @@ describe('WorkspacePage new project modal', () => {
     act(() =>
       usePendingInputStore
         .getState()
-        .clearPendingInput('record:rooms:hall', '/rooms/hall/data/presentationSpace/size/width'),
+        .clearPendingInput(
+          'record:rooms:hall',
+          '/rooms/hall/data/stages/0/inline/nodes/0/camera/referenceSize/0',
+        ),
     );
     const nativeSave = vi.fn().mockResolvedValue({
       accepted: true,

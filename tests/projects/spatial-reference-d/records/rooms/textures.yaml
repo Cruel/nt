@@ -3,9 +3,5 @@ label: Text Style samplers
 data:
   displayName: Text Style samplers
   description: {markup: plain, source: {kind: inline, text: "Distinct authored sampler bindings."}}
-  background: {color: "#101018"}
-  presentationSpace:
-    size: {width: 1920, height: 1080}
-    defaultView: {center: {x: 960, "y": 540}}
   stages:
     - {slotId: witness, stage: texture-witness}

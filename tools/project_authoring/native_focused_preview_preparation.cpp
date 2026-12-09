@@ -78,31 +78,31 @@ std::vector<core::FeatureDependency> room_visual_roots(const Json& project,
                 self(self, child);
         }
     };
-    for (const auto& overlay : room->at("overlays")) {
-        auto id = core::LayoutId::create(overlay.at("layout").at("id").get<std::string>());
-        if (!id)
-            throw Failure(4, "Invalid compiled Room overlay Layout reference.");
+    const auto& mounts = project.at("roomStageMounts").at(room_id);
+    std::set<std::string> characters, instances, interactables;
+    for (const auto& mount : mounts) {
+        const auto identity = mount.at("stage").at("id").get<std::string>();
+        auto id =
+            identity.starts_with("room:")
+                ? core::StageId::create_inline_stage(room_id, mount.at("slotId").get<std::string>())
+                : core::StageId::create(identity);
+        if (!id || id.value().text() != identity)
+            throw Failure(4, "Invalid compiled Room Stage reference.");
         roots.emplace_back(id.value());
+        const auto& stages = project.at("stages");
+        const auto stage = std::ranges::find_if(
+            stages, [&](const auto& value) { return value.at("id") == identity; });
+        if (stage == stages.end())
+            throw Failure(4, "Missing compiled Room Stage.");
+        for (const auto& cast : stage->value("cast", Json::array()))
+            characters.insert(cast.at("character").at("id").get<std::string>());
+        for (const auto& claim : mount.value("slotClaims", Json::array()))
+            for (const auto& occupant : claim.value("occupants", Json::array()))
+                instances.insert(occupant.at("interactable").at("id").get<std::string>());
     }
-    const auto mounts = project.value("roomStageMounts", Json::object());
-    if (mounts.contains(room_id)) {
-        for (const auto& mount : mounts.at(room_id)) {
-            auto id = core::StageId::create(mount.at("stage").at("id").get<std::string>());
-            if (!id)
-                throw Failure(4, "Invalid compiled Room Stage reference.");
-            roots.emplace_back(id.value());
-        }
-        return roots;
-    }
-    append_animation_refs(append_animation_refs, room->value("environments", Json::array()));
     const auto located_in_room = [&](const Json& location) {
         return location.value("kind", "") == "room" && location.at("room").at("id") == room_id;
     };
-    std::set<std::string> characters, instances, interactables;
-    for (const auto& cast : room->at("cast"))
-        characters.insert(cast.at("character").at("id").get<std::string>());
-    for (const auto& entry : room->at("interactables"))
-        instances.insert(entry.at("interactable").at("id").get<std::string>());
     for (const auto& character : definitions.at("characters"))
         if (characters.contains(character.at("id").get<std::string>()) ||
             located_in_room(character.at("initialWorldState").at("location")))
@@ -555,7 +555,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             Json{{"assets", resources.at("assets")}, {"layouts", layouts}}.dump());
         if (!typed_catalog)
             throw Failure(4, diagnostic_message(typed_catalog.error()));
-        auto spatial = lower_spatial_authoring_project(project, messages);
+        // Focused documents mount the effective Room stacks, not archetype templates.
+        auto spatial = lower_spatial_authoring_project(project, messages, false);
         Json initial_room_project;
         std::optional<FocusedRoomSemantics> room_semantics;
         std::optional<FocusedRoomExecution> room_execution;
@@ -876,6 +877,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                     {"sourceKind", "project-source"},
                                     {"kind", "lua"}});
         }
+        if (spatial.contains("stages")) {
+            auto& stages = spatial.at("stages");
+            for (auto it = stages.begin(); it != stages.end();) {
+                const auto id = it->at("id").get<std::string>();
+                if (id.starts_with("archetype:") || (!room && id.starts_with("room:")))
+                    it = stages.erase(it);
+                else
+                    ++it;
+            }
+        }
         Json data{{"schema", "noveltea.stage-preview"},
                   {"environment", environment},
                   {"stages", spatial.value("stages", Json::array())},
@@ -931,10 +942,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (standalone_layout || room)
             data["mounts"] = Json::array();
         if (room && spatial.contains("roomStageMounts") &&
-            spatial.at("roomStageMounts").contains(options.id))
+            spatial.at("roomStageMounts").contains(options.id)) {
+            data["roomStageMounts"] = spatial.at("roomStageMounts");
             for (const auto& mount : spatial.at("roomStageMounts").at(options.id))
                 data["mounts"].push_back(
                     {{"slotId", mount.at("slotId")}, {"stageId", mount.at("stage").at("id")}});
+        }
         auto typed = core::editor::decode_editor_stage_preview_document_text(
             data.dump(), {}, composition, standalone_layout || room);
         if (!typed)
@@ -1107,9 +1120,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (room) {
             std::vector<core::FeatureDependency> roots;
             if (interactive) {
-                for (const auto& mount : data.at("mounts"))
-                    roots.emplace_back(
-                        checked_id<core::StageId>(mount.at("stageId").get<std::string>()));
+                for (const auto& mount : data.at("mounts")) {
+                    const auto id = mount.at("stageId").get<std::string>();
+                    const auto stage =
+                        core::resolve_focused_stage_identity(*typed.value().definitions, id);
+                    if (!stage)
+                        throw Failure(4, "Missing focused Room Stage.");
+                    roots.emplace_back(stage->id);
+                }
             } else {
                 roots = room_visual_roots(initial_room_project, options.id);
             }
@@ -1307,7 +1325,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 for (const auto* field :
                      {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"})
                     stack[field] = data.at(field);
-                for (const auto* field : {"localization", "typography"})
+                for (const auto* field : {"localization", "typography", "roomStageMounts"})
                     if (data.contains(field))
                         stack[field] = data.at(field);
                 room_document["spatial"] = std::move(stack);

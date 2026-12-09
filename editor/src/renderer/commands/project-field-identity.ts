@@ -122,7 +122,14 @@ export function resolveExactInstanceFieldIdentity(
     if (owner !== recordSaveUnitId('rooms', roomId)) continue;
     const effective = resolveGameplayInstanceRecord(document, 'room', record);
     const data = parseRoomData(effective?.data);
-    if (data?.interactables.some((item) => item.interactable.$ref.id === segments[1])) return input;
+    if (
+      data?.stages.some((mount) =>
+        mount.slotClaims?.some((claim) =>
+          claim.occupants?.some((occupant) => occupant.interactable.$ref.id === segments[1]),
+        ),
+      )
+    )
+      return input;
   }
   throw new Error(`Exact Instance '${segments[1]}' is not editable from '${owner}'.`);
 }

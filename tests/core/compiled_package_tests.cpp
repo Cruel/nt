@@ -554,7 +554,7 @@ TEST_CASE("compiled package rejects inventory and cross-document reference failu
         auto* coin =
             test_support::json_object_by_id(document["definitions"]["interactables"], "coin");
         REQUIRE(coin != nullptr);
-        (*coin)["presentation"]["hotspots"]["hotspots"][0]["highlight"]["material"]["id"] =
+        (*coin)["presentation"]["inputRegions"][0]["highlight"]["material"]["id"] =
             "wrong-hotspot-material";
         document["resources"]["materialInterfaces"].push_back(
             {{"id", "wrong-hotspot-material"},

@@ -569,7 +569,7 @@ struct StructuredAssetDependencyIndex::Impl {
     }
 
     void append_interactable_hotspots(DescriptorAccumulator& output,
-                                      const core::InteractableInstanceId& instance,
+                                      const core::InteractableInstanceId& /*instance*/,
                                       const core::compiled::InteractableDefinition& interactable,
                                       core::Diagnostics& collection_diagnostics) const
     {
@@ -590,52 +590,7 @@ struct StructuredAssetDependencyIndex::Impl {
                 append_asset(output, *interactable.presentation.mesh->texture,
                              core::compiled::AssetKind::Image, collection_diagnostics,
                              "Interactable World visual-alpha texture", true);
-            return;
         }
-        const auto* custom = std::get_if<core::compiled::CustomInteractableHotspots>(
-            &interactable.presentation.hotspots);
-        if (!custom || custom->hotspots.empty() || !interactable.presentation.visual)
-            return;
-        bool requires_mask = false;
-        HotspotMaskAssetRequest request{
-            .owner = core::compiled::InteractableHotspotOwnerRef{.interactable = instance},
-            .regions = {}};
-        for (const auto& hotspot : custom->hotspots) {
-            requires_mask |=
-                !std::holds_alternative<core::compiled::NoHotspotHighlight>(hotspot.highlight);
-            for (const auto& bounds :
-                 core::compiled::hotspot_motion_coverage_regions(hotspot.shape))
-                request.regions.push_back({.hotspot = hotspot.id, .bounds = bounds});
-            append_highlight_material(output, hotspot.highlight, collection_diagnostics,
-                                      "Interactable hotspot highlight");
-        }
-        if (!requires_mask)
-            return;
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-        if (const auto* still =
-                std::get_if<core::compiled::ImageVisual>(&*interactable.presentation.visual)) {
-            if (const auto* image = find_asset(still->image)) {
-                width = image->width.value_or(0);
-                height = image->height.value_or(0);
-            }
-        } else {
-            const auto selected =
-                std::get<core::compiled::AnimationVisual>(*interactable.presentation.visual);
-            if (const auto animation = animations.find(selected.animation);
-                animation != animations.end()) {
-                width = animation->second->canvas.width;
-                height = animation->second->canvas.height;
-            }
-        }
-        if (width == 0 || height == 0 || width > UINT16_MAX || height > UINT16_MAX) {
-            add_diagnostic(collection_diagnostics, "assets.hotspot_mask.invalid_dimensions",
-                           "Interactable hotspot mask source image has invalid dimensions");
-            return;
-        }
-        request.width = static_cast<std::uint16_t>(width);
-        request.height = static_cast<std::uint16_t>(height);
-        output.add(hotspot_mask_descriptor(std::move(request), source_generation));
     }
 
     void append_character(DescriptorAccumulator& output, const core::CharacterId& character_id,
@@ -919,8 +874,15 @@ struct StructuredAssetDependencyIndex::Impl {
             const auto& mounts = project.spatial()->room_mounts;
             if (const auto slots = mounts.find(id); slots != mounts.end()) {
                 std::vector<core::StageId> predicted;
-                for (const auto& mount : slots->second)
+                for (const auto& mount : slots->second) {
                     predicted.push_back(mount.stage);
+                    const auto stage = project.spatial()->stages.find(mount.stage);
+                    if (stage != project.spatial()->stages.end())
+                        for (const auto& cast : stage->second.cast)
+                            append_character(output, cast.character, cast.profile_id, cast.pose_id,
+                                             cast.expression_id, cast.appearance_id,
+                                             collection_diagnostics, "Stage cast");
+                }
                 append_spatial_resources(output, graph->speculative_prefetch(predicted),
                                          collection_diagnostics);
             }
@@ -965,12 +927,9 @@ struct StructuredAssetDependencyIndex::Impl {
             for (const auto& placed : initial->second) {
                 const auto* interactable = placed.definition;
                 if (interactable->presentation.visual) {
-                    const bool retain_alpha_coverage =
-                        std::holds_alternative<core::compiled::VisualAlphaHotspots>(
-                            interactable->presentation.hotspots) ||
-                        std::ranges::any_of(
-                            interactable->presentation.input_regions,
-                            [](const auto& region) { return region.sample_visual_alpha; });
+                    const bool retain_alpha_coverage = std::ranges::any_of(
+                        interactable->presentation.input_regions,
+                        [](const auto& region) { return region.sample_visual_alpha; });
                     append_visual(output, *interactable->presentation.visual,
                                   collection_diagnostics, "Room initial interactable",
                                   retain_alpha_coverage);

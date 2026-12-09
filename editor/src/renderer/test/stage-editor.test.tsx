@@ -52,11 +52,13 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
   } as unknown as PreviewHostLease;
   return {
     DerivedPreviewPane: ({
+      root,
       onLease,
       onFocusedDocumentApplied,
       onFocusedDocumentFailure,
       prepareOverlayRetirement,
     }: {
+      root?: { recordId: string };
       onLease?: (lease: PreviewHostLease) => void;
       onFocusedDocumentApplied?: (result: AppliedPreviewDocumentResult) => void;
       onFocusedDocumentFailure?: (message: string) => void;
@@ -76,7 +78,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
           committed = {
             disposition: 'applied',
             kind: 'stage-preview',
-            recordId: 'hall',
+            recordId: root?.recordId ?? 'hall',
             projectInstanceId: project!,
             revision: `sha256:${revision.toString(16).padStart(64, '0')}`,
             resourceStageGeneration: revision,
@@ -94,6 +96,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         prepareOverlayRetirement,
         project,
         revision,
+        root?.recordId,
       ]);
       return <div>Native preview</div>;
     },
@@ -293,6 +296,52 @@ describe('Stage editor viewport command boundary', () => {
       }),
     );
     useWorkbenchStore.getState().resetWorkbench();
+  });
+
+  it('commits qualified inline viewport gestures to the Room and undoes them without touching a standalone Stage', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    const original = structuredClone(project.stages.hall!.data);
+    project.rooms.foyer = {
+      id: 'foyer',
+      label: 'Foyer',
+      data: {
+        ...defaultRoomData('Foyer'),
+        stages: [
+          { slotId: 'shared', stage: { $ref: { collection: 'stages', id: 'hall' } } },
+          { inline: { id: 'hall', space: original.space, nodes: structuredClone(original.nodes) } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(
+      <StageEditor
+        tab={{ ...tab, id: 'tab:room-detail:rooms:foyer' }}
+        inlineStageId="room:foyer:hall"
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    const config = await editConfiguration();
+    expect(config.recordId).toBe('room:foyer:hall');
+    act(() => {
+      emit(config, 'inline-move', { phase: 'begin', nodePath: ['sprite'] });
+      emit(config, 'inline-move', { phase: 'release', position: [21, 37, 0] });
+    });
+    await act(async () => {
+      await flushSpeculativeGestures();
+    });
+    const state = useProjectStore.getState().admittedProject!;
+    const inline = state.rooms.foyer!.data.stages![1]!;
+    expect('inline' in inline && inline.inline.nodes[0]!.transform?.position).toEqual([21, 37, 0]);
+    expect(state.stages.hall!.data).toEqual(original);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'record:rooms:foyer',
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(useProjectStore.getState().admittedProject!.rooms.foyer!.data.stages).toEqual(
+      project.rooms.foyer!.data.stages,
+    );
   });
 
   it('authors Stage continuity and neutral attachments through undoable commands', async () => {

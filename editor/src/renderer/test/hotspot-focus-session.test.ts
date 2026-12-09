@@ -23,11 +23,9 @@ import {
   interactableAssetRef,
   parseInteractableData,
 } from '../../shared/project-schema/authoring-interactables';
-import {
-  defaultRoomData,
-  parseRoomData,
-  type RoomHotspotData,
-} from '../../shared/project-schema/authoring-rooms';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { captureStageVisualFocus, type StageVisualRegion } from '@/components/hotspots/stage-visual-focus-session';
+import { stageFocusItem } from '@/components/hotspots/stage-visual-focus-items';
 import { editorI18n } from '@/i18n';
 import { defaultArchetypeData } from '../../shared/project-schema/authoring-archetypes';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
@@ -47,16 +45,19 @@ function hotspot(id = 'door'): EditableHotspot {
   };
 }
 
-function projectWithRoomHotspot() {
-  const project = createAuthoringProject();
-  const room = defaultRoomData('Foyer');
-  room.hotspots = [hotspot() as RoomHotspotData];
-  project.rooms.foyer = { id: 'foyer', label: 'Foyer', traits: [], data: room };
-  return project;
+const inlineOrigin = { stageId: 'room:foyer:default', nodePath: ['background'] };
+const inlineBounds = { x: 0, y: 0, width: 100, height: 100 };
+
+function stageRegion(id = 'door'): StageVisualRegion {
+  return { id, shape: 'normalized-rect', rect: originalBounds };
 }
 
-function projectWithRoomHotspotImage() {
-  const project = projectWithRoomHotspot();
+function inlineRegions(project: ReturnType<typeof createAuthoringProject>) {
+  return captureStageVisualFocus(project, inlineOrigin)?.regions;
+}
+
+function projectWithRoomHotspotImage(includeWindow = false) {
+  const project = createAuthoringProject();
   project.assets.background = {
     id: 'background',
     label: 'Background',
@@ -81,42 +82,29 @@ function projectWithRoomHotspotImage() {
       imageMetadata: { width: 200, height: 100, hasAlpha: true, orientation: 1 },
     },
   };
-  const room = parseRoomData(project.rooms.foyer?.data);
-  if (!room) throw new Error('Expected Room data.');
-  room.background.asset = { $ref: { collection: 'assets', id: 'background' } };
-  project.rooms.foyer = { ...project.rooms.foyer!, data: room };
+  const room = defaultRoomData('Foyer');
+  room.stages = [
+    {
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'background',
+            visual: { kind: 'image', image: interactableAssetRef('background') },
+            bounds: inlineBounds,
+            inputRegions: [stageRegion(), ...(includeWindow ? [stageRegion('window')] : [])],
+          },
+        ],
+      },
+    },
+  ];
+  project.rooms.foyer = { id: 'foyer', label: 'Foyer', traits: [], data: room };
   return project;
 }
 
-function projectWithArchetypedRoomHotspotImage(
-  rawAssetId: string | null,
-  inheritedAssetId: string,
-) {
-  const project = projectWithRoomHotspotImage();
-  const room = parseRoomData(project.rooms.foyer?.data);
-  if (!room) throw new Error('Expected Room data.');
-  room.background.asset = rawAssetId ? { $ref: { collection: 'assets', id: rawAssetId } } : null;
-  const inheritedRoom = structuredClone(room);
-  inheritedRoom.background.asset = {
-    $ref: { collection: 'assets', id: inheritedAssetId },
-  };
-  project.rooms.foyer = {
-    ...project.rooms.foyer!,
-    archetype: { $ref: { collection: 'archetypes', id: 'room-base' } },
-    archetypeOverrides: {},
-    data: room,
-  };
-  project.archetypes['room-base'] = {
-    id: 'room-base',
-    label: 'Room Base',
-    data: {
-      ...defaultArchetypeData('room'),
-      overrides: {
-        '/data': inheritedRoom,
-      },
-    },
-  };
-  return project;
+function projectWithRoomHotspot() {
+  return projectWithRoomHotspotImage();
 }
 
 beforeEach(() => {
@@ -206,16 +194,9 @@ describe('Hotspot Focus session', () => {
   it('keeps Rectangle active after creation and exposes the edited draft to close resolution', () => {
     useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setTool('room-tab', 'draw-rect');
-    store.add('room-tab', { ...hotspot('window'), label: 'Window' });
+    store.add('room-tab', stageFocusItem(stageRegion('window'), inlineBounds));
 
     const session = useHotspotFocusStore.getState().sessionsByTabId['room-tab'];
     expect(session?.tool).toBe('draw-rect');
@@ -233,14 +214,7 @@ describe('Hotspot Focus session', () => {
   it('serializes and restores a dirty Focus draft with live apply/discard callbacks', () => {
     useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setSnapToPixels('room-tab', false);
     store.setBounds('room-tab', 'door', movedBounds);
     const serialized = serializeDraftDirtyState(useDraftDirtyStore.getState());
@@ -250,14 +224,7 @@ describe('Hotspot Focus session', () => {
     useDraftDirtyStore.getState().restoreSerializedDrafts(serialized);
 
     expect(
-      useHotspotFocusStore.getState().restore({
-        tabId: 'room-tab',
-        ownerKind: 'room',
-        ownerId: 'foyer',
-        assetId: null,
-        mode: 'rectangles',
-        items: [hotspot()],
-      }),
+      useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId),
     ).toBe(true);
     expect(
       useHotspotFocusStore.getState().sessionsByTabId['room-tab']?.history.present[0]?.shape
@@ -284,20 +251,13 @@ describe('Hotspot Focus session', () => {
       { duplicate: true },
     );
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-a',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-a', inlineOrigin)).toBe(true);
     store.setBounds('room-a', 'door', movedBounds);
 
     expect(tabCloseRequiresDirtyPrompt('room-a', new Set(['room-a']))).toBe(true);
   });
 
-  it('rejects malformed recovered hotspot records instead of restoring them', () => {
+  it('rejects retired Room hotspot drafts instead of restoring them', () => {
     useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
     useDraftDirtyStore.getState().restoreSerializedDrafts({
       'hotspot-focus:room-tab': {
@@ -309,8 +269,8 @@ describe('Hotspot Focus session', () => {
           ownerId: 'foyer',
           assetId: null,
           mode: 'rectangles',
-          initialItems: [null],
-          currentItems: [null],
+          initialItems: [hotspot()],
+          currentItems: [{ ...hotspot(), shape: { kind: 'rect', bounds: movedBounds } }],
           selectedHotspotId: null,
           tool: 'select',
           camera: { zoom: 1, pan: { x: 0, y: 0 } },
@@ -321,31 +281,35 @@ describe('Hotspot Focus session', () => {
     });
 
     expect(
-      useHotspotFocusStore.getState().restore({
-        tabId: 'room-tab',
-        ownerKind: 'room',
-        ownerId: 'foyer',
-        assetId: null,
-        mode: 'rectangles',
-        items: [hotspot()],
-      }),
+      useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId),
     ).toBe(false);
     expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toBeUndefined();
     expect(useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']).toBeUndefined();
   });
 
-  it('preserves a recovered dirty draft when the Room source Asset was replaced', async () => {
+  it('rejects malformed current Inline Stage drafts', () => {
+    useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
+    const store = useHotspotFocusStore.getState();
+    expect(store.startStageVisual('room-tab', inlineOrigin)).toBe(true);
+    store.setBounds('room-tab', 'door', movedBounds);
+    const serialized = serializeDraftDirtyState(useDraftDirtyStore.getState());
+    const key = 'hotspot-focus:room-tab';
+    const entry = serialized[key]!;
+    useHotspotFocusStore.setState({ sessionsByTabId: {}, rememberedViewsByTarget: {} });
+    useDraftDirtyStore.getState().resetDraftDirty();
+    useDraftDirtyStore.getState().restoreSerializedDrafts({
+      [key]: { ...entry, payload: { ...(entry.payload as object), currentItems: [null] } },
+    });
+    expect(useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId)).toBe(false);
+    expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toBeUndefined();
+    expect(useDraftDirtyStore.getState().entriesByKey[key]).toBeUndefined();
+  });
+
+  it('preserves a recovered dirty Inline Stage draft when its source Asset was replaced', async () => {
     const project = projectWithRoomHotspotImage();
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
     const serialized = serializeDraftDirtyState(useDraftDirtyStore.getState());
 
@@ -357,7 +321,7 @@ describe('Hotspot Focus session', () => {
           payload: [
             {
               op: 'replace',
-              path: '/rooms/foyer/data/background/asset',
+              path: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image',
               value: { $ref: { collection: 'assets', id: 'replacement' } },
             },
           ],
@@ -372,14 +336,7 @@ describe('Hotspot Focus session', () => {
     useDraftDirtyStore.getState().restoreSerializedDrafts(serialized);
 
     expect(
-      useHotspotFocusStore.getState().restore({
-        tabId: 'room-tab',
-        ownerKind: 'room',
-        ownerId: 'foyer',
-        assetId: 'replacement',
-        mode: 'rectangles',
-        items: [hotspot()],
-      }),
+      useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId),
     ).toBe(true);
     expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']?.assetId).toBe('background');
     expect(useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']?.dirty).toBe(true);
@@ -402,18 +359,11 @@ describe('Hotspot Focus session', () => {
       shape: { kind: 'rect' as const, bounds: originalBounds },
     };
     data.presentation.visual = { kind: 'image', image: interactableAssetRef('background') };
-    data.presentation.hotspots = { kind: 'custom', hotspots: [interactableHotspot] };
+    data.presentation.inputRegions = [interactableHotspot];
     project.interactables.door = { id: 'door', label: 'Door', traits: [], data };
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'interactable-tab',
-      ownerKind: 'interactable',
-      ownerId: 'door',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [interactableHotspot],
-    });
+    expect(store.startInteractableVisual('interactable-tab', 'door')).toBe(true);
     store.setBounds('interactable-tab', 'door', movedBounds);
     const serialized = serializeDraftDirtyState(useDraftDirtyStore.getState());
 
@@ -425,8 +375,8 @@ describe('Hotspot Focus session', () => {
           payload: [
             {
               op: 'replace',
-              path: '/interactables/door/data/presentation/hotspots',
-              value: { kind: 'none' },
+              path: '/interactables/door/data/presentation/inputRegions',
+              value: [],
             },
           ],
           originSaveUnitId: 'record:interactables:door',
@@ -445,12 +395,12 @@ describe('Hotspot Focus session', () => {
         ownerKind: 'interactable',
         ownerId: 'door',
         assetId: 'background',
-        mode: 'visual-alpha',
+        mode: 'regions',
         items: [],
       }),
     ).toBe(true);
     expect(useHotspotFocusStore.getState().sessionsByTabId['interactable-tab']?.mode).toBe(
-      'rectangles',
+      'regions',
     );
     expect(
       useDraftDirtyStore.getState().entriesByKey['hotspot-focus:interactable-tab']?.dirty,
@@ -458,8 +408,8 @@ describe('Hotspot Focus session', () => {
     expect(await useHotspotFocusStore.getState().commit('interactable-tab')).toBe(false);
     const current = useProjectStore.getState().document as typeof project;
     expect(
-      parseInteractableData(current.interactables.door?.data)?.presentation.hotspots.kind,
-    ).toBe('none');
+      parseInteractableData(current.interactables.door?.data)?.presentation.inputRegions,
+    ).toEqual([]);
     expect(useHotspotFocusStore.getState().discard('interactable-tab')).toBe(true);
     expect(
       useDraftDirtyStore.getState().entriesByKey['hotspot-focus:interactable-tab'],
@@ -467,17 +417,9 @@ describe('Hotspot Focus session', () => {
   });
 
   it('persists final selection, tool, and camera changes after the last geometry mutation', () => {
-    useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
+    useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspotImage(true));
     const store = useHotspotFocusStore.getState();
-    const windowHotspot = { ...hotspot('window'), label: 'Window', inputOrder: 1 };
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot(), windowHotspot],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
     store.setSelection('room-tab', 'window');
     store.setTool('room-tab', 'pan');
@@ -488,14 +430,7 @@ describe('Hotspot Focus session', () => {
     useDraftDirtyStore.getState().resetDraftDirty();
     useDraftDirtyStore.getState().restoreSerializedDrafts(serialized);
     expect(
-      useHotspotFocusStore.getState().restore({
-        tabId: 'room-tab',
-        ownerKind: 'room',
-        ownerId: 'foyer',
-        assetId: null,
-        mode: 'rectangles',
-        items: [hotspot(), windowHotspot],
-      }),
+      useHotspotFocusStore.getState().restoreStageVisual('room-tab', inlineOrigin.stageId),
     ).toBe(true);
 
     expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toMatchObject({
@@ -510,45 +445,30 @@ describe('Hotspot Focus session', () => {
     const project = projectWithRoomHotspot();
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
-    store.add('room-tab', { ...hotspot('window'), label: 'Window' });
+    store.add('room-tab', stageFocusItem(stageRegion('window'), inlineBounds));
 
     expect(await store.commit('room-tab')).toBe(true);
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
     const committed = useProjectStore.getState().document;
     if (!committed || typeof committed !== 'object' || !('rooms' in committed))
       throw new Error('Expected project document.');
-    const room = parseRoomData((committed as typeof project).rooms.foyer?.data);
-    expect(room?.hotspots).toHaveLength(2);
-    expect(room?.hotspots[0]?.shape.bounds).toEqual(movedBounds);
+    const regions = inlineRegions(committed as typeof project);
+    expect(regions).toHaveLength(2);
+    expect(regions?.[0]?.rect).toEqual(movedBounds);
 
     expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
     const undone = useProjectStore.getState().document as typeof project;
-    const undoneRoom = parseRoomData(undone.rooms.foyer?.data);
-    expect(undoneRoom?.hotspots).toHaveLength(1);
-    expect(undoneRoom?.hotspots[0]?.shape.bounds).toEqual(originalBounds);
+    expect(inlineRegions(undone)).toHaveLength(1);
+    expect(inlineRegions(undone)?.[0]?.rect).toEqual(originalBounds);
   });
 
-  it('refuses stale geometry when another edit replaces the Room background source', async () => {
+  it('refuses stale geometry when another edit replaces the Inline Stage visual source', async () => {
     const project = projectWithRoomHotspotImage();
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
     expect(
       useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']?.payload,
@@ -567,7 +487,7 @@ describe('Hotspot Focus session', () => {
       payload: [
         {
           op: 'replace',
-          path: '/rooms/foyer/data/background/asset',
+          path: '/rooms/foyer/data/stages/0/inline/nodes/0/visual/image',
           value: { $ref: { collection: 'assets', id: 'replacement' } },
         },
       ],
@@ -582,80 +502,58 @@ describe('Hotspot Focus session', () => {
     expect(useCommandStore.getState().history.entries).toHaveLength(1);
 
     const current = useProjectStore.getState().document as typeof project;
-    expect(parseRoomData(current.rooms.foyer?.data)?.hotspots[0]?.shape.bounds).toEqual(
+    expect(inlineRegions(current)?.[0]?.rect).toEqual(
       originalBounds,
     );
   });
 
-  it('accepts Focus commits when the effective Room background is inherited from an Archetype', async () => {
-    const project = projectWithArchetypedRoomHotspotImage(null, 'background');
+  it('does not grant Inline Stage editing authority over an archetyped Room', () => {
+    const project = projectWithRoomHotspotImage();
+    project.archetypes['room-base'] = {
+      id: 'room-base',
+      label: 'Room Base',
+      data: defaultArchetypeData('room'),
+    };
+    project.rooms.foyer!.archetype = { $ref: { collection: 'archetypes', id: 'room-base' } };
     admitNativeRendererCommandFixture(project);
-    const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
-    store.setBounds('room-tab', 'door', movedBounds);
-
-    expect(await store.commit('room-tab')).toBe(true);
-    const current = useProjectStore.getState().document as typeof project;
-    expect(parseRoomData(current.rooms.foyer?.data)?.hotspots[0]?.shape.bounds).toEqual(
-      movedBounds,
-    );
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(false);
+    expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toBeUndefined();
   });
 
-  it('rejects stale geometry when an Archetype changes the effective Room background source', async () => {
-    const project = projectWithArchetypedRoomHotspotImage('background', 'background');
+  it('rejects a stale Inline Stage draft when Room ownership changes to an Archetype', async () => {
+    const project = projectWithRoomHotspotImage();
+    project.archetypes['room-base'] = {
+      id: 'room-base',
+      label: 'Room Base',
+      data: defaultArchetypeData('room'),
+    };
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(store.startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
-
     const sourceChange = await useCommandStore.getState().executeCommandAsync({
       type: 'project.applyPatch',
-      label: 'Replace inherited Room background',
+      label: 'Change Room ownership',
       payload: [
         {
-          op: 'replace',
-          path: '/archetypes/room-base/data/overrides/~1data/background/asset',
-          value: { $ref: { collection: 'assets', id: 'replacement' } },
+          op: 'add',
+          path: '/rooms/foyer/archetype',
+          value: { $ref: { collection: 'archetypes', id: 'room-base' } },
         },
       ],
-      originSaveUnitId: 'record:archetypes:room-base',
+      originSaveUnitId: 'record:rooms:foyer',
       persistencePolicy: 'manual-save',
     });
     expect(sourceChange.ok).toBe(true);
-
     expect(await store.commit('room-tab')).toBe(false);
-    const current = useProjectStore.getState().document as typeof project;
-    expect(parseRoomData(current.rooms.foyer?.data)?.hotspots[0]?.shape.bounds).toEqual(
-      originalBounds,
-    );
+    expect(useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']?.dirty).toBe(true);
   });
 
   it('refuses stale geometry when the source Asset is replaced in place', async () => {
     const project = projectWithRoomHotspotImage();
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
 
     const sourceChange = await useCommandStore.getState().executeCommandAsync({
@@ -691,21 +589,11 @@ describe('Hotspot Focus session', () => {
       shape: { kind: 'rect' as const, bounds: originalBounds },
     };
     data.presentation.visual = { kind: 'image', image: interactableAssetRef('background') };
-    data.presentation.hotspots = {
-      kind: 'custom',
-      hotspots: [interactableHotspot],
-    };
+    data.presentation.inputRegions = [interactableHotspot];
     project.interactables.door = { id: 'door', label: 'Door', traits: [], data };
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'interactable-tab',
-      ownerKind: 'interactable',
-      ownerId: 'door',
-      assetId: 'background',
-      mode: 'rectangles',
-      items: [interactableHotspot],
-    });
+    expect(store.startInteractableVisual('interactable-tab', 'door')).toBe(true);
     store.setBounds('interactable-tab', 'door', movedBounds);
 
     const sourceChange = await useCommandStore.getState().executeCommandAsync({
@@ -727,11 +615,8 @@ describe('Hotspot Focus session', () => {
     expect(useHotspotFocusStore.getState().sessionsByTabId['interactable-tab']).toBeDefined();
     const current = useProjectStore.getState().document as typeof project;
     const currentInteractable = parseInteractableData(current.interactables.door?.data);
-    expect(
-      currentInteractable?.presentation.hotspots.kind === 'custom'
-        ? currentInteractable.presentation.hotspots.hotspots[0]?.shape.bounds
-        : null,
-    ).toEqual(originalBounds);
+    const shape = currentInteractable?.presentation.inputRegions[0]?.shape;
+    expect(shape?.kind === 'rect' ? shape.bounds : null).toEqual(originalBounds);
   });
 
   it('localizes Focus draft and project-command labels', async () => {
@@ -739,14 +624,7 @@ describe('Hotspot Focus session', () => {
     const project = projectWithRoomHotspot();
     admitNativeRendererCommandFixture(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
     expect(useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']?.label).toBe(
       '⟦Hotspot geometry⟧',
@@ -754,7 +632,7 @@ describe('Hotspot Focus session', () => {
 
     expect(await store.commit('room-tab')).toBe(true);
     expect(useCommandStore.getState().history.entries[0]?.label).toBe(
-      '⟦Edit Room hotspot geometry⟧',
+      '⟦Hotspot geometry⟧',
     );
   });
 
@@ -762,20 +640,13 @@ describe('Hotspot Focus session', () => {
     const project = projectWithRoomHotspot();
     useProjectStore.getState().loadUnsavedProjectDocument(project);
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
 
     expect(store.discard('room-tab')).toBe(true);
     expect(useCommandStore.getState().history.entries).toHaveLength(0);
     const current = useProjectStore.getState().document as typeof project;
-    expect(parseRoomData(current.rooms.foyer?.data)?.hotspots[0]?.shape.bounds).toEqual(
+    expect(inlineRegions(current)?.[0]?.rect).toEqual(
       originalBounds,
     );
   });
@@ -783,14 +654,7 @@ describe('Hotspot Focus session', () => {
   it('drops Focus sessions and draft-close state when the active Project instance changes', () => {
     useProjectStore.getState().loadUnsavedProjectDocument(projectWithRoomHotspot());
     const store = useHotspotFocusStore.getState();
-    store.start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     store.setBounds('room-tab', 'door', movedBounds);
     expect(useDraftDirtyStore.getState().entriesByKey['hotspot-focus:room-tab']?.dirty).toBe(true);
 
@@ -815,14 +679,7 @@ describe('Hotspot Focus session', () => {
         entityId: 'foyer',
       },
     });
-    useHotspotFocusStore.getState().start({
-      tabId: 'room-tab',
-      ownerKind: 'room',
-      ownerId: 'foyer',
-      assetId: null,
-      mode: 'rectangles',
-      items: [hotspot()],
-    });
+    expect(useHotspotFocusStore.getState().startStageVisual('room-tab', inlineOrigin)).toBe(true);
     expect(useHotspotFocusStore.getState().sessionsByTabId['room-tab']).toBeDefined();
 
     useWorkbenchStore.getState().closeTab(useWorkbenchStore.getState().activeGroupId, 'room-tab');

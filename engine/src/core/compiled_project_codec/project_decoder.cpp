@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <noveltea/core/spatial_stage.hpp>
 
 namespace noveltea::core::compiled::wire {
 using namespace detail;
@@ -937,14 +938,31 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
 {
     Decoder decoder(source_path);
     if (!decoder.object(document, "",
-                        {"archetypes",      "bootstrapModule", "definitions",
-                         "entrypoint",      "flowPrediction",  "interactableInstances",
-                         "inventories",     "localization",    "project",
-                         "properties",      "resources",       "saveContract",
-                         "schema",          "schemaVersion",   "settings",
-                         "traits",          "typography",      "undefinedInteractionProgram",
-                         "stages",          "compositions",    "motionTracks",
-                         "roomStageMounts", "roomDropSurfaces"}))
+                        {"archetypes",
+                         "bootstrapModule",
+                         "definitions",
+                         "entrypoint",
+                         "flowPrediction",
+                         "interactableInstances",
+                         "inventories",
+                         "localization",
+                         "project",
+                         "properties",
+                         "resources",
+                         "saveContract",
+                         "schema",
+                         "schemaVersion",
+                         "settings",
+                         "traits",
+                         "typography",
+                         "undefinedInteractionProgram",
+                         "stages",
+                         "compositions",
+                         "motionTracks",
+                         "roomStageMounts",
+                         "roomDropSurfaces",
+                         "roomArchetypeStageMounts",
+                         "roomArchetypeDropSurfaces"}))
         return Result<SharedProject, Diagnostics>::failure(decoder.take_diagnostics());
 
     const auto* schema_value = decoder.member(document, "schema", "");
@@ -1555,6 +1573,40 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         NOVELTEA_DECODE_DEFINITION("dialogues", dialogues, DialogueDefinition, decode_dialogue);
         NOVELTEA_DECODE_DEFINITION("maps", maps, MapDefinition, decode_map);
 #undef NOVELTEA_DECODE_DEFINITION
+    }
+    if (rooms) {
+        for (const auto& room : *rooms)
+            if (!spatial || !spatial->room_mounts.contains(room.identity.id))
+                decoder.error("spatial.room_stage_stack_required",
+                              "Compiled Room requires an explicit ordered Stage stack.",
+                              "/roomStageMounts/" + room.identity.id.text());
+        if (spatial)
+            for (const auto& [room, mounts] : spatial->room_mounts) {
+                (void)mounts;
+                if (std::ranges::none_of(
+                        *rooms, [&](const auto& value) { return value.identity.id == room; }))
+                    decoder.error("spatial.unknown_room_mount_owner",
+                                  "Stage mount stack refers to an unknown Room.",
+                                  "/roomStageMounts/" + room.text());
+            }
+    }
+    if (archetypes) {
+        for (const auto& archetype : *archetypes)
+            if (archetype.kind == GameplayInstanceKind::Room &&
+                (!spatial || !spatial->room_archetypes.contains(archetype.id)))
+                decoder.error("spatial.room_stage_stack_required",
+                              "Room Archetype requires an explicit Stage stack.",
+                              "/roomArchetypeStageMounts/" + archetype.id.text());
+        if (spatial)
+            for (const auto& [id, configuration] : spatial->room_archetypes) {
+                (void)configuration;
+                if (std::ranges::none_of(*archetypes, [&](const auto& archetype) {
+                        return archetype.id == id && archetype.kind == GameplayInstanceKind::Room;
+                    }))
+                    decoder.error("spatial.unknown_room_mount_owner",
+                                  "Stage stack owner must be a Room Archetype.",
+                                  "/roomArchetypeStageMounts/" + id.text());
+            }
     }
 
     if (inventories)

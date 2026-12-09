@@ -2,2204 +2,2469 @@ id: stress-subjects
 label: stress-subjects
 data:
   displayName: stress-subjects
-  background:
-    asset: ui-pattern
-    color: "#151827"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: ui-pattern}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0, "y": 0.078125, width: 1, height: 0.84375}
+            inputRegions:
+              - id: cell-001
+                shape: rect
+                rect: {x: 691.2, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-002
+                shape: rect
+                rect: {x: 760.32, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-003
+                shape: rect
+                rect: {x: 829.44, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-004
+                shape: rect
+                rect: {x: 898.56, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-005
+                shape: rect
+                rect: {x: 967.68, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-006
+                shape: rect
+                rect: {x: 1036.8, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-007
+                shape: rect
+                rect: {x: 1105.92, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-008
+                shape: rect
+                rect: {x: 1175.04, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-009
+                shape: rect
+                rect: {x: 1244.16, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-010
+                shape: rect
+                rect: {x: 1313.28, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-011
+                shape: rect
+                rect: {x: 1382.4, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-012
+                shape: rect
+                rect: {x: 1451.52, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-013
+                shape: rect
+                rect: {x: 1520.64, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-014
+                shape: rect
+                rect: {x: 1589.76, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-015
+                shape: rect
+                rect: {x: 1658.88, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-016
+                shape: rect
+                rect: {x: 1728, "y": 194.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-017
+                shape: rect
+                rect: {x: 691.2, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-018
+                shape: rect
+                rect: {x: 760.32, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-019
+                shape: rect
+                rect: {x: 829.44, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-020
+                shape: rect
+                rect: {x: 898.56, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-021
+                shape: rect
+                rect: {x: 967.68, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-022
+                shape: rect
+                rect: {x: 1036.8, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-023
+                shape: rect
+                rect: {x: 1105.92, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-024
+                shape: rect
+                rect: {x: 1175.04, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-025
+                shape: rect
+                rect: {x: 1244.16, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-026
+                shape: rect
+                rect: {x: 1313.28, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-027
+                shape: rect
+                rect: {x: 1382.4, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-028
+                shape: rect
+                rect: {x: 1451.52, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-029
+                shape: rect
+                rect: {x: 1520.64, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-030
+                shape: rect
+                rect: {x: 1589.76, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-031
+                shape: rect
+                rect: {x: 1658.88, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-032
+                shape: rect
+                rect: {x: 1728, "y": 280.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-033
+                shape: rect
+                rect: {x: 691.2, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-034
+                shape: rect
+                rect: {x: 760.32, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-035
+                shape: rect
+                rect: {x: 829.44, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-036
+                shape: rect
+                rect: {x: 898.56, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-037
+                shape: rect
+                rect: {x: 967.68, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-038
+                shape: rect
+                rect: {x: 1036.8, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-039
+                shape: rect
+                rect: {x: 1105.92, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-040
+                shape: rect
+                rect: {x: 1175.04, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-041
+                shape: rect
+                rect: {x: 1244.16, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-042
+                shape: rect
+                rect: {x: 1313.28, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-043
+                shape: rect
+                rect: {x: 1382.4, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-044
+                shape: rect
+                rect: {x: 1451.52, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-045
+                shape: rect
+                rect: {x: 1520.64, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-046
+                shape: rect
+                rect: {x: 1589.76, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-047
+                shape: rect
+                rect: {x: 1658.88, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-048
+                shape: rect
+                rect: {x: 1728, "y": 367.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-049
+                shape: rect
+                rect: {x: 691.2, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-050
+                shape: rect
+                rect: {x: 760.32, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-051
+                shape: rect
+                rect: {x: 829.44, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-052
+                shape: rect
+                rect: {x: 898.56, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-053
+                shape: rect
+                rect: {x: 967.68, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-054
+                shape: rect
+                rect: {x: 1036.8, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-055
+                shape: rect
+                rect: {x: 1105.92, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-056
+                shape: rect
+                rect: {x: 1175.04, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-057
+                shape: rect
+                rect: {x: 1244.16, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-058
+                shape: rect
+                rect: {x: 1313.28, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-059
+                shape: rect
+                rect: {x: 1382.4, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-060
+                shape: rect
+                rect: {x: 1451.52, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-061
+                shape: rect
+                rect: {x: 1520.64, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-062
+                shape: rect
+                rect: {x: 1589.76, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-063
+                shape: rect
+                rect: {x: 1658.88, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-064
+                shape: rect
+                rect: {x: 1728, "y": 453.6, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-065
+                shape: rect
+                rect: {x: 691.2, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-066
+                shape: rect
+                rect: {x: 760.32, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-067
+                shape: rect
+                rect: {x: 829.44, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-068
+                shape: rect
+                rect: {x: 898.56, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-069
+                shape: rect
+                rect: {x: 967.68, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-070
+                shape: rect
+                rect: {x: 1036.8, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-071
+                shape: rect
+                rect: {x: 1105.92, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-072
+                shape: rect
+                rect: {x: 1175.04, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-073
+                shape: rect
+                rect: {x: 1244.16, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-074
+                shape: rect
+                rect: {x: 1313.28, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-075
+                shape: rect
+                rect: {x: 1382.4, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-076
+                shape: rect
+                rect: {x: 1451.52, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-077
+                shape: rect
+                rect: {x: 1520.64, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-078
+                shape: rect
+                rect: {x: 1589.76, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-079
+                shape: rect
+                rect: {x: 1658.88, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-080
+                shape: rect
+                rect: {x: 1728, "y": 540, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-081
+                shape: rect
+                rect: {x: 691.2, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-082
+                shape: rect
+                rect: {x: 760.32, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-083
+                shape: rect
+                rect: {x: 829.44, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-084
+                shape: rect
+                rect: {x: 898.56, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-085
+                shape: rect
+                rect: {x: 967.68, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-086
+                shape: rect
+                rect: {x: 1036.8, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-087
+                shape: rect
+                rect: {x: 1105.92, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-088
+                shape: rect
+                rect: {x: 1175.04, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-089
+                shape: rect
+                rect: {x: 1244.16, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-090
+                shape: rect
+                rect: {x: 1313.28, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-091
+                shape: rect
+                rect: {x: 1382.4, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-092
+                shape: rect
+                rect: {x: 1451.52, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-093
+                shape: rect
+                rect: {x: 1520.64, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-094
+                shape: rect
+                rect: {x: 1589.76, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-095
+                shape: rect
+                rect: {x: 1658.88, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-096
+                shape: rect
+                rect: {x: 1728, "y": 626.4, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-097
+                shape: rect
+                rect: {x: 691.2, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-098
+                shape: rect
+                rect: {x: 760.32, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-099
+                shape: rect
+                rect: {x: 829.44, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-100
+                shape: rect
+                rect: {x: 898.56, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-101
+                shape: rect
+                rect: {x: 967.68, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-102
+                shape: rect
+                rect: {x: 1036.8, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-103
+                shape: rect
+                rect: {x: 1105.92, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-104
+                shape: rect
+                rect: {x: 1175.04, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-105
+                shape: rect
+                rect: {x: 1244.16, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-106
+                shape: rect
+                rect: {x: 1313.28, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-107
+                shape: rect
+                rect: {x: 1382.4, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-108
+                shape: rect
+                rect: {x: 1451.52, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-109
+                shape: rect
+                rect: {x: 1520.64, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-110
+                shape: rect
+                rect: {x: 1589.76, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-111
+                shape: rect
+                rect: {x: 1658.88, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-112
+                shape: rect
+                rect: {x: 1728, "y": 712.8, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-113
+                shape: rect
+                rect: {x: 691.2, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-114
+                shape: rect
+                rect: {x: 760.32, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-115
+                shape: rect
+                rect: {x: 829.44, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-116
+                shape: rect
+                rect: {x: 898.56, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-117
+                shape: rect
+                rect: {x: 967.68, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-118
+                shape: rect
+                rect: {x: 1036.8, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-119
+                shape: rect
+                rect: {x: 1105.92, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-120
+                shape: rect
+                rect: {x: 1175.04, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-121
+                shape: rect
+                rect: {x: 1244.16, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-122
+                shape: rect
+                rect: {x: 1313.28, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-123
+                shape: rect
+                rect: {x: 1382.4, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-124
+                shape: rect
+                rect: {x: 1451.52, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-125
+                shape: rect
+                rect: {x: 1520.64, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-126
+                shape: rect
+                rect: {x: 1589.76, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-127
+                shape: rect
+                rect: {x: 1658.88, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+              - id: cell-128
+                shape: rect
+                rect: {x: 1728, "y": 799.2, width: 55.68, height: 59.4}
+                highlight: {kind: default}
+          # Grid cells
+          - id: cell-001
+            bounds: {x: 691.2, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 0
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-002
+            bounds: {x: 760.32, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 1
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-003
+            bounds: {x: 829.44, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 2
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-004
+            bounds: {x: 898.56, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 3
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-005
+            bounds: {x: 967.68, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 4
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-006
+            bounds: {x: 1036.8, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 5
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-007
+            bounds: {x: 1105.92, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 6
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-008
+            bounds: {x: 1175.04, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 7
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-009
+            bounds: {x: 1244.16, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 8
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-010
+            bounds: {x: 1313.28, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 9
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-011
+            bounds: {x: 1382.4, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 10
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-012
+            bounds: {x: 1451.52, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 11
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-013
+            bounds: {x: 1520.64, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 12
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-014
+            bounds: {x: 1589.76, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 13
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-015
+            bounds: {x: 1658.88, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 14
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-016
+            bounds: {x: 1728, "y": 194.4, width: 55.68, height: 59.4}
+            painterOrder: 15
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-017
+            bounds: {x: 691.2, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 16
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-018
+            bounds: {x: 760.32, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 17
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-019
+            bounds: {x: 829.44, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 18
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-020
+            bounds: {x: 898.56, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 19
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-021
+            bounds: {x: 967.68, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 20
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-022
+            bounds: {x: 1036.8, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 21
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-023
+            bounds: {x: 1105.92, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 22
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-024
+            bounds: {x: 1175.04, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 23
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-025
+            bounds: {x: 1244.16, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 24
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-026
+            bounds: {x: 1313.28, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 25
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-027
+            bounds: {x: 1382.4, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 26
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-028
+            bounds: {x: 1451.52, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 27
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-029
+            bounds: {x: 1520.64, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 28
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-030
+            bounds: {x: 1589.76, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 29
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-031
+            bounds: {x: 1658.88, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 30
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-032
+            bounds: {x: 1728, "y": 280.8, width: 55.68, height: 59.4}
+            painterOrder: 31
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-033
+            bounds: {x: 691.2, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 32
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-034
+            bounds: {x: 760.32, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 33
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-035
+            bounds: {x: 829.44, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 34
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-036
+            bounds: {x: 898.56, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 35
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-037
+            bounds: {x: 967.68, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 36
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-038
+            bounds: {x: 1036.8, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 37
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-039
+            bounds: {x: 1105.92, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 38
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-040
+            bounds: {x: 1175.04, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 39
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-041
+            bounds: {x: 1244.16, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 40
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-042
+            bounds: {x: 1313.28, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 41
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-043
+            bounds: {x: 1382.4, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 42
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-044
+            bounds: {x: 1451.52, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 43
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-045
+            bounds: {x: 1520.64, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 44
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-046
+            bounds: {x: 1589.76, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 45
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-047
+            bounds: {x: 1658.88, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 46
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-048
+            bounds: {x: 1728, "y": 367.2, width: 55.68, height: 59.4}
+            painterOrder: 47
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-049
+            bounds: {x: 691.2, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 48
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-050
+            bounds: {x: 760.32, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 49
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-051
+            bounds: {x: 829.44, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 50
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-052
+            bounds: {x: 898.56, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 51
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-053
+            bounds: {x: 967.68, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 52
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-054
+            bounds: {x: 1036.8, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 53
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-055
+            bounds: {x: 1105.92, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 54
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-056
+            bounds: {x: 1175.04, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 55
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-057
+            bounds: {x: 1244.16, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 56
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-058
+            bounds: {x: 1313.28, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 57
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-059
+            bounds: {x: 1382.4, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 58
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-060
+            bounds: {x: 1451.52, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 59
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-061
+            bounds: {x: 1520.64, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 60
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-062
+            bounds: {x: 1589.76, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 61
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-063
+            bounds: {x: 1658.88, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 62
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-064
+            bounds: {x: 1728, "y": 453.6, width: 55.68, height: 59.4}
+            painterOrder: 63
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-065
+            bounds: {x: 691.2, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 64
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-066
+            bounds: {x: 760.32, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 65
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-067
+            bounds: {x: 829.44, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 66
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-068
+            bounds: {x: 898.56, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 67
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-069
+            bounds: {x: 967.68, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 68
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-070
+            bounds: {x: 1036.8, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 69
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-071
+            bounds: {x: 1105.92, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 70
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-072
+            bounds: {x: 1175.04, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 71
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-073
+            bounds: {x: 1244.16, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 72
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-074
+            bounds: {x: 1313.28, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 73
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-075
+            bounds: {x: 1382.4, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 74
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-076
+            bounds: {x: 1451.52, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 75
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-077
+            bounds: {x: 1520.64, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 76
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-078
+            bounds: {x: 1589.76, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 77
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-079
+            bounds: {x: 1658.88, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 78
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-080
+            bounds: {x: 1728, "y": 540, width: 55.68, height: 59.4}
+            painterOrder: 79
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-081
+            bounds: {x: 691.2, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 80
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-082
+            bounds: {x: 760.32, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 81
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-083
+            bounds: {x: 829.44, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 82
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-084
+            bounds: {x: 898.56, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 83
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-085
+            bounds: {x: 967.68, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 84
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-086
+            bounds: {x: 1036.8, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 85
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-087
+            bounds: {x: 1105.92, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 86
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-088
+            bounds: {x: 1175.04, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 87
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-089
+            bounds: {x: 1244.16, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 88
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-090
+            bounds: {x: 1313.28, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 89
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-091
+            bounds: {x: 1382.4, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 90
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-092
+            bounds: {x: 1451.52, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 91
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-093
+            bounds: {x: 1520.64, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 92
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-094
+            bounds: {x: 1589.76, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 93
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-095
+            bounds: {x: 1658.88, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 94
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-096
+            bounds: {x: 1728, "y": 626.4, width: 55.68, height: 59.4}
+            painterOrder: 95
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-097
+            bounds: {x: 691.2, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 96
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-098
+            bounds: {x: 760.32, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 97
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-099
+            bounds: {x: 829.44, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 98
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-100
+            bounds: {x: 898.56, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 99
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-101
+            bounds: {x: 967.68, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 100
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-102
+            bounds: {x: 1036.8, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 101
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-103
+            bounds: {x: 1105.92, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 102
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-104
+            bounds: {x: 1175.04, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 103
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-105
+            bounds: {x: 1244.16, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 104
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-106
+            bounds: {x: 1313.28, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 105
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-107
+            bounds: {x: 1382.4, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 106
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-108
+            bounds: {x: 1451.52, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 107
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-109
+            bounds: {x: 1520.64, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 108
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-110
+            bounds: {x: 1589.76, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 109
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-111
+            bounds: {x: 1658.88, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 110
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-112
+            bounds: {x: 1728, "y": 712.8, width: 55.68, height: 59.4}
+            painterOrder: 111
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-113
+            bounds: {x: 691.2, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 112
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-114
+            bounds: {x: 760.32, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 113
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-115
+            bounds: {x: 829.44, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 114
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-116
+            bounds: {x: 898.56, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 115
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-117
+            bounds: {x: 967.68, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 116
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-118
+            bounds: {x: 1036.8, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 117
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-119
+            bounds: {x: 1105.92, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 118
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-120
+            bounds: {x: 1175.04, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 119
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-121
+            bounds: {x: 1244.16, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 120
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-122
+            bounds: {x: 1313.28, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 121
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-123
+            bounds: {x: 1382.4, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 122
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-124
+            bounds: {x: 1451.52, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 123
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-125
+            bounds: {x: 1520.64, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 124
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-126
+            bounds: {x: 1589.76, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 125
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-127
+            bounds: {x: 1658.88, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 126
+            visual: {kind: image, image: ui-pattern}
+          - id: cell-128
+            bounds: {x: 1728, "y": 799.2, width: 55.68, height: 59.4}
+            painterOrder: 127
+            visual: {kind: image, image: ui-pattern}
+      slotClaims:
+        - node: [cell-001]
+          placementId: cell-001
+          label:
+            source:
+              kind: inline
+              text: '1'
+            markup: plain
+        - node: [cell-002]
+          placementId: cell-002
+          label:
+            source:
+              kind: inline
+              text: '2'
+            markup: plain
+        - node: [cell-003]
+          placementId: cell-003
+          label:
+            source:
+              kind: inline
+              text: '3'
+            markup: plain
+        - node: [cell-004]
+          placementId: cell-004
+          label:
+            source:
+              kind: inline
+              text: '4'
+            markup: plain
+        - node: [cell-005]
+          placementId: cell-005
+          label:
+            source:
+              kind: inline
+              text: '5'
+            markup: plain
+        - node: [cell-006]
+          placementId: cell-006
+          label:
+            source:
+              kind: inline
+              text: '6'
+            markup: plain
+        - node: [cell-007]
+          placementId: cell-007
+          label:
+            source:
+              kind: inline
+              text: '7'
+            markup: plain
+        - node: [cell-008]
+          placementId: cell-008
+          label:
+            source:
+              kind: inline
+              text: '8'
+            markup: plain
+        - node: [cell-009]
+          placementId: cell-009
+          label:
+            source:
+              kind: inline
+              text: '9'
+            markup: plain
+        - node: [cell-010]
+          placementId: cell-010
+          label:
+            source:
+              kind: inline
+              text: '10'
+            markup: plain
+        - node: [cell-011]
+          placementId: cell-011
+          label:
+            source:
+              kind: inline
+              text: '11'
+            markup: plain
+        - node: [cell-012]
+          placementId: cell-012
+          label:
+            source:
+              kind: inline
+              text: '12'
+            markup: plain
+        - node: [cell-013]
+          placementId: cell-013
+          label:
+            source:
+              kind: inline
+              text: '13'
+            markup: plain
+        - node: [cell-014]
+          placementId: cell-014
+          label:
+            source:
+              kind: inline
+              text: '14'
+            markup: plain
+        - node: [cell-015]
+          placementId: cell-015
+          label:
+            source:
+              kind: inline
+              text: '15'
+            markup: plain
+        - node: [cell-016]
+          placementId: cell-016
+          label:
+            source:
+              kind: inline
+              text: '16'
+            markup: plain
+        - node: [cell-017]
+          placementId: cell-017
+          label:
+            source:
+              kind: inline
+              text: '17'
+            markup: plain
+        - node: [cell-018]
+          placementId: cell-018
+          label:
+            source:
+              kind: inline
+              text: '18'
+            markup: plain
+        - node: [cell-019]
+          placementId: cell-019
+          label:
+            source:
+              kind: inline
+              text: '19'
+            markup: plain
+        - node: [cell-020]
+          placementId: cell-020
+          label:
+            source:
+              kind: inline
+              text: '20'
+            markup: plain
+        - node: [cell-021]
+          placementId: cell-021
+          label:
+            source:
+              kind: inline
+              text: '21'
+            markup: plain
+        - node: [cell-022]
+          placementId: cell-022
+          label:
+            source:
+              kind: inline
+              text: '22'
+            markup: plain
+        - node: [cell-023]
+          placementId: cell-023
+          label:
+            source:
+              kind: inline
+              text: '23'
+            markup: plain
+        - node: [cell-024]
+          placementId: cell-024
+          label:
+            source:
+              kind: inline
+              text: '24'
+            markup: plain
+        - node: [cell-025]
+          placementId: cell-025
+          label:
+            source:
+              kind: inline
+              text: '25'
+            markup: plain
+        - node: [cell-026]
+          placementId: cell-026
+          label:
+            source:
+              kind: inline
+              text: '26'
+            markup: plain
+        - node: [cell-027]
+          placementId: cell-027
+          label:
+            source:
+              kind: inline
+              text: '27'
+            markup: plain
+        - node: [cell-028]
+          placementId: cell-028
+          label:
+            source:
+              kind: inline
+              text: '28'
+            markup: plain
+        - node: [cell-029]
+          placementId: cell-029
+          label:
+            source:
+              kind: inline
+              text: '29'
+            markup: plain
+        - node: [cell-030]
+          placementId: cell-030
+          label:
+            source:
+              kind: inline
+              text: '30'
+            markup: plain
+        - node: [cell-031]
+          placementId: cell-031
+          label:
+            source:
+              kind: inline
+              text: '31'
+            markup: plain
+        - node: [cell-032]
+          placementId: cell-032
+          label:
+            source:
+              kind: inline
+              text: '32'
+            markup: plain
+        - node: [cell-033]
+          placementId: cell-033
+          label:
+            source:
+              kind: inline
+              text: '33'
+            markup: plain
+        - node: [cell-034]
+          placementId: cell-034
+          label:
+            source:
+              kind: inline
+              text: '34'
+            markup: plain
+        - node: [cell-035]
+          placementId: cell-035
+          label:
+            source:
+              kind: inline
+              text: '35'
+            markup: plain
+        - node: [cell-036]
+          placementId: cell-036
+          label:
+            source:
+              kind: inline
+              text: '36'
+            markup: plain
+        - node: [cell-037]
+          placementId: cell-037
+          label:
+            source:
+              kind: inline
+              text: '37'
+            markup: plain
+        - node: [cell-038]
+          placementId: cell-038
+          label:
+            source:
+              kind: inline
+              text: '38'
+            markup: plain
+        - node: [cell-039]
+          placementId: cell-039
+          label:
+            source:
+              kind: inline
+              text: '39'
+            markup: plain
+        - node: [cell-040]
+          placementId: cell-040
+          label:
+            source:
+              kind: inline
+              text: '40'
+            markup: plain
+        - node: [cell-041]
+          placementId: cell-041
+          label:
+            source:
+              kind: inline
+              text: '41'
+            markup: plain
+        - node: [cell-042]
+          placementId: cell-042
+          label:
+            source:
+              kind: inline
+              text: '42'
+            markup: plain
+        - node: [cell-043]
+          placementId: cell-043
+          label:
+            source:
+              kind: inline
+              text: '43'
+            markup: plain
+        - node: [cell-044]
+          placementId: cell-044
+          label:
+            source:
+              kind: inline
+              text: '44'
+            markup: plain
+        - node: [cell-045]
+          placementId: cell-045
+          label:
+            source:
+              kind: inline
+              text: '45'
+            markup: plain
+        - node: [cell-046]
+          placementId: cell-046
+          label:
+            source:
+              kind: inline
+              text: '46'
+            markup: plain
+        - node: [cell-047]
+          placementId: cell-047
+          label:
+            source:
+              kind: inline
+              text: '47'
+            markup: plain
+        - node: [cell-048]
+          placementId: cell-048
+          label:
+            source:
+              kind: inline
+              text: '48'
+            markup: plain
+        - node: [cell-049]
+          placementId: cell-049
+          label:
+            source:
+              kind: inline
+              text: '49'
+            markup: plain
+        - node: [cell-050]
+          placementId: cell-050
+          label:
+            source:
+              kind: inline
+              text: '50'
+            markup: plain
+        - node: [cell-051]
+          placementId: cell-051
+          label:
+            source:
+              kind: inline
+              text: '51'
+            markup: plain
+        - node: [cell-052]
+          placementId: cell-052
+          label:
+            source:
+              kind: inline
+              text: '52'
+            markup: plain
+        - node: [cell-053]
+          placementId: cell-053
+          label:
+            source:
+              kind: inline
+              text: '53'
+            markup: plain
+        - node: [cell-054]
+          placementId: cell-054
+          label:
+            source:
+              kind: inline
+              text: '54'
+            markup: plain
+        - node: [cell-055]
+          placementId: cell-055
+          label:
+            source:
+              kind: inline
+              text: '55'
+            markup: plain
+        - node: [cell-056]
+          placementId: cell-056
+          label:
+            source:
+              kind: inline
+              text: '56'
+            markup: plain
+        - node: [cell-057]
+          placementId: cell-057
+          label:
+            source:
+              kind: inline
+              text: '57'
+            markup: plain
+        - node: [cell-058]
+          placementId: cell-058
+          label:
+            source:
+              kind: inline
+              text: '58'
+            markup: plain
+        - node: [cell-059]
+          placementId: cell-059
+          label:
+            source:
+              kind: inline
+              text: '59'
+            markup: plain
+        - node: [cell-060]
+          placementId: cell-060
+          label:
+            source:
+              kind: inline
+              text: '60'
+            markup: plain
+        - node: [cell-061]
+          placementId: cell-061
+          label:
+            source:
+              kind: inline
+              text: '61'
+            markup: plain
+        - node: [cell-062]
+          placementId: cell-062
+          label:
+            source:
+              kind: inline
+              text: '62'
+            markup: plain
+        - node: [cell-063]
+          placementId: cell-063
+          label:
+            source:
+              kind: inline
+              text: '63'
+            markup: plain
+        - node: [cell-064]
+          placementId: cell-064
+          label:
+            source:
+              kind: inline
+              text: '64'
+            markup: plain
+        - node: [cell-065]
+          placementId: cell-065
+          label:
+            source:
+              kind: inline
+              text: '65'
+            markup: plain
+        - node: [cell-066]
+          placementId: cell-066
+          label:
+            source:
+              kind: inline
+              text: '66'
+            markup: plain
+        - node: [cell-067]
+          placementId: cell-067
+          label:
+            source:
+              kind: inline
+              text: '67'
+            markup: plain
+        - node: [cell-068]
+          placementId: cell-068
+          label:
+            source:
+              kind: inline
+              text: '68'
+            markup: plain
+        - node: [cell-069]
+          placementId: cell-069
+          label:
+            source:
+              kind: inline
+              text: '69'
+            markup: plain
+        - node: [cell-070]
+          placementId: cell-070
+          label:
+            source:
+              kind: inline
+              text: '70'
+            markup: plain
+        - node: [cell-071]
+          placementId: cell-071
+          label:
+            source:
+              kind: inline
+              text: '71'
+            markup: plain
+        - node: [cell-072]
+          placementId: cell-072
+          label:
+            source:
+              kind: inline
+              text: '72'
+            markup: plain
+        - node: [cell-073]
+          placementId: cell-073
+          label:
+            source:
+              kind: inline
+              text: '73'
+            markup: plain
+        - node: [cell-074]
+          placementId: cell-074
+          label:
+            source:
+              kind: inline
+              text: '74'
+            markup: plain
+        - node: [cell-075]
+          placementId: cell-075
+          label:
+            source:
+              kind: inline
+              text: '75'
+            markup: plain
+        - node: [cell-076]
+          placementId: cell-076
+          label:
+            source:
+              kind: inline
+              text: '76'
+            markup: plain
+        - node: [cell-077]
+          placementId: cell-077
+          label:
+            source:
+              kind: inline
+              text: '77'
+            markup: plain
+        - node: [cell-078]
+          placementId: cell-078
+          label:
+            source:
+              kind: inline
+              text: '78'
+            markup: plain
+        - node: [cell-079]
+          placementId: cell-079
+          label:
+            source:
+              kind: inline
+              text: '79'
+            markup: plain
+        - node: [cell-080]
+          placementId: cell-080
+          label:
+            source:
+              kind: inline
+              text: '80'
+            markup: plain
+        - node: [cell-081]
+          placementId: cell-081
+          label:
+            source:
+              kind: inline
+              text: '81'
+            markup: plain
+        - node: [cell-082]
+          placementId: cell-082
+          label:
+            source:
+              kind: inline
+              text: '82'
+            markup: plain
+        - node: [cell-083]
+          placementId: cell-083
+          label:
+            source:
+              kind: inline
+              text: '83'
+            markup: plain
+        - node: [cell-084]
+          placementId: cell-084
+          label:
+            source:
+              kind: inline
+              text: '84'
+            markup: plain
+        - node: [cell-085]
+          placementId: cell-085
+          label:
+            source:
+              kind: inline
+              text: '85'
+            markup: plain
+        - node: [cell-086]
+          placementId: cell-086
+          label:
+            source:
+              kind: inline
+              text: '86'
+            markup: plain
+        - node: [cell-087]
+          placementId: cell-087
+          label:
+            source:
+              kind: inline
+              text: '87'
+            markup: plain
+        - node: [cell-088]
+          placementId: cell-088
+          label:
+            source:
+              kind: inline
+              text: '88'
+            markup: plain
+        - node: [cell-089]
+          placementId: cell-089
+          label:
+            source:
+              kind: inline
+              text: '89'
+            markup: plain
+        - node: [cell-090]
+          placementId: cell-090
+          label:
+            source:
+              kind: inline
+              text: '90'
+            markup: plain
+        - node: [cell-091]
+          placementId: cell-091
+          label:
+            source:
+              kind: inline
+              text: '91'
+            markup: plain
+        - node: [cell-092]
+          placementId: cell-092
+          label:
+            source:
+              kind: inline
+              text: '92'
+            markup: plain
+        - node: [cell-093]
+          placementId: cell-093
+          label:
+            source:
+              kind: inline
+              text: '93'
+            markup: plain
+        - node: [cell-094]
+          placementId: cell-094
+          label:
+            source:
+              kind: inline
+              text: '94'
+            markup: plain
+        - node: [cell-095]
+          placementId: cell-095
+          label:
+            source:
+              kind: inline
+              text: '95'
+            markup: plain
+        - node: [cell-096]
+          placementId: cell-096
+          label:
+            source:
+              kind: inline
+              text: '96'
+            markup: plain
+        - node: [cell-097]
+          placementId: cell-097
+          label:
+            source:
+              kind: inline
+              text: '97'
+            markup: plain
+        - node: [cell-098]
+          placementId: cell-098
+          label:
+            source:
+              kind: inline
+              text: '98'
+            markup: plain
+        - node: [cell-099]
+          placementId: cell-099
+          label:
+            source:
+              kind: inline
+              text: '99'
+            markup: plain
+        - node: [cell-100]
+          placementId: cell-100
+          label:
+            source:
+              kind: inline
+              text: '100'
+            markup: plain
+        - node: [cell-101]
+          placementId: cell-101
+          label:
+            source:
+              kind: inline
+              text: '101'
+            markup: plain
+        - node: [cell-102]
+          placementId: cell-102
+          label:
+            source:
+              kind: inline
+              text: '102'
+            markup: plain
+        - node: [cell-103]
+          placementId: cell-103
+          label:
+            source:
+              kind: inline
+              text: '103'
+            markup: plain
+        - node: [cell-104]
+          placementId: cell-104
+          label:
+            source:
+              kind: inline
+              text: '104'
+            markup: plain
+        - node: [cell-105]
+          placementId: cell-105
+          label:
+            source:
+              kind: inline
+              text: '105'
+            markup: plain
+        - node: [cell-106]
+          placementId: cell-106
+          label:
+            source:
+              kind: inline
+              text: '106'
+            markup: plain
+        - node: [cell-107]
+          placementId: cell-107
+          label:
+            source:
+              kind: inline
+              text: '107'
+            markup: plain
+        - node: [cell-108]
+          placementId: cell-108
+          label:
+            source:
+              kind: inline
+              text: '108'
+            markup: plain
+        - node: [cell-109]
+          placementId: cell-109
+          label:
+            source:
+              kind: inline
+              text: '109'
+            markup: plain
+        - node: [cell-110]
+          placementId: cell-110
+          label:
+            source:
+              kind: inline
+              text: '110'
+            markup: plain
+        - node: [cell-111]
+          placementId: cell-111
+          label:
+            source:
+              kind: inline
+              text: '111'
+            markup: plain
+        - node: [cell-112]
+          placementId: cell-112
+          label:
+            source:
+              kind: inline
+              text: '112'
+            markup: plain
+        - node: [cell-113]
+          placementId: cell-113
+          label:
+            source:
+              kind: inline
+              text: '113'
+            markup: plain
+        - node: [cell-114]
+          placementId: cell-114
+          label:
+            source:
+              kind: inline
+              text: '114'
+            markup: plain
+        - node: [cell-115]
+          placementId: cell-115
+          label:
+            source:
+              kind: inline
+              text: '115'
+            markup: plain
+        - node: [cell-116]
+          placementId: cell-116
+          label:
+            source:
+              kind: inline
+              text: '116'
+            markup: plain
+        - node: [cell-117]
+          placementId: cell-117
+          label:
+            source:
+              kind: inline
+              text: '117'
+            markup: plain
+        - node: [cell-118]
+          placementId: cell-118
+          label:
+            source:
+              kind: inline
+              text: '118'
+            markup: plain
+        - node: [cell-119]
+          placementId: cell-119
+          label:
+            source:
+              kind: inline
+              text: '119'
+            markup: plain
+        - node: [cell-120]
+          placementId: cell-120
+          label:
+            source:
+              kind: inline
+              text: '120'
+            markup: plain
+        - node: [cell-121]
+          placementId: cell-121
+          label:
+            source:
+              kind: inline
+              text: '121'
+            markup: plain
+        - node: [cell-122]
+          placementId: cell-122
+          label:
+            source:
+              kind: inline
+              text: '122'
+            markup: plain
+        - node: [cell-123]
+          placementId: cell-123
+          label:
+            source:
+              kind: inline
+              text: '123'
+            markup: plain
+        - node: [cell-124]
+          placementId: cell-124
+          label:
+            source:
+              kind: inline
+              text: '124'
+            markup: plain
+        - node: [cell-125]
+          placementId: cell-125
+          label:
+            source:
+              kind: inline
+              text: '125'
+            markup: plain
+        - node: [cell-126]
+          placementId: cell-126
+          label:
+            source:
+              kind: inline
+              text: '126'
+            markup: plain
+        - node: [cell-127]
+          placementId: cell-127
+          label:
+            source:
+              kind: inline
+              text: '127'
+            markup: plain
+        - node: [cell-128]
+          placementId: cell-128
+          label:
+            source:
+              kind: inline
+              text: '128'
+            markup: plain
+  regionBindings:
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-001
+      target: {kind: owner-feature, featureId: cell-001}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-002
+      target: {kind: owner-feature, featureId: cell-002}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-003
+      target: {kind: owner-feature, featureId: cell-003}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-004
+      target: {kind: owner-feature, featureId: cell-004}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-005
+      target: {kind: owner-feature, featureId: cell-005}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-006
+      target: {kind: owner-feature, featureId: cell-006}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-007
+      target: {kind: owner-feature, featureId: cell-007}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-008
+      target: {kind: owner-feature, featureId: cell-008}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-009
+      target: {kind: owner-feature, featureId: cell-009}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-010
+      target: {kind: owner-feature, featureId: cell-010}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-011
+      target: {kind: owner-feature, featureId: cell-011}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-012
+      target: {kind: owner-feature, featureId: cell-012}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-013
+      target: {kind: owner-feature, featureId: cell-013}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-014
+      target: {kind: owner-feature, featureId: cell-014}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-015
+      target: {kind: owner-feature, featureId: cell-015}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-016
+      target: {kind: owner-feature, featureId: cell-016}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-017
+      target: {kind: owner-feature, featureId: cell-017}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-018
+      target: {kind: owner-feature, featureId: cell-018}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-019
+      target: {kind: owner-feature, featureId: cell-019}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-020
+      target: {kind: owner-feature, featureId: cell-020}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-021
+      target: {kind: owner-feature, featureId: cell-021}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-022
+      target: {kind: owner-feature, featureId: cell-022}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-023
+      target: {kind: owner-feature, featureId: cell-023}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-024
+      target: {kind: owner-feature, featureId: cell-024}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-025
+      target: {kind: owner-feature, featureId: cell-025}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-026
+      target: {kind: owner-feature, featureId: cell-026}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-027
+      target: {kind: owner-feature, featureId: cell-027}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-028
+      target: {kind: owner-feature, featureId: cell-028}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-029
+      target: {kind: owner-feature, featureId: cell-029}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-030
+      target: {kind: owner-feature, featureId: cell-030}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-031
+      target: {kind: owner-feature, featureId: cell-031}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-032
+      target: {kind: owner-feature, featureId: cell-032}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-033
+      target: {kind: owner-feature, featureId: cell-033}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-034
+      target: {kind: owner-feature, featureId: cell-034}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-035
+      target: {kind: owner-feature, featureId: cell-035}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-036
+      target: {kind: owner-feature, featureId: cell-036}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-037
+      target: {kind: owner-feature, featureId: cell-037}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-038
+      target: {kind: owner-feature, featureId: cell-038}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-039
+      target: {kind: owner-feature, featureId: cell-039}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-040
+      target: {kind: owner-feature, featureId: cell-040}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-041
+      target: {kind: owner-feature, featureId: cell-041}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-042
+      target: {kind: owner-feature, featureId: cell-042}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-043
+      target: {kind: owner-feature, featureId: cell-043}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-044
+      target: {kind: owner-feature, featureId: cell-044}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-045
+      target: {kind: owner-feature, featureId: cell-045}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-046
+      target: {kind: owner-feature, featureId: cell-046}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-047
+      target: {kind: owner-feature, featureId: cell-047}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-048
+      target: {kind: owner-feature, featureId: cell-048}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-049
+      target: {kind: owner-feature, featureId: cell-049}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-050
+      target: {kind: owner-feature, featureId: cell-050}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-051
+      target: {kind: owner-feature, featureId: cell-051}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-052
+      target: {kind: owner-feature, featureId: cell-052}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-053
+      target: {kind: owner-feature, featureId: cell-053}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-054
+      target: {kind: owner-feature, featureId: cell-054}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-055
+      target: {kind: owner-feature, featureId: cell-055}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-056
+      target: {kind: owner-feature, featureId: cell-056}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-057
+      target: {kind: owner-feature, featureId: cell-057}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-058
+      target: {kind: owner-feature, featureId: cell-058}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-059
+      target: {kind: owner-feature, featureId: cell-059}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-060
+      target: {kind: owner-feature, featureId: cell-060}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-061
+      target: {kind: owner-feature, featureId: cell-061}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-062
+      target: {kind: owner-feature, featureId: cell-062}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-063
+      target: {kind: owner-feature, featureId: cell-063}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-064
+      target: {kind: owner-feature, featureId: cell-064}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-065
+      target: {kind: owner-feature, featureId: cell-065}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-066
+      target: {kind: owner-feature, featureId: cell-066}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-067
+      target: {kind: owner-feature, featureId: cell-067}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-068
+      target: {kind: owner-feature, featureId: cell-068}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-069
+      target: {kind: owner-feature, featureId: cell-069}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-070
+      target: {kind: owner-feature, featureId: cell-070}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-071
+      target: {kind: owner-feature, featureId: cell-071}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-072
+      target: {kind: owner-feature, featureId: cell-072}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-073
+      target: {kind: owner-feature, featureId: cell-073}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-074
+      target: {kind: owner-feature, featureId: cell-074}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-075
+      target: {kind: owner-feature, featureId: cell-075}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-076
+      target: {kind: owner-feature, featureId: cell-076}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-077
+      target: {kind: owner-feature, featureId: cell-077}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-078
+      target: {kind: owner-feature, featureId: cell-078}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-079
+      target: {kind: owner-feature, featureId: cell-079}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-080
+      target: {kind: owner-feature, featureId: cell-080}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-081
+      target: {kind: owner-feature, featureId: cell-081}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-082
+      target: {kind: owner-feature, featureId: cell-082}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-083
+      target: {kind: owner-feature, featureId: cell-083}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-084
+      target: {kind: owner-feature, featureId: cell-084}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-085
+      target: {kind: owner-feature, featureId: cell-085}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-086
+      target: {kind: owner-feature, featureId: cell-086}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-087
+      target: {kind: owner-feature, featureId: cell-087}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-088
+      target: {kind: owner-feature, featureId: cell-088}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-089
+      target: {kind: owner-feature, featureId: cell-089}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-090
+      target: {kind: owner-feature, featureId: cell-090}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-091
+      target: {kind: owner-feature, featureId: cell-091}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-092
+      target: {kind: owner-feature, featureId: cell-092}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-093
+      target: {kind: owner-feature, featureId: cell-093}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-094
+      target: {kind: owner-feature, featureId: cell-094}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-095
+      target: {kind: owner-feature, featureId: cell-095}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-096
+      target: {kind: owner-feature, featureId: cell-096}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-097
+      target: {kind: owner-feature, featureId: cell-097}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-098
+      target: {kind: owner-feature, featureId: cell-098}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-099
+      target: {kind: owner-feature, featureId: cell-099}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-100
+      target: {kind: owner-feature, featureId: cell-100}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-101
+      target: {kind: owner-feature, featureId: cell-101}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-102
+      target: {kind: owner-feature, featureId: cell-102}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-103
+      target: {kind: owner-feature, featureId: cell-103}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-104
+      target: {kind: owner-feature, featureId: cell-104}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-105
+      target: {kind: owner-feature, featureId: cell-105}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-106
+      target: {kind: owner-feature, featureId: cell-106}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-107
+      target: {kind: owner-feature, featureId: cell-107}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-108
+      target: {kind: owner-feature, featureId: cell-108}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-109
+      target: {kind: owner-feature, featureId: cell-109}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-110
+      target: {kind: owner-feature, featureId: cell-110}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-111
+      target: {kind: owner-feature, featureId: cell-111}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-112
+      target: {kind: owner-feature, featureId: cell-112}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-113
+      target: {kind: owner-feature, featureId: cell-113}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-114
+      target: {kind: owner-feature, featureId: cell-114}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-115
+      target: {kind: owner-feature, featureId: cell-115}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-116
+      target: {kind: owner-feature, featureId: cell-116}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-117
+      target: {kind: owner-feature, featureId: cell-117}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-118
+      target: {kind: owner-feature, featureId: cell-118}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-119
+      target: {kind: owner-feature, featureId: cell-119}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-120
+      target: {kind: owner-feature, featureId: cell-120}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-121
+      target: {kind: owner-feature, featureId: cell-121}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-122
+      target: {kind: owner-feature, featureId: cell-122}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-123
+      target: {kind: owner-feature, featureId: cell-123}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-124
+      target: {kind: owner-feature, featureId: cell-124}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-125
+      target: {kind: owner-feature, featureId: cell-125}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-126
+      target: {kind: owner-feature, featureId: cell-126}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-127
+      target: {kind: owner-feature, featureId: cell-127}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: cell-128
+      target: {kind: owner-feature, featureId: cell-128}
   description:
     source:
       kind: inline
       text: "128 numbered grid targets: click separated cells and compare the notification ID. Open Inventory via any cell: 128 generated non-stackable Instances; scroll/focus last rows. Restart from Feature Lab clears the generated Inventory Instances; the authored grid remains reproducible."
     markup: plain
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  props:
-    - id: cell-001
-      placementId: cell-001
-      asset: ui-pattern
-    - id: cell-002
-      placementId: cell-002
-      asset: ui-pattern
-      order: 1
-    - id: cell-003
-      placementId: cell-003
-      asset: ui-pattern
-      order: 2
-    - id: cell-004
-      placementId: cell-004
-      asset: ui-pattern
-      order: 3
-    - id: cell-005
-      placementId: cell-005
-      asset: ui-pattern
-      order: 4
-    - id: cell-006
-      placementId: cell-006
-      asset: ui-pattern
-      order: 5
-    - id: cell-007
-      placementId: cell-007
-      asset: ui-pattern
-      order: 6
-    - id: cell-008
-      placementId: cell-008
-      asset: ui-pattern
-      order: 7
-    - id: cell-009
-      placementId: cell-009
-      asset: ui-pattern
-      order: 8
-    - id: cell-010
-      placementId: cell-010
-      asset: ui-pattern
-      order: 9
-    - id: cell-011
-      placementId: cell-011
-      asset: ui-pattern
-      order: 10
-    - id: cell-012
-      placementId: cell-012
-      asset: ui-pattern
-      order: 11
-    - id: cell-013
-      placementId: cell-013
-      asset: ui-pattern
-      order: 12
-    - id: cell-014
-      placementId: cell-014
-      asset: ui-pattern
-      order: 13
-    - id: cell-015
-      placementId: cell-015
-      asset: ui-pattern
-      order: 14
-    - id: cell-016
-      placementId: cell-016
-      asset: ui-pattern
-      order: 15
-    - id: cell-017
-      placementId: cell-017
-      asset: ui-pattern
-      order: 16
-    - id: cell-018
-      placementId: cell-018
-      asset: ui-pattern
-      order: 17
-    - id: cell-019
-      placementId: cell-019
-      asset: ui-pattern
-      order: 18
-    - id: cell-020
-      placementId: cell-020
-      asset: ui-pattern
-      order: 19
-    - id: cell-021
-      placementId: cell-021
-      asset: ui-pattern
-      order: 20
-    - id: cell-022
-      placementId: cell-022
-      asset: ui-pattern
-      order: 21
-    - id: cell-023
-      placementId: cell-023
-      asset: ui-pattern
-      order: 22
-    - id: cell-024
-      placementId: cell-024
-      asset: ui-pattern
-      order: 23
-    - id: cell-025
-      placementId: cell-025
-      asset: ui-pattern
-      order: 24
-    - id: cell-026
-      placementId: cell-026
-      asset: ui-pattern
-      order: 25
-    - id: cell-027
-      placementId: cell-027
-      asset: ui-pattern
-      order: 26
-    - id: cell-028
-      placementId: cell-028
-      asset: ui-pattern
-      order: 27
-    - id: cell-029
-      placementId: cell-029
-      asset: ui-pattern
-      order: 28
-    - id: cell-030
-      placementId: cell-030
-      asset: ui-pattern
-      order: 29
-    - id: cell-031
-      placementId: cell-031
-      asset: ui-pattern
-      order: 30
-    - id: cell-032
-      placementId: cell-032
-      asset: ui-pattern
-      order: 31
-    - id: cell-033
-      placementId: cell-033
-      asset: ui-pattern
-      order: 32
-    - id: cell-034
-      placementId: cell-034
-      asset: ui-pattern
-      order: 33
-    - id: cell-035
-      placementId: cell-035
-      asset: ui-pattern
-      order: 34
-    - id: cell-036
-      placementId: cell-036
-      asset: ui-pattern
-      order: 35
-    - id: cell-037
-      placementId: cell-037
-      asset: ui-pattern
-      order: 36
-    - id: cell-038
-      placementId: cell-038
-      asset: ui-pattern
-      order: 37
-    - id: cell-039
-      placementId: cell-039
-      asset: ui-pattern
-      order: 38
-    - id: cell-040
-      placementId: cell-040
-      asset: ui-pattern
-      order: 39
-    - id: cell-041
-      placementId: cell-041
-      asset: ui-pattern
-      order: 40
-    - id: cell-042
-      placementId: cell-042
-      asset: ui-pattern
-      order: 41
-    - id: cell-043
-      placementId: cell-043
-      asset: ui-pattern
-      order: 42
-    - id: cell-044
-      placementId: cell-044
-      asset: ui-pattern
-      order: 43
-    - id: cell-045
-      placementId: cell-045
-      asset: ui-pattern
-      order: 44
-    - id: cell-046
-      placementId: cell-046
-      asset: ui-pattern
-      order: 45
-    - id: cell-047
-      placementId: cell-047
-      asset: ui-pattern
-      order: 46
-    - id: cell-048
-      placementId: cell-048
-      asset: ui-pattern
-      order: 47
-    - id: cell-049
-      placementId: cell-049
-      asset: ui-pattern
-      order: 48
-    - id: cell-050
-      placementId: cell-050
-      asset: ui-pattern
-      order: 49
-    - id: cell-051
-      placementId: cell-051
-      asset: ui-pattern
-      order: 50
-    - id: cell-052
-      placementId: cell-052
-      asset: ui-pattern
-      order: 51
-    - id: cell-053
-      placementId: cell-053
-      asset: ui-pattern
-      order: 52
-    - id: cell-054
-      placementId: cell-054
-      asset: ui-pattern
-      order: 53
-    - id: cell-055
-      placementId: cell-055
-      asset: ui-pattern
-      order: 54
-    - id: cell-056
-      placementId: cell-056
-      asset: ui-pattern
-      order: 55
-    - id: cell-057
-      placementId: cell-057
-      asset: ui-pattern
-      order: 56
-    - id: cell-058
-      placementId: cell-058
-      asset: ui-pattern
-      order: 57
-    - id: cell-059
-      placementId: cell-059
-      asset: ui-pattern
-      order: 58
-    - id: cell-060
-      placementId: cell-060
-      asset: ui-pattern
-      order: 59
-    - id: cell-061
-      placementId: cell-061
-      asset: ui-pattern
-      order: 60
-    - id: cell-062
-      placementId: cell-062
-      asset: ui-pattern
-      order: 61
-    - id: cell-063
-      placementId: cell-063
-      asset: ui-pattern
-      order: 62
-    - id: cell-064
-      placementId: cell-064
-      asset: ui-pattern
-      order: 63
-    - id: cell-065
-      placementId: cell-065
-      asset: ui-pattern
-      order: 64
-    - id: cell-066
-      placementId: cell-066
-      asset: ui-pattern
-      order: 65
-    - id: cell-067
-      placementId: cell-067
-      asset: ui-pattern
-      order: 66
-    - id: cell-068
-      placementId: cell-068
-      asset: ui-pattern
-      order: 67
-    - id: cell-069
-      placementId: cell-069
-      asset: ui-pattern
-      order: 68
-    - id: cell-070
-      placementId: cell-070
-      asset: ui-pattern
-      order: 69
-    - id: cell-071
-      placementId: cell-071
-      asset: ui-pattern
-      order: 70
-    - id: cell-072
-      placementId: cell-072
-      asset: ui-pattern
-      order: 71
-    - id: cell-073
-      placementId: cell-073
-      asset: ui-pattern
-      order: 72
-    - id: cell-074
-      placementId: cell-074
-      asset: ui-pattern
-      order: 73
-    - id: cell-075
-      placementId: cell-075
-      asset: ui-pattern
-      order: 74
-    - id: cell-076
-      placementId: cell-076
-      asset: ui-pattern
-      order: 75
-    - id: cell-077
-      placementId: cell-077
-      asset: ui-pattern
-      order: 76
-    - id: cell-078
-      placementId: cell-078
-      asset: ui-pattern
-      order: 77
-    - id: cell-079
-      placementId: cell-079
-      asset: ui-pattern
-      order: 78
-    - id: cell-080
-      placementId: cell-080
-      asset: ui-pattern
-      order: 79
-    - id: cell-081
-      placementId: cell-081
-      asset: ui-pattern
-      order: 80
-    - id: cell-082
-      placementId: cell-082
-      asset: ui-pattern
-      order: 81
-    - id: cell-083
-      placementId: cell-083
-      asset: ui-pattern
-      order: 82
-    - id: cell-084
-      placementId: cell-084
-      asset: ui-pattern
-      order: 83
-    - id: cell-085
-      placementId: cell-085
-      asset: ui-pattern
-      order: 84
-    - id: cell-086
-      placementId: cell-086
-      asset: ui-pattern
-      order: 85
-    - id: cell-087
-      placementId: cell-087
-      asset: ui-pattern
-      order: 86
-    - id: cell-088
-      placementId: cell-088
-      asset: ui-pattern
-      order: 87
-    - id: cell-089
-      placementId: cell-089
-      asset: ui-pattern
-      order: 88
-    - id: cell-090
-      placementId: cell-090
-      asset: ui-pattern
-      order: 89
-    - id: cell-091
-      placementId: cell-091
-      asset: ui-pattern
-      order: 90
-    - id: cell-092
-      placementId: cell-092
-      asset: ui-pattern
-      order: 91
-    - id: cell-093
-      placementId: cell-093
-      asset: ui-pattern
-      order: 92
-    - id: cell-094
-      placementId: cell-094
-      asset: ui-pattern
-      order: 93
-    - id: cell-095
-      placementId: cell-095
-      asset: ui-pattern
-      order: 94
-    - id: cell-096
-      placementId: cell-096
-      asset: ui-pattern
-      order: 95
-    - id: cell-097
-      placementId: cell-097
-      asset: ui-pattern
-      order: 96
-    - id: cell-098
-      placementId: cell-098
-      asset: ui-pattern
-      order: 97
-    - id: cell-099
-      placementId: cell-099
-      asset: ui-pattern
-      order: 98
-    - id: cell-100
-      placementId: cell-100
-      asset: ui-pattern
-      order: 99
-    - id: cell-101
-      placementId: cell-101
-      asset: ui-pattern
-      order: 100
-    - id: cell-102
-      placementId: cell-102
-      asset: ui-pattern
-      order: 101
-    - id: cell-103
-      placementId: cell-103
-      asset: ui-pattern
-      order: 102
-    - id: cell-104
-      placementId: cell-104
-      asset: ui-pattern
-      order: 103
-    - id: cell-105
-      placementId: cell-105
-      asset: ui-pattern
-      order: 104
-    - id: cell-106
-      placementId: cell-106
-      asset: ui-pattern
-      order: 105
-    - id: cell-107
-      placementId: cell-107
-      asset: ui-pattern
-      order: 106
-    - id: cell-108
-      placementId: cell-108
-      asset: ui-pattern
-      order: 107
-    - id: cell-109
-      placementId: cell-109
-      asset: ui-pattern
-      order: 108
-    - id: cell-110
-      placementId: cell-110
-      asset: ui-pattern
-      order: 109
-    - id: cell-111
-      placementId: cell-111
-      asset: ui-pattern
-      order: 110
-    - id: cell-112
-      placementId: cell-112
-      asset: ui-pattern
-      order: 111
-    - id: cell-113
-      placementId: cell-113
-      asset: ui-pattern
-      order: 112
-    - id: cell-114
-      placementId: cell-114
-      asset: ui-pattern
-      order: 113
-    - id: cell-115
-      placementId: cell-115
-      asset: ui-pattern
-      order: 114
-    - id: cell-116
-      placementId: cell-116
-      asset: ui-pattern
-      order: 115
-    - id: cell-117
-      placementId: cell-117
-      asset: ui-pattern
-      order: 116
-    - id: cell-118
-      placementId: cell-118
-      asset: ui-pattern
-      order: 117
-    - id: cell-119
-      placementId: cell-119
-      asset: ui-pattern
-      order: 118
-    - id: cell-120
-      placementId: cell-120
-      asset: ui-pattern
-      order: 119
-    - id: cell-121
-      placementId: cell-121
-      asset: ui-pattern
-      order: 120
-    - id: cell-122
-      placementId: cell-122
-      asset: ui-pattern
-      order: 121
-    - id: cell-123
-      placementId: cell-123
-      asset: ui-pattern
-      order: 122
-    - id: cell-124
-      placementId: cell-124
-      asset: ui-pattern
-      order: 123
-    - id: cell-125
-      placementId: cell-125
-      asset: ui-pattern
-      order: 124
-    - id: cell-126
-      placementId: cell-126
-      asset: ui-pattern
-      order: 125
-    - id: cell-127
-      placementId: cell-127
-      asset: ui-pattern
-      order: 126
-    - id: cell-128
-      placementId: cell-128
-      asset: ui-pattern
-      order: 127
   lifecycle:
     afterEnter:
       - id: generate
         kind: run-lua
         source: local result, err = noveltea.interactables.create_quantity('lab-specimen',128,{kind='inventory',inventory={owner={kind='project'},id='player'}}); assert(result,err); assert(#result.created == 128); noveltea.notify('Generated 128 exact non-stackable Inventory identities. Restart clears them.')
-  placements:
-    - id: cell-001
-      bounds:
-        x: 0.36
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "1"
-          markup: plain
-        layout: null
-    - id: cell-002
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "2"
-          markup: plain
-        layout: null
-    - id: cell-003
-      bounds:
-        x: 0.432
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "3"
-          markup: plain
-        layout: null
-    - id: cell-004
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "4"
-          markup: plain
-        layout: null
-    - id: cell-005
-      bounds:
-        x: 0.504
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "5"
-          markup: plain
-        layout: null
-    - id: cell-006
-      bounds:
-        x: 0.54
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "6"
-          markup: plain
-        layout: null
-    - id: cell-007
-      bounds:
-        x: 0.576
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "7"
-          markup: plain
-        layout: null
-    - id: cell-008
-      bounds:
-        x: 0.612
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "8"
-          markup: plain
-        layout: null
-    - id: cell-009
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "9"
-          markup: plain
-        layout: null
-    - id: cell-010
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "10"
-          markup: plain
-        layout: null
-    - id: cell-011
-      bounds:
-        x: 0.72
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "11"
-          markup: plain
-        layout: null
-    - id: cell-012
-      bounds:
-        x: 0.756
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "12"
-          markup: plain
-        layout: null
-    - id: cell-013
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "13"
-          markup: plain
-        layout: null
-    - id: cell-014
-      bounds:
-        x: 0.828
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "14"
-          markup: plain
-        layout: null
-    - id: cell-015
-      bounds:
-        x: 0.864
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "15"
-          markup: plain
-        layout: null
-    - id: cell-016
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.18
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "16"
-          markup: plain
-        layout: null
-    - id: cell-017
-      bounds:
-        x: 0.36
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "17"
-          markup: plain
-        layout: null
-    - id: cell-018
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "18"
-          markup: plain
-        layout: null
-    - id: cell-019
-      bounds:
-        x: 0.432
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "19"
-          markup: plain
-        layout: null
-    - id: cell-020
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "20"
-          markup: plain
-        layout: null
-    - id: cell-021
-      bounds:
-        x: 0.504
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "21"
-          markup: plain
-        layout: null
-    - id: cell-022
-      bounds:
-        x: 0.54
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "22"
-          markup: plain
-        layout: null
-    - id: cell-023
-      bounds:
-        x: 0.576
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "23"
-          markup: plain
-        layout: null
-    - id: cell-024
-      bounds:
-        x: 0.612
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "24"
-          markup: plain
-        layout: null
-    - id: cell-025
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "25"
-          markup: plain
-        layout: null
-    - id: cell-026
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "26"
-          markup: plain
-        layout: null
-    - id: cell-027
-      bounds:
-        x: 0.72
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "27"
-          markup: plain
-        layout: null
-    - id: cell-028
-      bounds:
-        x: 0.756
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "28"
-          markup: plain
-        layout: null
-    - id: cell-029
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "29"
-          markup: plain
-        layout: null
-    - id: cell-030
-      bounds:
-        x: 0.828
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "30"
-          markup: plain
-        layout: null
-    - id: cell-031
-      bounds:
-        x: 0.864
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "31"
-          markup: plain
-        layout: null
-    - id: cell-032
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.26
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "32"
-          markup: plain
-        layout: null
-    - id: cell-033
-      bounds:
-        x: 0.36
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "33"
-          markup: plain
-        layout: null
-    - id: cell-034
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "34"
-          markup: plain
-        layout: null
-    - id: cell-035
-      bounds:
-        x: 0.432
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "35"
-          markup: plain
-        layout: null
-    - id: cell-036
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "36"
-          markup: plain
-        layout: null
-    - id: cell-037
-      bounds:
-        x: 0.504
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "37"
-          markup: plain
-        layout: null
-    - id: cell-038
-      bounds:
-        x: 0.54
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "38"
-          markup: plain
-        layout: null
-    - id: cell-039
-      bounds:
-        x: 0.576
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "39"
-          markup: plain
-        layout: null
-    - id: cell-040
-      bounds:
-        x: 0.612
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "40"
-          markup: plain
-        layout: null
-    - id: cell-041
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "41"
-          markup: plain
-        layout: null
-    - id: cell-042
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "42"
-          markup: plain
-        layout: null
-    - id: cell-043
-      bounds:
-        x: 0.72
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "43"
-          markup: plain
-        layout: null
-    - id: cell-044
-      bounds:
-        x: 0.756
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "44"
-          markup: plain
-        layout: null
-    - id: cell-045
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "45"
-          markup: plain
-        layout: null
-    - id: cell-046
-      bounds:
-        x: 0.828
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "46"
-          markup: plain
-        layout: null
-    - id: cell-047
-      bounds:
-        x: 0.864
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "47"
-          markup: plain
-        layout: null
-    - id: cell-048
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.33999999999999997
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "48"
-          markup: plain
-        layout: null
-    - id: cell-049
-      bounds:
-        x: 0.36
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "49"
-          markup: plain
-        layout: null
-    - id: cell-050
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "50"
-          markup: plain
-        layout: null
-    - id: cell-051
-      bounds:
-        x: 0.432
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "51"
-          markup: plain
-        layout: null
-    - id: cell-052
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "52"
-          markup: plain
-        layout: null
-    - id: cell-053
-      bounds:
-        x: 0.504
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "53"
-          markup: plain
-        layout: null
-    - id: cell-054
-      bounds:
-        x: 0.54
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "54"
-          markup: plain
-        layout: null
-    - id: cell-055
-      bounds:
-        x: 0.576
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "55"
-          markup: plain
-        layout: null
-    - id: cell-056
-      bounds:
-        x: 0.612
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "56"
-          markup: plain
-        layout: null
-    - id: cell-057
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "57"
-          markup: plain
-        layout: null
-    - id: cell-058
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "58"
-          markup: plain
-        layout: null
-    - id: cell-059
-      bounds:
-        x: 0.72
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "59"
-          markup: plain
-        layout: null
-    - id: cell-060
-      bounds:
-        x: 0.756
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "60"
-          markup: plain
-        layout: null
-    - id: cell-061
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "61"
-          markup: plain
-        layout: null
-    - id: cell-062
-      bounds:
-        x: 0.828
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "62"
-          markup: plain
-        layout: null
-    - id: cell-063
-      bounds:
-        x: 0.864
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "63"
-          markup: plain
-        layout: null
-    - id: cell-064
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.42
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "64"
-          markup: plain
-        layout: null
-    - id: cell-065
-      bounds:
-        x: 0.36
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "65"
-          markup: plain
-        layout: null
-    - id: cell-066
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "66"
-          markup: plain
-        layout: null
-    - id: cell-067
-      bounds:
-        x: 0.432
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "67"
-          markup: plain
-        layout: null
-    - id: cell-068
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "68"
-          markup: plain
-        layout: null
-    - id: cell-069
-      bounds:
-        x: 0.504
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "69"
-          markup: plain
-        layout: null
-    - id: cell-070
-      bounds:
-        x: 0.54
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "70"
-          markup: plain
-        layout: null
-    - id: cell-071
-      bounds:
-        x: 0.576
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "71"
-          markup: plain
-        layout: null
-    - id: cell-072
-      bounds:
-        x: 0.612
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "72"
-          markup: plain
-        layout: null
-    - id: cell-073
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "73"
-          markup: plain
-        layout: null
-    - id: cell-074
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "74"
-          markup: plain
-        layout: null
-    - id: cell-075
-      bounds:
-        x: 0.72
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "75"
-          markup: plain
-        layout: null
-    - id: cell-076
-      bounds:
-        x: 0.756
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "76"
-          markup: plain
-        layout: null
-    - id: cell-077
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "77"
-          markup: plain
-        layout: null
-    - id: cell-078
-      bounds:
-        x: 0.828
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "78"
-          markup: plain
-        layout: null
-    - id: cell-079
-      bounds:
-        x: 0.864
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "79"
-          markup: plain
-        layout: null
-    - id: cell-080
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.5
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "80"
-          markup: plain
-        layout: null
-    - id: cell-081
-      bounds:
-        x: 0.36
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "81"
-          markup: plain
-        layout: null
-    - id: cell-082
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "82"
-          markup: plain
-        layout: null
-    - id: cell-083
-      bounds:
-        x: 0.432
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "83"
-          markup: plain
-        layout: null
-    - id: cell-084
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "84"
-          markup: plain
-        layout: null
-    - id: cell-085
-      bounds:
-        x: 0.504
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "85"
-          markup: plain
-        layout: null
-    - id: cell-086
-      bounds:
-        x: 0.54
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "86"
-          markup: plain
-        layout: null
-    - id: cell-087
-      bounds:
-        x: 0.576
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "87"
-          markup: plain
-        layout: null
-    - id: cell-088
-      bounds:
-        x: 0.612
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "88"
-          markup: plain
-        layout: null
-    - id: cell-089
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "89"
-          markup: plain
-        layout: null
-    - id: cell-090
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "90"
-          markup: plain
-        layout: null
-    - id: cell-091
-      bounds:
-        x: 0.72
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "91"
-          markup: plain
-        layout: null
-    - id: cell-092
-      bounds:
-        x: 0.756
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "92"
-          markup: plain
-        layout: null
-    - id: cell-093
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "93"
-          markup: plain
-        layout: null
-    - id: cell-094
-      bounds:
-        x: 0.828
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "94"
-          markup: plain
-        layout: null
-    - id: cell-095
-      bounds:
-        x: 0.864
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "95"
-          markup: plain
-        layout: null
-    - id: cell-096
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.5800000000000001
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "96"
-          markup: plain
-        layout: null
-    - id: cell-097
-      bounds:
-        x: 0.36
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "97"
-          markup: plain
-        layout: null
-    - id: cell-098
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "98"
-          markup: plain
-        layout: null
-    - id: cell-099
-      bounds:
-        x: 0.432
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "99"
-          markup: plain
-        layout: null
-    - id: cell-100
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "100"
-          markup: plain
-        layout: null
-    - id: cell-101
-      bounds:
-        x: 0.504
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "101"
-          markup: plain
-        layout: null
-    - id: cell-102
-      bounds:
-        x: 0.54
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "102"
-          markup: plain
-        layout: null
-    - id: cell-103
-      bounds:
-        x: 0.576
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "103"
-          markup: plain
-        layout: null
-    - id: cell-104
-      bounds:
-        x: 0.612
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "104"
-          markup: plain
-        layout: null
-    - id: cell-105
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "105"
-          markup: plain
-        layout: null
-    - id: cell-106
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "106"
-          markup: plain
-        layout: null
-    - id: cell-107
-      bounds:
-        x: 0.72
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "107"
-          markup: plain
-        layout: null
-    - id: cell-108
-      bounds:
-        x: 0.756
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "108"
-          markup: plain
-        layout: null
-    - id: cell-109
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "109"
-          markup: plain
-        layout: null
-    - id: cell-110
-      bounds:
-        x: 0.828
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "110"
-          markup: plain
-        layout: null
-    - id: cell-111
-      bounds:
-        x: 0.864
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "111"
-          markup: plain
-        layout: null
-    - id: cell-112
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.6599999999999999
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "112"
-          markup: plain
-        layout: null
-    - id: cell-113
-      bounds:
-        x: 0.36
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "113"
-          markup: plain
-        layout: null
-    - id: cell-114
-      bounds:
-        x: 0.39599999999999996
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "114"
-          markup: plain
-        layout: null
-    - id: cell-115
-      bounds:
-        x: 0.432
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "115"
-          markup: plain
-        layout: null
-    - id: cell-116
-      bounds:
-        x: 0.46799999999999997
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "116"
-          markup: plain
-        layout: null
-    - id: cell-117
-      bounds:
-        x: 0.504
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "117"
-          markup: plain
-        layout: null
-    - id: cell-118
-      bounds:
-        x: 0.54
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "118"
-          markup: plain
-        layout: null
-    - id: cell-119
-      bounds:
-        x: 0.576
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "119"
-          markup: plain
-        layout: null
-    - id: cell-120
-      bounds:
-        x: 0.612
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "120"
-          markup: plain
-        layout: null
-    - id: cell-121
-      bounds:
-        x: 0.6479999999999999
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "121"
-          markup: plain
-        layout: null
-    - id: cell-122
-      bounds:
-        x: 0.6839999999999999
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "122"
-          markup: plain
-        layout: null
-    - id: cell-123
-      bounds:
-        x: 0.72
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "123"
-          markup: plain
-        layout: null
-    - id: cell-124
-      bounds:
-        x: 0.756
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "124"
-          markup: plain
-        layout: null
-    - id: cell-125
-      bounds:
-        x: 0.7919999999999999
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "125"
-          markup: plain
-        layout: null
-    - id: cell-126
-      bounds:
-        x: 0.828
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "126"
-          markup: plain
-        layout: null
-    - id: cell-127
-      bounds:
-        x: 0.864
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "127"
-          markup: plain
-        layout: null
-    - id: cell-128
-      bounds:
-        x: 0.8999999999999999
-        "y": 0.74
-        width: 0.029
-        height: 0.055
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: "128"
-          markup: plain
-        layout: null
   features:
     - id: cell-001
       label: cell-001
@@ -2969,2052 +3234,3 @@ data:
       localProperties: []
       defaultProperties: []
       inventories: []
-  hotspots:
-    - id: cell-001
-      label: cell-001
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-001
-    - id: cell-002
-      label: cell-002
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-002
-    - id: cell-003
-      label: cell-003
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-003
-    - id: cell-004
-      label: cell-004
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-004
-    - id: cell-005
-      label: cell-005
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-005
-    - id: cell-006
-      label: cell-006
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-006
-    - id: cell-007
-      label: cell-007
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-007
-    - id: cell-008
-      label: cell-008
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-008
-    - id: cell-009
-      label: cell-009
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-009
-    - id: cell-010
-      label: cell-010
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-010
-    - id: cell-011
-      label: cell-011
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-011
-    - id: cell-012
-      label: cell-012
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-012
-    - id: cell-013
-      label: cell-013
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-013
-    - id: cell-014
-      label: cell-014
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-014
-    - id: cell-015
-      label: cell-015
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-015
-    - id: cell-016
-      label: cell-016
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.18
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-016
-    - id: cell-017
-      label: cell-017
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-017
-    - id: cell-018
-      label: cell-018
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-018
-    - id: cell-019
-      label: cell-019
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-019
-    - id: cell-020
-      label: cell-020
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-020
-    - id: cell-021
-      label: cell-021
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-021
-    - id: cell-022
-      label: cell-022
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-022
-    - id: cell-023
-      label: cell-023
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-023
-    - id: cell-024
-      label: cell-024
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-024
-    - id: cell-025
-      label: cell-025
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-025
-    - id: cell-026
-      label: cell-026
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-026
-    - id: cell-027
-      label: cell-027
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-027
-    - id: cell-028
-      label: cell-028
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-028
-    - id: cell-029
-      label: cell-029
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-029
-    - id: cell-030
-      label: cell-030
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-030
-    - id: cell-031
-      label: cell-031
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-031
-    - id: cell-032
-      label: cell-032
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.26
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-032
-    - id: cell-033
-      label: cell-033
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-033
-    - id: cell-034
-      label: cell-034
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-034
-    - id: cell-035
-      label: cell-035
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-035
-    - id: cell-036
-      label: cell-036
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-036
-    - id: cell-037
-      label: cell-037
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-037
-    - id: cell-038
-      label: cell-038
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-038
-    - id: cell-039
-      label: cell-039
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-039
-    - id: cell-040
-      label: cell-040
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-040
-    - id: cell-041
-      label: cell-041
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-041
-    - id: cell-042
-      label: cell-042
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-042
-    - id: cell-043
-      label: cell-043
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-043
-    - id: cell-044
-      label: cell-044
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-044
-    - id: cell-045
-      label: cell-045
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-045
-    - id: cell-046
-      label: cell-046
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-046
-    - id: cell-047
-      label: cell-047
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-047
-    - id: cell-048
-      label: cell-048
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.33999999999999997
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-048
-    - id: cell-049
-      label: cell-049
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-049
-    - id: cell-050
-      label: cell-050
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-050
-    - id: cell-051
-      label: cell-051
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-051
-    - id: cell-052
-      label: cell-052
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-052
-    - id: cell-053
-      label: cell-053
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-053
-    - id: cell-054
-      label: cell-054
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-054
-    - id: cell-055
-      label: cell-055
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-055
-    - id: cell-056
-      label: cell-056
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-056
-    - id: cell-057
-      label: cell-057
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-057
-    - id: cell-058
-      label: cell-058
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-058
-    - id: cell-059
-      label: cell-059
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-059
-    - id: cell-060
-      label: cell-060
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-060
-    - id: cell-061
-      label: cell-061
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-061
-    - id: cell-062
-      label: cell-062
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-062
-    - id: cell-063
-      label: cell-063
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-063
-    - id: cell-064
-      label: cell-064
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.42
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-064
-    - id: cell-065
-      label: cell-065
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-065
-    - id: cell-066
-      label: cell-066
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-066
-    - id: cell-067
-      label: cell-067
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-067
-    - id: cell-068
-      label: cell-068
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-068
-    - id: cell-069
-      label: cell-069
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-069
-    - id: cell-070
-      label: cell-070
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-070
-    - id: cell-071
-      label: cell-071
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-071
-    - id: cell-072
-      label: cell-072
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-072
-    - id: cell-073
-      label: cell-073
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-073
-    - id: cell-074
-      label: cell-074
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-074
-    - id: cell-075
-      label: cell-075
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-075
-    - id: cell-076
-      label: cell-076
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-076
-    - id: cell-077
-      label: cell-077
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-077
-    - id: cell-078
-      label: cell-078
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-078
-    - id: cell-079
-      label: cell-079
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-079
-    - id: cell-080
-      label: cell-080
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.5
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-080
-    - id: cell-081
-      label: cell-081
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-081
-    - id: cell-082
-      label: cell-082
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-082
-    - id: cell-083
-      label: cell-083
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-083
-    - id: cell-084
-      label: cell-084
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-084
-    - id: cell-085
-      label: cell-085
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-085
-    - id: cell-086
-      label: cell-086
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-086
-    - id: cell-087
-      label: cell-087
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-087
-    - id: cell-088
-      label: cell-088
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-088
-    - id: cell-089
-      label: cell-089
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-089
-    - id: cell-090
-      label: cell-090
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-090
-    - id: cell-091
-      label: cell-091
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-091
-    - id: cell-092
-      label: cell-092
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-092
-    - id: cell-093
-      label: cell-093
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-093
-    - id: cell-094
-      label: cell-094
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-094
-    - id: cell-095
-      label: cell-095
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-095
-    - id: cell-096
-      label: cell-096
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.5800000000000001
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-096
-    - id: cell-097
-      label: cell-097
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-097
-    - id: cell-098
-      label: cell-098
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-098
-    - id: cell-099
-      label: cell-099
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-099
-    - id: cell-100
-      label: cell-100
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-100
-    - id: cell-101
-      label: cell-101
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-101
-    - id: cell-102
-      label: cell-102
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-102
-    - id: cell-103
-      label: cell-103
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-103
-    - id: cell-104
-      label: cell-104
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-104
-    - id: cell-105
-      label: cell-105
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-105
-    - id: cell-106
-      label: cell-106
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-106
-    - id: cell-107
-      label: cell-107
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-107
-    - id: cell-108
-      label: cell-108
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-108
-    - id: cell-109
-      label: cell-109
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-109
-    - id: cell-110
-      label: cell-110
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-110
-    - id: cell-111
-      label: cell-111
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-111
-    - id: cell-112
-      label: cell-112
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.6599999999999999
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-112
-    - id: cell-113
-      label: cell-113
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.36
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-113
-    - id: cell-114
-      label: cell-114
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.39599999999999996
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-114
-    - id: cell-115
-      label: cell-115
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.432
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-115
-    - id: cell-116
-      label: cell-116
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.46799999999999997
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-116
-    - id: cell-117
-      label: cell-117
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.504
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-117
-    - id: cell-118
-      label: cell-118
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.54
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-118
-    - id: cell-119
-      label: cell-119
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.576
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-119
-    - id: cell-120
-      label: cell-120
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.612
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-120
-    - id: cell-121
-      label: cell-121
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6479999999999999
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-121
-    - id: cell-122
-      label: cell-122
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.6839999999999999
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-122
-    - id: cell-123
-      label: cell-123
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.72
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-123
-    - id: cell-124
-      label: cell-124
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.756
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-124
-    - id: cell-125
-      label: cell-125
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.7919999999999999
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-125
-    - id: cell-126
-      label: cell-126
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.828
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-126
-    - id: cell-127
-      label: cell-127
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.864
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-127
-    - id: cell-128
-      label: cell-128
-      condition: always
-      inputOrder: 0
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.8999999999999999
-          "y": 0.74
-          width: 0.029
-          height: 0.055
-      target:
-        kind: owner-feature
-        featureId: cell-128

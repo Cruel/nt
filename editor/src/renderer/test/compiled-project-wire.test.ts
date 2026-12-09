@@ -8,6 +8,59 @@ import {
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
 
+it('admits compiled inline Stages only through their exact Room-owned slot', () => {
+  const baseline = representativeWireFixture();
+  const room = baseline.definitions.rooms[0]!.id;
+  const stageId = `room:${room}:foreground`;
+  const stage = { id: stageId, space: 'canvas-2d' as const, nodes: [] };
+  const mount = { slotId: 'foreground', stage: { kind: 'stage' as const, id: stageId } };
+  const project = { ...baseline, stages: [stage], roomStageMounts: { [room]: [mount] } };
+  expect(compiledProjectWireSchema.safeParse(project).success).toBe(true);
+  for (const invalid of [
+    { ...project, roomStageMounts: {} },
+    { ...project, roomStageMounts: { [room]: [{ ...mount, slotId: 'other' }] } },
+    { ...project, roomStageMounts: { other: [mount] } },
+    { ...project, roomStageMounts: { [room]: [mount, mount] } },
+    { ...project, stages: [] },
+    { ...project, stages: [{ ...stage, continuity: 'continuous' }] },
+    { ...project, stages: [{ ...stage, id: `${stageId}:extra` }] },
+  ]) {
+    expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
+  }
+});
+
+it('isolates Room Archetype Stage ownership and hashes its mount configuration', () => {
+  const baseline = representativeWireFixture();
+  const { id: _roomId, ...configuration } = baseline.definitions.rooms[0]!;
+  const stageId = 'archetype:foyer:default';
+  const mount = { slotId: 'default', stage: { kind: 'stage', id: stageId } };
+  const project = {
+    ...baseline,
+    archetypes: [{ id: 'foyer', instanceKind: 'room', configuration }],
+    stages: [{ id: stageId, space: 'canvas-2d', nodes: [] }],
+    roomArchetypeStageMounts: { foyer: [mount] },
+  };
+  const admitted = parseCompiledProjectWire(project);
+  expect(compiledProjectWireSchema.safeParse(project).success).toBe(true);
+  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
+    computeCompiledProjectSaveContract(
+      parseCompiledProjectWire({
+        ...project,
+        stages: [],
+        roomArchetypeStageMounts: { foyer: [] },
+      }),
+    ),
+  );
+  for (const invalid of [
+    { ...project, roomArchetypeStageMounts: {} },
+    { ...project, roomArchetypeStageMounts: { other: [mount] } },
+    { ...project, roomStageMounts: { foyer: [mount] } },
+    { ...project, roomArchetypeStageMounts: { foyer: [mount, mount] } },
+    { ...project, stages: [{ ...project.stages[0], continuity: 'continuous' }] },
+  ])
+    expect(compiledProjectWireSchema.safeParse(invalid).success).toBe(false);
+});
+
 it('hashes authored motion tracks and omits empty motion collections', () => {
   const baseline = parseCompiledProjectWire(representativeWireFixture());
   const hash = computeCompiledProjectSaveContract(baseline);
@@ -267,6 +320,7 @@ function representativeWireFixture() {
     },
     bootstrapModule: { kind: 'script', id: 'bootstrap' },
     entrypoint: { kind: 'room', room: { kind: 'room', id: 'foyer' } },
+    roomStageMounts: { foyer: [] },
     properties: [
       {
         id: 'mood',
@@ -439,31 +493,10 @@ function representativeWireFixture() {
           propertyAssignments: [{ propertyId: 'mood', value: 'calm' }],
           properties: [],
           displayName: { markup: 'plain', source: { kind: 'message', id: 0 } },
-          background: {
-            asset: { kind: 'asset', id: 'foyer-image' },
-            material: null,
-            fit: 'cover',
-            color: null,
-          },
           description: { markup: 'plain', source: { kind: 'message', id: 0 } },
-          presentationSpace: {
-            size: { width: 1920, height: 1080 },
-            bounds: null,
-            edgePolicy: 'contain',
-            defaultView: { center: { x: 960, y: 540 }, zoom: 1, rotationDegrees: 0 },
-            views: [],
-          },
-          anchors: [],
-          overlays: [],
-          cast: [],
-          interactables: [],
-          props: [],
           scriptHooks: [],
-          placements: [],
-          fallbackInteractablePlacementId: null,
           exits: [],
           features: [],
-          hotspots: [],
           lifecycle: {
             canEnter: { kind: 'always' },
             canLeave: { kind: 'always' },
@@ -491,10 +524,7 @@ function representativeWireFixture() {
             visual: null,
             material: null,
             cursor: null,
-            hotspots: {
-              kind: 'custom',
-              hotspots: [],
-            },
+            inputRegions: [],
           },
         },
       ],
@@ -651,24 +681,59 @@ function representativeWireFixture() {
   };
 }
 
-it('limits compiled Room presentation orders to the native signed 32-bit range', () => {
-  const fixture = representativeWireFixture() as ReturnType<typeof representativeWireFixture> & {
-    definitions: { rooms: Array<Record<string, unknown>> };
-  };
-  const room = fixture.definitions.rooms[0]! as Record<string, unknown> & {
-    overlays: unknown[];
-  };
-  room.overlays = [
-    {
-      id: 'hud',
-      layout: { kind: 'layout', id: 'hud' },
-      condition: { kind: 'always' },
-      visible: true,
-      order: 2147483648,
+it('limits compiled Canvas Layout orders to the native signed 32-bit range', () => {
+  const fixture = {
+    ...representativeWireFixture(),
+    stages: [
+      {
+        id: 'room:foyer:default',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'hud',
+            canvasLayout: {
+              layout: { kind: 'layout', id: 'hud' },
+              mode: 'screen',
+              order: 2147483648,
+            },
+          },
+        ],
+      },
+    ],
+    roomStageMounts: {
+      foyer: [{ slotId: 'default', stage: { kind: 'stage', id: 'room:foyer:default' } }],
     },
-  ];
-
+  };
   expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(false);
+  fixture.stages[0]!.nodes[0]!.canvasLayout.order = 2147483647;
+  expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+});
+
+it('requires explicit Stage stacks and rejects legacy-only and mixed Room definitions', () => {
+  const fixture = representativeWireFixture();
+  expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
+  const { roomStageMounts: _, ...missing } = fixture;
+  expect(compiledProjectWireSchema.safeParse(missing).success).toBe(false);
+  for (const field of [
+    'background',
+    'presentationSpace',
+    'anchors',
+    'overlays',
+    'cast',
+    'interactables',
+    'props',
+    'environments',
+    'placements',
+    'hotspots',
+    'fallbackInteractablePlacementId',
+  ]) {
+    const definitions = {
+      ...fixture.definitions,
+      rooms: [{ ...fixture.definitions.rooms[0], [field]: null }],
+    };
+    expect(compiledProjectWireSchema.safeParse({ ...fixture, definitions }).success).toBe(false);
+    expect(compiledProjectWireSchema.safeParse({ ...missing, definitions }).success).toBe(false);
+  }
 });
 
 describe('compiled project wire', () => {
@@ -736,7 +801,6 @@ describe('compiled project wire', () => {
           {
             ...representativeWireFixture().definitions.rooms[0]!,
             background: {
-              ...representativeWireFixture().definitions.rooms[0]!.background,
               editorPreviewColor: '#fff',
             },
           },

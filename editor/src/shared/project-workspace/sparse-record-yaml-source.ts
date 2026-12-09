@@ -61,50 +61,11 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
   compositions: {},
   'motion-tracks': {},
   rooms: {
-    'data.background': room.background,
     'data.description': room.description,
-    'data.presentationSpace.bounds': null,
-    'data.presentationSpace.edgePolicy': 'contain',
-    'data.presentationSpace.views': [],
-    'data.presentationSpace.defaultView.zoom': 1,
-    'data.presentationSpace.defaultView.rotationDegrees': 0,
-    'data.anchors': [],
-    'data.overlays': [],
-    'data.placements': [],
-    'data.cast': [],
-    'data.props': [],
-    'data.interactables': [],
-    'data.environments': [],
     'data.scriptHooks': [],
     'data.exits': [],
     'data.features': [],
-    'data.hotspots': [],
     'data.lifecycle': room.lifecycle,
-    'data.fallbackInteractablePlacementId': null,
-    'data.overlays.*.condition': { kind: 'always' },
-    'data.overlays.*.visible': true,
-    'data.overlays.*.order': 0,
-    'data.cast.*.condition': { kind: 'always' },
-    'data.cast.*.visible': true,
-    'data.cast.*.order': 0,
-    'data.cast.*.poseId': null,
-    'data.cast.*.expressionId': null,
-    'data.cast.*.idleId': null,
-    'data.props.*.condition': { kind: 'always' },
-    'data.props.*.asset': null,
-    'data.props.*.materialApplication': null,
-    'data.props.*.visible': true,
-    'data.props.*.order': 0,
-    'data.interactables.*.condition': { kind: 'always' },
-    'data.interactables.*.visible': true,
-    'data.interactables.*.order': 0,
-    'data.environments.*.condition': { kind: 'always' },
-    'data.environments.*.plane': 'world-content',
-    'data.environments.*.order': 0,
-    'data.environments.*.clock': 'gameplay',
-    'data.environments.*.scrollPerSecond': { x: 0, y: 0 },
-    'data.environments.*.opacity': 1,
-    'data.environments.*.visible': true,
     'data.exits.*.condition': { kind: 'always' },
     'data.exits.*.onRejected': [],
   },
@@ -186,11 +147,11 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     'data.presentation': {
       visual: null,
       materialApplication: null,
-      hotspots: { kind: 'none' },
+      inputRegions: [],
     },
     'data.presentation.visual': null,
     'data.presentation.materialApplication': null,
-    'data.presentation.hotspots': { kind: 'none' },
+    'data.presentation.inputRegions': [],
     'data.features': [],
     'data.inventories': [],
     'data.features.*.traits': [],
@@ -610,9 +571,39 @@ export function convertLayoutYamlReferences(value: unknown, direction: 'read' | 
   return convert('layouts', authoringRecordSchemas.layouts, value, [], direction);
 }
 
+// The normalized editor model still projects empty compatibility fields for
+// gameplay consumers. None is an admitted physical Room source field.
+const retiredRoomSourceFields = [
+  'background',
+  'presentationSpace',
+  'anchors',
+  'overlays',
+  'cast',
+  'interactables',
+  'fallbackInteractablePlacementId',
+  'fallbackInteractablePlacement',
+  'props',
+  'environments',
+  'placements',
+  'hotspots',
+] as const;
+
+function assertCanonicalRoomSource(source: unknown): void {
+  const data = object(source) ? source.data : undefined;
+  if (!object(data)) return;
+  const retired = retiredRoomSourceFields.filter((field) => Object.hasOwn(data, field));
+  if (retired.length)
+    throw new Error(
+      `Room YAML contains retired spatial fields: ${retired.map((field) => '/data/' + field).join(', ')}. Use stages and Room claims.`,
+    );
+  if (!Array.isArray(data.stages))
+    throw new Error('Room YAML requires /data/stages (ordered Stage stack).');
+}
+
 export function decodeSparseRecordYaml(family: Family, text: string): unknown {
   const schema = authoringRecordSchemas[family];
   const source = decodeStructuredYaml(text);
+  if (family === 'rooms') assertCanonicalRoomSource(source);
   if (family === 'characters') {
     const data = object(source) ? source.data : undefined;
     const defaults = object(data) ? data.defaults : undefined;
@@ -653,6 +644,7 @@ export function encodeSparseRecordYaml(
     previousEffective,
     keepCommentedDefaults && previousText ? annotatedYamlPaths(previousText) : undefined,
   );
+  if (family === 'rooms') assertCanonicalRoomSource(source);
   return encodeStructuredYaml(source, previousText);
 }
 

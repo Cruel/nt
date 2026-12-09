@@ -57,11 +57,22 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
             label: 'Native Room',
             data: {
               displayName: 'Native Room',
-              background: { asset: null },
-              presentationSpace: {
-                size: { width: 1920, height: 1080 },
-                defaultView: { center: { x: 960, y: 540 } },
-              },
+              stages: [
+                {
+                  inline: {
+                    nodes: [
+                      {
+                        id: 'camera',
+                        camera: {
+                          projection: 'canvas-2d',
+                          referenceSize: [1920, 1080],
+                          containment: { x: 0, y: 0, width: 1920, height: 1080 },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
             },
           }).replace(/^(\s*)y:/gmu, '$1"y":'),
         );
@@ -164,9 +175,10 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
         const externalEdit = await native.prepareRuntime(id, dirtyRevision, 'glsl-330');
         if (externalEdit.status === 'prepared') {
           expect(
-            externalEdit.artifact.compiledProject.definitions.rooms[0]?.presentationSpace.size
-              .width,
-          ).toBe(1600);
+            externalEdit.artifact.compiledProject.stages
+              ?.find((stage) => stage.id === 'room:native-room:default')
+              ?.nodes.find((node) => node.id === 'camera')?.camera,
+          ).toMatchObject({ containment: { width: 1600 } });
         } else {
           expect(externalEdit.status).toBe('blocked');
         }

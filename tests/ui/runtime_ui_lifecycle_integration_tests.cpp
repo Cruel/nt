@@ -2922,14 +2922,14 @@ TEST_CASE("RuntimeUI renders gameplay collections in an ordinary non-system Layo
          .inventory = {noveltea::core::compiled::ProjectInventoryOwner{}, player_inventory.value()},
          .effective_room = std::nullopt,
          .display_name = "Inventory Key",
-         .presentation = {.hotspots = noveltea::core::compiled::CustomInteractableHotspots{}},
+         .presentation = {},
          .enabled = true,
          .visible = true},
         {.interactable = hidden_interactable.value(),
          .inventory = {noveltea::core::compiled::ProjectInventoryOwner{}, player_inventory.value()},
          .effective_room = std::nullopt,
          .display_name = "Hidden",
-         .presentation = {.hotspots = noveltea::core::compiled::CustomInteractableHotspots{}},
+         .presentation = {},
          .enabled = true,
          .visible = false}};
     values.view.selected_subjects = {

@@ -133,15 +133,19 @@ CompiledProject animation_room_fixture()
                                         {"animation", {{"kind", "animation"}, {"id", "rain"}}},
                                         {"motionId", nullptr}};
     (*key)["presentation"]["visual"]["playback"] = nullptr;
-    (*key)["presentation"]["hotspots"] = {{"kind", "visual-alpha"},
-                                          {"hotspot",
-                                           {{"id", "alpha"},
-                                            {"label", "Key"},
-                                            {"condition", {{"kind", "always"}}},
-                                            {"inputOrder", 0},
-                                            {"highlight", {{"kind", "none"}}},
-                                            {"target", {{"kind", "owner"}}},
-                                            {"cursor", nullptr}}}};
+    (*key)["presentation"]["inputRegions"] =
+        nlohmann::json::array({{{"id", "alpha"},
+                                {"label", "Key"},
+                                {"condition", {{"kind", "always"}}},
+                                {"inputOrder", 0},
+                                {"highlight", {{"kind", "none"}}},
+                                {"target", {{"kind", "owner"}}},
+                                {"cursor", nullptr},
+                                {"sampleVisualAlpha", true},
+                                {"shape",
+                                 {{"kind", "rect"},
+                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                                  {"motionTracks", nlohmann::json::array()}}}}});
     auto decoded = decode_compiled_project(document, "animation-room.json");
     REQUIRE(decoded);
     return std::move(decoded).value();
@@ -209,7 +213,7 @@ CompiledProject hotspot_fixture(bool inert_targets = false)
             std::ranges::find_if(document["definitions"]["interactables"],
                                  [](const auto& value) { return value["id"] == "key"; });
         REQUIRE(interactable != document["definitions"]["interactables"].end());
-        (*interactable)["presentation"]["hotspots"]["hotspot"]["target"] = {{"kind", "none"}};
+        (*interactable)["presentation"]["inputRegions"][0]["target"] = {{"kind", "none"}};
     }
     auto decoded = decode_compiled_project(document, "interaction-program.json");
     REQUIRE(decoded);
@@ -1445,8 +1449,9 @@ TEST_CASE("Reusable Interactable Input Regions dispatch owner-qualified Features
     second_feature["inventories"] = nlohmann::json::array();
     (*definition)["features"].push_back(second_feature);
     auto& presentation = (*definition)["presentation"];
-    auto behavior = presentation["hotspots"]["hotspot"];
-    presentation["hotspots"] = {{"kind", "none"}};
+    auto behavior = presentation["inputRegions"][0];
+    behavior.erase("sampleVisualAlpha");
+    presentation["inputRegions"] = nlohmann::json::array();
     auto first = behavior;
     first["id"] = "triangle";
     first["highlight"] = {{"kind", "none"}};

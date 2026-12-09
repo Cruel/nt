@@ -12,14 +12,6 @@
     "maps": [],
     "rooms": [
       {
-        "anchors": [],
-        "background": {
-          "asset": null,
-          "color": null,
-          "fit": "cover",
-          "material": null
-        },
-        "cast": [],
         "description": {
           "markup": "plain",
           "source": {
@@ -35,11 +27,8 @@
           }
         },
         "exits": [],
-        "fallbackInteractablePlacementId": null,
         "features": [],
-        "hotspots": [],
         "id": "start",
-        "interactables": [],
         "lifecycle": {
           "afterEnter": [],
           "afterLeave": [],
@@ -54,28 +43,8 @@
           "onEnterRejected": [],
           "onLeaveRejected": []
         },
-        "overlays": [],
-        "placements": [],
-        "presentationSpace": {
-          "bounds": null,
-          "defaultView": {
-            "center": {
-              "x": 960,
-              "y": 540
-            },
-            "rotationDegrees": 0,
-            "zoom": 1
-          },
-          "edgePolicy": "contain",
-          "size": {
-            "height": 1080,
-            "width": 1920
-          },
-          "views": []
-        },
         "properties": [],
         "propertyAssignments": [],
-        "props": [],
         "scriptHooks": [],
         "traits": []
       }
@@ -314,7 +283,18 @@
       }
     ]
   },
-  "saveContract": "sc2:3e2bc723ef4551d5aa259413e78cae29",
+  "roomStageMounts": {
+    "start": [
+      {
+        "slotId": "default",
+        "stage": {
+          "id": "room:start:default",
+          "kind": "stage"
+        }
+      }
+    ]
+  },
+  "saveContract": "sc2:d10b8a2c1704d33e625412fc2e6cb69a",
   "schema": "noveltea.compiled.project",
   "schemaVersion": 1,
   "settings": {
@@ -471,5 +451,55 @@
       "titleImage": null
     }
   },
+  "stages": [
+    {
+      "id": "room:start:default",
+      "nodes": [
+        {
+          "camera": {
+            "containment": {
+              "height": 1080,
+              "width": 1920,
+              "x": 0,
+              "y": 0
+            },
+            "projection": "canvas-2d",
+            "referenceSize": [
+              1920,
+              1080
+            ],
+            "zoom": 1
+          },
+          "id": "camera",
+          "transform": {
+            "position": [
+              0.0,
+              0.0,
+              0
+            ],
+            "rotationDeg": [
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "camera": {
+            "compositionInstances": [],
+            "terminal": [
+              "camera"
+            ]
+          },
+          "target": {
+            "kind": "viewport"
+          }
+        }
+      ],
+      "space": "canvas-2d"
+    }
+  ],
   "traits": []
 }

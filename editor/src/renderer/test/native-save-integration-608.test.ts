@@ -485,7 +485,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       const broken = await controller.applyRevisionedPatches(first.id, first.revision, [
         {
           op: 'replace',
-          path: `/rooms/${roomA}/data/background/asset`,
+          path: `/rooms/${roomA}/data/stages/0/inline/nodes/2/visual/image`,
           value: 'missing-live-asset',
         },
       ]);
@@ -496,14 +496,26 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       await writeFile(
         proposed,
         (await readFile(proposed, 'utf8')).replace(
-          'asset: missing-live-asset',
-          'asset: pilot-room-backdrop',
+          'image: missing-live-asset',
+          'image: pilot-room-backdrop',
         ),
       );
       const repaired = await controller.importLiveWorkingSources(first.id, broken.workingRevision);
       expect(repaired.warnings).toEqual([]);
       expect(repaired.result.snapshot.recordSnapshots?.[`rooms/${roomA}`]?.source).toMatchObject({
-        data: { background: { asset: 'pilot-room-backdrop' } },
+        data: {
+          stages: [
+            expect.objectContaining({
+              inline: {
+                nodes: expect.arrayContaining([
+                  expect.objectContaining({
+                    visual: { kind: 'image', image: 'pilot-room-backdrop' },
+                  }),
+                ]),
+              },
+            }),
+          ],
+        },
       });
       const after = await controller.validate(first.id, repaired.result.snapshot.workingRevision);
       expect(after.diagnostics).not.toEqual(
@@ -530,8 +542,8 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       const invalid = await controller.applyRevisionedPatches(first.id, first.revision, [
         {
           op: 'replace',
-          path: `/rooms/${roomA}/data/background/fit`,
-          value: 'invalid-fit-mode',
+          path: `/rooms/${roomA}/data/stages/0/inline/nodes/2/visual/kind`,
+          value: 'invalid-visual-kind',
         },
       ]);
       expect(invalid.accepted, invalid.error).toBe(true);
@@ -547,7 +559,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       );
       expect(both.accepted).toBe(false);
       expect(both.error).toContain(
-        `Cannot save invalid dependent Project record: /rooms/${roomA}/data/background/fit`,
+        `Cannot save invalid dependent Project record: /rooms/${roomA}/data/stages/0/inline/nodes/2/visual`,
       );
       expect(await roomBytes(root, roomA)).toBe(initialA);
       expect(await roomBytes(root, roomB)).toBe(initialB);
@@ -586,7 +598,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       const broken = await controller.applyRevisionedPatches(first.id, first.revision, [
         {
           op: 'replace',
-          path: `/rooms/${roomA}/data/background/asset`,
+          path: `/rooms/${roomA}/data/stages/0/inline/nodes/2/visual/image`,
           value: 'missing-invalid-asset',
         },
       ]);
@@ -615,7 +627,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       );
       expect(discarded.accepted, discarded.error).toBe(true);
       const working = await controller.currentWorkingProject(first.id);
-      expect(working.rooms[roomA]?.data.background.asset).not.toBe('missing-invalid-asset');
+      expect(JSON.stringify(working.rooms[roomA]?.data)).not.toContain('missing-invalid-asset');
       expect(working.rooms[roomB]?.data.displayName).toBe('Keep this draft');
       expect(await roomBytes(root, roomA)).toBe(savedA);
       expect(await roomBytes(root, roomB)).toBe(savedB);
@@ -1927,7 +1939,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
       const invalidRoom = await controller.applyRevisionedPatches(id, changed.workingRevision, [
         {
           op: 'replace',
-          path: `/rooms/${roomA}/data/background/asset`,
+          path: `/rooms/${roomA}/data/stages/0/inline/nodes/2/visual/image`,
           value: 'missing-608-preview-asset',
         },
       ]);
@@ -1966,7 +1978,7 @@ describe.skipIf(!addonPath)('#608 real native Save and recovery integration', ()
         [
           {
             op: 'replace',
-            path: `/rooms/${roomA}/data/background/asset`,
+            path: `/rooms/${roomA}/data/stages/0/inline/nodes/2/visual/image`,
             value: 'pilot-room-backdrop',
           },
         ],

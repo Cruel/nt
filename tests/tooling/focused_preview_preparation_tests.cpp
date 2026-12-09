@@ -374,12 +374,57 @@ int main(int argc, char** argv)
         require(session != nullptr, error);
         const auto snapshot = session->prepare_focused_working(0, "stage", "layered");
         require(snapshot.accepted, snapshot.error);
-        // V1 does not expose inline Stage source yet. A qualified identity
-        // must never fall back to the standalone Stage of the same local ID.
+        // A qualified identity must never fall back to the standalone Stage
+        // of the same local ID when the Room does not own that Stage.
         const auto inline_snapshot =
             session->prepare_focused_working(0, "stage", "room:hall:layered");
         require(!inline_snapshot.accepted,
                 "Current-format source admitted an unowned inline Stage identity.");
+        {
+            Fixture inline_fixture(argv[1]);
+            const auto inline_root = inline_fixture.directory / "project";
+            std::ofstream(inline_root / "records/rooms/hall.yaml", std::ios::trunc) << R"(id: hall
+label: Room hall
+archetype: null
+archetypeOverrides: {}
+traits: []
+localProperties: []
+data:
+  displayName: Room hall
+  presentationSpace:
+    size: {width: 1920, height: 1080}
+    defaultView:
+      center: {x: 960, "y": 540}
+  stages:
+    - inline:
+        id: foreground
+        space: canvas-2d
+        nodes:
+          - id: camera
+            camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+)";
+            const auto inline_session = authoring::ProjectSession::open_editor(inline_root, error);
+            require(inline_session != nullptr, error);
+            const auto admitted =
+                inline_session->prepare_focused_working(0, "stage", "room:hall:foreground");
+            require(admitted.accepted && admitted.owners.contains("rooms/hall") &&
+                        !admitted.owners.contains("stages/foreground") &&
+                        admitted.inline_stage_origin.has_value(),
+                    admitted.error);
+            cli::FocusedStageOptions inline_options{.id = "room:hall:foreground",
+                                                    .request_id = "inline-source"};
+            const auto candidate = cli::prepare_focused_stage(
+                admitted, inline_root, inline_fixture.directory / "private", inline_options);
+            require(candidate.prepared.has_value(),
+                    candidate.diagnostics.empty() ? "Room-owned Stage source failed preparation."
+                                                  : candidate.diagnostics.front().message);
+            const auto decoded = core::editor::decode_editor_stage_preview_document_text(
+                candidate.prepared->request.data_json);
+            require(decoded && decoded.value().mounts.size() == 1 &&
+                        decoded.value().mounts.front().stage.text() == inline_options.id &&
+                        cli::verify_focused_source_revisions(admitted, inline_root),
+                    "Room-owned Stage source lost its identity or source proof.");
+        }
         cli::FocusedStageOptions options{
             .id = "layered", .request_id = "fixture", .width = 640, .height = 480};
         auto result = cli::prepare_focused_stage(snapshot, root, staging, options);

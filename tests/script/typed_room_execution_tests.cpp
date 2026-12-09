@@ -385,7 +385,7 @@ TEST_CASE("Room resolution composes overlapping Character and Interactable occup
                       "presentation.set_interactable_visible('key', false); "
                       "if not ok then error(err) end end }"}}}});
     room_document(document, "start")["scriptHooks"].push_back(
-        {{"hook", "compose"},
+        {{"hook", "resolve"},
          {"handler",
           {{"module", {{"kind", "script"}, {"id", "room-compose"}}}, {"export", "compose"}}}});
     auto project = decode_document(std::move(document), "room-composition");
@@ -1051,7 +1051,7 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     document["resources"]["scripts"].push_back(
         {{"id", "stage-hooks"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
             hooks.register('stage', 'resolve', 'shared', 'stage-hooks', 'resolve')
-            hooks.register('room', 'compose', 'start', 'stage-hooks', 'compose')
+            hooks.register('room', 'resolve', 'start', 'stage-hooks', 'compose')
             return {
                 resolve = function(ctx, draft)
                     local ok, err = Game.set_prop('count', 999)

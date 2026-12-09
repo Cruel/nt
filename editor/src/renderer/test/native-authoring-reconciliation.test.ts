@@ -8,7 +8,6 @@ import { toJsonValue, type JsonValue } from '../project/json-value';
 import { createDefaultAuthoringRecord } from '../project/entity-operations';
 import { assertNativeProjection } from '../commands/native-command-execution';
 import { replaceRoomDataPatches } from '../project/room-operations';
-import { translateRoomSelectionPatches } from '../project/room-placement-operations';
 import { setProjectEntrypointPatches } from '../project/project-settings-operations';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { parseRoomData, roomDataSchema } from '../../shared/project-schema/authoring-rooms';
@@ -108,7 +107,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const disk = await readFile(path.join(root, `records/rooms/${room}.yaml`), 'utf8');
     expect(disk).toContain('displayName: "Properties & Traits Updated"');
   }, 120_000);
-  it('moves a sparse Feature Lab Room placement, undoes, and saves without rewriting its cast', async () => {
+  it('moves a sparse inline Stage node, undoes, and saves without rewriting its cast', async () => {
     const { root, bridge, working } = await testProject();
     cleanups.push(async () => {
       await bridge.closeAndWait();
@@ -116,71 +115,47 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     });
     const inspected = await working.inspectRecord(owner);
     expect(inspected.accepted, inspected.error).toBe(true);
-    const original = inspected.snapshot.recordSnapshots?.[owner]?.normalized;
-    expect(original).toBeDefined();
-    const project = createAuthoringProject();
-    project.rooms[roomId] = original as (typeof project.rooms)[string];
-    const selection = [{ kind: 'placement' as const, id: 'guide' }];
-    const move = translateRoomSelectionPatches(project, {
-      roomId,
-      selection,
-      delta: { x: 0.05, y: 0.03 },
-    });
-    expect(move.diagnostics ?? []).toEqual([]);
-    expect(move.patches.some((patch) => patch.path === `/rooms/${roomId}/data`)).toBe(false);
-    expect(move.patches.some((patch) => patch.path.includes('/data/cast'))).toBe(false);
-    const moved = await working.applyRevisionedPatches(
-      working.snapshot()!.workingRevision,
-      move.patches,
-    );
-    expect(moved.accepted, moved.error).toBe(true);
-    const movedProject = applyJsonPatch(toJsonValue(project), move.patches).document;
-    const reverse = translateRoomSelectionPatches(movedProject, {
-      roomId,
-      selection,
-      delta: { x: -0.05, y: -0.03 },
-    });
-    expect(reverse.diagnostics ?? []).toEqual([]);
-    const undone = await working.applyRevisionedPatches(
-      working.snapshot()!.workingRevision,
-      reverse.patches,
-    );
-    expect(undone.accepted, undone.error).toBe(true);
+    const original = inspected.snapshot.recordSnapshots?.[owner]?.normalized as { data: unknown };
+    const room = parseRoomData(original.data)!;
+    const mount = room.stages![0]!;
+    if (!('inline' in mount)) throw new Error('Expected inline Stage');
+    const nodeIndex = mount.inline.nodes.findIndex((node) => node.id === 'guide');
+    const originalPosition = mount.inline.nodes[nodeIndex]!.transform!.position!;
+    const positionPath = `/rooms/${roomId}/data/stages/0/inline/nodes/${nodeIndex}/transform/position`;
+    const position = [originalPosition[0] + 96, originalPosition[1] + 32.4, originalPosition[2]];
+    const edit = async (value: number[]) => {
+      const result = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
+        { op: 'replace', path: positionPath, value },
+      ]);
+      expect(result.accepted, result.error).toBe(true);
+    };
+    const originalDisk = decodeStructuredYaml(
+      await readFile(path.join(root, roomRelative), 'utf8'),
+    ) as {
+      data: { stages: [{ inline: { cast: unknown; nodes: unknown[] } }] };
+    };
+    await edit(position);
+    await edit(originalPosition);
     const renamed = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
       { op: 'replace', path: `/rooms/${roomId}/data/displayName`, value: 'Retitled after undo' },
     ]);
     expect(renamed.accepted, renamed.error).toBe(true);
     const saved = await working.saveUnit(`record:rooms:${roomId}`);
     expect(saved.accepted, saved.error).toBe(true);
-    const disk = decodeStructuredYaml(await readFile(path.join(root, roomRelative), 'utf8')) as {
-      data: { displayName: string; cast: Array<{ character: string; placementId: string }> };
-    };
-    expect(disk.data.displayName).toBe('Retitled after undo');
-    expect(disk.data.cast[0]).toMatchObject({
-      character: 'pilot-guide',
-      placementId: 'guide',
-    });
-    const moveAgain = await working.applyRevisionedPatches(
-      working.snapshot()!.workingRevision,
-      move.patches,
-    );
-    expect(moveAgain.accepted, moveAgain.error).toBe(true);
+    const disk = decodeStructuredYaml(
+      await readFile(path.join(root, roomRelative), 'utf8'),
+    ) as typeof originalDisk;
+    expect(disk.data.stages[0].inline).toEqual(originalDisk.data.stages[0].inline);
+    await edit(position);
     const saveMoved = await working.saveUnit(`record:rooms:${roomId}`);
     expect(saveMoved.accepted, saveMoved.error).toBe(true);
     const movedDisk = decodeStructuredYaml(
       await readFile(path.join(root, roomRelative), 'utf8'),
-    ) as {
-      data: {
-        cast: Array<{ character: string; placementId: string }>;
-        placements: Array<{ id: string; bounds: { x: number; y: number } }>;
-      };
-    };
-    expect(movedDisk.data.cast).toEqual(disk.data.cast);
-    expect(
-      movedDisk.data.placements.find((placement) => placement.id === 'guide')?.bounds,
-    ).toMatchObject({
-      x: 0.43,
-      y: 0.21,
+    ) as typeof originalDisk;
+    expect(movedDisk.data.stages[0].inline.cast).toEqual(originalDisk.data.stages[0].inline.cast);
+    expect(movedDisk.data.stages[0].inline.nodes[nodeIndex]).toMatchObject({
+      id: 'guide',
+      transform: { position },
     });
   }, 120_000);
 
@@ -329,7 +304,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
           { id: 'mesh', mesh: { primitive: 'box', size: [1, 1, 1] } },
         ]),
       },
-      { op: 'add', path: `/rooms/${roomId}/data/stages`, value: toJsonValue(mounts) },
+      { op: 'replace', path: `/rooms/${roomId}/data/stages`, value: toJsonValue(mounts) },
     ]);
     expect(edited.accepted, edited.error).toBe(true);
     const saved = await working.saveOwners([...owners, owner]);
@@ -1887,7 +1862,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const result = await working.applyRevisionedPatches(working.snapshot()!.workingRevision, [
       {
         op: 'replace',
-        path: '/rooms/active-text/data/background/asset',
+        path: '/rooms/active-text/data/stages/0/inline/nodes/2/visual/image',
         value: 'missing-review-asset',
       },
     ]);
@@ -1896,7 +1871,19 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     await rm(path.join(root, 'records/rooms/active-text.yaml'));
     const recovered = await working.reopenAndReplay('native-reconcile-test');
     expect(recovered.recordSnapshots?.[record]?.source).toMatchObject({
-      data: { background: { asset: 'missing-review-asset' } },
+      data: {
+        stages: [
+          expect.objectContaining({
+            inline: {
+              nodes: expect.arrayContaining([
+                expect.objectContaining({
+                  visual: { kind: 'image', image: 'missing-review-asset' },
+                }),
+              ]),
+            },
+          }),
+        ],
+      },
     });
     expect(recovered.recordSnapshots?.[record]?.conflictingPaths).toContain('/');
     expect((await working.saveOwners([record])).accepted).toBe(false);
@@ -2482,7 +2469,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     expect(working.snapshot()?.dirty).toBe(false);
   }, 45_000);
 
-  it('materializes an implicit normalized anchors array for add, and restores omission on undo', async () => {
+  it('rejects retired anchors and materializes a canonical implicit features array on add', async () => {
     const { root, bridge, working, roomPath } = await testProject();
     cleanups.push(async () => {
       await bridge.closeAndWait();
@@ -2493,20 +2480,42 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       id: 'review-anchor',
       bounds: { x: 0.1, y: 0.2, width: 0.2, height: 0.3 },
     };
+    const featuresPath = `/rooms/${roomId}/data/features`;
+    const feature = {
+      id: 'review-feature',
+      label: 'Review Feature',
+      traits: [],
+      localProperties: [],
+      defaultProperties: [],
+      inventories: [],
+    };
     const initialSource = working.snapshot()?.recordSnapshots?.[owner]?.source as {
       data: Record<string, unknown>;
     };
     expect(initialSource.data).not.toHaveProperty('anchors');
-    expect(working.snapshot()?.recordSnapshots?.[owner]?.normalized).toMatchObject({
-      data: { anchors: [] },
-    });
+    expect(initialSource.data).not.toHaveProperty('features');
+    const normalized = working.snapshot()?.recordSnapshots?.[owner]?.normalized;
+    expect(normalized).not.toHaveProperty('data.anchors');
+    expect(normalized).toMatchObject({ data: { features: [] } });
+    const invalid = await working.applyAction(
+      [{ op: 'add', path: anchorsPath, value: [anchor] }],
+      [{ op: 'remove', path: anchorsPath }],
+    );
+    // Working source may retain invalid input for recovery, but it must not
+    // become an admitted normalized record or a physical Save.
+    expect(invalid.accepted, invalid.error).toBe(true);
+    expect(working.snapshot()?.recordSnapshots?.[owner]?.normalized ?? null).toBeNull();
+    expect((await working.saveOwners([owner])).accepted).toBe(false);
+    const invalidUndo = await working.undo();
+    if (!invalidUndo.accepted) throw new Error(invalidUndo.error);
+    expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toEqual(initialSource);
     const added = await working.applyAction(
-      [{ op: 'add', path: `${anchorsPath}/0`, value: anchor }],
-      [{ op: 'remove', path: `${anchorsPath}/0` }],
+      [{ op: 'add', path: `${featuresPath}/0`, value: feature }],
+      [{ op: 'remove', path: `${featuresPath}/0` }],
     );
     if (!added.accepted) throw new Error(added.error);
     expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-      data: { anchors: [anchor] },
+      data: { features: [expect.objectContaining({ id: feature.id })] },
     });
     const undone = await working.undo();
     if (!undone.accepted) throw new Error(undone.error);
@@ -2517,8 +2526,9 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     const saved = await working.saveOwners([owner]);
     if (!saved.accepted) throw new Error(saved.error);
     const physical = await readFile(roomPath, 'utf8');
-    expect(physical).toContain('anchors:');
-    expect(physical).toContain('review-anchor');
+    expect(physical).not.toContain('anchors:');
+    expect(physical).toContain('features:');
+    expect(physical).toContain('review-feature');
     expect(working.snapshot()?.recordSnapshots?.[owner]?.dirty).toBe(false);
   }, 45_000);
 
@@ -2567,7 +2577,7 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
       await bridge.closeAndWait();
       await rm(root, { recursive: true, force: true });
     });
-    const pathToAsset = `/rooms/${roomId}/data/background/asset`;
+    const pathToAsset = `/rooms/${roomId}/data/stages/0/inline/nodes/2/visual/image`;
     const reference = (id: string) => ({ $ref: { collection: 'assets', id } });
     const changed = await working.applyAction(
       [{ op: 'replace', path: pathToAsset, value: reference('pilot-guide') }],
@@ -2575,7 +2585,17 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     );
     if (!changed.accepted) throw new Error(changed.error);
     expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-      data: { background: { asset: 'pilot-guide' } },
+      data: {
+        stages: [
+          expect.objectContaining({
+            inline: expect.objectContaining({
+              nodes: expect.arrayContaining([
+                expect.objectContaining({ visual: { kind: 'image', image: 'pilot-guide' } }),
+              ]),
+            }),
+          }),
+        ],
+      },
     });
     expect((await working.undo()).accepted).toBe(true);
     expect(working.snapshot()?.dirty).toBe(false);
@@ -2585,7 +2605,17 @@ describe.skipIf(!addon)('native dirty Project reconciliation and transactional S
     );
     if (!nested.accepted) throw new Error(nested.error);
     expect(working.snapshot()?.recordSnapshots?.[owner]?.source).toMatchObject({
-      data: { background: { asset: 'pilot-guide' } },
+      data: {
+        stages: [
+          expect.objectContaining({
+            inline: expect.objectContaining({
+              nodes: expect.arrayContaining([
+                expect.objectContaining({ visual: { kind: 'image', image: 'pilot-guide' } }),
+              ]),
+            }),
+          }),
+        ],
+      },
     });
     expect((await working.undo()).accepted).toBe(true);
     expect(working.snapshot()?.dirty).toBe(false);

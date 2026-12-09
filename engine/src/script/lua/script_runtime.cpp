@@ -223,8 +223,8 @@ runtime::ProjectHookKind project_hook_kind(core::compiled::RoomScriptHookKind ki
         return Runtime::RoomBeforeLeave;
     case Compiled::AfterLeave:
         return Runtime::RoomAfterLeave;
-    case Compiled::Compose:
-        return Runtime::RoomCompose;
+    case Compiled::Resolve:
+        return Runtime::RoomResolve;
     }
     return Runtime::RoomCanEnter;
 }
@@ -236,7 +236,7 @@ runtime::RuntimeCapabilityProfile hook_capability_profile(runtime::ProjectHookKi
     case Hook::RoomCanEnter:
     case Hook::RoomCanLeave:
         return runtime::RuntimeCapabilityProfile::SynchronousExpression;
-    case Hook::RoomCompose:
+    case Hook::RoomResolve:
     case Hook::StageResolve:
         return runtime::RuntimeCapabilityProfile::RoomComposition;
     case Hook::RoomRejectEnter:
@@ -269,8 +269,8 @@ std::optional<runtime::ProjectHookKind> parse_project_hook_kind(std::string_view
         return Hook::RoomBeforeLeave;
     if (value == "after-leave")
         return Hook::RoomAfterLeave;
-    if (value == "compose")
-        return Hook::RoomCompose;
+    if (value == "resolve")
+        return Hook::RoomResolve;
     return std::nullopt;
 }
 
@@ -400,7 +400,7 @@ void push_project_hook_context(lua_State* state,
     }
     if (request.active_room_context) {
         const auto& active = *request.active_room_context;
-        if (request.hook == runtime::ProjectHookKind::RoomCompose ||
+        if (request.hook == runtime::ProjectHookKind::RoomResolve ||
             request.hook == runtime::ProjectHookKind::StageResolve) {
             set_lua_string_field(state, "room", active.room.text());
             if (active.source_room)
@@ -1293,7 +1293,7 @@ core::Result<void, runtime::ScriptInvocationError> ScriptRuntime::freeze_project
 
     if (static_initialization_active())
         std::erase_if(m_impl->project_hooks, [](const auto& registration) {
-            return registration.hook != runtime::ProjectHookKind::RoomCompose &&
+            return registration.hook != runtime::ProjectHookKind::RoomResolve &&
                    registration.hook != runtime::ProjectHookKind::StageResolve;
         });
 
@@ -1421,7 +1421,7 @@ ScriptRuntime::invoke_project_hook(const runtime::ProjectHookInvocationRequest& 
 
     push_project_hook_context(state, request);
     int argument_count = 1;
-    if (request.hook == runtime::ProjectHookKind::RoomCompose ||
+    if (request.hook == runtime::ProjectHookKind::RoomResolve ||
         request.hook == runtime::ProjectHookKind::StageResolve) {
         lua_getglobal(state, "noveltea");
         if (!lua_istable(state, -1)) {

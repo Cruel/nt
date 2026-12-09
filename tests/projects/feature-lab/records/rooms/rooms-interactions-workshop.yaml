@@ -7,36 +7,73 @@ traits: []
 localProperties: []
 data:
   displayName: Rooms & Interactions Workshop
-  background:
-    asset: pilot-room-backdrop
-    color: "#10202b"
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [1920, 1080]
+              containment: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background-color
+            plane: world-background
+            visualColor: "#10202b"
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+          - id: background
+            plane: world-background
+            visual: {kind: image, image: pilot-room-backdrop}
+            bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+            sourceUv: {x: 0.01111111111111113, "y": 0, width: 0.9777777777777777, height: 1}
+            inputRegions:
+              - id: east-gate-control-hotspot
+                shape: rect
+                rect: {x: 1459.2, "y": 21.6, width: 364.8, height: 885.6}
+                inputOrder: 1
+                highlight: {kind: default}
+              - id: policy-door-hotspot
+                shape: rect
+                rect: {x: 38.4, "y": 21.6, width: 345.6, height: 486}
+                inputOrder: 2
+                highlight: {kind: default}
+          - id: gate-lever-placement
+            transform: {position: [1324.8, 270, 0]}
+            bounds: {x: 0, "y": 0, width: 153.6, height: 151.2}
+            painterOrder: 10
+          - id: navigation-policy-button-placement
+            transform: {position: [230.4, 734.4, 0]}
+            bounds: {x: 0, "y": 0, width: 153.6, height: 151.2}
+            painterOrder: 20
+      slotClaims:
+        - node: [gate-lever-placement]
+          placementId: gate-lever-placement
+          occupants:
+            - id: gate-lever
+              interactable: {$ref: {registry: interactableInstances, id: gate-lever-1}}
+              condition: {kind: always}
+        - node: [navigation-policy-button-placement]
+          placementId: navigation-policy-button-placement
+          label:
+            source:
+              kind: inline
+              text: Directed relocation
+            markup: plain
+          occupants:
+            - id: navigation-policy-button
+              interactable: {$ref: {registry: interactableInstances, id: navigation-policy-button}}
+              condition: {kind: always}
+  regionBindings:
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: east-gate-control-hotspot
+      target: {exitId: east-gate, kind: exit}
+    - slotId: default
+      node: {compositionInstances: [], terminal: [background]}
+      regionId: policy-door-hotspot
+      target: {exitId: policy-door, kind: exit}
   description:
     source:
       kind: inline
       text: The bedroom door is locked. Press the wall button, then try the door again.
-  presentationSpace:
-    size:
-      width: 1920
-      height: 1080
-    defaultView:
-      center:
-        x: 960
-        "y": 540
-  interactables:
-    - id: gate-lever
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: gate-lever-1
-      placementId: gate-lever-placement
-      order: 10
-    - id: navigation-policy-button
-      interactable:
-        $ref:
-          registry: interactableInstances
-          id: navigation-policy-button
-      placementId: navigation-policy-button-placement
-      order: 20
   exits:
     - id: east-gate
       label: Bedroom Door
@@ -63,29 +100,6 @@ data:
       label: Guarded policy door
       direction: north
       target: rooms-interactions-policy-target
-  placements:
-    - id: gate-lever-placement
-      bounds:
-        x: 0.69
-        "y": 0.25
-        width: 0.08
-        height: 0.14
-      presentation:
-        label: null
-        layout: null
-    - id: navigation-policy-button-placement
-      bounds:
-        x: 0.12
-        "y": 0.68
-        width: 0.08
-        height: 0.14
-      presentation:
-        label:
-          source:
-            kind: inline
-            text: Directed relocation
-          markup: plain
-        layout: null
   features:
     - id: east-gate-control
       label: Bedroom Door
@@ -93,36 +107,3 @@ data:
       localProperties: []
       defaultProperties: []
       inventories: []
-  hotspots:
-    - id: east-gate-control-hotspot
-      label: Bedroom Door
-      condition: always
-      inputOrder: 1
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.76
-          "y": 0.02
-          width: 0.19
-          height: 0.82
-      target:
-        kind: exit
-        exitId: east-gate
-    - id: policy-door-hotspot
-      label: Guarded policy door
-      condition: always
-      inputOrder: 2
-      highlight:
-        kind: default
-      shape:
-        kind: rect
-        bounds:
-          x: 0.02
-          "y": 0.02
-          width: 0.18
-          height: 0.45
-      target:
-        kind: exit
-        exitId: policy-door

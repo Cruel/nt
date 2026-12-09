@@ -674,7 +674,7 @@ data:
                     '    color: "#071018"', '    color: "#071018"\n    asset: missing-query-only-image'))
                 room = lab / "records/rooms/properties-and-traits.yaml"
                 room.write_text(room.read_text().replace("  exits:\n", """  scriptHooks:
-    - hook: compose
+    - hook: resolve
       handler:
         module: static-render-compose
         export: compose

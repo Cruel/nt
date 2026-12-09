@@ -3,9 +3,6 @@ label: World typography
 data:
   displayName: World typography
   description: {markup: plain, source: {kind: inline, text: "Planar and billboard text in World3D."}}
-  presentationSpace:
-    size: {width: 1920, height: 1080}
-    defaultView: {center: {x: 960, "y": 540}}
   stages:
     - {slotId: world, stage: world}
   exits:

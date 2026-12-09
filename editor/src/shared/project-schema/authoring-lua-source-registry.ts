@@ -37,11 +37,7 @@ const LUA_EXPLICIT_FALLBACK_OWNER_PATTERNS = Object.freeze([
     collection: 'rooms',
     relativePath: Object.freeze(['description', 'source']),
   }),
-  Object.freeze({
-    collection: 'rooms',
-    relativePath: Object.freeze(['placements', ARRAY_INDEX, 'presentation', 'label', 'source']),
-  }),
-  ...(['overlays', 'cast', 'props', 'environments', 'exits'] as const).map((family) =>
+  ...(['exits'] as const).map((family) =>
     Object.freeze({
       collection: 'rooms' as const,
       relativePath: Object.freeze([family, ARRAY_INDEX, 'condition']),
@@ -219,7 +215,7 @@ function collectRoomSources(data: JsonObject): RegisteredAuthoringLuaSource[] {
   addTextContent(output, data.description, ['description'], {
     ...focusedRoomOptions(['description', 'source']),
   });
-  for (const family of ['overlays', 'cast', 'props', 'environments', 'exits'] as const)
+  for (const family of ['exits'] as const)
     asArray(data[family]).forEach((item, index) => {
       const conditionPath = [family, String(index), 'condition'];
       if (isObject(item))
@@ -227,13 +223,6 @@ function collectRoomSources(data: JsonObject): RegisteredAuthoringLuaSource[] {
           ...focusedRoomOptions(conditionPath),
         });
     });
-  asArray(data.placements).forEach((placement, index) => {
-    if (!isObject(placement) || !isObject(placement.presentation)) return;
-    const labelPath = ['placements', String(index), 'presentation', 'label'];
-    addTextContent(output, placement.presentation.label, labelPath, {
-      ...focusedRoomOptions([...labelPath, 'source']),
-    });
-  });
   if (isObject(data.lifecycle)) {
     addCondition(output, data.lifecycle.canEnter, ['lifecycle', 'canEnter'], {
       supportsExplicitFallback: false,

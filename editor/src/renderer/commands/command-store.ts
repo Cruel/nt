@@ -477,7 +477,13 @@ async function submitNativeCommand(
           discardedRecordValues.set(patch.path, cloneJsonValue(savedValue));
         continue;
       }
-      const full = patch.path.endsWith('/-') ? patch.path.slice(0, -2) : patch.path;
+      const full =
+        plan.commandType === 'room.extractInlineStage' &&
+        /^\/rooms\/[^/]+\/data\/stages$/.test(patch.path)
+          ? patch.path.slice(0, -'/data/stages'.length)
+          : patch.path.endsWith('/-')
+            ? patch.path.slice(0, -2)
+            : patch.path;
       const workingHas = hasJsonAtPointer(project.document!, full);
       const savedHas = hasJsonAtPointer(project.savedDocument, full);
       if (

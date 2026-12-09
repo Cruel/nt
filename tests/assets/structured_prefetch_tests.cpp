@@ -533,32 +533,36 @@ core::LoadedCompiledPackage collector_package(bool include_text_style = false,
     use_verb["bindingOrder"] = nlohmann::json::array({"target"});
     use_verb["offers"] = nlohmann::json::array();
     document["definitions"]["verbs"].push_back(std::move(use_verb));
-    const auto alpha_hotspot = nlohmann::json{{"kind", "visual-alpha"},
-                                              {"hotspot",
-                                               {{"target", {{"kind", "owner"}}},
-                                                {"condition", {{"kind", "always"}}},
-                                                {"highlight", {{"kind", "default"}}},
-                                                {"id", "shared-alpha"},
-                                                {"inputOrder", 0},
-                                                {"label", "Shared alpha"}}}};
+    const auto alpha_hotspot =
+        nlohmann::json::array({{{"target", {{"kind", "owner"}}},
+                                {"condition", {{"kind", "always"}}},
+                                {"highlight", {{"kind", "default"}}},
+                                {"id", "shared-alpha"},
+                                {"inputOrder", 0},
+                                {"label", "Shared alpha"},
+                                {"cursor", nullptr},
+                                {"sampleVisualAlpha", true},
+                                {"shape",
+                                 {{"kind", "rect"},
+                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                                  {"motionTracks", nlohmann::json::array()}}}}});
     auto* coin = test_support::json_object_by_id(document["definitions"]["interactables"], "coin");
     REQUIRE(coin != nullptr);
-    (*coin)["presentation"]["hotspots"] = {
-        {"kind", "custom"},
-        {"hotspots", nlohmann::json::array(
-                         {{{"target", {{"kind", "owner"}}},
-                           {"condition", {{"kind", "always"}}},
-                           {"highlight", {{"kind", "none"}}},
-                           {"id", "coin-none"},
-                           {"inputOrder", 0},
-                           {"label", "Coin none"},
-                           {"shape",
-                            {{"kind", "rect"},
-                             {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
-                             {"motionTracks", nlohmann::json::array()}}}}})}};
+    (*coin)["presentation"]["inputRegions"] = nlohmann::json::array(
+        {{{"target", {{"kind", "owner"}}},
+          {"condition", {{"kind", "always"}}},
+          {"highlight", {{"kind", "none"}}},
+          {"id", "coin-none"},
+          {"inputOrder", 0},
+          {"label", "Coin none"},
+          {"cursor", nullptr},
+          {"shape",
+           {{"kind", "rect"},
+            {"bounds", {{"x", 0.0}, {"y", 0.0}, {"width", 1.0}, {"height", 1.0}}},
+            {"motionTracks", nlohmann::json::array()}}}}});
     auto* key = test_support::json_object_by_id(document["definitions"]["interactables"], "key");
     REQUIRE(key != nullptr);
-    (*key)["presentation"]["hotspots"] = alpha_hotspot;
+    (*key)["presentation"]["inputRegions"] = alpha_hotspot;
     const nlohmann::json hall_hotspot = {
         {"target", {{"kind", "exit"}, {"exitId", "south-exit"}}},
         {"condition", {{"kind", "always"}}},
@@ -659,15 +663,19 @@ core::LoadedCompiledPackage animation_collector_package()
                                         {"animation", {{"kind", "animation"}, {"id", "rain-loop"}}},
                                         {"motionId", nullptr},
                                         {"playback", nullptr}};
-    (*key)["presentation"]["hotspots"] = {{"kind", "visual-alpha"},
-                                          {"hotspot",
-                                           {{"id", "alpha"},
-                                            {"label", "Key"},
-                                            {"condition", {{"kind", "always"}}},
-                                            {"inputOrder", 0},
-                                            {"highlight", {{"kind", "none"}}},
-                                            {"target", {{"kind", "owner"}}},
-                                            {"cursor", nullptr}}}};
+    (*key)["presentation"]["inputRegions"] =
+        nlohmann::json::array({{{"id", "alpha"},
+                                {"label", "Key"},
+                                {"condition", {{"kind", "always"}}},
+                                {"inputOrder", 0},
+                                {"highlight", {{"kind", "none"}}},
+                                {"target", {{"kind", "owner"}}},
+                                {"cursor", nullptr},
+                                {"sampleVisualAlpha", true},
+                                {"shape",
+                                 {{"kind", "rect"},
+                                  {"bounds", {{"x", 0}, {"y", 0}, {"width", 1}, {"height", 1}}},
+                                  {"motionTracks", nlohmann::json::array()}}}}});
     return package_from_document(std::move(document), "structured-prefetch-animation-project.json");
 }
 
@@ -6181,13 +6189,8 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
         for (auto& system_layout : document["settings"]["systemLayouts"])
             system_layout["layout"] = nullptr;
         for (auto& interactable : document["definitions"]["interactables"]) {
-            auto& hotspots = interactable["presentation"]["hotspots"];
-            if (hotspots.value("kind", "") == "custom") {
-                for (auto& hotspot : hotspots["hotspots"])
-                    hotspot["highlight"] = {{"kind", "none"}};
-            } else if (hotspots.value("kind", "") == "visual-alpha") {
-                hotspots["hotspot"]["highlight"] = {{"kind", "none"}};
-            }
+            for (auto& region : interactable["presentation"]["inputRegions"])
+                region["highlight"] = {{"kind", "none"}};
         }
 
         const auto room_template = document["definitions"]["rooms"].back();
@@ -6349,13 +6352,8 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
     for (auto& system_layout : document["settings"]["systemLayouts"])
         system_layout["layout"] = nullptr;
     for (auto& interactable : document["definitions"]["interactables"]) {
-        auto& hotspots = interactable["presentation"]["hotspots"];
-        if (hotspots.value("kind", "") == "custom") {
-            for (auto& hotspot : hotspots["hotspots"])
-                hotspot["highlight"] = {{"kind", "none"}};
-        } else if (hotspots.value("kind", "") == "visual-alpha") {
-            hotspots["hotspot"]["highlight"] = {{"kind", "none"}};
-        }
+        for (auto& region : interactable["presentation"]["inputRegions"])
+            region["highlight"] = {{"kind", "none"}};
     }
 
     const auto add_asset = [&](std::string id_value) {

@@ -407,16 +407,24 @@ describe('PackageExportDialog', () => {
   it('localizes inert Hotspot diagnostics in the runtime diagnostic preview', async () => {
     const project = exportableProject(false);
     const room = project.rooms.foyer!.data as ReturnType<typeof defaultRoomData>;
-    room.background.asset = { $ref: { collection: 'assets', id: 'icon' } };
-    room.hotspots.push({
-      id: 'draft-region',
-      label: 'Draft region',
-      condition: { kind: 'always' },
-      inputOrder: 0,
-      highlight: { kind: 'none' },
-      shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 0.5, height: 0.5 } },
+    room.stages = [{
+      inline: {
+        id: 'default',
+        space: 'canvas-2d',
+        nodes: [{
+          id: 'background',
+          visual: { kind: 'image', image: { $ref: { collection: 'assets', id: 'icon' } } },
+          bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+          inputRegions: [{ id: 'draft-region', shape: 'bounds', highlight: { kind: 'none' } }],
+        }],
+      },
+    }];
+    room.regionBindings = [{
+      slotId: 'default',
+      node: { compositionInstances: [], terminal: ['background'] },
+      regionId: 'draft-region',
       target: { kind: 'none' },
-    });
+    }];
     await editorI18n.changeLanguage('pt-BR');
 
     // The native preflight is authoritative; it sends the diagnostic code
@@ -435,7 +443,7 @@ describe('PackageExportDialog', () => {
         const diagnostic = {
           code: 'hotspot.authoring.target.none',
           severity: 'info' as const,
-          path: '/rooms/foyer/data/hotspots/0/target',
+          path: '/rooms/foyer/data/regionBindings/0/target',
           message: 'Hotspot has no target and will not be interactive.',
           category: 'Rooms',
         };

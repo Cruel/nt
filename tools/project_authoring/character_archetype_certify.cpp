@@ -53,6 +53,17 @@ struct TempProject {
 
 void certify(const std::filesystem::path& fixture)
 {
+    for (const auto* path :
+         {"/data", "/data/background/color", "/data/presentationSpace", "/data/anchors",
+          "/data/overlays", "/data/cast", "/data/interactables", "/data/props",
+          "/data/environments", "/data/placements", "/data/hotspots",
+          "/data/fallbackInteractablePlacementId", "/data/fallbackInteractablePlacement"}) {
+        Json record =
+            Json::parse(R"({"id":"bad-room","data":{"instanceKind":"room","overrides":{}}})");
+        record["data"]["overrides"][path] = nullptr;
+        const auto checked = validate_archetype_local(record.to_string());
+        require(!checked.accepted, "Retired Room override must fail closed");
+    }
     TempProject project(fixture);
     const auto source_path = project.root / "records/characters/studio-guide.yaml";
     {

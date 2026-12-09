@@ -99,21 +99,10 @@ struct RoomDefinition {
     TextContent display_name;
     std::vector<OwnerPropertyContract> properties;
     TextContent description;
-    BackgroundPresentation background;
-    WorldPresentationSpace presentation_space;
-    std::vector<RoomAnchor> anchors;
     RoomLifecycle lifecycle;
-    std::vector<RoomOverlay> overlays;
-    std::vector<RoomCastEntry> cast;
-    std::vector<RoomInteractableEntry> interactables;
-    std::optional<RoomPlacementId> fallback_interactable_placement;
-    std::vector<RoomProp> props;
-    std::vector<RoomEnvironment> environments;
     std::vector<RoomScriptHookMapping> script_hooks;
-    std::vector<RoomPlacement> placements;
     std::vector<RoomExit> exits;
     std::vector<FeatureDefinition> features;
-    std::vector<RoomHotspot> hotspots;
     std::vector<ReachabilityRule> reachability = {};
 };
 

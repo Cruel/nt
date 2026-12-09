@@ -114,6 +114,25 @@ void register_message(std::map<std::string, Message>& messages, const Json& loca
         throw std::runtime_error("Colliding structured Message identity at '" + path + "'.");
 }
 
+std::string array_token(const Json& item, std::size_t index, std::string_view parent = {})
+{
+    if (item.is_object()) {
+        if (parent.ends_with("/data/stages") || parent.ends_with("/configuration/stages")) {
+            if (item.contains("inline") && item.at("inline").is_object())
+                return "@" + escape(item.at("inline").value("id", "default"));
+            if (item.contains("slotId") && item.at("slotId").is_string())
+                return "@" + escape(item.at("slotId").get<std::string>());
+        }
+        if (parent.ends_with("/slotClaims") && item.contains("placementId") &&
+            item.at("placementId").is_string())
+            return "@" + escape(item.at("placementId").get<std::string>());
+        if (item.contains("id") && item.at("id").is_string() &&
+            !item.at("id").get<std::string>().empty())
+            return "@" + escape(item.at("id").get<std::string>());
+    }
+    return std::to_string(index);
+}
+
 void visit(const Json& value, std::string path, const Json& localization,
            std::map<std::string, Message>& messages)
 {
@@ -130,12 +149,7 @@ void visit(const Json& value, std::string path, const Json& localization,
     } else if (value.is_array()) {
         for (std::size_t i = 0; i < value.size(); ++i) {
             const auto& child = value.at(i);
-            const auto token = child.is_object() && child.contains("id") &&
-                                       child["id"].is_string() &&
-                                       !child["id"].get<std::string>().empty()
-                                   ? "@" + escape(child["id"].get<std::string>())
-                                   : std::to_string(i);
-            visit(child, path + "/" + token, localization, messages);
+            visit(child, path + "/" + array_token(child, i, path), localization, messages);
         }
     }
 }
@@ -224,14 +238,6 @@ std::string named_stable_id(const Json& project, std::string_view key)
             return stable_id;
     }
     throw std::runtime_error("Named Message '" + std::string(key) + "' was not admitted.");
-}
-
-std::string array_token(const Json& item, std::size_t index)
-{
-    return item.is_object() && item.contains("id") && item.at("id").is_string() &&
-                   !item.at("id").get<std::string>().empty()
-               ? "@" + escape(item.at("id").get<std::string>())
-               : std::to_string(index);
 }
 
 std::size_t utf16_to_byte(std::string_view source, std::size_t units)
@@ -691,7 +697,32 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
             register_record(object(record, "data"),
                             std::string("/").append(family) + "/" + escape(id) + "/data",
                             localization, messages);
-    if (!focused) {
+    if (focused) {
+        for (const auto& [id, record] : object(project, "rooms").items()) {
+            Json resolved;
+            if (record.contains("archetype") && !record.at("archetype").is_null()) {
+                const auto effective =
+                    authoring::validate_archetype_owner("rooms", record.dump(), record_resolver);
+                if (!effective.accepted || effective.effective_json.empty())
+                    throw std::runtime_error(
+                        "Admitted Room archetype could not be lowered at /rooms/" + escape(id));
+                resolved = Json::parse(effective.effective_json);
+            }
+            const auto& data =
+                resolved.is_object() ? object(resolved, "data") : object(record, "data");
+            const auto& mounts = array(data, "stages");
+            for (const auto& mount : mounts) {
+                const auto local = mount.contains("inline")
+                                       ? mount.at("inline").at("id").get<std::string>()
+                                       : mount.at("slotId").get<std::string>();
+                const auto path = "/rooms/" + escape(id) + "/data/stages/@" + escape(local);
+                if (mount.contains("inline"))
+                    visit(mount.at("inline"), path + "/inline", localization, messages);
+                if (mount.contains("slotClaims"))
+                    visit(mount.at("slotClaims"), path + "/slotClaims", localization, messages);
+            }
+        }
+    } else {
         for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",
                                    "verbs", "interactions", "maps"}) {
             for (const auto& [id, record] : object(project, family).items()) {
@@ -866,7 +897,7 @@ NativeMessageProjection lower_authoring_messages(const Json& project, bool focus
                     collect_text(child, path + "/" + escape(key));
             } else if (value.is_array()) {
                 for (std::size_t i = 0; i < value.size(); ++i)
-                    collect_text(value.at(i), path + "/" + array_token(value.at(i), i));
+                    collect_text(value.at(i), path + "/" + array_token(value.at(i), i, path));
             }
         };
     for (const auto* family : {"characters", "rooms", "interactables", "dialogues", "scenes",

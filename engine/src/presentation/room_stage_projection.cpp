@@ -161,10 +161,8 @@ std::optional<StageNodeId> hotspot_node_id(const compiled::InteractableHotspotRe
                 using T = std::decay_t<decltype(occurrence)>;
                 if constexpr (std::is_same_v<T, RoomInteractableEntryId>)
                     return stage_semantic_node("interactable-entry", occurrence);
-                else if constexpr (std::is_same_v<T, DynamicRoomInteractableOccurrenceId>)
-                    return stage_semantic_node("interactable-dynamic", occurrence.interactable);
                 else
-                    return stage_semantic_node("interactable-fallback", occurrence.interactable);
+                    return stage_semantic_node("interactable-dynamic", occurrence.interactable);
             },
             *hotspot.interactable_occurrence);
     if (hotspot.interactable_placement)
@@ -558,31 +556,6 @@ Stage lower_room(const RoomStageCatalog& catalog, const RoomStageSource& room, b
         bind_material_parameters(node, source.publication, entry.material_owner,
                                  stage_interactable_material(entry));
         if (definition) {
-            const auto append = [&](const compiled::InteractableHotspotBehavior& hotspot,
-                                    const compiled::RectHotspotShape* shape) {
-                const auto resolved =
-                    std::ranges::find_if(source.publication.hotspots, [&](const auto& candidate) {
-                        const auto* ref =
-                            std::get_if<compiled::InteractableHotspotRef>(&candidate.ref);
-                        return ref && ref->interactable == entry.interactable &&
-                               ref->hotspot_id == hotspot.id &&
-                               candidate.interactable_occurrence == entry.occurrence;
-                    });
-                const bool admits = exploration && entry.visible && entry.enabled &&
-                                    resolved != source.publication.hotspots.end() &&
-                                    resolved->condition_eligible && resolved->target_available;
-                add_region(node, hotspot.id, shape, bounds, hotspot.input_order, admits,
-                           !shape && resolved != source.publication.hotspots.end()
-                               ? resolved->source_image
-                               : std::nullopt);
-            };
-            if (const auto* alpha =
-                    std::get_if<compiled::VisualAlphaHotspots>(&definition->hotspots))
-                append(alpha->hotspot, nullptr);
-            else if (const auto* custom =
-                         std::get_if<compiled::CustomInteractableHotspots>(&definition->hotspots))
-                for (const auto& hotspot : custom->hotspots)
-                    append(hotspot, &hotspot.shape);
             for (const auto& region : definition->input_regions) {
                 if (definition->mesh ||
                     !std::holds_alternative<compiled::RectHotspotShape>(region.shape))
@@ -688,6 +661,13 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> selectors;
     std::map<StageNodeKey, StageSemanticBinding> bindings;
     std::map<StageNodeKey, const StageDesiredState*> inherited_cameras;
+    struct RegionBinding {
+        StageNodeKey node;
+        InputRegionId region;
+        std::optional<compiled::ResolvedHotspotTarget> target;
+        bool admits_input;
+    };
+    std::vector<RegionBinding> region_bindings;
     for (const auto& room : rooms) {
         const auto* current = std::get_if<CurrentRoomPresentationOwner>(&room.owner);
         const bool exploration = current != nullptr && room.output_visible;
@@ -701,9 +681,9 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 {Diagnostic{.code = "spatial.invalid_room_owner",
                             .message = "Room Stage requires its Current Room or Scene invocation "
                                        "owner and Room definition"}});
-        const auto configured =
-            room.room ? authored.room_mounts.find(*room.room) : authored.room_mounts.end();
-        if (room.mounts.empty() && configured == authored.room_mounts.end()) {
+        const auto* configured =
+            room.room ? room_configuration_mounts(authored, *room.room, room.definition) : nullptr;
+        if (room.mounts.empty() && !configured) {
             auto stage = lower_room(catalog, room, exploration);
             StageMountKey key{room.owner, identifier<StageMountSlotId>("default")};
             for (const auto& overlay : room.inherited_overlays)
@@ -799,9 +779,44 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             mounts.push_back({key, stage.id});
             resolved.emplace(std::move(key), std::move(stage));
         } else {
-            const auto& slots = room.mounts.empty() ? configured->second : room.mounts;
+            const auto& slots = room.mounts.empty() ? *configured : room.mounts;
             for (const auto& mount : slots) {
-                auto key = normalize_room_stage_mount(authored, room.owner, mount.slot);
+                auto key = normalize_configured_room_mount(authored, room.owner, mount);
+                if (room.room) {
+                    for (const auto& binding : mount.region_bindings) {
+                        auto target = std::visit(
+                            [&](const auto& value)
+                                -> std::optional<compiled::ResolvedHotspotTarget> {
+                                using T = std::decay_t<decltype(value)>;
+                                if constexpr (std::is_same_v<T, compiled::NoHotspotTarget>)
+                                    return std::nullopt;
+                                else if constexpr (std::is_same_v<
+                                                       T, compiled::HotspotOwnerFeatureTarget>)
+                                    return compiled::InteractionSubject{
+                                        compiled::FeatureInteractionSubject{
+                                            RoomFeatureRef{*room.room, value.feature_id}}};
+                                else if constexpr (std::is_same_v<T,
+                                                                  compiled::HotspotSubjectTarget>)
+                                    return value.subject;
+                                else
+                                    return compiled::RoomExitRef{*room.room, value.exit_id};
+                            },
+                            binding.target);
+                        bool admits = exploration && target.has_value();
+                        if (admits)
+                            if (const auto* subject =
+                                    std::get_if<compiled::InteractionSubject>(&*target)) {
+                                const auto policy =
+                                    std::ranges::find(room.reachability, *subject,
+                                                      &ResolvedSubjectReachability::subject);
+                                admits = policy != room.reachability.end() &&
+                                         !std::holds_alternative<compiled::VisualOnlyReachability>(
+                                             policy->policy);
+                            }
+                        region_bindings.push_back(
+                            {{key, binding.node}, binding.region, std::move(target), admits});
+                    }
+                }
                 if (key.owner != room.owner)
                     mount_aliases[key].push_back({room.owner, mount.slot});
                 for (const auto& overlay : room.inherited_overlays)
@@ -814,8 +829,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                 const auto draft =
                     std::ranges::find(room.stage_drafts, mount.slot, &RoomStageResolveDraft::slot);
                 const auto committed_mount =
-                    room.room ? std::optional{normalize_room_stage_mount(
-                                    authored, RoomPresentationOwner{*room.room}, mount.slot)}
+                    room.room ? std::optional{normalize_configured_room_mount(
+                                    authored, RoomPresentationOwner{*room.room}, mount)}
                               : std::nullopt;
                 const auto committed_drop =
                     [&](const ResolvedRoomInteractable& state) -> const StageRootDropPlacement* {
@@ -828,13 +843,104 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                     std::ranges::any_of(room.presentation.stage_drops, [&](const auto& state) {
                         return committed_drop(state) != nullptr;
                     });
+                const bool primary_mount = &mount == &slots.front();
                 if (!exploration || !room.output_visible || mount.camera || has_drops ||
                     !mount.slot_claims.empty() || draft != room.stage_drafts.end() ||
+                    primary_mount ||
                     std::holds_alternative<ContinuousStagePresentationOwner>(key.owner)) {
                     const auto found = authored.stages.find(mount.stage);
                     if (found == authored.stages.end())
                         continue;
                     auto stage = found->second;
+                    // Scene/Dialogue-scoped desired occurrences are not part of
+                    // the authored Stage. Project them into the primary Canvas
+                    // without mutating the Stage definition or duplicating its
+                    // claimed Interactables and cast.
+                    if (primary_mount && stage.space == StageSpace::Canvas2D) {
+                        PresentationLoweringDraft overlay = room.presentation;
+                        overlay.interactables.clear();
+                        overlay.stage_drops.clear();
+                        std::erase_if(overlay.actors, [](const auto& actor) {
+                            return actor.room_placement.has_value();
+                        });
+                        std::erase_if(overlay.props,
+                                      [](const auto& prop) { return prop.placement.has_value(); });
+                        if (!room.background_override)
+                            overlay.background.reset();
+                        RoomStageGeometry no_geometry{};
+                        // The view is borrowed; construct a separate source for
+                        // the temporary, already resolved override draft.
+                        const RoomStageSource source{
+                            room.owner, room.room,           room.definition, overlay,     {},
+                            {},         room.output_visible, room.origins,    &no_geometry};
+                        auto projected = lower_room(catalog, source, false);
+                        for (auto& node : projected.nodes) {
+                            if (node.id.text() == "camera")
+                                continue;
+                            if (node.id.text() == "background") {
+                                if (!room.background_override)
+                                    continue;
+                                const auto hide_background =
+                                    [&](const auto& self, std::vector<StageNode>& nodes) -> void {
+                                    for (auto& authored_node : nodes) {
+                                        if (authored_node.canvas.plane ==
+                                            PresentationPlane::WorldBackground)
+                                            authored_node.visible = false;
+                                        self(self, authored_node.children);
+                                    }
+                                };
+                                hide_background(hide_background, stage.nodes);
+                                node.id = identifier<StageNodeId>("desired-background");
+                            }
+                            if (std::ranges::any_of(stage.nodes, [&](const auto& existing) {
+                                    return existing.id == node.id;
+                                }))
+                                return Result<StageOccurrences, Diagnostics>::failure(
+                                    {Diagnostic{.code = "spatial.overlay_node_collision",
+                                                .message = "Desired occurrence conflicts with an "
+                                                           "authored Stage node"}});
+                            stage.nodes.push_back(std::move(node));
+                        }
+                        for (const auto& actor : overlay.actors) {
+                            const auto address = stage_actor_address(actor.key);
+                            bindings.emplace(StageNodeKey{key, address},
+                                             StageCharacterBinding{actor.key, actor.character,
+                                                                   actor.profile,
+                                                                   actor.room_placement});
+                            for (const auto& layer : actor.layers)
+                                if (actor.material_owner && layer.material) {
+                                    const auto occurrence =
+                                        stage_actor_material(actor.key, layer.id);
+                                    selectors[{key, occurrence.address}].push_back(
+                                        {*actor.material_owner, occurrence});
+                                }
+                        }
+                        for (const auto& prop : overlay.props) {
+                            const auto occurrence = stage_prop_material(prop.key);
+                            bindings.emplace(StageNodeKey{key, occurrence.address},
+                                             StagePropBinding{});
+                            if (prop.material)
+                                selectors[{key, occurrence.address}].push_back(
+                                    {prop.owner, occurrence});
+                        }
+                        for (const auto& environment : overlay.environments) {
+                            const auto occurrence =
+                                stage_environment_material(environment.instance);
+                            bindings.emplace(StageNodeKey{key, occurrence.address},
+                                             environment.instance);
+                            selectors[{key, occurrence.address}].push_back(
+                                {environment.owner, occurrence});
+                        }
+                        if (room.background_override && overlay.background &&
+                            overlay.background->material && overlay.background->material_owner) {
+                            const StageNodeKey actual{
+                                key, {{}, {identifier<StageNodeId>("desired-background")}}};
+                            const auto occurrence = stage_background_material();
+                            aliases.emplace(StageNodeKey{key, occurrence.address}, actual);
+                            selectors[actual].push_back(
+                                {*overlay.background->material_owner, occurrence});
+                        }
+                    }
                     std::vector<const ResolvedRoomInteractable*> drops;
                     for (const auto& state : room.presentation.stage_drops)
                         drops.push_back(&state);
@@ -925,23 +1031,12 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                 input = lower_interactable_input_region(region, *node.canvas_bounds,
                                                                         admits, stage.space);
                             if (input) {
+                                if (!input->cursor)
+                                    input->cursor = definition->cursor;
                                 if (target != room.region_targets.end())
                                     input->target = target->target;
                                 node.attachments.emplace_back(std::move(*input));
                             }
-                        }
-                        if (node.canvas_bounds && stage.space == StageSpace::Canvas2D) {
-                            if (const auto* alpha = std::get_if<compiled::VisualAlphaHotspots>(
-                                    &definition->hotspots))
-                                add_region(node, alpha->hotspot.id, nullptr, *node.canvas_bounds,
-                                           alpha->hotspot.input_order, eligible(alpha->hotspot.id));
-                            else if (const auto* custom =
-                                         std::get_if<compiled::CustomInteractableHotspots>(
-                                             &definition->hotspots))
-                                for (const auto& hotspot : custom->hotspots)
-                                    add_region(node, hotspot.id, &hotspot.shape,
-                                               *node.canvas_bounds, hotspot.input_order,
-                                               eligible(hotspot.id));
                         }
                         const StageNodeKey node_key{key, {{}, {node.id}}};
                         if (std::ranges::any_of(stage.nodes, [&](const auto& existing) {
@@ -1053,6 +1148,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                                                region, bounds, admits, stage.space);
                                         if (target != room.region_targets.end())
                                             input.target = target->target;
+                                        if (!input.cursor)
+                                            input.cursor = definition->cursor;
                                         node.attachments.emplace_back(std::move(input));
                                     }
                                 const auto actual = address(node.id);
@@ -1112,8 +1209,11 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         lower_claims(*room.room, mount, room.presentation, true);
                     if (std::holds_alternative<ContinuousStagePresentationOwner>(key.owner))
                         for (const auto& sibling : room.shared_rooms)
-                            if (const auto* participant =
-                                    find_continuous_room_mount(authored, sibling.room, stage.id))
+                            if (const auto* participant = find_configured_continuous_mount(
+                                    authored,
+                                    room_configuration_mounts(authored, sibling.room,
+                                                              sibling.configuration),
+                                    stage.id))
                                 lower_claims(sibling.room, *participant, sibling.presentation,
                                              false);
                     for (const auto& cast : room.stage_cast) {
@@ -1142,6 +1242,8 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                         if (world)
                             node.transform.scale.y *= -1;
                         node.canvas = anchor->canvas;
+                        for (auto& child : node.children)
+                            child.canvas = anchor->canvas;
                         auto path = cast.node;
                         path.push_back(node.id);
                         const StageNodeKey actual{key, {{}, path}};
@@ -1261,6 +1363,39 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                                               room.desired_transforms);
                                 }
                                 primary_viewport = false;
+                                if (primary_mount && room.camera_override &&
+                                    room.presentation.camera &&
+                                    stage.space == StageSpace::Canvas2D &&
+                                    output.camera.composition_instances.empty()) {
+                                    auto* nodes = &stage.nodes;
+                                    StageNode* selected = nullptr;
+                                    for (const auto& id : output.camera.terminal) {
+                                        const auto it =
+                                            std::ranges::find(*nodes, id, &StageNode::id);
+                                        if (it == nodes->end()) {
+                                            selected = nullptr;
+                                            break;
+                                        }
+                                        selected = &*it;
+                                        nodes = &selected->children;
+                                    }
+                                    if (selected && output.camera.terminal.size() == 1) {
+                                        const auto& space = room.presentation.camera->space;
+                                        const auto view = resolve_canvas_camera_view(
+                                            space, room.presentation.camera->view);
+                                        selected->transform.position = {
+                                            static_cast<float>(view.center.x - space.size.x / 2),
+                                            static_cast<float>(view.center.y - space.size.y / 2),
+                                            0};
+                                        selected->transform.rotation = euler_yxz_degrees(
+                                            {0, 0, static_cast<float>(view.rotation_degrees)});
+                                        for (auto& attachment : selected->attachments)
+                                            if (auto* lens = std::get_if<Camera>(&attachment))
+                                                if (auto* canvas =
+                                                        std::get_if<Canvas2D>(&lens->projection))
+                                                    canvas->zoom = static_cast<float>(view.zoom);
+                                    }
+                                }
                             }
                             viewport->admits_input =
                                 viewport->admits_input && exploration && room.output_visible;
@@ -1279,6 +1414,12 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
     auto candidate =
         previous.prepare_with_composition_inputs(authored, mounts, resolved, mounted_inputs);
     if (candidate) {
+        for (auto& binding : region_bindings)
+            if (!candidate.value_if()->bind_region_target(
+                    binding.node, binding.region, std::move(binding.target), binding.admits_input))
+                return Result<StageOccurrences, Diagnostics>::failure({Diagnostic{
+                    .code = "spatial.invalid_region_binding",
+                    .message = "Room binding does not identify a mounted neutral Input Region"}});
         for (const auto& [camera, desired] : inherited_cameras) {
             auto preserved = candidate.value_if()->inherit_camera_position(
                 previous, camera, desired ? *desired : previous.snapshot().desired);
