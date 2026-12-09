@@ -153,7 +153,7 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
 | Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification using the Debug runtime described below; final revision repeat pending |
 | Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM build pending |
-| Matched-host historical/candidate performance | Fresh historical leg complete; clean candidate trials and matched gates pending (see below) |
+| Matched-host historical/candidate performance | Passed: all 18 candidate trials and all 12 historical trials complete; timing and spatial counter gates green (see below) |
 
 The CI run at the cutover revision (`48227793422`) exposed a persisted
 validation-cache contributor allowlist regression. Stage and Composition
@@ -222,8 +222,33 @@ Additional local qualification (2026-12-09, Debian 12):
   (static) and 60.580/94.287 ms (active). Manifest, packages, raw samples
   and report build identities are retained in
   `build/reports/spatial-736-historical-matched`. The original historical
-  toolchain does not emit the later spatial counters. Candidate timing
-  and counter qualification remains pending.
+  toolchain does not emit the later spatial counters.
+- Matched candidate passed at clean runtime revision
+  `756c4290d77037463c20b64803d14d71076ae99f`. The benchmark-only fixture
+  generator at `63d96a35a` removes the retired Room `presentationSpace`
+  key from the stagger workload; no runtime source was changed by that
+  commit. The first preparation attempt failed closed on that key; the
+  retry generated all three packages from the same clean-built CLI and
+  benchmark binaries. Host, compiler, graphics and fixed-step workload
+  metadata matched the historical leg. No compilation or qualification
+  runs overlapped the timing trials. Full manifest and raw reports:
+  `build/reports/spatial-736-candidate-matched-retry`;
+  `room-stage-gates.json` records `passed: true` with no failures.
+
+  | Workload | Candidate package SHA-256 | p50/p95 (ms) |
+  | --- | --- | --- |
+  | Static | `2d370c48908c7c6930c1d60328623e1497f7fb06f274df36590b3c9ba17c7009` | 58.153 / 90.959 |
+  | Active | `f33d777278af9d735eba8e7cd15996338223f2e73bc55bf587ad4f05788de567` | 59.176 / 92.576 |
+  | Motion | `777159607f1fca03c934eeba875b9f3f1678831181e8d22909f539628155ae9b` | Counter-only gate |
+
+  Static p50/p95 improved 2.34% / 2.70%; active improved 2.32% /
+  1.81%. All three diagnostic workloads had 0 depth allocations, at
+  most 1 color allocation and 4 passes. Static unchanged structure
+  and batch rebuild maxima were both 0. The motion workload merged
+  at least 63 quads in every measured frame. All candidate and historical
+  report build identities record `tracked_source_dirty: false`.
+  These are software OpenGL/Xvfb matched-host results, not discrete-GPU
+  performance measurements.
 
 The preliminary CLI inspection used an older binary reporting revision
 `cd668349084c63a7e2e48a94771ea4f5570e0391`. It revealed that the authoring
