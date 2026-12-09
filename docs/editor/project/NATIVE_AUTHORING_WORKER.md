@@ -40,6 +40,11 @@ Lua/RML/RCSS; shader Material compiler evidence is invalidated when those bytes 
 Editor Project sessions import the saved clean ledger read-only and never acquire its writer lease
 or run saved-cache maintenance, including on Save and shutdown. Public CLI validation and its
 resident daemon remain the saved-ledger publishers.
+Saved downstream projection evidence carries its own exact authored-source generation
+(`projectionSources`), independent of the semantic result and Compiled Project generations.
+Idle semantic maintenance cannot advance this proof. Only an exact generation match or a
+proved label-only change may retain those external inputs. Older ledgers without the proof
+rebuild those inputs while independently keyed font and shader evidence remains eligible for reuse.
 
 The native working-validation seam is the production validation route:
 `workingValidationProjection` on the authoring addon publishes an acknowledged,
@@ -65,6 +70,13 @@ renderer revision supersedes the older pass; unchanged revisions retry once and 
 repeated drift. Native observations consumed by validation are retained for renderer reconciliation.
 The Electron quit guard awaits the validation child's graceful shutdown or bounded termination;
 `node editor/scripts/certify-working-validation-quit.mjs` certifies this with an unresponsive child.
+
+Run `node editor/scripts/certify-native-unified-validation-parity.mjs` with a matching counter-enabled
+CLI, authoring addon and built authoring worker. This uses disposable Feature Lab and spatial
+Projects, an independently saved CLI oracle, and a real main-process controller. On Linux it
+requires `strace` to observe working-child attempts to open the saved writer lease. Physical
+runtime preparation verifies absent shader include candidates as negative dependencies, not as
+package source files.
 
 The host-only Node-API Project adapter lives in
 `tools/project_authoring/authoring_node_addon.cpp`. It owns the current
