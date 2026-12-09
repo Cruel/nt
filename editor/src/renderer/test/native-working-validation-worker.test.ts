@@ -37,6 +37,18 @@ process.stdin.on('data', (chunk) => {
       process.stdout.write(header);
       continue;
     }
+    if (request.targetProjectionId === 'response-limit') {
+      const payload = Buffer.from(JSON.stringify({
+        protocolVersion: 1, requestId: request.requestId, status: 'error',
+        acknowledgedProjectionId: null, diagnostics: [],
+        error: 'editor.native-validation.payload-too-large',
+      }));
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(payload.length);
+      process.stdout.write(header);
+      process.stdout.write(payload, () => process.exit(2));
+      continue;
+    }
     if (request.baseProjectionId !== null && request.baseProjectionId !== acknowledged) {
       reply(request, 'resync-required', acknowledged);
       continue;
@@ -171,4 +183,24 @@ describe('persistent working validation transport', () => {
       'closed',
     );
   });
+
+  it.each(['request-limit', 'oversized', 'response-limit'])(
+    'preserves the payload limit diagnostic and resynchronizes after %s',
+    async (fault) => {
+      const transport = worker();
+      try {
+        await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+        const text = fault === 'request-limit' ? 'x'.repeat(32 * 1024 * 1024) : 'new';
+        await expect(
+          transport.validate(projection(fault, 2, text, 'new'), true),
+        ).rejects.toMatchObject({ code: 'editor.native-validation.payload-too-large' });
+        expect(
+          (await request(transport.validate(projection('restart', 3, 'new', 'new'), true)))
+            .baseProjectionId,
+        ).toBeNull();
+      } finally {
+        await transport.close();
+      }
+    },
+  );
 });

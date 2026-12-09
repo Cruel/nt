@@ -18,6 +18,7 @@ import {
   useNativeProjectDiagnostics,
   useNativeValidationChecking,
   beginExplicitNativeValidation,
+  failNativeProjectValidation,
 } from '../project/native-project-diagnostics';
 
 const session = '72ed9703-dfa9-4cb1-a68b-f7fdc13ae938';
@@ -29,6 +30,28 @@ afterEach(() => {
 });
 
 describe('native validation findings during edits', () => {
+  it('settles an admission failure without trusting it for another Project or projection', async () => {
+    const project = toJsonValue(createAuthoringProject());
+    useProjectStore.getState().loadProjectDocument({
+      document: project,
+      savedDocument: project,
+      projectPath: '/tmp/unavailable-validation',
+      projectFilePath: '/tmp/unavailable-validation/project.yaml',
+      projectSessionId: session,
+      nativeSession: true,
+    });
+    useCommandStore.getState().enableNativeCommandMode(0);
+    useCommandStore.setState({ nativeWorkingRevision: null });
+    failNativeProjectValidation('Native admission failed');
+    expect(currentNativeValidationStatus()).toBe('failed');
+    expect(nativeProjectDiagnosticsSettled()).toBe(true);
+    expect(nativeProjectDiagnosticsReady()).toBe(false);
+    expect(currentNativeProjectDiagnostics()[0]?.message).toBe('Native admission failed');
+    useProjectStore.getState().clearProject();
+    expect(currentNativeValidationStatus()).toBe('superseded');
+    expect(currentNativeProjectDiagnostics()).toEqual([]);
+  });
+
   it('publishes acknowledged Stage 1, retains only old downstream findings, and checks quietly', async () => {
     const project = toJsonValue(createAuthoringProject());
     useProjectStore.getState().loadProjectDocument({

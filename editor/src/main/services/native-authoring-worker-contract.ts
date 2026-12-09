@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationFailureCodeSchema } from './working-validation-error';
 import {
   compositionPreviewInputsSchema,
   previewDisplayPreferenceSchema,
@@ -634,6 +635,7 @@ export const nativeAuthoringEventSchema = z.discriminatedUnion('type', [
       ...base,
       type: z.literal('requestFailure'),
       requestId: z.number().int().positive(),
+      code: workingValidationFailureCodeSchema,
       error: z.string(),
     })
     .strict(),

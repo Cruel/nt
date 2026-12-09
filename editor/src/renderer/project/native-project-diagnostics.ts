@@ -30,6 +30,25 @@ function identity() {
   };
 }
 
+// Unavailable admission is still scoped to a particular open Project and
+// renderer generation; a null acknowledged identity is not a global identity.
+function validationKey(current = identity()): string {
+  if (current) return JSON.stringify(current);
+  const project = useProjectStore.getState();
+  const commands = useCommandStore.getState();
+  return JSON.stringify({
+    unavailable: true,
+    instance: project.projectInstanceId,
+    session: project.projectSessionId,
+    projection: project.projectRevision,
+    commandSession: commands.nativeProjectSessionId,
+    revision: commands.nativeWorkingRevision,
+    commandProjection: commands.nativeProjectionRevision,
+    mutationPending: commands.nativeMutationPending,
+    mutationFailure: commands.nativeMutationFailure,
+  });
+}
+
 const EMPTY_DIAGNOSTICS: ToolDiagnostic[] = [];
 let requested = '';
 let diagnostics: ToolDiagnostic[] = [];
@@ -56,7 +75,7 @@ export function currentNativeProjectDiagnostics(): ToolDiagnostic[] {
   // instead shows its own diagnostic once refresh has observed the failure.
   if (!project.projectInstanceId || project.projectInstanceId !== visibleInstance)
     return EMPTY_DIAGNOSTICS;
-  if (commands.nativeMutationFailure && requested !== 'null') return EMPTY_DIAGNOSTICS;
+  if (commands.nativeMutationFailure && requested !== validationKey(null)) return EMPTY_DIAGNOSTICS;
   return diagnostics;
 }
 
@@ -65,8 +84,13 @@ export function nativeProjectDiagnosticsReady(): boolean {
 }
 
 export function currentNativeValidationStatus(): NativeValidationStatus {
-  return identity() !== null && requested === JSON.stringify(identity())
-    ? validationStatus
+  const current = identity();
+  if (requested !== validationKey(current)) return 'superseded';
+  if (current) return validationStatus;
+  return validationStatus === 'failed' &&
+    visibleInstance !== null &&
+    visibleInstance === useProjectStore.getState().projectInstanceId
+    ? 'failed'
     : 'superseded';
 }
 
@@ -156,7 +180,7 @@ export function failNativeProjectValidation(
   code = 'editor.native-validation.failed',
 ): void {
   generation++;
-  requested = JSON.stringify(identity());
+  requested = validationKey();
   validationStatus = 'failed';
   pending = null;
   stopChecking();
@@ -178,7 +202,7 @@ export function failNativeProjectValidation(
 /** Native validation is read-only and pinned to both session and renderer projection. */
 export function refreshNativeProjectDiagnostics(force = false): Promise<NativeValidationStatus> {
   const current = identity();
-  const key = JSON.stringify(current);
+  const key = validationKey(current);
   if (!force && key === requested) return pending ?? Promise.resolve(validationStatus);
   requested = key;
   validationStatus = current ? 'pending' : 'superseded';

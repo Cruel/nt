@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "working_validation_error.hpp"
 #include "validation_work_instrumentation.hpp"
 #include "property_semantics.hpp"
 #include "character_archetype_semantics.hpp"
@@ -1886,13 +1887,16 @@ std::string ProjectSession::working_validation_projection(std::uint64_t expected
     }
     if (validated.valid) {
         const auto prepared = prepare_complete_working(expected_revision, {}, true, true);
-        if (!prepared.accepted)
+        if (!prepared.accepted) {
+            if (prepared.source_conflict)
+                throw WorkingValidationSourceConflict(prepared.error);
             throw std::runtime_error(prepared.error);
+        }
         project = Json::parse(prepared.complete_project_json);
         entrypoint = project.contains("entrypoint") && !project.at("entrypoint").is_null();
         const auto exact = working_validation_exact_revisions();
         if (!exact)
-            throw std::runtime_error("Working validation source proof unavailable.");
+            throw WorkingValidationSourceConflict("Working validation source proof unavailable.");
         revisions = *exact;
         const auto add_yaml = [&](const RoomSession& record) {
             if (!record.snapshot().dirty)
@@ -1926,10 +1930,12 @@ std::string ProjectSession::working_validation_projection(std::uint64_t expected
         if (!fence_observed_sources()) {
             const auto observed = observe_sources();
             if (!observed.authoritative || working_validation_exact_revisions() != exact)
-                throw std::runtime_error("Working validation sources changed during projection.");
+                throw WorkingValidationSourceConflict(
+                    "Working validation sources changed during projection.");
         }
         if (expected_revision != working_revision_)
-            throw std::runtime_error("Working validation sources changed during projection.");
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed during projection.");
         working_validation_admission_ =
             WorkingValidationAdmission{expected_revision,
                                        *exact,
@@ -1987,23 +1993,40 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
         // subsequently undone (ABA). Let the caller readmit and retry.
         if (epoch != 0 &&
             (!fenced || !source_watcher_proof_available() || source_watch_epoch() != epoch))
-            throw std::runtime_error("Working validation sources changed before publication.");
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed before publication.");
         if (!fenced) {
             const auto observed = observe_sources();
             if (!observed.authoritative)
-                throw std::runtime_error("Working diagnostic source proof unavailable.");
+                throw WorkingValidationSourceConflict(
+                    "Working diagnostic source proof unavailable.");
         }
         const auto current = working_validation_exact_revisions();
         if (!current || *current != working_validation_admission_->saved_revisions)
-            throw std::runtime_error("Working validation sources changed before publication.");
+            throw WorkingValidationSourceConflict(
+                "Working validation sources changed before publication.");
     };
     check_admission();
     const auto before = verified_source_revisions();
     if (!before)
-        throw std::runtime_error("Working diagnostic source proof unavailable.");
+        throw WorkingValidationSourceConflict("Working diagnostic source proof unavailable.");
+    resolve_working_diagnostic_locations(diagnostics, *before, false);
+    check_admission();
+    if (expected_revision != working_revision_)
+        throw std::runtime_error("Working diagnostic revision advanced.");
+    return diagnostics;
+}
+
+void ProjectSession::resolve_working_diagnostic_locations(
+    std::vector<Diagnostic>& diagnostics, const std::map<std::string, std::string>& before,
+    bool only_unlocated_working)
+{
     std::map<std::string, YamlSourceResult> yaml;
-    const auto staged_layouts = staged_layout_text_sources();
+    const auto staged_layouts = only_unlocated_working ? std::map<std::string, std::string>{}
+                                                       : staged_layout_text_sources();
     for (auto& issue : diagnostics) {
+        if (only_unlocated_working && (issue.line || issue.column))
+            continue;
         std::string relative = issue.source_path;
         if (relative.starts_with("project:/"))
             relative.erase(0, 9);
@@ -2011,7 +2034,7 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
                               : issue.path.starts_with('/')       ? issue.path.substr(1)
                                                                   : issue.path;
         if (relative.empty() &&
-            (before->contains(physical) || text_source_overlays_.contains(physical) ||
+            (before.contains(physical) || text_source_overlays_.contains(physical) ||
              shader_overlays_.contains(physical) || staged_layouts.contains(physical)))
             relative = physical;
         std::string owner, local = issue.path;
@@ -2064,13 +2087,22 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
                         break;
                     }
                 owner = fragment;
-                if (relative.empty())
+                if (relative.empty() || (only_unlocated_working && relative == "i18n/project.yaml"))
                     relative = fragment;
             } else if (relative.empty() && family != "compiler" && family != "shaders" &&
                        family != "") {
                 owner = "project";
                 relative = "project.yaml";
             }
+        }
+        if (only_unlocated_working) {
+            const auto record = records_.find(owner);
+            const bool dirty_yaml = relative == "project.yaml" ? source_->snapshot().dirty
+                                    : record != records_.end()
+                                        ? record->second->snapshot().dirty
+                                        : text_source_overlays_.contains(relative);
+            if (!dirty_yaml)
+                continue;
         }
         // Inline source diagnostics already carry semantic owner pointers;
         // their virtual path is never a navigable physical file.
@@ -2092,7 +2124,7 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
             issue.column.reset();
             continue;
         }
-        issue.source_path = "project:/" + relative;
+        issue.source_path = only_unlocated_working ? relative : "project:/" + relative;
         const bool overlay = text_source_overlays_.contains(relative) ||
                              shader_overlays_.contains(relative) ||
                              staged_layouts.contains(relative);
@@ -2107,7 +2139,7 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
             continue;
         }
         if (!relative.ends_with(".yaml")) {
-            if (!overlay && (!before->contains(relative) || before->at(relative) == "absent")) {
+            if (!overlay && (!before.contains(relative) || before.at(relative) == "absent")) {
                 issue.line.reset();
                 issue.column.reset();
             }
@@ -2175,10 +2207,6 @@ ProjectSession::locate_working_diagnostics(std::uint64_t expected_revision,
             nearest = end == std::string::npos ? "" : nearest.substr(0, end);
         }
     }
-    check_admission();
-    if (expected_revision != working_revision_)
-        throw std::runtime_error("Working diagnostic revision advanced.");
-    return diagnostics;
 }
 
 RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
@@ -3109,6 +3137,13 @@ RoomSessionSnapshot ProjectSession::validate_project(bool observed_at_entry,
             const auto split = pointer.rfind('/');
             pointer = split == std::string::npos ? "" : pointer.substr(0, split);
         }
+    }
+    // Stage 1 diagnostics must be navigable even when semantic errors make a
+    // detached downstream projection inadmissible. The ordinary validation
+    // publication fence below also covers this working YAML location pass.
+    if (editor_source_observation_ && !result.diagnostics.empty()) {
+        if (const auto* before = source_authority_->scoped_revisions_view())
+            resolve_working_diagnostic_locations(result.diagnostics, *before, true);
     }
     // Validation can be expensive for a cold Project. Confirm that its input
     // authority did not advance while we were building the diagnostic set.

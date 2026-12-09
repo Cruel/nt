@@ -4,6 +4,7 @@
 #include "tooling_native_project_localization.hpp"
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/source_authority.hpp"
+#include "../project_authoring/working_validation_error.hpp"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,12 @@ constexpr std::size_t max_response = 16u * 1024 * 1024;
 // including the nested shader compiler suppression scope, goes to null.
 class ProtocolOutput {
 public:
+    enum class WriteResult {
+        Written,
+        Oversized,
+        IoFailure
+    };
+
     ProtocolOutput()
     {
         std::fflush(stdout);
@@ -61,18 +68,20 @@ public:
     ProtocolOutput(const ProtocolOutput&) = delete;
     ProtocolOutput& operator=(const ProtocolOutput&) = delete;
 
-    bool write(const Json& response) const
+    WriteResult write(const Json& response) const
     {
         const auto bytes = response.dump();
         if (bytes.empty() || bytes.size() > max_response)
-            return false;
+            return WriteResult::Oversized;
         const auto size = static_cast<std::uint32_t>(bytes.size());
         const std::array<unsigned char, 4> header{
             static_cast<unsigned char>(size >> 24), static_cast<unsigned char>(size >> 16),
             static_cast<unsigned char>(size >> 8), static_cast<unsigned char>(size)};
         return std::fwrite(header.data(), 1, header.size(), stream_) == header.size() &&
-               std::fwrite(bytes.data(), 1, bytes.size(), stream_) == bytes.size() &&
-               std::fflush(stream_) == 0;
+                       std::fwrite(bytes.data(), 1, bytes.size(), stream_) == bytes.size() &&
+                       std::fflush(stream_) == 0
+                   ? WriteResult::Written
+                   : WriteResult::IoFailure;
     }
 
 private:
@@ -341,7 +350,8 @@ private:
         authoring::ScopedValidationWork measure(counts);
         Json physical = Json::object();
         if (!validate_native_downstream(cache_, source, options, result, counts, physical))
-            throw std::runtime_error("Working source generation could not be validated.");
+            throw authoring::WorkingValidationSourceGenerationUnproved(
+                "Working source generation could not be validated.");
     }
 
     fs::path root_;
@@ -385,13 +395,17 @@ int run_working_validation_worker()
         Json response;
         try {
             response = worker.handle(request);
+        } catch (const authoring::WorkingValidationSourceGenerationUnproved& error) {
+            response = worker.failed(request, error.code);
         } catch (const std::exception& error) {
             response = worker.failed(request, error.what());
         }
-        if (!output.write(response)) {
-            auto error = ack("", "error", {});
-            error["error"] = "editor.native-validation.payload-too-large";
-            (void)output.write(error);
+        const auto written = output.write(response);
+        if (written != ProtocolOutput::WriteResult::Written) {
+            if (written == ProtocolOutput::WriteResult::Oversized) {
+                auto error = worker.failed(request, "editor.native-validation.payload-too-large");
+                (void)output.write(error);
+            }
             return 2;
         }
     }

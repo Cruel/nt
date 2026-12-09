@@ -22,6 +22,7 @@ import type {
 } from '../../main/services/native-authoring-worker-contract';
 import { NativeEditorSessionController } from '../../main/services/native-editor-session-controller';
 import { NativeWorkingValidationWorker } from '../../main/services/native-working-validation-worker';
+import { WorkingValidationError } from '../../main/services/working-validation-error';
 import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
 import { projectFromNativeCompletePreparation } from '../../main/services/native-authoring-runtime-preparation';
 import { openNativeEditorProject } from '../../main/services/native-editor-project-open';
@@ -749,6 +750,24 @@ describe('native admission at the editor main Project lifecycle', () => {
         ],
       });
       expect(publish.mock.lastCall?.[0]).toEqual(failed);
+      expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
+      validate.mockRejectedValueOnce(
+        new WorkingValidationError(
+          'editor.native-validation.payload-too-large',
+          'Working validation request exceeds the protocol size limit.',
+        ),
+      );
+      const oversized = await test.controller.validate('one', 0, true, 17, publish);
+      expect(oversized).toMatchObject({
+        validationStatus: 'failed',
+        diagnostics: [
+          expect.objectContaining({
+            code: 'editor.native-validation.payload-too-large',
+            severity: 'error',
+          }),
+        ],
+      });
+      expect(publish.mock.lastCall?.[0]).toEqual(oversized);
       expect(test.locateWorkingDiagnostics).not.toHaveBeenCalled();
 
       const projection = await test.workingValidationProjection();
@@ -2129,7 +2148,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       const patched = await controller.applyRevisionedPatches(id, 0, [
         {
           op: 'replace',
-          path: '/rooms/active-text/data/background/asset',
+          path: '/rooms/active-text/data/stages/0/inline/nodes/2/visual/image',
           value: 'missing-review-asset',
         },
       ]);
@@ -2137,6 +2156,17 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       expect((await controller.currentWorkingProject(id)).rooms['active-text']?.data).toBeDefined();
       const invalid = await controller.validate(id, patched.workingRevision);
       expect(invalid.success).toBe(false);
+      expect(invalid.validationStatus).toBe('skipped-stage1');
+      const diagnostic = invalid.diagnostics.find(
+        (entry) =>
+          entry.severity === 'error' &&
+          entry.path.startsWith('/rooms/active-text/data/stages/0/inline/nodes/2/visual/image'),
+      );
+      expect(diagnostic).toMatchObject({
+        sourcePath: 'records/rooms/active-text.yaml',
+        line: expect.any(Number),
+        column: expect.any(Number),
+      });
       const strict = await controller.prepareRuntime(id, patched.workingRevision, 'glsl-330');
       expect(strict.status).toBe('blocked');
       if (strict.status !== 'blocked') throw new Error('Invalid runtime unexpectedly prepared.');
@@ -2151,7 +2181,7 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
       const { admitted } = await admitNativeSession(sessions, controller, root);
       expect(admitted.revision).toBeGreaterThan(0);
       expect(admitted.dirtyOwnerPaths).toEqual({
-        'rooms/active-text': ['/rooms/active-text/data/background/asset'],
+        'rooms/active-text': ['/rooms/active-text/data/stages'],
       });
       expect(controller.recoveredContentProject()?.rooms['active-text']?.data).toBeDefined();
       expect(
@@ -2173,8 +2203,8 @@ describe.skipIf(!nativeAddon)('real native worker admission of the editor Projec
     await writeFile(
       roomPath,
       (await readFile(roomPath, 'utf8')).replace(
-        'asset: pilot-room-backdrop',
-        'asset: missing-review-asset',
+        'image: pilot-room-backdrop',
+        'image: missing-review-asset',
       ),
     );
     const sessions = new ActiveProjectSessionService();

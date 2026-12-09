@@ -1,4 +1,5 @@
 #include "room_session.hpp"
+#include "working_validation_error.hpp"
 #include "validation_work_instrumentation.hpp"
 
 #include <node_api.h>
@@ -1348,6 +1349,9 @@ napi_value call(napi_env env, napi_callback_info info)
                                                        &session, known_diagnostics_generation)));
         }
         throw std::runtime_error("Unknown native Project operation.");
+    } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+        napi_throw_error(env, error.code, error.what());
+        return nullptr;
     } catch (const std::exception& error) {
         napi_throw_error(env, nullptr, error.what());
         return nullptr;

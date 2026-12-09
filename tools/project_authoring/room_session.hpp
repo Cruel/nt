@@ -383,6 +383,7 @@ public:
     }
     struct WorkingPreparation {
         bool accepted = false;
+        bool source_conflict = false;
         std::string error;
         std::uint64_t working_revision = 0;
         std::string project_json;
@@ -583,6 +584,9 @@ private:
     std::map<std::string, std::string> pending_editor_source_revisions_;
     struct ResidentSemanticGraph;
     std::optional<std::map<std::string, std::string>> working_validation_exact_revisions();
+    void resolve_working_diagnostic_locations(std::vector<Diagnostic>& diagnostics,
+                                              const std::map<std::string, std::string>& before,
+                                              bool only_unlocated_working);
     struct WorkingValidationAdmission {
         std::uint64_t revision;
         std::map<std::string, std::string> saved_revisions;

@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Worker, type WorkerOptions } from 'node:worker_threads';
 import type { WorkingValidationProjection } from '../../shared/working-validation-worker-contract';
+import { WorkingValidationError } from './working-validation-error';
 import {
   nativeAuthoringEventSchema,
   assertPatchAck,
@@ -352,7 +353,7 @@ export class NativeAuthoringSessionBridge {
         }
         state.lastResponse = event.requestId;
         state.pending.delete(event.requestId);
-        pending.reject(new Error(event.error));
+        pending.reject(new WorkingValidationError(event.code, event.error));
         return;
       }
       // The graph DTO is independently scoped inside the response envelope;

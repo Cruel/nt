@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
 import { workingValidationProjectionSchema } from '../../shared/working-validation-worker-contract';
+import { workingValidationFailureCode } from './working-validation-error';
 import {
   nativeAuthoringCleanValidationSchema,
   nativeAuthoringWorkingValidationSchema,
@@ -610,6 +611,7 @@ parent.on('message', (raw: unknown) => {
         ...identity,
         type: 'requestFailure',
         requestId: validationRequestId,
+        code: workingValidationFailureCode(error),
         error: error instanceof Error ? error.message : String(error),
       });
     } else fail(error);

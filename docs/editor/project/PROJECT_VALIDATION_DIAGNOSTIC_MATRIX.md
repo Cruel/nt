@@ -59,6 +59,9 @@ revision. `diagnosticsSettled` describes a terminal result (`complete`, `skipped
 (`nativeProjectDiagnosticsReady()`) requires `complete` for the active triple. Pending,
 superseded, skipped, or failed results cannot authorize those actions. Problems counts Errors and
 Warnings independently of its persisted severity filters; informational findings are opt-in.
+An explicit admission/recovery failure also settles validation for that open Project instance
+even if it has no acknowledged native projection. It remains non-action-ready and is
+superseded when the Project or its admission generation changes.
 
 Public saved CLI validation uses the same canonical downstream findings, with these compatibility
 projections at its public JSON boundary:

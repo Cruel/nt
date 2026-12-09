@@ -301,11 +301,23 @@ async function fixture(name: string, source: string) {
           ),
         ),
     );
+    return automatic;
   }
-  async function edit(patches: JsonPatchOperation[], owner: string) {
+  async function edit(
+    patches: JsonPatchOperation[],
+    owner: string,
+    rejectedOracle?: { relative: string; bytes: string },
+  ) {
     const changed = await controller.applyRevisionedPatches(sessionId, revision, patches);
     assert.equal(changed.accepted, true, JSON.stringify(changed));
     revision = currentRevision();
+    // The editor must accept semantic-invalid working mutations, but native
+    // Save deliberately refuses them. Author the equivalent rejected oracle
+    // directly rather than saving or copying the editor's working projection.
+    if (rejectedOracle) {
+      await writeFile(path.join(oracle, rejectedOracle.relative), rejectedOracle.bytes);
+      return;
+    }
     // Independent admission and actual Save of the same edit, not a copy
     // of the working projection's serialized bytes.
     const handle = native.open(oracle);
@@ -573,6 +585,33 @@ async function main() {
         'rooms/active-text',
       );
       await lab.check('Room label');
+      const roomSource = 'records/rooms/active-text.yaml';
+      const validRoom = await readFile(path.join(lab.oracle, roomSource), 'utf8');
+      const invalidRoom = validRoom.replace(
+        'image: pilot-room-backdrop',
+        'image: missing-validation-image',
+      );
+      assert.notEqual(validRoom, invalidRoom);
+      const imagePointer = '/rooms/active-text/data/stages/0/inline/nodes/2/visual/image';
+      await lab.edit(
+        [{ op: 'replace', path: imagePointer, value: 'missing-validation-image' }],
+        'rooms/active-text',
+        { relative: roomSource, bytes: invalidRoom },
+      );
+      const rejected = await lab.check('Unsaved Stage 1 reference failure');
+      assert.equal(rejected.validationStatus, 'skipped-stage1');
+      const issue = rejected.diagnostics.find(
+        (d) => d.severity === 'error' && d.path.startsWith(imagePointer),
+      );
+      assert.ok(issue, JSON.stringify(rejected.diagnostics));
+      assert.equal(sourcePath(issue), roomSource);
+      assert.ok(issue.line && issue.column, JSON.stringify(issue));
+      await lab.edit(
+        [{ op: 'replace', path: imagePointer, value: 'pilot-room-backdrop' }],
+        'rooms/active-text',
+        { relative: roomSource, bytes: validRoom },
+      );
+      assert.equal((await lab.check('Stage 1 reference repaired')).validationStatus, 'complete');
       const pointer = '/dialogues/active-text/data/blocks/0/segments/0/text/source/text';
       await lab.edit(
         [{ op: 'replace', path: pointer, value: '[f=sys]Invalid[/f]' }],

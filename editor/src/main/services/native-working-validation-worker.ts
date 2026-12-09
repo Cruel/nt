@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { resolveNovelTeaCliPath } from '../../shared/noveltea-cli-subprocess';
+import { WorkingValidationError } from './working-validation-error';
 import {
   WORKING_VALIDATION_MAX_REQUEST_BYTES,
   WORKING_VALIDATION_MAX_RESPONSE_BYTES,
@@ -152,8 +153,12 @@ export class NativeWorkingValidationWorker {
         buffer = Buffer.concat([buffer, chunk]);
         while (buffer.length >= 4) {
           const size = buffer.readUInt32BE();
-          if (size === 0 || size > WORKING_VALIDATION_MAX_RESPONSE_BYTES)
-            throw new Error('Invalid working validation response frame size.');
+          if (size > WORKING_VALIDATION_MAX_RESPONSE_BYTES)
+            throw new WorkingValidationError(
+              'editor.native-validation.payload-too-large',
+              'Working validation response exceeds the protocol size limit.',
+            );
+          if (size === 0) throw new Error('Invalid working validation response frame size.');
           if (buffer.length < 4 + size) return;
           const payload = new TextDecoder('utf-8', { fatal: true }).decode(
             buffer.subarray(4, 4 + size),
@@ -180,7 +185,10 @@ export class NativeWorkingValidationWorker {
     if (connection.failure) throw connection.failure;
     const payload = Buffer.from(JSON.stringify(request), 'utf8');
     if (payload.length > WORKING_VALIDATION_MAX_REQUEST_BYTES)
-      throw new Error('Working validation request exceeds the protocol size limit.');
+      throw new WorkingValidationError(
+        'editor.native-validation.payload-too-large',
+        'Working validation request exceeds the protocol size limit.',
+      );
     const frame = Buffer.allocUnsafe(payload.length + 4);
     frame.writeUInt32BE(payload.length);
     payload.copy(frame, 4);
@@ -196,7 +204,7 @@ export class NativeWorkingValidationWorker {
           if (error) reject(error);
         });
       });
-      if (connection.failure) throw connection.failure;
+      if (connection.failure && ack.status !== 'error') throw connection.failure;
       return ack;
     } finally {
       if (watchdog) clearTimeout(watchdog);
@@ -235,6 +243,18 @@ export class NativeWorkingValidationWorker {
         if (ack.status === 'resync-required' && attempt === 0) {
           connection.acknowledged = null;
           continue;
+        }
+        if (ack.status === 'error') {
+          if (ack.error === 'editor.native-validation.payload-too-large')
+            throw new WorkingValidationError(
+              ack.error,
+              'Working validation response exceeds the protocol size limit.',
+            );
+          if (ack.error === 'editor.native-validation.source-generation-unproved')
+            throw new WorkingValidationError(
+              ack.error,
+              'Working source generation could not be validated.',
+            );
         }
         if (ack.status !== 'ok' || ack.acknowledgedProjectionId !== projection.projectionId)
           throw new Error(ack.error ?? 'Working validation response projection identity mismatch.');

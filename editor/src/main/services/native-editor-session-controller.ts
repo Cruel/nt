@@ -43,6 +43,10 @@ import { nativeAssetContentHashes, verifyNativeSourceBytes } from './native-auth
 import { classifyProjectValidationDiagnostics } from '../../shared/project-schema/project-diagnostic-projection';
 import { NativeWorkingValidationWorker } from './native-working-validation-worker';
 import {
+  workingValidationFailureCode,
+  workingValidationSourceConflict,
+} from './working-validation-error';
+import {
   nativeOwnersForChangedSources,
   nativeTextReconciliationOwner,
 } from '../../shared/native-external-source-owners';
@@ -208,7 +212,9 @@ export class NativeEditorSessionController {
         observation &&
         (!observation.authoritative || !observation.scopedAuthority))
     )
-      throw new Error('Working validation sources changed before publication.');
+      throw workingValidationSourceConflict(
+        'Working validation sources changed before publication.',
+      );
   }
 
   /** Renderer-owned structured projections must be rebased on their existing
@@ -223,7 +229,8 @@ export class NativeEditorSessionController {
     if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
     const failure = () => {
       const error = this.validationSourceFailures.values().next().value;
-      if (error) throw new Error('Working validation sources changed: ' + error);
+      if (error)
+        throw workingValidationSourceConflict('Working validation sources changed: ' + error);
     };
     failure();
     if (!this.validationSourceOwners.size) return;
@@ -233,7 +240,9 @@ export class NativeEditorSessionController {
         if (!this.isAdmitted(sessionId) || sequence !== this.validationSequence) return;
         const result = await this.reconcile(sessionId, revision, owner);
         if (!result.accepted)
-          throw new Error('Working validation sources changed: ' + result.error);
+          throw workingValidationSourceConflict(
+            'Working validation sources changed: ' + result.error,
+          );
         revision = result.snapshot.workingRevision;
       }
       return revision;
@@ -260,7 +269,7 @@ export class NativeEditorSessionController {
       const timer = setTimeout(
         () =>
           finish(
-            new Error(
+            workingValidationSourceConflict(
               'Working validation sources changed: native reconciliation did not acknowledge the observed owners.',
             ),
           ),
@@ -1436,7 +1445,9 @@ export class NativeEditorSessionController {
               ['source.revision', 'source.authority', 'source.conflict'].includes(entry.code),
             )
           )
-            throw new Error('Working validation sources changed during Stage 1.');
+            throw workingValidationSourceConflict(
+              'Working validation sources changed during Stage 1.',
+            );
           await this.fenceValidationObservation(physicalSequence, false);
           if (!current()) return result('superseded', []);
           const diagnostics = [...validated.diagnostics];
@@ -1468,7 +1479,9 @@ export class NativeEditorSessionController {
               !projection.semanticValid ||
               projection.entrypointConfigured !== entrypointConfigured
             )
-              throw new Error('Working validation sources changed during projection.');
+              throw workingValidationSourceConflict(
+                'Working validation sources changed during projection.',
+              );
             await this.fenceValidationObservation(physicalSequence, true);
             if (!current()) return null;
             projectionId = projection.projectionId;
@@ -1484,8 +1497,8 @@ export class NativeEditorSessionController {
             if (
               current() &&
               admission.projection &&
-              error instanceof Error &&
-              error.message === 'Working source generation could not be validated.'
+              workingValidationFailureCode(error) ===
+                'editor.native-validation.source-generation-unproved'
             ) {
               await this.working.locateWorkingDiagnostics!(admission.projection, []);
               await this.fenceValidationObservation(physicalSequence, true);
@@ -1503,10 +1516,8 @@ export class NativeEditorSessionController {
       } catch (error) {
         if (!current()) return result('superseded', []);
         const message = error instanceof Error ? error.message : String(error);
-        const drift =
-          /Working validation sources changed|External source revision changed during preparation|Project source revision changed during complete preparation|Working validation source proof unavailable|Working diagnostic source proof unavailable/u.test(
-            message,
-          );
+        const code = workingValidationFailureCode(error);
+        const drift = code === 'editor.native-validation.source-conflict';
         if (drift && attempt === 0) {
           projectionId = null;
           semanticValid = false;
@@ -1515,9 +1526,10 @@ export class NativeEditorSessionController {
         }
         return result('failed', [
           {
-            code: drift
-              ? 'editor.native-validation.source-conflict'
-              : 'editor.native-validation.failed',
+            code:
+              code === 'editor.native-validation.source-generation-unproved'
+                ? 'editor.native-validation.failed'
+                : code,
             severity: 'error',
             path: '/',
             message,

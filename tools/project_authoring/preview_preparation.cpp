@@ -106,6 +106,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
         return prepared;
     }
     if (source_authority_->uncertain()) {
+        prepared.source_conflict = true;
         prepared.error = "Project source authority is uncertain.";
         return prepared;
     }
@@ -318,6 +319,7 @@ ProjectSession::prepare_working(std::uint64_t expected_revision, std::string_vie
                                     ? exact_source_revision(bytes_at(absolute))
                                     : std::string("absent");
             if (actual != baseline) {
+                prepared.source_conflict = true;
                 prepared.error = "External source revision changed during preparation: " + path;
                 return prepared;
             }
@@ -388,6 +390,7 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
     }
     if (expected_revision != working_revision_) {
         prepared.working_revision = working_revision_;
+        prepared.source_conflict = true;
         prepared.error = "Project source generation advanced during complete preparation.";
         return prepared;
     }
@@ -589,14 +592,18 @@ ProjectSession::prepare_complete_working(std::uint64_t expected_revision, std::s
             const auto observed = observe_sources();
             if (observed.full_rescan || (!observed.authoritative && !observed.scoped_authority) ||
                 !observed.delta.changed.empty() || !observed.delta.added.empty() ||
-                !observed.delta.removed.empty())
+                !observed.delta.removed.empty()) {
+                prepared.source_conflict = true;
                 throw std::runtime_error(
                     "Project source revision changed during complete preparation.");
+            }
         }
         const auto physical = editor_projection ? source_authority_->scoped_revisions()
                                                 : source_authority_->verified_revisions();
-        if (!physical)
+        if (!physical) {
+            prepared.source_conflict = true;
             throw std::runtime_error("Cannot prove the complete native Project source manifest.");
+        }
         // Include referenced binary Assets and other exact source dependencies,
         // allowing runtime consumers to verify without a TypeScript baseline.
         for (const auto& [relative, revision] : *physical)

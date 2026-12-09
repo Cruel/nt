@@ -61,13 +61,21 @@ and invalid saved binaries. Compiler cache manifests and staged include trees st
 working root too; verified saved binaries can only be read. The isolated cache has a working-only
 writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
 compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
-working YAML, without inventing coordinates for missing sources. The main-process controller
+working YAML, without inventing coordinates for missing sources. Stage 1 resolves dirty YAML
+origins inside its own source-generation fence, including rejected semantic projections; it does
+not need an admitted downstream projection. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal
 result; the renderer consumes progressive findings for the active projection. Physical drift is reconciled
 through the revisioned native owner, retaining dirty fields and staged text conflicts. A changed
 renderer revision supersedes the older pass; unchanged revisions retry once and fail closed on
 repeated drift. Native observations consumed by validation are retained for renderer reconciliation.
+Source conflicts carry a typed failure code across the Node-API and authoring worker boundaries.
+The detached worker reports an unproved source generation with a distinct protocol error code;
+only confirmation by the native source owner authorizes reconciliation and retry. Oversized
+requests, response frames and generated responses all publish
+`editor.native-validation.payload-too-large` and terminate the worker connection, so the next
+validation resynchronizes. A generated oversized response retains the triggering request ID.
 The Electron quit guard awaits the validation child's graceful shutdown or bounded termination;
 `node editor/scripts/certify-working-validation-quit.mjs` certifies this with an unresponsive child.
 
