@@ -776,6 +776,56 @@ TEST_CASE("Compiled Composition contracts decode and reject private overrides", 
     }));
 }
 
+TEST_CASE("Compiled Controller resources reject absent and wrong-kind dependencies",
+          "[spatial][stage][controller]")
+{
+    auto document = fixture("resources");
+    const auto controller_stage = nlohmann::json::parse(R"([
+      {"id":"controller-stage","space":"canvas-2d","nodes":[{"id":"root",
+       "controller":{"script":{"kind":"script","id":"inline-module"},
+         "dependencies":{"assets":[{"kind":"asset","id":"binary-blob"}]},
+         "inferredDependencies":{"assets":[{"kind":"asset","id":"image-main"}],
+                                  "audio":[{"kind":"asset","id":"audio-voice"}]},
+         "requiresSpatial3D":true}}]}
+    ])");
+    document["stages"].push_back(controller_stage.front());
+    auto project = decode_compiled_project(document);
+    REQUIRE(project);
+    CHECK(project.value().required_features().contains("spatial-3d"));
+    const auto& graph = *project.value().feature_contract();
+    CHECK(graph.package_inclusion().resources.contains(AssetId::create("binary-blob").value()));
+    auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    SECTION("Unknown script module") { controller["script"]["id"] = "missing-module"; }
+    SECTION("Unknown inferred image")
+    {
+        controller["inferredDependencies"]["assets"][0]["id"] = "missing-image";
+    }
+    SECTION("Image literal resolves to an audio asset")
+    {
+        controller["inferredDependencies"]["assets"][0]["id"] = "audio-voice";
+    }
+    SECTION("Audio literal resolves to an image asset")
+    {
+        controller["inferredDependencies"]["audio"][0]["id"] = "image-main";
+    }
+    SECTION("Missing explicit dynamic dependency")
+    {
+        controller["dependencies"]["assets"][0]["id"] = "missing-asset";
+    }
+    SECTION("Missing explicit Stage dependency")
+    {
+        controller["dependencies"]["stages"] =
+            nlohmann::json::parse(R"([{"kind":"stage","id":"absent-stage"}])");
+    }
+    SECTION("Duplicate activity owners")
+    {
+        controller["activityContract"] = nlohmann::json::parse(R"({"outcomes":{"complete":{}}})");
+        document["stages"].back()["nodes"].push_back(
+            {{"id", "second"}, {"controller", controller}});
+    }
+    CHECK_FALSE(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled Motion Tracks decode standalone and inline channels strictly", "[spatial]")
 {
     auto document = fixture("minimal");

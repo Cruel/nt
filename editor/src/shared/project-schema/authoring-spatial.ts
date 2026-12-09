@@ -3,6 +3,9 @@ import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
+  animationRefSchema,
+  materialRefSchema,
+  scriptRefSchema,
   characterRefSchema,
   conditionSchema,
   interactableInstanceRefSchema,
@@ -21,6 +24,7 @@ import { namedMessageKeySchema } from './authoring-localization';
 import { withSchemaDocumentation } from './schema-documentation';
 import {
   compositionSchemas,
+  compositionInputTypeSchema,
   compositionSignalsSchema,
   compositionBindingsSchema,
   motionTrackRefSchema,
@@ -268,6 +272,129 @@ export const spatialGridMeshSchema = z
   .object({ columns: z.number().int().min(1).max(65535), rows: z.number().int().min(1).max(65535) })
   .strict();
 
+const activityName = z
+  .string()
+  .min(1)
+  .regex(/^[^./~]+$/u);
+const activityPayloadSchema = z
+  .object({
+    type: z.enum(['boolean', 'integer', 'number', 'string', 'enum']),
+    values: z.array(z.string().min(1)).min(1).optional(),
+  })
+  .strict();
+export const stageActivityContractSchema = z
+  .object({
+    inputs: z.record(activityName, compositionInputTypeSchema).optional(),
+    outcomes: z.record(
+      activityName,
+      z.object({ payload: activityPayloadSchema.optional() }).strict(),
+    ),
+    allowCancel: z.boolean().optional(),
+  })
+  .strict();
+
+// Source and wire share every non-reference field. References retain their
+// respective authored and compiled discriminators.
+export const stageControllerSchemaFor = <
+  S extends z.ZodType,
+  A extends z.ZodType,
+  M extends z.ZodType,
+  N extends z.ZodType,
+  C extends z.ZodType,
+  G extends z.ZodType,
+>(
+  script: S,
+  asset: A,
+  material: M,
+  animation: N,
+  composition: C,
+  stage: G,
+) =>
+  z
+    .object({
+      script,
+      clock: z.enum(['gameplay', 'unscaled']).optional(),
+      fixedStepMs: z.number().int().min(8).max(250).optional(),
+      escapeBehavior: z.enum(['shell-pause', 'cancel-activity', 'controller-input']).optional(),
+      maxTransientNodes: z.number().int().min(1).max(2048).optional(),
+      activityContract: stageActivityContractSchema.optional(),
+      dependencies: z
+        .object({
+          assets: z.array(asset).optional(),
+          materials: z.array(material).optional(),
+          animations: z.array(animation).optional(),
+          textStyles: z.array(entityIdSchema).optional(),
+          compositions: z.array(composition).optional(),
+          audio: z.array(asset).optional(),
+          stages: z.array(stage).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict();
+
+type ControllerContract = {
+  escapeBehavior?: string;
+  activityContract?: z.infer<typeof stageActivityContractSchema>;
+  dependencies?: Record<string, unknown[] | undefined>;
+  inferredDependencies?: Record<string, unknown[] | undefined>;
+};
+export function validateControllerSchema<T extends z.ZodType>(schema: T) {
+  return nativeOperation(
+    'spatial.controller',
+    schema.superRefine((raw, ctx) => {
+      const value = raw as ControllerContract;
+      const activity = value.activityContract;
+      const issue = (path: (string | number)[], message: string) =>
+        ctx.addIssue({ code: 'custom', path, message });
+      if (value.escapeBehavior === 'cancel-activity' && !activity?.allowCancel)
+        issue(['escapeBehavior'], 'Cancel-activity requires a cancellable Activity Contract.');
+      const checkType = (type: z.infer<typeof compositionInputTypeSchema>, path: string[]) => {
+        for (const [kind, field] of [
+          ['enum', 'values'],
+          ['asset', 'allowedKinds'],
+          ['text-style', 'allowedStyles'],
+        ] as const) {
+          const values = type[field];
+          if (
+            type.type === kind
+              ? !values?.length || new Set(values).size !== values.length
+              : values !== undefined
+          )
+            issue([...path, field], 'Type domain must be nonempty, unique and applicable.');
+        }
+      };
+      if (activity) {
+        if (!Object.keys(activity.outcomes).length)
+          issue(['activityContract', 'outcomes'], 'Activity requires at least one named outcome.');
+        for (const [name, type] of Object.entries(activity.inputs ?? {}))
+          checkType(type, ['activityContract', 'inputs', name]);
+        for (const [name, outcome] of Object.entries(activity.outcomes))
+          if (outcome.payload)
+            checkType(outcome.payload, ['activityContract', 'outcomes', name, 'payload']);
+      }
+      for (const key of ['dependencies', 'inferredDependencies'] as const)
+        for (const [family, entries] of Object.entries(value[key] ?? {}))
+          if (
+            entries &&
+            new Set(entries.map((entry) => JSON.stringify(entry))).size !== entries.length
+          )
+            issue([key, family], 'Duplicate Controller dependency.');
+    }),
+  );
+}
+
+export const stageControllerSchema = validateControllerSchema(
+  stageControllerSchemaFor(
+    scriptRefSchema,
+    assetRefSchema,
+    materialRefSchema,
+    animationRefSchema,
+    compositionRefSchema,
+    stageRefSchema,
+  ),
+);
+
 const nodeFields = z
   .object({
     id: entityIdSchema,
@@ -317,6 +444,7 @@ const nodeFields = z
       .strict()
       .optional(),
     reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
+    controller: stageControllerSchema.optional(),
   })
   .strict();
 export type StageNodeData = z.infer<typeof nodeFields> & { children?: StageNodeData[] };
@@ -357,7 +485,36 @@ export const spatialOutputSchema = z
   })
   .strict();
 
-export const stageDataSchema = z
+// Use the same scoped activity rule for source Stages, inline Stages,
+// Compositions and compiled records.
+export function validateActivityScope<T extends z.ZodType>(schema: T) {
+  return nativeOperation(
+    'spatial.activity-scope',
+    schema.superRefine((raw, ctx) => {
+      type Node = { controller?: { activityContract?: unknown }; children?: Node[] };
+      const value = raw as { space?: string; nodes: Node[] };
+      let seen = false;
+      const visit = (nodes: Node[], path: (string | number)[]) => {
+        nodes.forEach((node, index) => {
+          const nodePath = [...path, index];
+          if (node.controller?.activityContract !== undefined) {
+            if (!value.space || seen)
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'controller', 'activityContract'],
+                message: 'Only one Stage-owned node may declare an activity contract.',
+              });
+            seen = true;
+          }
+          if (node.children) visit(node.children, [...nodePath, 'children']);
+        });
+      };
+      visit(value.nodes, ['nodes']);
+    }),
+  );
+}
+
+const stageDataFields = z
   .object({
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
@@ -386,15 +543,19 @@ export const stageDataSchema = z
   })
   .strict();
 
-export const compositionDataSchema = z
-  .object({
-    kind: z.literal('composition'),
-    nodes: z.array(stageNodeSchema),
-    motionTracks: z.array(motionTrackSchema).optional(),
-    inputs: compositionSchemas.inputs.optional(),
-    signals: compositionSignalsSchema.optional(),
-  })
-  .strict();
+export const stageDataSchema = validateActivityScope(stageDataFields);
+
+export const compositionDataSchema = validateActivityScope(
+  z
+    .object({
+      kind: z.literal('composition'),
+      nodes: z.array(stageNodeSchema),
+      motionTracks: z.array(motionTrackSchema).optional(),
+      inputs: compositionSchemas.inputs.optional(),
+      signals: compositionSignalsSchema.optional(),
+    })
+    .strict(),
+);
 
 export const roomStageMountSchema = z
   .object({
@@ -456,9 +617,8 @@ export type CompositionData = z.infer<typeof compositionDataSchema>;
 // Inline Stages use the same node vocabulary as standalone Stages but cannot
 // declare continuity or a standalone record identity. This is the source
 // shape for the Room cutover.
-export const inlineStageDataSchema = stageDataSchema
-  .omit({ kind: true, continuity: true, space: true, nodes: true })
-  .extend({
+export const inlineStageDataSchema = validateActivityScope(
+  stageDataFields.omit({ kind: true, continuity: true, space: true, nodes: true }).extend({
     id: entityIdSchema.default('default'),
     space: z.enum(['canvas-2d', 'world-3d']).default('canvas-2d'),
     nodes: z.array(stageNodeSchema).default([]),
@@ -474,7 +634,8 @@ export const inlineStageDataSchema = stageDataSchema
         inputRegions: true,
       })
       .optional(),
-  });
+  }),
+);
 
 export const roomInlineStageMountSchema = roomStageMountSchema
   .omit({ slotId: true, stage: true })

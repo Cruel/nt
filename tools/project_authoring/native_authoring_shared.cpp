@@ -1736,6 +1736,20 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         lower_application(node, "flattenMaterialApplication");
         if (node.contains("composition"))
             node["composition"] = reference(node.at("composition"), "composition");
+        if (node.contains("controller")) {
+            auto& controller = node["controller"];
+            controller["script"] = reference(controller.at("script"), "script");
+            if (controller.contains("dependencies"))
+                for (const auto& [field, kind] : {std::pair{"assets", "asset"},
+                                                  {"materials", "material"},
+                                                  {"animations", "animation"},
+                                                  {"compositions", "composition"},
+                                                  {"audio", "asset"},
+                                                  {"stages", "stage"}})
+                    if (controller["dependencies"].contains(field))
+                        for (auto& entry : controller["dependencies"][field])
+                            entry = reference(entry, kind);
+        }
         if (node.contains("motion"))
             node["motion"]["track"] = reference(node["motion"].at("track"), "motion-track");
         if (node.contains("inputs"))

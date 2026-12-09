@@ -718,8 +718,9 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
     // rather than a record collection. Retain the complete closed domain even
     // when the non-default style is not otherwise referenced.
     const auto collection = member_string(owner, "collection");
+    const bool controller_field = path.find("/controller/") != path.npos;
     if (collection == "stages" || collection == "compositions" || collection == "motion-tracks" ||
-        collection == "scenes") {
+        collection == "scenes" || (collection == "rooms" && controller_field)) {
         const auto add_style_edge = [&](const std::string& id, const std::string& source) {
             if (!id.empty()) {
                 const auto target = "/typography/styles/" + escape_pointer(id);
@@ -754,13 +755,24 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
                     }
                 });
         }
-        if (collection == "compositions" && member_string(value, "type") == "text-style" &&
-            value.contains("allowedStyles") && value.at("allowedStyles").is_array()) {
+        if ((collection == "compositions" || controller_field) &&
+            member_string(value, "type") == "text-style" && value.contains("allowedStyles") &&
+            value.at("allowedStyles").is_array()) {
             std::size_t index = 0;
             for (const auto& style : value.at("allowedStyles").array_range()) {
                 if (style.is_string())
                     add_style_edge(style.as<std::string>(),
                                    path + "/allowedStyles/" + std::to_string(index));
+                ++index;
+            }
+        }
+        if (path.ends_with("/controller/dependencies") && value.contains("textStyles") &&
+            value.at("textStyles").is_array()) {
+            std::size_t index = 0;
+            for (const auto& style : value.at("textStyles").array_range()) {
+                if (style.is_string())
+                    add_style_edge(style.as<std::string>(),
+                                   path + "/textStyles/" + std::to_string(index));
                 ++index;
             }
         }
@@ -1397,6 +1409,10 @@ TextGraphContribution project_text_graph(const std::string& path, const SourceAn
             if (cursor == named_cursors.end())
                 continue;
             target_path = cursor->second;
+            target = project_key(target_path);
+        } else if (reference.collection == "textStyles" &&
+                   reference.recognized_by == "noveltea.stage-controller-resource") {
+            target_path = "/typography/styles/" + escape_pointer(reference.id);
             target = project_key(target_path);
         } else if (collection_known(reference.collection)) {
             target = record_key(reference.collection, reference.id);

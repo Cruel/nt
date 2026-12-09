@@ -21,6 +21,9 @@ import {
   dropSurfaceSchemaFor,
   roomDropSurfaceClaimSchema,
   reactiveDriverSchema,
+  stageControllerSchemaFor,
+  validateControllerSchema,
+  validateActivityScope,
   spatialGridMeshSchema,
   spatialOutputSchema,
   spatialTransformSchema,
@@ -2801,6 +2804,26 @@ const stageNodeWireFields = strict({
     enabled: z.boolean().optional(),
   }).optional(),
   reactiveDrivers: z.array(reactiveDriverSchema).max(64).optional(),
+  controller: validateControllerSchema(
+    stageControllerSchemaFor(
+      scriptReferenceSchema,
+      assetReferenceSchema,
+      materialReferenceSchema,
+      animationReferenceSchema,
+      typedReference('composition'),
+      typedReference('stage'),
+    ).extend({
+      inferredDependencies: strict({
+        assets: z.array(assetReferenceSchema).optional(),
+        materials: z.array(materialReferenceSchema).optional(),
+        animations: z.array(animationReferenceSchema).optional(),
+        textStyles: z.array(id).optional(),
+        compositions: z.array(typedReference('composition')).optional(),
+        audio: z.array(assetReferenceSchema).optional(),
+      }).optional(),
+      requiresSpatial3D: z.boolean().optional(),
+    }),
+  ).optional(),
 });
 export type StageNodeWire = z.infer<typeof stageNodeWireFields> & { children?: StageNodeWire[] };
 const stageNodeWireSchema: z.ZodType<StageNodeWire> = z.lazy(() =>
@@ -2878,41 +2901,45 @@ export const compiledProjectWireSchema = strict({
   typography: compiledTypographySchema.optional(),
   stages: z
     .array(
-      strict({
-        id: spatialStageId,
-        space: z.enum(['canvas-2d', 'world-3d']),
-        continuity: z.enum(['room-local', 'continuous']).optional(),
-        cast: z
-          .array(
-            strict({
-              id,
-              node: z.array(id).min(1).max(128),
-              character: typedReference('character'),
-              condition: compiledConditionSchema,
-              profileId: id.optional(),
-              poseId: id.optional(),
-              expressionId: id.optional(),
-              appearanceId: id.optional(),
-              idleId: id.optional(),
-              visible: z.boolean().optional(),
-            }),
-          )
-          .optional(),
-        nodes: z.array(stageNodeWireSchema),
-        outputs: z.array(spatialOutputSchema).optional(),
-        motionTracks: z.array(compiledMotionTrackSchema).optional(),
-      }),
+      validateActivityScope(
+        strict({
+          id: spatialStageId,
+          space: z.enum(['canvas-2d', 'world-3d']),
+          continuity: z.enum(['room-local', 'continuous']).optional(),
+          cast: z
+            .array(
+              strict({
+                id,
+                node: z.array(id).min(1).max(128),
+                character: typedReference('character'),
+                condition: compiledConditionSchema,
+                profileId: id.optional(),
+                poseId: id.optional(),
+                expressionId: id.optional(),
+                appearanceId: id.optional(),
+                idleId: id.optional(),
+                visible: z.boolean().optional(),
+              }),
+            )
+            .optional(),
+          nodes: z.array(stageNodeWireSchema),
+          outputs: z.array(spatialOutputSchema).optional(),
+          motionTracks: z.array(compiledMotionTrackSchema).optional(),
+        }),
+      ),
     )
     .optional(),
   compositions: z
     .array(
-      strict({
-        id,
-        nodes: z.array(stageNodeWireSchema),
-        motionTracks: z.array(compiledMotionTrackSchema).optional(),
-        inputs: compiledCompositionSchemas.inputs.optional(),
-        signals: compositionSignalsSchema.optional(),
-      }),
+      validateActivityScope(
+        strict({
+          id,
+          nodes: z.array(stageNodeWireSchema),
+          motionTracks: z.array(compiledMotionTrackSchema).optional(),
+          inputs: compiledCompositionSchemas.inputs.optional(),
+          signals: compositionSignalsSchema.optional(),
+        }),
+      ),
     )
     .optional(),
   motionTracks: z.array(compiledMotionTrackSchema).optional(),

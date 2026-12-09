@@ -2061,6 +2061,43 @@ void structural_record_roundtrip(const std::filesystem::path& fixture)
 
 void source_analysis_roundtrip(const std::filesystem::path& fixture)
 {
+    const auto controller = analyze_project_text("scripts/controller.lua", R"lua(
+-- ctx:spawn_sprite({asset = "comment"})
+local a = import("helper")
+local b = import("not-" .. variable)
+ctx:spawn_sprite({asset = "sprite", animation = "idle", material = "mat",
+                  ignored = {asset = "nested"}})
+ctx:spawn_mesh({primitive = "box"})
+ctx:spawn_mesh({primitive = "plane", texture = "mesh-texture", material = "mat"})
+ctx:spawn_text({style = "caption", material = "font-mat"})
+ctx:spawn_composition({composition = "widget"})
+ctx:play_sfx("sound", {})
+ctx:play_sfx({asset = "voice"})
+ctx.cursor:set_image("cursor")
+node:set_material("override")
+ctx:spawn_sprite({asset = "dynamic" .. variable})
+other.ctx:spawn_sprite({asset = "not-ctx"})
+local ignored = 'ctx:spawn_sprite({asset = "string"})'
+)lua",
+                                                 true);
+    std::set<std::pair<std::string, std::string>> inferred;
+    for (const auto& reference : controller.controller_references)
+        inferred.emplace(reference.family, reference.id);
+    require(controller.complete && controller.controller_requires_spatial_3d &&
+                inferred ==
+                    std::set<std::pair<std::string, std::string>>{{"scripts", "helper"},
+                                                                  {"images", "sprite"},
+                                                                  {"animations", "idle"},
+                                                                  {"materials", "mat"},
+                                                                  {"images", "mesh-texture"},
+                                                                  {"textStyles", "caption"},
+                                                                  {"materials", "font-mat"},
+                                                                  {"compositions", "widget"},
+                                                                  {"audio", "sound"},
+                                                                  {"audio", "voice"},
+                                                                  {"images", "cursor"},
+                                                                  {"materials", "override"}},
+            "Controller dependency inference recognizes only closed direct literal positions");
     const auto lua = analyze_project_text("scripts/probe.lua",
                                           "-- Text.tr('ignored')\nlocal message = "
                                           "Text.tr('Hello'); local named = Text.msg([[notice]])\n");

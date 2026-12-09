@@ -101,6 +101,8 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "material.texture-override",
                                                    "scene.material-value",
                                                    "spatial.camera-id",
+                                                   "spatial.controller",
+                                                   "spatial.activity-scope",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
                                                    "property.default-unique",
@@ -686,6 +688,85 @@ class Validator {
                 value->at("id") == "inherit")
                 issue(errors, path + "/id", "semantic." + id,
                       "Camera node ID 'inherit' is reserved for Room mount policy");
+        } else if (id == "spatial.controller") {
+            if (!value || !value->is_object())
+                return;
+            const auto check_type = [&](const Json& type, const std::string& location) {
+                for (const auto& [kind, field] : {std::pair{"enum", "values"},
+                                                  {"asset", "allowedKinds"},
+                                                  {"text-style", "allowedStyles"}}) {
+                    const auto applicable = type.at("type") == kind;
+                    bool valid = !type.contains(field) && !applicable;
+                    if (applicable && type.contains(field)) {
+                        std::set<std::string> unique;
+                        for (const auto& entry : type.at(field).array_range())
+                            unique.insert(entry.as<std::string>());
+                        valid = !unique.empty() && unique.size() == type.at(field).size();
+                    }
+                    if (!valid)
+                        issue(errors, location + "/" + field, "semantic." + id,
+                              "Type domain must be nonempty, unique and applicable.");
+                }
+            };
+            if (value->contains("escapeBehavior") &&
+                value->at("escapeBehavior") == "cancel-activity" &&
+                (!value->contains("activityContract") ||
+                 !value->at("activityContract").contains("allowCancel") ||
+                 value->at("activityContract").at("allowCancel") != true))
+                issue(errors, path + "/escapeBehavior", "semantic." + id,
+                      "Cancel-activity requires a cancellable Activity Contract.");
+            if (value->contains("activityContract")) {
+                const auto& activity = value->at("activityContract");
+                const auto base = path + "/activityContract";
+                if (activity.at("outcomes").empty())
+                    issue(errors, base + "/outcomes", "semantic." + id,
+                          "Activity requires at least one named outcome.");
+                if (activity.contains("inputs"))
+                    for (const auto& field : activity.at("inputs").object_range())
+                        check_type(field.value(), base + "/inputs/" + pointer_token(field.key()));
+                for (const auto& field : activity.at("outcomes").object_range())
+                    if (field.value().contains("payload"))
+                        check_type(field.value().at("payload"),
+                                   base + "/outcomes/" + pointer_token(field.key()) + "/payload");
+            }
+            for (const auto* key : {"dependencies", "inferredDependencies"})
+                if (value->contains(key))
+                    for (const auto& family : value->at(key).object_range()) {
+                        std::set<std::string> unique;
+                        for (const auto& entry : family.value().array_range()) {
+                            const auto identity = entry.is_string() ? entry.as<std::string>()
+                                                  : entry.contains("$ref")
+                                                      ? entry.at("$ref").at("id").as<std::string>()
+                                                      : entry.at("id").as<std::string>();
+                            if (!unique.insert(identity).second) {
+                                issue(errors, path + "/" + key + "/" + pointer_token(family.key()),
+                                      "semantic." + id, "Duplicate Controller dependency.");
+                                break;
+                            }
+                        }
+                    }
+        } else if (id == "spatial.activity-scope") {
+            if (!value || !value->is_object() || !value->contains("nodes"))
+                return;
+            bool seen = false;
+            const auto visit = [&](const auto& self, const Json& nodes,
+                                   const std::string& base) -> void {
+                for (std::size_t i = 0; i < nodes.size(); ++i) {
+                    const auto& node = nodes.at(i);
+                    const auto location = base + "/" + std::to_string(i);
+                    if (node.contains("controller") &&
+                        node.at("controller").contains("activityContract")) {
+                        if (seen || !value->contains("space"))
+                            issue(errors, location + "/controller/activityContract",
+                                  "semantic." + id,
+                                  "Only one Stage-owned node may declare an activity contract.");
+                        seen = true;
+                    }
+                    if (node.contains("children"))
+                        self(self, node.at("children"), location + "/children");
+                }
+            };
+            visit(visit, value->at("nodes"), path + "/nodes");
         } else if (id == "material.application-parameter") {
             if (!value || !value->is_object())
                 return;

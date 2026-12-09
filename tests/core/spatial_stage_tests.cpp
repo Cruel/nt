@@ -431,6 +431,92 @@ TEST_CASE("World output evaluates camera, billboards, draw order and occluded ra
         pick_world_output(frame.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
 }
 
+TEST_CASE("Controller samples resolve after motion and feed Canvas and World picking",
+          "[stage][controller][spatial]")
+{
+    for (const auto space : {StageSpace::Canvas2D, StageSpace::World3D}) {
+        CAPTURE(static_cast<int>(space));
+        const bool canvas = space == StageSpace::Canvas2D;
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("stage");
+        auto camera = node("camera");
+        if (canvas)
+            camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        else
+            camera.attachments.emplace_back(Camera{Orthographic3D{100, 1, 100}});
+        auto parent = node("parent");
+        parent.transform.position = {4, 0, 0};
+        auto child = node("child");
+        child.transform.position = {20, 0, canvas ? 0.f : -10.f};
+        child.attachments.emplace_back(
+            Visual{.color = Color{1, 1, 1, 1}, .bounds = {-2, -2, 4, 4}});
+        const auto region = id<InputRegionId>("hit");
+        child.attachments.emplace_back(
+            InputRegion{.id = region, .shape = Rect{-2, -2, 4, 4}, .admits_input = false});
+        parent.children.push_back(child);
+        source.stages.emplace(
+            stage_id,
+            Stage{stage_id, space, {camera, parent}, {{address({"camera"}), ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        const auto mounted = mount(shell(), "main", "stage");
+        REQUIRE(occurrences.recompose(source, {mounted}));
+        const StageNodeKey key{mounted.key, address({"parent", "child"})};
+        const auto child_occ = occurrences.resolve(key)->occurrence;
+        const auto parent_occ = occurrences.resolve({mounted.key, address({"parent"})})->occurrence;
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto& output = snapshot.outputs.front();
+        const auto z = canvas ? 0.f : -10.f;
+        const StageDesiredState desired{{key, {.position = Vec3{30, 0, z}}}};
+        StageEvaluationSamples samples;
+        samples.motion_replace[child_occ].position = Vec3{40, 0, z};
+        samples.finite[child_occ].position = Vec3{50, 0, z};
+        samples.motion_additive[child_occ].position = Vec3{10, 0, 0};
+        samples.motion_additive[child_occ].scale = Vec3{2, 2, 1};
+        const Vec3 controlled = canvas ? Vec3{46, 50, 0} : Vec3{-4, 0, z};
+        samples.controllers[child_occ].transform.position = controlled;
+        samples.controllers[child_occ].region_admission[region] = true;
+        const auto pose = evaluate_stage(stage, desired, samples);
+        REQUIRE(pose);
+        const auto& evaluated = pose.value().back().transform;
+        CHECK(evaluated.local.position == controlled);
+        CHECK(evaluated.local.scale == Vec3{2, 2, 1});
+        CHECK(transform_point(evaluated.world, {}) == (canvas ? Vec3{50, 50, 0} : Vec3{0, 0, z}));
+        const auto check_output = [&](bool shown, bool admits_input) {
+            if (canvas) {
+                const auto frame =
+                    evaluate_canvas_output(stage, output, {0, 0, 100, 100}, desired, samples);
+                REQUIRE(frame);
+                CHECK(frame.value().sprites.size() == (shown ? 1 : 0));
+                if (shown)
+                    CHECK(frame.value().sprites.front().corners[0].x == Approx(46));
+                CHECK(pick_canvas_output(frame.value(), {50, 50}).has_value() == admits_input);
+                CHECK_FALSE(pick_canvas_output(frame.value(), {60, 50}));
+            } else {
+                const auto frame =
+                    evaluate_world_output(stage, output, {0, 0, 100, 100}, desired, samples);
+                REQUIRE(frame);
+                CHECK(frame.value().draws.size() == (shown ? 1 : 0));
+                if (shown)
+                    CHECK(frame.value().draws.front().world[12] == Approx(0));
+                CHECK(pick_world_output(frame.value(), {50, 50}).has_value() == admits_input);
+                CHECK_FALSE(pick_world_output(frame.value(), {60, 50}));
+            }
+        };
+        check_output(true, true);
+        samples.controllers[child_occ].region_admission[region] = false;
+        check_output(true, false);
+        samples.controllers[child_occ].region_admission[region] = true;
+        samples.controllers[parent_occ].visible = false;
+        samples.controllers[child_occ].visible = true;
+        check_output(false, false);
+        samples.controllers[parent_occ].visible = true;
+        check_output(true, true);
+        CHECK_FALSE(
+            std::get<InputRegion>(occurrences.resolve(key)->attachments.back()).admits_input);
+    }
+}
+
 TEST_CASE("Canonical Interactable visibility includes all committed logical Cameras",
           "[spatial][reachability]")
 {
@@ -851,6 +937,104 @@ TEST_CASE("Feature Contract consumers use declared, mounted, predicted and retai
 
     resources.erase(shader_texture);
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+}
+
+TEST_CASE("Controller declarations and exact mount allowlists are validated", "[stage][controller]")
+{
+    auto source = definitions();
+    const auto canvas = id<StageId>("canvas");
+    auto& stage = source.stages.at(canvas);
+    auto& root = stage.nodes.front();
+    const auto image = id<AssetId>("image");
+    const auto other = id<AssetId>("other");
+    const auto texture = id<AssetId>("texture");
+    const auto material = id<MaterialId>("mat");
+    StageControllerAttachment controller{id<ScriptId>("controller")};
+    controller.dependencies.materials.insert(material);
+    controller.inferred_dependencies.assets.insert(image);
+    controller.requires_spatial_3d = true;
+    controller.fixed_step_ms = 16;
+    controller.activity_contract = StageActivityContract{
+        .outcomes = {{"done", CompositionInputType{CompositionInputKind::Boolean}}}};
+    root.attachments.emplace_back(controller);
+    stage.nodes[1].attachments.emplace_back(Visual{compiled::ImageVisual{other}});
+    FeatureResources resources{{image, {}}, {other, {}}, {material, {texture}}, {texture, {}}};
+    auto graph = FeatureContractGraph::compile(source, resources);
+    REQUIRE(graph);
+    CHECK(graph.value().required_features().contains("spatial-3d"));
+    CHECK(graph.value().package_inclusion().resources.contains(other));
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "canvas");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto occurrence = occurrences.resolve({mounted.key, address({"direct-a"})})->occurrence;
+    const auto admitted = graph.value().controller_allowlist(occurrences.snapshot(), occurrence);
+    REQUIRE(admitted);
+    CHECK(admitted.value().admitted == std::set<FeatureDependency>{image, material});
+    CHECK(admitted.value().readiness.resources ==
+          std::set<FeatureResource>{image, material, texture});
+    CHECK(admitted.value().readiness.required_features.contains("spatial-3d"));
+    auto& declaration = std::get<StageControllerAttachment>(root.attachments.front());
+    declaration.fixed_step_ms = 7;
+    CHECK_FALSE(validate_stage_node(root));
+    declaration.fixed_step_ms = 250;
+    declaration.max_transient_nodes = 2049;
+    CHECK_FALSE(validate_stage_node(root));
+    declaration.max_transient_nodes = 2048;
+    declaration.escape_behavior = StageControllerEscapeBehavior::CancelActivity;
+    CHECK_FALSE(validate_stage_node(root));
+    declaration.activity_contract->allow_cancel = true;
+    CHECK(validate_stage_node(root));
+    stage.nodes[1].attachments.emplace_back(declaration);
+    CHECK_FALSE(validate_stage_definition(source, stage));
+    stage.nodes[1].attachments.pop_back();
+    auto& nested = source.compositions.at(id<CompositionId>("inner")).nodes.front();
+    nested.attachments.emplace_back(declaration);
+    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+    std::get<StageControllerAttachment>(nested.attachments.back()).activity_contract.reset();
+    std::get<StageControllerAttachment>(nested.attachments.back()).escape_behavior =
+        StageControllerEscapeBehavior::ShellPause;
+    CHECK(FeatureContractGraph::compile(source, resources));
+    declaration.dependencies.compositions.insert(id<CompositionId>("outer"));
+    CHECK_FALSE(FeatureContractGraph::compile(source, resources));
+}
+
+TEST_CASE("Controller allowlists resolve resource inputs per Composition occurrence",
+          "[stage][controller]")
+{
+    auto source = definitions();
+    const auto first = id<AssetId>("first");
+    const auto second = id<AssetId>("second");
+    const auto unused = id<AssetId>("unused");
+    auto& outer = source.compositions.at(id<CompositionId>("outer"));
+    outer.contract.inputs.emplace(
+        "image",
+        CompositionInput{.type = {CompositionInputKind::Asset, {}, {compiled::AssetKind::Image}},
+                         .default_value = first});
+    outer.nodes.front().attachments.emplace_back(
+        StageControllerAttachment{id<ScriptId>("controller")});
+    auto& stage = source.stages.at(id<StageId>("canvas"));
+    stage.nodes[3].inputs.emplace("image", second);
+    const FeatureResources resources{{first, {}}, {second, {}}, {unused, {}}};
+    const CompositionAssetKinds kinds{{first, compiled::AssetKind::Image},
+                                      {second, compiled::AssetKind::Image},
+                                      {unused, compiled::AssetKind::Image}};
+    auto graph = FeatureContractGraph::compile(source, resources, {}, {}, &kinds);
+    REQUIRE(graph);
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto* a = occurrences.resolve({mounted.key, address({"nested"}, {{"instance-a"}})});
+    const auto* b = occurrences.resolve({mounted.key, address({"nested"}, {{"instance-b"}})});
+    REQUIRE(a);
+    REQUIRE(b);
+    const auto a_list = graph.value().controller_allowlist(occurrences.snapshot(), a->occurrence);
+    const auto b_list = graph.value().controller_allowlist(occurrences.snapshot(), b->occurrence);
+    REQUIRE(a_list);
+    REQUIRE(b_list);
+    CHECK(a_list.value().admitted == std::set<FeatureDependency>{first});
+    CHECK(b_list.value().admitted == std::set<FeatureDependency>{second});
+    CHECK(a_list.value().readiness.resources == std::set<FeatureResource>{first});
+    CHECK(b_list.value().readiness.resources == std::set<FeatureResource>{second});
 }
 
 TEST_CASE("Unreachable Composition cycles and excessive nesting fail static validation",

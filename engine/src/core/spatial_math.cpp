@@ -285,6 +285,17 @@ std::optional<EvaluatedTransform> evaluate_transform(const Transform& authored,
                                                      const TransformOverride& disposable,
                                                      const Mat4& parent)
 {
+    return evaluate_transform(authored, desired, motion_replace, finite_operation, motion_additive,
+                              disposable, {}, parent);
+}
+
+std::optional<EvaluatedTransform>
+evaluate_transform(const Transform& authored, const TransformOverride& desired,
+                   const TransformOverride& motion_replace,
+                   const TransformOverride& finite_operation,
+                   const TransformOverride& motion_additive, const TransformOverride& disposable,
+                   const TransformOverride& controller, const Mat4& parent)
+{
     Transform local = authored;
     apply_override(local, desired);
     apply_override(local, motion_replace);
@@ -311,6 +322,7 @@ std::optional<EvaluatedTransform> evaluate_transform(const Transform& authored,
         !local_matrix(local))
         return std::nullopt;
     apply_override(local, disposable);
+    apply_override(local, controller);
     const auto matrix = local_matrix(local);
     if (!matrix || !inverse_affine(parent))
         return std::nullopt;

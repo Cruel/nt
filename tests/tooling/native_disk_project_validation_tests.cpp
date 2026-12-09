@@ -4,6 +4,9 @@
 #include "../../tools/editor_tool/tooling_native_project_bundle.hpp"
 #include "../../tools/editor_tool/tooling_native_project_asset.hpp"
 #include "../../tools/project_authoring/room_session.hpp"
+#include "../../tools/project_authoring/native_compiled_project.hpp"
+#include "../../tools/project_authoring/native_compiled_project_save_contract.hpp"
+#include "../../tools/project_authoring/source_authority.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -79,6 +82,63 @@ struct Copy {
 constexpr std::string_view kMinimalProject =
     "editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project";
 } // namespace
+
+TEST_CASE("Controller compilation closes literal imports against pinned sources",
+          "[stage][controller]")
+{
+    auto document =
+        Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    const auto unchanged = document;
+    noveltea::cli::infer_stage_controller_resources(document,
+                                                    document.at("resources").at("scripts"));
+    CHECK(document == unchanged);
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+
+    auto& scripts = document["resources"]["scripts"];
+    scripts.push_back({{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+        local helper = import("helper")
+        ctx:spawn_sprite({asset = "entry-image"})
+        ctx:spawn_sprite({asset = computed_asset})
+        )lua"}}}});
+    scripts.push_back(
+        {{"id", "helper"},
+         {"source", {{"kind", "project-file"}, {"path", "project:/scripts/helper.lua"}}}});
+    document["stages"].push_back(Json::parse(R"json({
+        "id":"probe","space":"canvas-2d","nodes":[{"id":"root","controller":{
+        "script":{"kind":"script","id":"controller"},
+        "dependencies":{"assets":[{"kind":"asset","id":"dynamic-image"}]}}}]
+    })json"));
+    Copy project(kMinimalProject);
+    const std::string helper = R"lua(
+        local parent = import("controller")
+        ctx:spawn_sprite({asset = "helper-image"})
+        ctx:spawn_mesh({primitive = "plane"})
+        ctx:play_sfx("helper-audio")
+    )lua";
+    write(project.root / "scripts/helper.lua", helper);
+    Json revisions{{"scripts/helper.lua", noveltea::authoring::exact_source_revision(helper)}};
+    const auto reader = noveltea::cli::pinned_controller_source_reader(project.root, revisions);
+    noveltea::cli::infer_stage_controller_resources(document, scripts, reader);
+    const auto& controller = document["stages"].back()["nodes"][0]["controller"];
+    CHECK(controller.at("requiresSpatial3D") == true);
+    CHECK(controller.at("inferredDependencies") == Json::parse(R"([
+        {"assets":[{"kind":"asset","id":"entry-image"},{"kind":"asset","id":"helper-image"}],
+         "audio":[{"kind":"asset","id":"helper-audio"}]}
+    ])")
+                                                       .front());
+    CHECK(controller.at("dependencies") ==
+          Json::parse(R"({"assets":[{"kind":"asset","id":"dynamic-image"}]})"));
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+    const std::string neutral = "return {}";
+    write(project.root / "scripts/helper.lua", neutral);
+    revisions["scripts/helper.lua"] = noveltea::authoring::exact_source_revision(neutral);
+    noveltea::cli::infer_stage_controller_resources(document, scripts, reader);
+    CHECK_FALSE(controller.contains("requiresSpatial3D"));
+    CHECK(controller.at("inferredDependencies") ==
+          Json::parse(R"({"assets":[{"kind":"asset","id":"entry-image"}]})"));
+}
 
 TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")
 {

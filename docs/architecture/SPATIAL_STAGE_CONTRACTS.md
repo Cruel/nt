@@ -82,6 +82,24 @@ quaternions in base-then-delta order, and multiply scale components. Pivot is re
 No per-frame operation sample or live handle is persisted by the foundation's save/restore
 helpers.
 
+The logical Stage evaluator accepts resolved Controller samples keyed by live occurrence.
+Controller transform overrides replace the sampled local channels after additive motion and
+before parent matrix composition. Controller visibility and Input Region admission affect
+both Canvas and World logical outputs; the Reactive Driver realization uses that resulting
+pose as its base but remains visual-only after CPU picking. These samples are not authored
+definitions or durable desired state.
+
+Controller attachments reference a certified Script Module. The native compiler derives
+resource references from the closed literal call positions specified in ADR 0010, including
+the cycle-safe static import closure, and stores them separately from the explicit
+Controller dependency manifest. Primitive-only mesh creation also contributes the
+`spatial-3d` feature. Both sets participate in package and readiness closure; only the
+owning Controller's admitted roots and its resolved Composition resource inputs establish
+its occurrence-local allowlist. Transitive readiness resources are not additional
+Controller API authority. Controller-bearing Compositions cannot be transient spawn
+targets. The authored attachment and its derived resource evidence participate in the
+compiled Save Contract without adding fields to Controller-free Projects.
+
 The pure Motion Track evaluator in `core/motion_track.hpp` accepts absolute integer
 milliseconds (`evaluate_motion_track`) or continuous floating-point milliseconds
 (`evaluate_motion_track_at`) and produces typed channels without touching clocks, gameplay state,

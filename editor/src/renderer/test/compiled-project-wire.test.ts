@@ -29,6 +29,33 @@ it('admits compiled inline Stages only through their exact Room-owned slot', () 
   }
 });
 
+it('admits and hashes a compiled Stage Controller without changing the neutral baseline', () => {
+  const baseline = parseCompiledProjectWire(representativeWireFixture());
+  const stage = { id: 'controller-stage', space: 'canvas-2d' as const, nodes: [{ id: 'root' }] };
+  const neutral = parseCompiledProjectWire({ ...baseline, stages: [stage] });
+  const controller = {
+    script: baseline.bootstrapModule,
+    fixedStepMs: 16,
+    inferredDependencies: { assets: [{ kind: 'asset' as const, id: 'sprite' }] },
+    requiresSpatial3D: true,
+    activityContract: { outcomes: { done: { payload: { type: 'integer' as const } } } },
+  };
+  const wire = { ...baseline, stages: [{ ...stage, nodes: [{ id: 'root', controller }] }] };
+  const admitted = parseCompiledProjectWire(wire);
+  expect(computeCompiledProjectSaveContract(admitted)).not.toBe(
+    computeCompiledProjectSaveContract(neutral),
+  );
+  expect(
+    computeCompiledProjectSaveContract(parseCompiledProjectWire({ ...baseline, stages: [stage] })),
+  ).toBe(computeCompiledProjectSaveContract(neutral));
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...wire,
+      compositions: [{ id: 'bad', nodes: [{ id: 'root', controller }] }],
+    }).success,
+  ).toBe(false);
+});
+
 it('isolates Room Archetype Stage ownership and hashes its mount configuration', () => {
   const baseline = representativeWireFixture();
   const { id: _roomId, ...configuration } = baseline.definitions.rooms[0]!;

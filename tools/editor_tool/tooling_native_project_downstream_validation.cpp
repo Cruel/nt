@@ -1,6 +1,7 @@
 #include "tooling_native_project_downstream_validation.hpp"
 
 #include "../project_authoring/native_compiled_project.hpp"
+#include "../project_authoring/source_authority.hpp"
 #include "../project_authoring/material_semantics.hpp"
 #include "../project_authoring/room_session.hpp"
 
@@ -1611,7 +1612,24 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                                        {"message", std::move(message)}});
             };
             try {
-                (void)noveltea::cli::compile_native_compiled_project(*state.complete_project);
+                (void)noveltea::cli::compile_native_compiled_project(
+                    *state.complete_project, nullptr, [&](const std::string& path) {
+                        const auto revision = revisions.find(path);
+                        if (revision == revisions.end() || revision->second == "absent" ||
+                            (source.working_deletions && source.working_deletions->contains(path)))
+                            throw std::runtime_error("Unpinned Controller source: " + path);
+                        if (source.working_overlays)
+                            if (const auto overlay = source.working_overlays->find(path);
+                                overlay != source.working_overlays->end()) {
+                                if (!authoring::source_revision_matches(overlay->second,
+                                                                        revision->second))
+                                    throw std::runtime_error(
+                                        "Controller source revision changed: " + path);
+                                return overlay->second;
+                            }
+                        return noveltea::cli::read_pinned_controller_source(root, path,
+                                                                            revision->second);
+                    });
             } catch (const noveltea::cli::NativeCompileDiagnostic& error) {
                 const bool markup = error.code.starts_with("rich_text.");
                 add(markup ? error.code : "compiler.spatial.invalid", error.path,

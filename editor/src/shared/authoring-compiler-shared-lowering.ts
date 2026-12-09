@@ -497,11 +497,40 @@ export function lowerSpatialAuthoringProject(
       composition,
       inputs,
       motion,
+      controller,
       children,
       ...common
     } = node;
     return {
       ...common,
+      ...(controller
+        ? {
+            controller: (() => {
+              const { script, dependencies, ...settings } = controller;
+              const lower = <K extends string>(
+                kind: K,
+                refs: { $ref: { id: string } }[] | undefined,
+              ) => refs?.map((ref) => ({ kind, id: ref.$ref.id }));
+              return {
+                ...settings,
+                script: { kind: 'script' as const, id: script.$ref.id },
+                ...(dependencies
+                  ? {
+                      dependencies: {
+                        assets: lower('asset', dependencies.assets),
+                        materials: lower('material', dependencies.materials),
+                        animations: lower('animation', dependencies.animations),
+                        textStyles: dependencies.textStyles,
+                        compositions: lower('composition', dependencies.compositions),
+                        audio: lower('asset', dependencies.audio),
+                        stages: lower('stage', dependencies.stages),
+                      },
+                    }
+                  : {}),
+              };
+            })(),
+          }
+        : {}),
       ...(canvasLayout
         ? {
             canvasLayout: {

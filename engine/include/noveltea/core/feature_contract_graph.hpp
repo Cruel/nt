@@ -39,6 +39,13 @@ struct FeatureClosure {
     std::set<InputRegionMaskDependency> region_highlight_masks;
 };
 
+// Only direct admitted IDs may be requested by a controller. Transitive
+// dependencies in readiness are retained for realization, not API authority.
+struct StageControllerAllowlist {
+    std::set<FeatureDependency> admitted;
+    FeatureClosure readiness;
+};
+
 struct CompositionOverrideRoot {
     CompositionId composition;
     std::string input;
@@ -74,6 +81,8 @@ public:
     // Exact published/candidate occurrence roots, including resolved Composition overrides.
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     mounted_readiness(const StageSnapshot& snapshot) const;
+    [[nodiscard]] Result<StageControllerAllowlist, Diagnostics>
+    controller_allowlist(const StageSnapshot& snapshot, StageOccurrenceId owner) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>
     mounted_residency(const StageSnapshot* candidate, const StageSnapshot* predecessor) const;
     [[nodiscard]] Result<FeatureClosure, Diagnostics>

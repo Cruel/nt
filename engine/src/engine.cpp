@@ -3593,6 +3593,9 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                     return "input-region";
                                 else if constexpr (std::is_same_v<T, core::StageText>)
                                     return "text";
+                                else if constexpr (std::is_same_v<T,
+                                                                  core::StageControllerAttachment>)
+                                    return "controller";
                                 else
                                     return "layout-surface";
                             },

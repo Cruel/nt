@@ -71,6 +71,27 @@ Rect padded_text_bounds(const StageText& text, StageOccurrenceId node,
     return bounds;
 }
 
+bool sampled_visibility(const MountedStageNode& node, const StageEvaluationSamples& samples)
+{
+    const auto controller = samples.controllers.find(node.occurrence);
+    if (controller != samples.controllers.end() && controller->second.visible)
+        return *controller->second.visible;
+    const auto visibility = samples.visibility.find(node.occurrence);
+    return visibility != samples.visibility.end() ? visibility->second : node.visible;
+}
+
+bool sampled_region_admission(const MountedStageNode& node, const InputRegion& region,
+                              const StageEvaluationSamples& samples)
+{
+    const auto controller = samples.controllers.find(node.occurrence);
+    if (controller != samples.controllers.end()) {
+        const auto admission = controller->second.region_admission.find(region.id);
+        if (admission != controller->second.region_admission.end())
+            return admission->second;
+    }
+    return region.admits_input;
+}
+
 bool outside_canvas(const std::array<Vec2, 4>& corners, Rect viewport)
 {
     const auto all = [&](auto predicate) { return std::ranges::all_of(corners, predicate); };
@@ -562,6 +583,19 @@ private:
                         diagnostic.json_pointer = node_path;
                 return false;
             }
+            for (const auto& attachment : effective.attachments) {
+                const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                if (!controller || !controller->activity_contract)
+                    continue;
+                if (std::holds_alternative<CompositionId>(record) || m_activity_controller_seen) {
+                    m_errors.push_back(Diagnostic{
+                        .code = "stage.invalid_activity_contract",
+                        .message = "Only one Stage-owned node may declare an activity contract",
+                        .json_pointer = node_path + "/controller/activityContract"});
+                    return false;
+                }
+                m_activity_controller_seen = true;
+            }
             if (effective.motion && effective.motion->track) {
                 const auto track = m_definitions.motion_tracks.find(*effective.motion->track);
                 if (track == m_definitions.motion_tracks.end()) {
@@ -652,6 +686,7 @@ private:
     const StageMountKey* m_mount;
     const CompositionDesiredInputs* m_desired;
     std::set<CompositionId> m_active_compositions;
+    bool m_activity_controller_seen = false;
     std::vector<ExpandedNode> m_nodes;
     Diagnostics m_errors;
 };
@@ -936,6 +971,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         (canvas && node.transform.billboard != Billboard::None))
         return fail<void>("spatial.invalid_canvas_node", "Invalid Canvas placement or billboard");
     bool camera_seen = false;
+    bool controller_seen = false;
     if (node.canvas_layout &&
         (space == StageSpace::World3D || (!node.canvas_layout->screen && !node.canvas_bounds)))
         return fail<void>("spatial.invalid_canvas_layout",
@@ -1019,6 +1055,35 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_drop_surface",
                                   "Duplicate, invalid, or cross-space Drop Surface");
             drop_surface_seen = true;
+        } else if (const auto* controller = std::get_if<StageControllerAttachment>(&attachment)) {
+            using Escape = StageControllerEscapeBehavior;
+            if (controller_seen || controller->clock > LayoutClockDomain::UnscaledPresentation ||
+                controller->escape_behavior > Escape::ControllerInput ||
+                (controller->fixed_step_ms &&
+                 (*controller->fixed_step_ms < 8 || *controller->fixed_step_ms > 250)) ||
+                controller->max_transient_nodes == 0 ||
+                controller->max_transient_nodes > max_stage_transient_nodes ||
+                (controller->escape_behavior == Escape::CancelActivity &&
+                 (!controller->activity_contract || !controller->activity_contract->allow_cancel)))
+                return fail<void>("stage.invalid_controller", "Invalid or duplicate Controller");
+            controller_seen = true;
+            if (const auto& activity = controller->activity_contract) {
+                const auto valid_name = [](const std::string& name) {
+                    return !name.empty() && name.find_first_of("./~") == std::string::npos;
+                };
+                if (activity->outcomes.empty())
+                    return fail<void>("stage.invalid_activity_contract",
+                                      "Activity requires at least one named outcome");
+                for (const auto& [name, type] : activity->inputs)
+                    if (!valid_name(name) || !validate_composition_type(type))
+                        return fail<void>("stage.invalid_activity_contract",
+                                          "Invalid activity input declaration");
+                for (const auto& [name, type] : activity->outcomes)
+                    if (!valid_name(name) || (type && (type->kind > CompositionInputKind::Enum ||
+                                                       !validate_composition_type(*type))))
+                        return fail<void>("stage.invalid_activity_contract",
+                                          "Invalid activity outcome declaration");
+            }
         } else if (std::holds_alternative<LayoutSurface>(attachment)) {
             ++layout_count;
         }
@@ -1912,10 +1977,11 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
     return evaluate_stage(stage, desired, {}, finite_operations, {}, disposable);
 }
 
-Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layers(
     const MountedStage& stage, const StageDesiredState& desired,
     const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
-    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable,
+    const std::map<StageOccurrenceId, StageControllerSample>& controllers)
 {
     std::map<StageOccurrenceId, Mat4> world;
     std::vector<EvaluatedStageNode> evaluated;
@@ -1926,6 +1992,7 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
         const auto t = disposable.find(node.occurrence);
         const auto r = motion_replace.find(node.occurrence);
         const auto a = motion_additive.find(node.occurrence);
+        const auto c = controllers.find(node.occurrence);
         const Mat4* parent = &identity_matrix;
         if (node.parent) {
             const auto p = world.find(*node.parent);
@@ -1939,7 +2006,8 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
                                r == motion_replace.end() ? empty : r->second,
                                f == finite_operations.end() ? empty : f->second,
                                a == motion_additive.end() ? empty : a->second,
-                               t == disposable.end() ? empty : t->second, *parent);
+                               t == disposable.end() ? empty : t->second,
+                               c == controllers.end() ? empty : c->second.transform, *parent);
         if (!transform)
             return fail<std::vector<EvaluatedStageNode>>("spatial.invalid_transform",
                                                          "Invalid evaluated Stage Node transform");
@@ -1958,6 +2026,23 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
         evaluated.push_back({node.occurrence, *transform});
     }
     return Result<std::vector<EvaluatedStageNode>, Diagnostics>::success(std::move(evaluated));
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage(
+    const MountedStage& stage, const StageDesiredState& desired,
+    const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
+    const StageTransformSamples& motion_additive, const StageTransformSamples& disposable)
+{
+    return evaluate_stage_layers(stage, desired, motion_replace, finite_operations, motion_additive,
+                                 disposable, {});
+}
+
+Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageEvaluationSamples& samples)
+{
+    return evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                                 samples.motion_additive, samples.disposable, samples.controllers);
 }
 
 Result<CanvasStageOutputFrame, Diagnostics>
@@ -2000,8 +2085,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     if (!visible)
         return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 
-    auto evaluated = evaluate_stage(stage, desired, samples.motion_replace, samples.finite,
-                                    samples.motion_additive, samples.disposable);
+    auto evaluated = evaluate_stage(stage, desired, samples);
     if (!evaluated)
         return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(evaluated).error());
     const auto camera = std::ranges::find_if(
@@ -2055,9 +2139,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         if (node.parent && parent == visibility.end())
             return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
                                                 "Canvas parent must precede its child");
-        const auto vis_override = samples.visibility.find(node.occurrence);
-        const bool node_visible =
-            vis_override != samples.visibility.end() ? vis_override->second : node.visible;
+        const bool node_visible = sampled_visibility(node, samples);
         visibility.emplace(node.occurrence, node_visible && (!node.parent || parent->second));
         ordering.push_back({node.canvas});
     }
@@ -2118,8 +2200,10 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 auto& draw = frame.sprites.back();
                 draw.text_culled = outside_canvas(draw.corners, target_viewport);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
-                       region && region->admits_input && admits_input) {
-                regions.push_back({node.occurrence, *region, world, *view});
+                       region && admits_input && sampled_region_admission(node, *region, samples)) {
+                auto effective = *region;
+                effective.admits_input = true;
+                regions.push_back({node.occurrence, std::move(effective), world, *view});
             }
         }
         std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {
@@ -2169,8 +2253,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         visible = viewport->visible;
         admits_input = visible && viewport->admits_input;
     }
-    auto evaluated = evaluate_stage(stage, desired, samples.motion_replace, samples.finite,
-                                    samples.motion_additive, samples.disposable);
+    auto evaluated = evaluate_stage(stage, desired, samples);
     if (!evaluated)
         return Result::failure(std::move(evaluated).error());
     const auto camera = std::ranges::find_if(
@@ -2205,9 +2288,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (node.parent && parent == visibility.end())
             return fail<WorldStageOutputFrame>("spatial.invalid_parent",
                                                "World parent must precede its child");
-        const auto vis_override = samples.visibility.find(node.occurrence);
-        const bool node_visible =
-            vis_override != samples.visibility.end() ? vis_override->second : node.visible;
+        const bool node_visible = sampled_visibility(node, samples);
         const bool shown = node_visible && (!node.parent || parent->second);
         visibility.emplace(node.occurrence, shown);
         if (!shown)
@@ -2268,8 +2349,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 append_draw(i, *text, shape, true, {});
                 frame.draws.back().text_culled = outside_world(shape, *world, *matrices);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
-                       region && admits_input && region->admits_input) {
-                regions.push_back({node.occurrence, *region, *world, panel});
+                       region && admits_input && sampled_region_admission(node, *region, samples)) {
+                auto effective = *region;
+                effective.admits_input = true;
+                regions.push_back({node.occurrence, std::move(effective), *world, panel});
             }
         }
         std::stable_sort(regions.begin(), regions.end(), [](const auto& a, const auto& b) {

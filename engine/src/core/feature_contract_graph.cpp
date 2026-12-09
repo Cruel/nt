@@ -79,6 +79,24 @@ void append_signal_values(std::set<FeatureDependency>& edges,
     }
 }
 
+void append_controller_dependencies(std::set<FeatureDependency>& edges,
+                                    const StageControllerAttachment& controller)
+{
+    const auto append = [&](const auto& ids) { edges.insert(ids.begin(), ids.end()); };
+    for (const auto* dependencies : {&controller.dependencies, &controller.inferred_dependencies}) {
+        append(dependencies->assets);
+        append(dependencies->materials);
+        append(dependencies->animations);
+        append(dependencies->text_styles);
+        append(dependencies->compositions);
+        append(dependencies->audio);
+        append(dependencies->stages);
+    }
+    if (controller.activity_contract)
+        for (const auto& [name, type] : controller.activity_contract->inputs)
+            append(type.allowed_styles);
+}
+
 template<class Entry, class StageNodeType>
 void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform,
                   const std::map<AnimationId, std::set<AssetId>>& animation_mask_images)
@@ -194,6 +212,9 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                 } else if constexpr (std::is_same_v<T, LayoutSurface>) {
                     entry.edges.insert(feature.layout);
                     material_edges(feature.material);
+                } else if constexpr (std::is_same_v<T, StageControllerAttachment>) {
+                    append_controller_dependencies(entry.edges, feature);
+                    entry.requires_spatial_3d |= feature.requires_spatial_3d;
                 }
             },
             attachment);
@@ -766,6 +787,79 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         if (!checked)
             return Result<FeatureContractGraph, Diagnostics>::failure(std::move(checked.error()));
     }
+    // A dynamic Composition dependency can be used by spawn_composition.
+    // Disallow controllers anywhere in that expanded target, even if a
+    // nested reusable Composition is shared with an ordinary Stage.
+    std::map<CompositionId, bool> controller_compositions;
+    const auto contains_controller = [&](const auto& self, const std::vector<StageNode>& nodes,
+                                         std::size_t depth) -> bool {
+        if (nodes.empty())
+            return false;
+        if (depth >= max_stage_node_depth)
+            return true;
+        for (const auto& node : nodes) {
+            if (std::ranges::any_of(node.attachments,
+                                    [](const auto& attachment) {
+                                        return std::holds_alternative<StageControllerAttachment>(
+                                            attachment);
+                                    }) ||
+                self(self, node.children, depth + 1))
+                return true;
+            if (node.composition) {
+                if (const auto found = controller_compositions.find(*node.composition);
+                    found != controller_compositions.end()) {
+                    if (found->second)
+                        return true;
+                } else {
+                    const auto composition = definitions.compositions.find(*node.composition);
+                    if (composition == definitions.compositions.end())
+                        return true;
+                    const bool result = self(self, composition->second.nodes, depth + 1);
+                    controller_compositions.emplace(*node.composition, result);
+                    if (result)
+                        return true;
+                }
+            }
+        }
+        return false;
+    };
+    const auto check_spawn_targets =
+        [&](const auto& self, const std::vector<StageNode>& nodes) -> Result<void, Diagnostics> {
+        for (const auto& node : nodes) {
+            for (const auto& attachment : node.attachments) {
+                const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                if (!controller)
+                    continue;
+                auto compositions = controller->dependencies.compositions;
+                compositions.insert(controller->inferred_dependencies.compositions.begin(),
+                                    controller->inferred_dependencies.compositions.end());
+                for (const auto& id : compositions) {
+                    const auto target = definitions.compositions.find(id);
+                    if (target == definitions.compositions.end())
+                        return graph_error<void>("spatial.missing_dependency",
+                                                 "Unknown Controller Composition: " + id.text());
+                    if (contains_controller(contains_controller, target->second.nodes, 0))
+                        return graph_error<void>("stage.controller_spawn_recursion",
+                                                 "Controller spawn target contains a Controller: " +
+                                                     id.text());
+                }
+            }
+            auto children = self(self, node.children);
+            if (!children)
+                return children;
+        }
+        return Result<void, Diagnostics>::success();
+    };
+    for (const auto& [id, stage] : definitions.stages) {
+        auto checked = check_spawn_targets(check_spawn_targets, stage.nodes);
+        if (!checked)
+            return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
+    }
+    for (const auto& [id, composition] : definitions.compositions) {
+        auto checked = check_spawn_targets(check_spawn_targets, composition.nodes);
+        if (!checked)
+            return Result<FeatureContractGraph, Diagnostics>::failure(checked.error());
+    }
     graph.m_package_roots = declared;
     declared.insert(declared.end(), extra_resource_roots.begin(), extra_resource_roots.end());
     auto closure = graph.closure(declared);
@@ -1006,6 +1100,48 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
         return graph_error<FeatureClosure>("spatial.unadmitted_feature",
                                            "Mounted candidate requires an undeclared feature");
     return result;
+}
+
+Result<StageControllerAllowlist, Diagnostics>
+FeatureContractGraph::controller_allowlist(const StageSnapshot& snapshot,
+                                           StageOccurrenceId owner) const
+{
+    for (const auto& stage : snapshot.stages) {
+        const auto node = std::ranges::find(stage.nodes, owner, &MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        const auto attachment = std::ranges::find_if(node->attachments, [](const auto& item) {
+            return std::holds_alternative<StageControllerAttachment>(item);
+        });
+        if (attachment == node->attachments.end())
+            break;
+        StageControllerAllowlist result;
+        const auto& controller = std::get<StageControllerAttachment>(*attachment);
+        append_controller_dependencies(result.admitted, controller);
+        // Resolved inputs of the containing instance belong to this
+        // occurrence, not to all instances of its Composition definition.
+        if (!node->key.address.composition_instances.empty()) {
+            auto key = node->key;
+            key.address.terminal = std::move(key.address.composition_instances.back());
+            key.address.composition_instances.pop_back();
+            const auto* mount = mounted_stage_node(snapshot, key);
+            if (!mount || !mount->composition)
+                return graph_error<StageControllerAllowlist>("stage.invalid_controller_owner",
+                                                             "Missing Controller instance");
+            for (const auto& [name, value] : mount->composition_inputs)
+                append_composition_value(result.admitted, value);
+        }
+        const std::vector<FeatureDependency> roots(result.admitted.begin(), result.admitted.end());
+        auto ready = effective_closure(roots);
+        if (!ready)
+            return Result<StageControllerAllowlist, Diagnostics>::failure(std::move(ready.error()));
+        result.readiness = std::move(ready.value());
+        if (controller.requires_spatial_3d)
+            result.readiness.required_features.emplace(spatial_3d_feature);
+        return Result<StageControllerAllowlist, Diagnostics>::success(std::move(result));
+    }
+    return graph_error<StageControllerAllowlist>("stage.invalid_controller_owner",
+                                                 "Unknown live Controller occurrence");
 }
 
 Result<FeatureClosure, Diagnostics>

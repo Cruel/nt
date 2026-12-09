@@ -100,6 +100,15 @@ struct LiteralRoomHook {
     std::string export_name;
 };
 
+// Closed controller call-position evidence. Images and audio are deliberately
+// separate from untyped explicit Asset dependencies.
+struct ControllerLuaReference {
+    std::string family;
+    std::string id;
+    std::size_t line = 1;
+    std::size_t column = 1;
+};
+
 struct SourceAnalysis {
     std::string source_path;
     std::string source_revision;
@@ -117,6 +126,8 @@ struct SourceAnalysis {
     std::vector<CursorSourceOccurrence> cursors;
     std::vector<FocusedLuaQuery> focused_queries;
     std::vector<LiteralRoomHook> literal_room_hooks;
+    std::vector<ControllerLuaReference> controller_references;
+    bool controller_requires_spatial_3d = false;
     bool contains_rml_lua = false;
 };
 

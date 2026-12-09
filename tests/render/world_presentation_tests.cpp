@@ -1681,6 +1681,87 @@ TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without m
     CHECK(click() == exit);
 }
 
+TEST_CASE("Controller geometry is the logical base for post-pick Reactive Drivers",
+          "[spatial][stage-backend][stage][controller][reactive-driver]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    StagePresentationBackend backend(resources);
+    auto snapshot = base_snapshot();
+    const auto stage_id = id<StageId>("canvas");
+    StageNode camera{.id = id<StageNodeId>("camera"),
+                     .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    StageNode child{.id = id<StageNodeId>("child"),
+                    .attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                                           .bounds = Rect{10, 10, 10, 10}},
+                                    InputRegion{.id = id<InputRegionId>("hit"),
+                                                .shape = Rect{10, 10, 10, 10}}}};
+    child.reactive_drivers.push_back({ReactiveProperty::Position,
+                                      {},
+                                      LayoutClockDomain::Gameplay,
+                                      PointerParallax{Vec3{20, 0, 0}, 100, 0}});
+    StageNode parent{.id = id<StageNodeId>("parent"), .children = {child}};
+    parent.reactive_drivers.push_back({ReactiveProperty::Position,
+                                       {},
+                                       LayoutClockDomain::Gameplay,
+                                       PointerParallax{Vec3{10, 0, 0}, 100, 0}});
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, parent},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    snapshot.current_room = id<RoomId>("room");
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    const std::vector<StageMount> mounts{{{owner, id<StageMountSlotId>("stage")}, stage_id}};
+    REQUIRE(occurrences.recompose(definitions, mounts));
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    auto source = *backend.frame();
+    const auto& nodes = source.snapshot->stages.front().nodes;
+    REQUIRE(nodes.size() == 3);
+    const auto child_occurrence = nodes.back().occurrence;
+    source.ambient_samples.eval.controllers[nodes[1].occurrence].transform.position =
+        Vec3{10, 0, 0};
+    source.ambient_samples.eval.controllers[child_occurrence].transform.position = Vec3{10, 0, 0};
+    auto logical = backend.sample_disposable(source, {}, {});
+    REQUIRE(logical);
+    const auto logical_frame =
+        std::make_shared<const RealizedStageFrame>(std::move(logical).value());
+    backend.set_input_sample(logical_frame->outputs, logical_frame);
+    const auto hit = backend.pick({35, 15});
+    REQUIRE(hit);
+    CHECK(hit->node == child_occurrence);
+    CHECK_FALSE(backend.pick({15, 15}));
+    const auto corners = logical_frame->outputs.front().geometry.sprites.front().corners;
+    CHECK(corners[0].x == Catch::Approx(30));
+    core::RuntimeClockUpdate clock;
+    REQUIRE(backend.sample_reactive(*logical_frame, logical_frame->outputs, clock, Vec2{90, 50}));
+    clock.gameplay_time = 100ms;
+    const auto visual =
+        backend.sample_reactive(*logical_frame, logical_frame->outputs, clock, Vec2{90, 50});
+    REQUIRE(visual);
+    CHECK(visual->outputs.front().geometry.sprites.front().corners[0].x ==
+          Catch::Approx(corners[0].x + 24));
+    backend.set_input_sample(visual->outputs);
+    CHECK(backend.pick({35, 15}) == hit);
+    CHECK_FALSE(backend.pick({59, 15}));
+
+    source.ambient_samples.eval.controllers[child_occurrence]
+        .region_admission[id<InputRegionId>("hit")] = false;
+    logical = backend.sample_disposable(source, {}, {});
+    REQUIRE(logical);
+    CHECK(logical.value().outputs.front().geometry.sprites.size() == 1);
+    backend.set_input_sample(logical.value().outputs);
+    CHECK_FALSE(backend.pick({35, 15}));
+    source.ambient_samples.eval.controllers[nodes[1].occurrence].visible = false;
+    logical = backend.sample_disposable(source, {}, {});
+    REQUIRE(logical);
+    CHECK(logical.value().outputs.front().geometry.sprites.empty());
+}
+
 TEST_CASE("World Reactive Drivers preserve neutral ray cameras and occluders",
           "[spatial][stage-backend][reactive-driver]")
 {

@@ -1224,6 +1224,47 @@ private:
                                 location + "/layoutSurface/layout");
                         material(surface->material,
                                  location + "/layoutSurface/materialApplication");
+                    } else if (const auto* controller =
+                                   std::get_if<StageControllerAttachment>(&attachment)) {
+                        const auto base = location + "/controller";
+                        require(m_scripts, controller->script, "script", base + "/script");
+                        for (const auto* deps :
+                             {&controller->dependencies, &controller->inferred_dependencies}) {
+                            const bool inferred = deps == &controller->inferred_dependencies;
+                            const auto path =
+                                base + (inferred ? "/inferredDependencies" : "/dependencies");
+                            for (const auto& id : deps->assets) {
+                                if (inferred)
+                                    image(id, path + "/assets");
+                                else
+                                    require(m_assets, id, "asset", path + "/assets");
+                            }
+                            for (const auto& id : deps->audio) {
+                                require(m_assets, id, "asset", path + "/audio");
+                                if (const auto* source = asset(id);
+                                    source && source->kind != AssetKind::Audio)
+                                    error("compiled_project.invalid_asset_kind",
+                                          "Controller audio dependency must be an Audio Asset.",
+                                          path + "/audio");
+                            }
+                            for (const auto& id : deps->animations)
+                                require(m_animations, id, "animation", path + "/animations");
+                            for (const auto& id : deps->materials)
+                                require(m_material_interfaces, id, "material interface",
+                                        path + "/materials");
+                            for (const auto& id : deps->text_styles)
+                                if (!m_input.typography.styles.contains(id))
+                                    error("typography.unknown_style",
+                                          "Unknown Controller Text Style.", path + "/textStyles");
+                        }
+                        if (controller->activity_contract)
+                            for (const auto& [name, type] : controller->activity_contract->inputs)
+                                for (const auto& id : type.allowed_styles)
+                                    if (!m_input.typography.styles.contains(id))
+                                        error("typography.unknown_style",
+                                              "Unknown activity input Text Style.",
+                                              composition_pointer_child(
+                                                  base + "/activityContract/inputs", name));
                     }
                 }
                 self(self, node.children, location + "/children", depth + 1);

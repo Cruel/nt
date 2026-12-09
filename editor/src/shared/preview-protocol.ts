@@ -1063,7 +1063,15 @@ export interface DevtoolsStageNodeSnapshot {
   occurrence: string;
   parent: string | null;
   visible: boolean;
-  attachments: ('visual' | 'mesh' | 'camera' | 'input-region' | 'layout-surface' | 'text')[];
+  attachments: (
+    | 'visual'
+    | 'mesh'
+    | 'camera'
+    | 'input-region'
+    | 'layout-surface'
+    | 'text'
+    | 'controller'
+  )[];
 }
 
 export interface DevtoolsStageOutputSnapshot {
@@ -2413,7 +2421,15 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       typeof node.visible !== 'boolean' ||
       !Array.isArray(node.attachments) ||
       !node.attachments.every((attachment) =>
-        ['visual', 'mesh', 'camera', 'input-region', 'layout-surface', 'text'].includes(attachment),
+        [
+          'visual',
+          'mesh',
+          'camera',
+          'input-region',
+          'layout-surface',
+          'text',
+          'controller',
+        ].includes(attachment),
       ) ||
       !isRecord(node.key) ||
       !exact(node.key, ['owner', 'slot', 'compositionInstances', 'terminal']) ||

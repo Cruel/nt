@@ -348,6 +348,158 @@ call_arguments(const std::vector<Token>& tokens, std::size_t opening)
     return std::nullopt;
 }
 
+// Return only direct named fields whose complete expression is a string
+// literal. Delimiters inside strings, nested tables and calls are not fields.
+std::map<std::string, std::size_t> controller_literal_fields(const std::vector<Token>& tokens,
+                                                             Argument arg)
+{
+    std::map<std::string, std::size_t> result;
+    const auto symbol = [&](std::size_t i, std::string_view s) {
+        return i < tokens.size() && tokens[i].kind == Token::Kind::Punctuation &&
+               tokens[i].text == s;
+    };
+    if (arg.last < arg.first + 2 || !symbol(arg.first, "{") || !symbol(arg.last - 1, "}"))
+        return result;
+    std::vector<std::string> closers;
+    std::size_t start = arg.first + 1;
+    const auto field = [&](std::size_t end) {
+        if (end == start + 3 && tokens[start].kind == Token::Kind::Identifier &&
+            symbol(start + 1, "=") && tokens[start + 2].kind == Token::Kind::String)
+            result.insert_or_assign(tokens[start].text, start + 2);
+    };
+    for (std::size_t i = start; i < arg.last - 1; ++i) {
+        const auto& token = tokens[i];
+        if (token.kind == Token::Kind::Identifier && token.text == "function" && closers.empty())
+            // A bare function expression can contain arbitrary statements
+            // with commas; do not treat those as constructor fields.
+            return {};
+        if (token.kind != Token::Kind::Punctuation)
+            continue;
+        if (token.text == "(" || token.text == "{" || token.text == "[") {
+            closers.push_back(token.text == "(" ? ")" : token.text == "{" ? "}" : "]");
+        } else if (!closers.empty() && token.text == closers.back()) {
+            closers.pop_back();
+        } else if (closers.empty() && (token.text == "," || token.text == ";")) {
+            field(i);
+            start = i + 1;
+        } else if (token.text == ")" || token.text == "}" || token.text == "]") {
+            return {};
+        }
+    }
+    if (!closers.empty())
+        return {};
+    field(arg.last - 1);
+    return result;
+}
+
+void analyze_controller_calls(SourceAnalysis& output, const std::vector<Token>& tokens,
+                              std::string_view source, std::size_t base_line,
+                              std::size_t base_column, std::size_t base_utf16_offset,
+                              bool collect_lexical_literals)
+{
+    const auto matches = [&](std::size_t i, std::initializer_list<std::string_view> pattern) {
+        if (i + pattern.size() > tokens.size() ||
+            (i && tokens[i - 1].kind == Token::Kind::Punctuation &&
+             (tokens[i - 1].text == "." || tokens[i - 1].text == ":")))
+            return false;
+        for (const auto expected : pattern)
+            if (tokens[i].kind == Token::Kind::String || tokens[i++].text != expected)
+                return false;
+        return true;
+    };
+    const auto literal = [&](Argument argument) -> std::optional<std::size_t> {
+        if (argument.last == argument.first + 1 &&
+            tokens[argument.first].kind == Token::Kind::String)
+            return argument.first;
+        return std::nullopt;
+    };
+    const auto add = [&](std::string_view family, std::size_t index) {
+        const auto& token = tokens[index];
+        const auto [line, column] = location(source, token.begin);
+        const auto physical_line = base_line + line - 1;
+        const auto physical_column = line == 1 ? base_column + column - 1 : column;
+        output.controller_references.push_back(
+            {std::string(family), token.text, physical_line, physical_column});
+        if (!collect_lexical_literals || family == "scripts")
+            return;
+        const bool quoted = source[token.begin] == '\'' || source[token.begin] == '"';
+        const auto inner = source.substr(token.begin + 1, token.end - token.begin - 2);
+        const bool safe = quoted && inner == token.text;
+        output.recognized_references.push_back({
+            .collection = family == "images" || family == "audio" ? "assets" : std::string(family),
+            .id = token.text,
+            .recognized_by = "noveltea.stage-controller-resource",
+            .start_utf16 =
+                base_utf16_offset + utf16_offset(source.substr(0, token.begin)) + (safe ? 1 : 0),
+            .end_utf16 =
+                base_utf16_offset + utf16_offset(source.substr(0, token.end)) - (safe ? 1 : 0),
+            .line = physical_line,
+            .column = physical_column,
+            .expected_text = safe ? std::optional<std::string>(token.text) : std::nullopt,
+        });
+    };
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].kind != Token::Kind::Identifier)
+            continue;
+        if (matches(i, {"import", "("})) {
+            const auto call = call_arguments(tokens, i + 1);
+            if (call && call->first.size() == 1)
+                if (auto index = literal(call->first.front()))
+                    add("scripts", *index);
+            continue;
+        }
+        if (matches(i, {"node", ":", "set_material", "("}) ||
+            matches(i, {"ctx", ".", "cursor", ":", "set_image", "("})) {
+            const bool material = tokens[i].text == "node";
+            const auto call = call_arguments(tokens, i + (material ? 3 : 5));
+            if (call && !call->first.empty())
+                if (auto index = literal(call->first.front()))
+                    add(material ? "materials" : "images", *index);
+            continue;
+        }
+        if (i + 3 >= tokens.size() || tokens[i + 2].kind != Token::Kind::Identifier)
+            continue;
+        const auto& method = tokens[i + 2].text;
+        if ((method != "spawn_sprite" && method != "spawn_mesh" && method != "spawn_text" &&
+             method != "spawn_composition" && method != "play_sfx") ||
+            !matches(i, {"ctx", ":", method, "("}))
+            continue;
+        const auto call = call_arguments(tokens, i + 3);
+        if (!call || call->first.empty())
+            continue;
+        const auto argument = call->first.front();
+        if (method == "play_sfx")
+            if (auto index = literal(argument)) {
+                add("audio", *index);
+                continue;
+            }
+        const auto fields = controller_literal_fields(tokens, argument);
+        const auto extract = [&](std::string_view key, std::string_view family) {
+            if (const auto found = fields.find(std::string(key)); found != fields.end())
+                add(family, found->second);
+        };
+        if (method == "spawn_sprite") {
+            extract("asset", "images");
+            extract("animation", "animations");
+            extract("material", "materials");
+        } else if (method == "spawn_mesh") {
+            if (const auto found = fields.find("primitive");
+                found != fields.end() &&
+                (tokens[found->second].text == "box" || tokens[found->second].text == "plane"))
+                output.controller_requires_spatial_3d = true;
+            extract("texture", "images");
+            extract("material", "materials");
+        } else if (method == "spawn_text") {
+            extract("style", "textStyles");
+            extract("material", "materials");
+        } else if (method == "spawn_composition") {
+            extract("composition", "compositions");
+        } else {
+            extract("asset", "audio");
+        }
+    }
+}
+
 std::optional<std::map<std::string, std::string>>
 static_message_cases(const std::vector<Token>& tokens, Argument arg)
 {
@@ -498,6 +650,8 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
         return;
     }
     const auto tokens = lua_tokens(source, output, base_line, base_column);
+    analyze_controller_calls(output, tokens, source, base_line, base_column, base_utf16_offset,
+                             collect_lexical_literals);
     if (collect_lexical_literals) {
         // Work with lexer tokens, not regex matches in comments or strings.
         const auto matches = [&](std::size_t at, std::initializer_list<std::string_view> pattern) {

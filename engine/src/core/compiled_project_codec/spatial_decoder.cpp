@@ -672,6 +672,123 @@ std::optional<DropSurface> drop_surface(Decoder& decoder, const Json& value,
     return DropSurface{CanvasDropRegion{std::move(region), std::move(depth)}};
 }
 
+std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, const Json& value,
+                                                          const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"script", "clock", "fixedStepMs", "escapeBehavior", "maxTransientNodes",
+                         "activityContract", "dependencies", "inferredDependencies",
+                         "requiresSpatial3D"}))
+        return std::nullopt;
+    const auto script = reference_field<ScriptId>(decoder, value, path, "script", "script", true);
+    if (!script)
+        return std::nullopt;
+    StageControllerAttachment result{*script};
+    if (const auto* clock = field(value, "clock"))
+        result.clock = decoder
+                           .enumeration<LayoutClockDomain>(
+                               *clock, pointer_child(path, "clock"),
+                               {{"gameplay", LayoutClockDomain::Gameplay},
+                                {"unscaled", LayoutClockDomain::UnscaledPresentation}})
+                           .value_or(LayoutClockDomain::Gameplay);
+    if (const auto* step = field(value, "fixedStepMs"))
+        result.fixed_step_ms =
+            decoder.integer<std::uint32_t>(*step, pointer_child(path, "fixedStepMs"), true);
+    if (const auto* cap = field(value, "maxTransientNodes"))
+        result.max_transient_nodes =
+            decoder.integer<std::uint32_t>(*cap, pointer_child(path, "maxTransientNodes"), true)
+                .value_or(0);
+    if (const auto* behavior = field(value, "escapeBehavior")) {
+        using E = StageControllerEscapeBehavior;
+        result.escape_behavior =
+            decoder
+                .enumeration<E>(*behavior, pointer_child(path, "escapeBehavior"),
+                                {{"shell-pause", E::ShellPause},
+                                 {"cancel-activity", E::CancelActivity},
+                                 {"controller-input", E::ControllerInput}})
+                .value_or(E::ShellPause);
+    }
+    if (const auto* contract = field(value, "activityContract")) {
+        const auto p = pointer_child(path, "activityContract");
+        if (decoder.object(*contract, p, {"inputs", "outcomes", "allowCancel"})) {
+            auto& activity = result.activity_contract.emplace();
+            activity.allow_cancel = boolean_field(decoder, *contract, p, "allowCancel", false);
+            if (const auto* inputs = field(*contract, "inputs")) {
+                const auto ip = pointer_child(p, "inputs");
+                if (!inputs->is_object())
+                    decoder.error(k_code_type, "Expected activity input declarations.", ip);
+                else
+                    for (const auto& [name, raw] : inputs->items()) {
+                        const auto entry = pointer_child(ip, name);
+                        if (decoder.object(raw, entry,
+                                           {"type", "values", "allowedKinds", "allowedStyles"}))
+                            if (auto type = composition_type(decoder, raw, entry))
+                                activity.inputs.emplace(name, std::move(*type));
+                    }
+            }
+            if (const auto* outcomes = decoder.member(*contract, "outcomes", p)) {
+                const auto op = pointer_child(p, "outcomes");
+                if (!outcomes->is_object())
+                    decoder.error(k_code_type, "Expected named activity outcomes.", op);
+                else
+                    for (const auto& [name, raw] : outcomes->items()) {
+                        const auto entry = pointer_child(op, name);
+                        if (!decoder.object(raw, entry, {"payload"}))
+                            continue;
+                        std::optional<CompositionInputType> type;
+                        if (const auto* payload = field(raw, "payload")) {
+                            const auto pp = pointer_child(entry, "payload");
+                            if (decoder.object(*payload, pp, {"type", "values"}))
+                                type = composition_type(decoder, *payload, pp);
+                        }
+                        activity.outcomes.emplace(name, std::move(type));
+                    }
+            }
+        }
+    }
+    const auto decode_dependencies = [&](std::string_view field_name,
+                                         StageControllerDependencies& target) {
+        const auto* dependencies = field(value, field_name);
+        if (!dependencies)
+            return;
+        const auto p = pointer_child(path, field_name);
+        if (decoder.object(*dependencies, p,
+                           {"assets", "materials", "animations", "textStyles", "compositions",
+                            "audio", "stages"})) {
+            const auto refs = [&]<class Id>(std::string_view key, std::string_view kind,
+                                            std::set<Id>& target) {
+                if (const auto* entries = field(*dependencies, key)) {
+                    const auto ep = pointer_child(p, key);
+                    auto decoded = decoder.array<Id>(
+                        *entries, ep, [&](const Json& raw, const std::string& rp) {
+                            return kind.empty() ? decoder.id<Id>(raw, rp)
+                                                : decode_reference<Id>(decoder, raw, rp, kind);
+                        });
+                    if (decoded)
+                        for (const auto& id : *decoded)
+                            if (!target.insert(id).second)
+                                decoder.error("stage.duplicate_controller_dependency",
+                                              "Duplicate Controller dependency.", ep);
+                }
+            };
+            refs("assets", "asset", target.assets);
+            refs("materials", "material", target.materials);
+            refs("animations", "animation", target.animations);
+            refs("textStyles", "", target.text_styles);
+            refs("compositions", "composition", target.compositions);
+            refs("audio", "asset", target.audio);
+            refs("stages", "stage", target.stages);
+        }
+    };
+    decode_dependencies("dependencies", result.dependencies);
+    decode_dependencies("inferredDependencies", result.inferred_dependencies);
+    if (!result.inferred_dependencies.stages.empty())
+        decoder.error(k_code_variant, "Unexpected inferred Stage dependency.",
+                      pointer_child(path, "inferredDependencies"));
+    result.requires_spatial_3d = boolean_field(decoder, value, path, "requiresSpatial3D", false);
+    return result;
+}
+
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
@@ -708,7 +825,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "inputs",
                          "bindings",
                          "motion",
-                         "reactiveDrivers"}))
+                         "reactiveDrivers",
+                         "controller"}))
         return std::nullopt;
     const auto* id_value = decoder.member(value, "id", path);
     auto id =
@@ -716,6 +834,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (!id)
         return std::nullopt;
     StageNode result{*id};
+    if (const auto* item = field(value, "controller"))
+        if (auto decoded = stage_controller(decoder, *item, pointer_child(path, "controller")))
+            result.attachments.emplace_back(std::move(*decoded));
     if (const auto* drivers = field(value, "reactiveDrivers")) {
         const auto p = pointer_child(path, "reactiveDrivers");
         if (!drivers->is_array() || drivers->size() > 64)

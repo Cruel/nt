@@ -584,14 +584,13 @@ StageTransitionBackend::room_camera_sample(const RealizedStageFrame& frame,
         samples.eval.motion_additive.erase(camera);
         samples.eval.disposable.erase(camera);
         samples.eval.finite.erase(camera);
+        samples.eval.controllers.erase(camera);
         auto sample = effect.track->sample_at(effect.track_duration_ms * t);
         if (!sample)
             return Result::failure(std::move(sample).error());
         stage_detail::accumulate_motion_track_sample(
             *stage, camera, core::MotionTrackRefKind::Record, sample.value(), true, samples);
-        auto evaluated = core::evaluate_stage(
-            *stage, frame.snapshot->desired, samples.eval.motion_replace, samples.eval.finite,
-            samples.eval.motion_additive, samples.eval.disposable);
+        auto evaluated = core::evaluate_stage(*stage, frame.snapshot->desired, samples.eval);
         if (!evaluated)
             return Result::failure(std::move(evaluated).error());
         const auto pose =

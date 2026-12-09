@@ -257,8 +257,48 @@ struct DropSurface {
     bool operator==(const DropSurface&) const = default;
 };
 
-using StageAttachment =
-    std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface>;
+inline constexpr std::uint32_t max_stage_transient_nodes = 2048;
+
+enum class StageControllerEscapeBehavior {
+    ShellPause,
+    CancelActivity,
+    ControllerInput
+};
+
+struct StageActivityContract {
+    std::map<std::string, CompositionInputType> inputs = {};
+    std::map<std::string, std::optional<CompositionInputType>> outcomes;
+    bool allow_cancel = false;
+    bool operator==(const StageActivityContract&) const = default;
+};
+
+struct StageControllerDependencies {
+    std::set<AssetId> assets;
+    std::set<MaterialId> materials;
+    std::set<AnimationId> animations;
+    std::set<TextStyleId> text_styles;
+    std::set<CompositionId> compositions;
+    std::set<AssetId> audio;
+    std::set<StageId> stages;
+    bool operator==(const StageControllerDependencies&) const = default;
+};
+
+struct StageControllerAttachment {
+    ScriptId script;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    std::optional<std::uint32_t> fixed_step_ms = std::nullopt;
+    StageControllerEscapeBehavior escape_behavior = StageControllerEscapeBehavior::ShellPause;
+    std::uint32_t max_transient_nodes = 512;
+    std::optional<StageActivityContract> activity_contract = std::nullopt;
+    StageControllerDependencies dependencies = {};
+    // Certified compiler evidence; assets here are specifically Image Assets.
+    StageControllerDependencies inferred_dependencies = {};
+    bool requires_spatial_3d = false;
+    bool operator==(const StageControllerAttachment&) const = default;
+};
+
+using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
+                                     DropSurface, StageControllerAttachment>;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;
@@ -686,6 +726,14 @@ using StageViewOverrides = std::map<StageOccurrenceId, StageViewOverride>;
 using CanvasAlphaSampler =
     std::function<std::optional<float>(StageOccurrenceId, const InputRegion&, Vec2)>;
 
+// Resolved controller writes are disposable, occurrence-local logical samples.
+// Reactive Drivers consume the resulting pose only after logical picking.
+struct StageControllerSample {
+    TransformOverride transform = {};
+    std::optional<bool> visible = std::nullopt;
+    std::map<InputRegionId, bool> region_admission = {};
+};
+
 struct StageEvaluationSamples {
     std::map<StageOccurrenceId, TransformOverride> motion_replace = {};
     std::map<StageOccurrenceId, TransformOverride> finite = {};
@@ -694,7 +742,12 @@ struct StageEvaluationSamples {
     std::map<StageOccurrenceId, bool> visibility = {};
     // Prepared logical-pixel envelope, independent of reveal and GPU effects.
     std::map<StageOccurrenceId, float> text_effect_padding = {};
+    std::map<StageOccurrenceId, StageControllerSample> controllers = {};
 };
+
+[[nodiscard]] Result<std::vector<EvaluatedStageNode>, Diagnostics>
+evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
+               const StageEvaluationSamples& samples);
 
 [[nodiscard]] Result<bool, Diagnostics>
 canonical_interactable_visible(const StageSnapshot& snapshot,

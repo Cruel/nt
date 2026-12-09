@@ -17,6 +17,7 @@ import {
   roomInlineStageMountSchema,
   roomStageSlotId,
   stageDataSchema,
+  compositionDataSchema,
 } from '../../shared/project-schema/authoring-spatial';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
@@ -45,6 +46,67 @@ data:
 `;
 
 describe('spatial authoring source', () => {
+  it('round-trips Controller declarations and enforces activity ownership', () => {
+    const record = stageRecordSchema.parse(
+      decodeSparseRecordYaml(
+        'stages',
+        `id: activity
+label: Activity
+data:
+  space: canvas-2d
+  nodes:
+    - id: root
+      controller:
+        script: activity-script
+        clock: unscaled
+        fixedStepMs: 16
+        maxTransientNodes: 128
+        escapeBehavior: cancel-activity
+        dependencies:
+          assets: [sprite]
+          textStyles: [caption]
+        activityContract:
+          allowCancel: true
+          inputs:
+            difficulty: {type: integer}
+          outcomes:
+            complete:
+              payload: {type: number}
+            failed: {}
+`,
+      ),
+    );
+    const root = record.data.nodes[0]!;
+    expect(root.controller?.script).toEqual({
+      $ref: { collection: 'scripts', id: 'activity-script' },
+    });
+    expect(
+      stageRecordSchema.parse(
+        decodeSparseRecordYaml('stages', encodeSparseRecordYaml('stages', record)),
+      ),
+    ).toEqual(record);
+    expect(compositionDataSchema.safeParse({ kind: 'composition', nodes: [root] }).success).toBe(
+      false,
+    );
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [root, { ...root, id: 'second' }],
+      }).success,
+    ).toBe(false);
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [{ ...root, controller: { ...root.controller, fixedStepMs: 7 } }],
+      }).success,
+    ).toBe(false);
+    expect(
+      stageDataSchema.safeParse({
+        ...record.data,
+        nodes: [{ ...root, controller: { ...root.controller, activityContract: undefined } }],
+      }).success,
+    ).toBe(false);
+  });
   it('lowers claimed Stage slots and preserves their localized labels without legacy placements', () => {
     const source = `id: hall
 label: Hall
