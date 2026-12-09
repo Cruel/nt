@@ -27,8 +27,14 @@ struct PersistableValue {
         std::variant<std::monostate, bool, std::int64_t, double, std::string, Array, Object>;
 
     Value value;
+    PersistableValue() noexcept;
+    PersistableValue(Value initial);
     bool operator==(const PersistableValue&) const = default;
 };
+
+// Avoid recursive implicit-default-construction checks in std::pair on Clang/libstdc++.
+inline PersistableValue::PersistableValue() noexcept = default;
+inline PersistableValue::PersistableValue(Value initial) : value(std::move(initial)) {}
 
 enum class LayoutStateShapeType : std::uint8_t {
     Boolean,
