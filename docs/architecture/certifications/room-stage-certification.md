@@ -147,12 +147,12 @@ fresh `build/issue-736-linux` Debug directory was configured instead.
 | `python3 scripts/test-spatial-2d-baseline.py` | Passed (8 tests; includes synthetic matched-report gate checks) |
 | `git diff --check` | Passed during development |
 | Repository C++ format check | Passed (831 files, after correcting cutover formatting; rerun at final revision) |
-| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build; remaining exact-revision verification pending |
+| Native Debug/Release CTest and policies | Module boundary, C++ policy and schema-version checks passed during Debug build. Debug build completed; native CTest qualification remains incomplete (see below); Release pending |
 | Graphics-free ordinary CLI link closure and Release viewport exclusion | Debug CMake link closure and `ldd` passed; Release viewport exclusion pending |
-| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Remaining targets and exact-revision verification pending |
+| CLI validate/export/test/render, A–E and Feature Lab | Development E validate/export and 4/4 tests passed; Room/Stage/Composition rendering succeeded. Feature Lab 43/43 tests, validation and package export passed (explicit localization-warning acknowledgment required). All 52 A–E packages validated/exported and passed archive checks. Remaining targets and exact-revision verification pending |
 | Legacy-only and mixed-shape rejection | Passed with the corrected development CLI; exact-revision repeat pending |
-| Real-player Xvfb readbacks, A–E | All thirteen E variants passed combined development verification; A–D and exact-revision verification pending |
-| Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full suites/build pending |
+| Real-player Xvfb readbacks, A–E | All 52 A–E variants passed package/archive and player capture/verification using the Debug runtime described below; final revision repeat pending |
+| Electron Vitest and WASM preview build | Editor static check and independent schema/CLDR contracts (9/9) passed; full Vitest retry passed (2664 passed, 282 skipped; 339 files passed, 18 skipped); WASM build pending |
 | Matched-host historical/candidate performance | Pending; no new package hashes or timing/counter results yet |
 
 The CI run at the cutover revision (`48227793422`) exposed a persisted
@@ -162,6 +162,40 @@ clean-cache correctness/offline tests and the native CLI project mutation
 and relocated candidate repair certifications pass locally. Editor control
 coverage was synchronized with the migrated controls, and obsolete schema
 imports and formatting were corrected.
+
+Additional local qualification (2026-12-09, Debian 12):
+
+- Runtime/CLI source revision `b537020f1b32735512b5db2aee25b21c7f3c2bb3`;
+  editor test corrections `4b40f4efb`; subsequent sandbox-only fixture migration
+  `531e9f31a`. The Debug build completed all 299 steps. These are distinct
+  source/test revisions, not an assertion of final exact-revision qualification.
+- All 52 variants (A–E) passed archive/readback verification in
+  `build/reports/spatial-736-final-qualification`, including the new E lease
+  witness. Player SHA-256 `5914d40c451dd8abbc6900d89a61127b3e448a68b400dd6b19adcee1cb565b54`;
+  CLI SHA-256 `98b303dc54249fa3fca93857915d280c70f201aee5ee44a8f20c2aea8e3dee4d`.
+  Per-package hashes and verification output are retained in that report directory.
+- Full editor Vitest retry used Node 24.18.0, the rebuilt CLI, two workers and
+  a 60-second default timeout (no committed timeout relaxation). All enabled
+  tests passed: 2664 passed, 282 skipped. Skipped cases are not certified.
+  Report: `build/issue-736-linux/editor-full-retry.log`.
+- Installed-headless native CLI mutation parity passed for create, rename,
+  delete, fmt, sync, reconcile and review. Report:
+  `build/issue-736-linux/ci-native-mutations-parity.log`.
+- Feature Lab export required `--allow-localization-warnings` because of
+  incomplete translations; package SHA-256
+  `48f83080de4f4d0c0a9fcbd23e3a43ce3858445c3a99b280c2ebff190aa177f4`.
+- Full native CTest run was started before the last generated-schema target
+  completed and before migrating the old compiled sandbox readback fixture.
+  It is not a passing qualification run. `native_authoring_contracts` passed
+  on a standalone retry after the target finished. The migrated sandbox
+  package passed independent real-player-equivalent sandbox capture: all
+  four corner pixels were exactly RGB (32, 64, 96). A full clean rerun is
+  still required. Report: `build/issue-736-linux/ctest-final.log`.
+- Fresh matched-host performance evidence remains missing. A clean detached
+  historical worktree at `c1c7a9667812106ca9ae496bea812ad50d6c01b7`
+  was prepared with the pinned Node/pnpm dependencies, but the historical
+  binaries and trials have not been completed. Do not substitute archival
+  timings for the matched run.
 
 The preliminary CLI inspection used an older binary reporting revision
 `cd668349084c63a7e2e48a94771ea4f5570e0391`. It revealed that the authoring
