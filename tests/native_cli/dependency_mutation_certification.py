@@ -497,8 +497,8 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         # precedence.
         semantic_cases = (
             ("entrypoint", "project.yaml",
-             "id: feature-lab-home\ninventories:",
-             "id: director-annex\ninventories:"),
+             "\nentrypoint:\n  kind: room\n  id: feature-lab-home\n",
+             "\nentrypoint:\n  kind: room\n  id: director-annex\n"),
             ("project-settings", "project.yaml",
              "startLabel: Open Feature Lab",
              "startLabel: Open Feature Lab Certification"),

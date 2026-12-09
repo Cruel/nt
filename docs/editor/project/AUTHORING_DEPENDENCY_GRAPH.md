@@ -28,6 +28,13 @@ source-resolution diagnostics. The renderer retains aggregate source edges only
 for impact, presenting individual analyzer occurrences once for Find Usages and
 manual rename/deletion review.
 
+Stage mount dependencies are an exception to the ordinary physical-source
+reference policy: literal Lua Stage mounts carry reference-integrity,
+resource and preview-visual impact. Structured Session Stage mounts, Scene
+mount Events and declared Controller Stage dependencies use the `stage-mount`
+role. Both consume the target Stage's identity and data; the renderer preserves
+the structured edges for its graph consumers.
+
 Unresolvable relative paths and dynamic Lua expressions do **not** become
 invented typed targets or automatic rewrite permissions. Their existing native
 source warnings and declared-dependency checks remain authoritative. When a
