@@ -291,8 +291,15 @@ Ordered finite or one-shot presentation or audio work with an explicit semantic 
 A spatially homogeneous presentation root owning one coordinate space (`2D Canvas` or `3D World`), a hierarchy of Stage Nodes, active camera-to-viewport outputs, presentation ownership, and a continuity policy (`room-local` reset by default, or `continuous` across Rooms that mount it). Stages may be authored inline inside a Room or as standalone reusable records, and multiple Stage outputs may compose together across coordinate spaces (such as a `3D World` Stage layered beneath a `2D Canvas` foreground Stage and Screen UI).
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, or world-projected layouts.
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, text, cameras, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
+
+**Stage Controller**:
+A mount-owned Lua behavior attached to a Stage Node (on a Stage or Composition) that drives disposable subtree visuals, bounded transient child nodes, spatial input handling, and gameplay signals or commands across its owning occurrence lifetime without serializing Lua VM state.
+
+**Stage Activity**:
+A Flow-blocking modal Scene invocation that mounts a Stage with one uniquely owning Stage Controller and typed inputs under a checkpoint barrier, suppresses Room Exploration while keeping Shell UI active, and resumes Scene Flow with a declared typed outcome and optional payload.
+_Avoid_: Minigame Mode
 
 **Composition**:
 An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, static asset dependency closure, and an encapsulated Composition Contract.
