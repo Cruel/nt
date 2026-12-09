@@ -4,6 +4,7 @@
 
 #include "noveltea/script/wall_clock.hpp"
 #include "script/lua/bind_wall_clock.hpp"
+#include "script/lua/bind_stage_controller.hpp"
 #include "script/lua/sol_access.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
@@ -2187,7 +2188,9 @@ core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>
 ScriptRuntime::invoke_controller_callback(
     ScriptEnvironmentHandle environment, const runtime::ScriptInvocationRequest& request,
     const runtime::RuntimeCapabilityIssuer& issuer,
-    std::optional<core::ControllerCommandBatchInput> ambient_batch)
+    std::optional<core::ControllerCommandBatchInput> ambient_batch,
+    const std::shared_ptr<StageControllerContext>& context, const core::StageSnapshot* snapshot,
+    const core::StageEvaluationSamples* samples)
 {
     using Result = core::Result<ControllerCallbackResult, runtime::ScriptInvocationError>;
     auto batch = ambient_batch
@@ -2196,10 +2199,22 @@ ScriptRuntime::invoke_controller_callback(
     auto capabilities =
         batch ? issuer.issue_controller_ambient(batch)
               : *issuer.issue(runtime::RuntimeCapabilityProfile::StageControllerActivity);
+    if (context && snapshot && samples && m_impl &&
+        m_impl->controller_environments.contains(environment.value)) {
+        context->begin(*snapshot, *samples, batch);
+        auto* state = m_impl->lua.lua_state();
+        lua_rawgeti(state, LUA_REGISTRYINDEX, m_impl->environment_reference(environment));
+        bind_stage_controller_context(state, lua_gettop(state), context);
+        lua_pop(state, 1);
+    }
     auto invoked = invoke_in_environment(environment, request, capabilities);
+    if (context)
+        context->end();
     if (!invoked) {
         if (batch)
             batch->discard();
+        if (context)
+            context->retire();
         destroy_environment(environment);
         return Result::failure(std::move(invoked).error());
     }

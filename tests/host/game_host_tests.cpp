@@ -2021,6 +2021,149 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
     CHECK(host.runtime_publication()->revision.number() >= publication_before.number());
 }
 
+TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines only the fault")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    const auto controller =
+        nlohmann::json{{"script", {{"kind", "script"}, {"id", "controller"}}}, {"fixedStepMs", 10}};
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = controller;
+    nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
+    nodes.push_back(
+        {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
+    auto& modules = project["resources"]["scripts"];
+    const auto add_module = [&](std::string id, std::string source) {
+        modules.push_back({{"id", std::move(id)},
+                           {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+    };
+    add_module("helper", "local n = 0; return { next = function() n = n + 1; return n end }");
+    add_module("controller", R"(
+        local helper = import('helper')
+        local root
+        return {
+            on_mount = function(ctx)
+                root = assert(ctx:root())
+                assert(not ctx:node('../fault'))
+                assert(root:set_position(helper.next(), 0, 0))
+                local child = ctx:node('child')
+                if child then assert(child:set_position(100, 0, 0)) end
+            end,
+            on_fixed_update = function(ctx, dt)
+                assert(dt == 0.01)
+                assert(root:set_position(helper.next(), 0, 0))
+            end,
+            on_update = function(ctx, dt) assert(dt <= 0.05) end,
+            on_key_down = function(ctx, key)
+                assert(key == 'right' and ctx.input:is_down('right'))
+                assert(ctx.input:axis('left', 'right') == 1)
+                assert(root:set_visible(false))
+                return true
+            end,
+            on_key_up = function(ctx, key)
+                assert(key == 'right' and not ctx.input:is_down('right'))
+                assert(root:set_visible(true))
+                assert(root:commit_transform())
+                return true
+            end,
+        }
+    )");
+    add_module("fault", R"(
+        return { on_update = function(ctx)
+            local root = assert(ctx:root())
+            assert(root:set_position(99, 0, 0))
+            assert(root:commit_transform())
+            error('deliberate controller fault')
+        end }
+    )");
+    auto decoded = core::decode_compiled_project(project, "controller-host-test.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
+                                          << diagnostic.source_path);
+    REQUIRE(decoded);
+    const auto fixture = project.dump();
+    project_assets->add("controller.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/controller.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    REQUIRE(host.runtime_publication()->stages);
+    const auto snapshot = host.runtime_publication()->stages;
+    const auto& stage = snapshot->stages.front();
+    const auto find = [&](std::string_view name) -> const core::MountedStageNode& {
+        auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return *node;
+    };
+    const auto& camera = find("camera");
+    const auto& child = find("child");
+    const auto& fault = find("fault");
+    const auto tick = [&](double delta) {
+        auto frame = runtime_clock.advance(delta, false, false);
+        REQUIRE(frame);
+        CHECK(host.advance({.frame_clock = frame.value()}));
+    };
+    tick(0.020);
+    const auto& samples = host.stage_controller_samples();
+    REQUIRE(samples.contains(camera.occurrence));
+    REQUIRE(samples.contains(child.occurrence));
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == false);
+    CHECK_FALSE(samples.at(camera.occurrence).visible);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == true);
+    CHECK_FALSE(samples.contains(fault.occurrence));
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        fault.key));
+    tick(0.010);
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{4, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{4, 0, 0});
+    const auto& desired = host.running_game()->session().presentation_state().stage_desired_state();
+    REQUIRE(desired.contains(child.key));
+    CHECK(desired.at(child.key).position == Vec3{3, 0, 0});
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_fault" &&
+                     diagnostic.message.find("deliberate controller fault") != std::string::npos;
+          }) == 1);
+    CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
+    CHECK(host.stage_controller_samples().empty());
+}
+
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")
 {
     assets::AssetManager assets;

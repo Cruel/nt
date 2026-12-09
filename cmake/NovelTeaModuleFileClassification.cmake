@@ -220,6 +220,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
 set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/include/noveltea/script/script_result.hpp
     engine/include/noveltea/script/script_runtime.hpp
+    engine/include/noveltea/script/stage_controller_context.hpp
     engine/include/noveltea/script/script_value.hpp
     engine/include/noveltea/script/wall_clock.hpp
     engine/src/script/lua/bind_wall_clock.cpp
@@ -228,6 +229,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/src/script/lua/bind_noveltea.cpp
     engine/src/script/lua/bind_runtime_capabilities.cpp
     engine/src/script/lua/bind_typed_script_host.cpp
+    engine/src/script/lua/bind_stage_controller.cpp
+    engine/src/script/lua/bind_stage_controller.hpp
     engine/src/script/lua/lua_binding_helpers.hpp
     engine/src/script/lua/script_runtime.cpp
     engine/src/script/lua/script_runtime_internal.hpp
@@ -354,6 +357,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/host_input_router.cpp
     engine/src/host/host_input_router.hpp
     engine/src/host/stage_controller_clock.hpp
+    engine/src/host/stage_controller_host.hpp
+    engine/src/host/stage_controller_host.cpp
     engine/src/host/host_lifecycle_contracts.hpp
     engine/src/host/layout_composition.hpp
     engine/src/host/layout_realization_contracts.hpp

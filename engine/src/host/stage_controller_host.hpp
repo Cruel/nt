@@ -1,0 +1,61 @@
+#pragma once
+
+#include "host/stage_controller_clock.hpp"
+
+#include "noveltea/script/script_runtime.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
+
+namespace noveltea::host {
+
+struct StageControllerFrameResult {
+    std::vector<core::ControllerCommandBatchInput> batches;
+    core::Diagnostics diagnostics;
+    bool consumed = false;
+};
+
+// Presentation-owned VM. Never bootstraps Project gameplay hooks or shares
+// the RmlUi global environment. Lifetime follows committed occurrences.
+class StageControllerHost final {
+public:
+    [[nodiscard]] core::Result<void, script::ScriptError>
+    initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
+               std::function<void(const script::ScriptDebugMessage&)> sink = {});
+    void reset() noexcept;
+    [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
+                                                     const core::RuntimeClockUpdate& clock,
+                                                     const runtime::RuntimeCapabilityIssuer& issuer,
+                                                     const core::StageEvaluationSamples& base,
+                                                     bool read_only = false);
+    [[nodiscard]] const script::ControllerSamples& samples() const noexcept { return m_samples; }
+    [[nodiscard]] StageControllerFrameResult
+    route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key, bool down,
+              bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+              const core::StageEvaluationSamples& base, bool read_only = false);
+    void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
+                        bool gameplay_paused);
+    void clear_input(bool gameplay_only = false) noexcept;
+    void set_locale(std::string_view locale);
+
+private:
+    struct Occurrence {
+        core::StageControllerAttachment attachment;
+        script::ScriptEnvironmentHandle environment;
+        std::shared_ptr<script::StageControllerContext> context;
+        StageControllerClock clock;
+        bool faulted = false;
+        bool mounted = false;
+        bool mutated_last_frame = false;
+        bool mutation_warning = false;
+    };
+    [[nodiscard]] std::optional<bool>
+    invoke(Occurrence& occurrence, const core::MountedStageNode& node,
+           const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+           const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
+           std::string_view callback, std::string_view args, StageControllerFrameResult& result);
+    void rebuild_samples(const core::StageSnapshot& snapshot);
+    script::ScriptRuntime m_scripts;
+    std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
+    script::ControllerSamples m_samples;
+};
+
+} // namespace noveltea::host

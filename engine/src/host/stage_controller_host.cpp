@@ -1,0 +1,318 @@
+#include "host/stage_controller_host.hpp"
+
+#include "noveltea/core/runtime_diagnostic_context.hpp"
+
+#include <algorithm>
+#include <set>
+
+namespace noveltea::host {
+namespace {
+
+// Encode the module identity as a Lua literal, not executable source.
+std::string lua_literal(std::string_view value)
+{
+    std::string result = "\"";
+    for (unsigned char ch : value) {
+        result += '\\';
+        result += static_cast<char>('0' + ch / 100);
+        result += static_cast<char>('0' + (ch / 10) % 10);
+        result += static_cast<char>('0' + ch % 10);
+    }
+    result += '"';
+    return result;
+}
+
+std::string seconds(std::chrono::microseconds delta)
+{
+    // Integer microseconds preserve deterministic conversion without locale.
+    return std::to_string(delta.count()) + "/1000000";
+}
+
+core::Diagnostic controller_diagnostic(const core::MountedStageNode& node,
+                                       const core::StageControllerAttachment& attachment,
+                                       std::string code, std::string message,
+                                       core::ErrorSeverity severity = core::ErrorSeverity::Error)
+{
+    return {.code = std::move(code),
+            .message = "Stage Controller '" + attachment.script.text() + "' occurrence " +
+                       std::to_string(node.occurrence.number()) + ": " + message,
+            .severity = severity,
+            .runtime_context = std::make_shared<const core::RuntimeDiagnosticContext>(
+                core::RuntimeDiagnosticContext{core::ScriptRuntimeContext{attachment.script}})};
+}
+
+bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage& stage)
+{
+    return std::ranges::any_of(snapshot.outputs, [&](const auto& output) {
+        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+        return output.stage == stage.key && viewport && viewport->visible && viewport->admits_input;
+    });
+}
+
+} // namespace
+
+core::Result<void, script::ScriptError>
+StageControllerHost::initialize(const core::CompiledProject& project,
+                                const runtime::ScriptSourcePort& sources,
+                                std::function<void(const script::ScriptDebugMessage&)> sink)
+{
+    reset();
+    m_scripts.set_debug_sink(std::move(sink));
+    auto initialized = m_scripts.initialize({&sources});
+    if (!initialized)
+        return initialized;
+    auto prepared = m_scripts.prepare_project_modules(project);
+    if (!prepared)
+        reset();
+    return prepared;
+}
+
+void StageControllerHost::reset() noexcept
+{
+    for (auto& [_, occurrence] : m_occurrences)
+        occurrence.context->retire();
+    m_occurrences.clear();
+    m_samples.clear();
+    m_scripts.shutdown();
+}
+
+void StageControllerHost::set_locale(std::string_view locale)
+{
+    m_scripts.set_runtime_locale(locale);
+}
+
+std::optional<bool> StageControllerHost::invoke(
+    Occurrence& occurrence, const core::MountedStageNode& node, const core::StageSnapshot& snapshot,
+    const core::StageEvaluationSamples& samples, const runtime::RuntimeCapabilityIssuer& issuer,
+    bool read_only, std::string_view callback, std::string_view args,
+    StageControllerFrameResult& result)
+{
+    if (occurrence.faulted)
+        return std::nullopt;
+    const auto& attachment = occurrence.attachment;
+    std::string source =
+        "(function() local entry = import(" + lua_literal(attachment.script.text()) + ")\n";
+    source += "local callback = entry." + std::string(callback) + "\n";
+    source += "if callback == nil then return false end; assert(type(callback) == 'function'); "
+              "return callback(__nt_controller_ctx";
+    if (!args.empty()) {
+        source += ", ";
+        source += args;
+    }
+    source += ") == true end)()";
+    auto invoked = m_scripts.invoke_controller_callback(
+        occurrence.environment,
+        {.source = std::move(source),
+         .chunk_name = "controller:" + attachment.script.text() + ":" + std::string(callback),
+         .owner = std::nullopt,
+         .invocation = std::nullopt,
+         .source_context = {},
+         .result_kind = runtime::ScriptInvocationResultKind::Boolean,
+         .asset_path = std::nullopt},
+        issuer,
+        read_only ? std::nullopt
+                  : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
+        occurrence.context, &snapshot, &samples);
+    if (!invoked) {
+        occurrence.faulted = true;
+        occurrence.context->retire();
+        result.diagnostics.push_back(controller_diagnostic(
+            node, attachment, "stage.controller_fault", invoked.error().message));
+        return std::nullopt;
+    }
+    auto& value = invoked.value();
+    if (value.batch && !value.batch->commands.empty())
+        result.batches.push_back(std::move(*value.batch));
+    const auto* completed = std::get_if<runtime::ScriptInvocationCompleted>(&value.outcome);
+    const auto* consumed = completed ? std::get_if<bool>(&completed->value) : nullptr;
+    return consumed && *consumed;
+}
+
+StageControllerFrameResult
+StageControllerHost::advance(const core::StageSnapshot& snapshot,
+                             const core::RuntimeClockUpdate& clock,
+                             const runtime::RuntimeCapabilityIssuer& issuer,
+                             const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    std::set<core::StageOccurrenceId> live;
+    struct Entry {
+        const core::MountedStageNode* node;
+        const core::StageControllerAttachment* attachment;
+        std::size_t depth;
+    };
+    std::vector<Entry> entries;
+    for (const auto& stage : snapshot.stages) {
+        std::map<core::StageOccurrenceId, std::size_t> depths;
+        for (const auto& node : stage.nodes) {
+            // Mounted Stage nodes are emitted parent-first by lowering.
+            const auto depth = node.parent ? depths[*node.parent] + 1 : 0;
+            depths.emplace(node.occurrence, depth);
+            for (const auto& attachment : node.attachments)
+                if (const auto* controller =
+                        std::get_if<core::StageControllerAttachment>(&attachment)) {
+                    live.insert(node.occurrence);
+                    entries.push_back({&node, controller, depth});
+                }
+        }
+    }
+    std::erase_if(m_occurrences, [&](auto& item) {
+        if (live.contains(item.first))
+            return false;
+        item.second.context->retire();
+        m_scripts.destroy_environment(item.second.environment);
+        return true;
+    });
+    std::stable_sort(entries.begin(), entries.end(),
+                     [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
+    auto samples = base;
+    samples.controllers.clear();
+    for (const auto& entry : entries) {
+        const auto& node = *entry.node;
+        const auto& attachment = *entry.attachment;
+        auto found = m_occurrences.find(node.occurrence);
+        if (found == m_occurrences.end()) {
+            auto environment = m_scripts.create_controller_environment();
+            found = m_occurrences
+                        .emplace(node.occurrence,
+                                 Occurrence{attachment,
+                                            environment ? environment.value()
+                                                        : script::ScriptEnvironmentHandle{},
+                                            std::make_shared<script::StageControllerContext>(
+                                                node.occurrence),
+                                            {},
+                                            !environment})
+                        .first;
+            if (!environment)
+                result.diagnostics.push_back(controller_diagnostic(
+                    node, attachment, "stage.controller_fault", environment.error().message));
+        }
+        auto& occurrence = found->second;
+        if (occurrence.faulted)
+            continue;
+        if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
+            occurrence.context->clear_input();
+        if (!occurrence.mounted) {
+            occurrence.mounted = true;
+            if (!invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_mount", {},
+                        result))
+                continue;
+        }
+        const auto before = result.batches.size();
+        const auto schedule =
+            occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
+        for (std::uint32_t step = 0; step < schedule.fixed_steps && !occurrence.faulted; ++step)
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",
+                         seconds(schedule.fixed_delta), result);
+        if (!occurrence.faulted && schedule.frame_delta.count() > 0)
+            (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_update",
+                         seconds(schedule.frame_delta), result);
+        if (occurrence.faulted)
+            continue;
+        const bool mutated = result.batches.size() != before;
+        if (mutated && occurrence.mutated_last_frame && !occurrence.mutation_warning) {
+            occurrence.mutation_warning = true;
+            result.diagnostics.push_back(
+                controller_diagnostic(node, attachment, "stage.controller_frame_mutation",
+                                      "Gameplay writes in consecutive update frames; prefer "
+                                      "disposable controller samples",
+                                      core::ErrorSeverity::Warning));
+        }
+        occurrence.mutated_last_frame = mutated;
+        script::merge_controller_samples(samples.controllers, occurrence.context->samples());
+    }
+    m_samples = std::move(samples.controllers);
+    return result;
+}
+
+void StageControllerHost::clear_input(bool gameplay_only) noexcept
+{
+    for (auto& [_, occurrence] : m_occurrences)
+        if (!gameplay_only || occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)
+            occurrence.context->clear_input();
+}
+
+void StageControllerHost::update_pointer(const core::StageSnapshot& snapshot,
+                                         std::optional<Vec2> pointer, bool gameplay_paused)
+{
+    for (const auto& stage : snapshot.stages) {
+        const bool admitted = admits_input(snapshot, stage);
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            occurrence.context->set_pointer(
+                admitted && !occurrence.faulted &&
+                        (!gameplay_paused || occurrence.attachment.clock ==
+                                                 core::LayoutClockDomain::UnscaledPresentation)
+                    ? pointer
+                    : std::nullopt);
+        }
+    }
+}
+
+void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
+{
+    m_samples.clear();
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            if (found != m_occurrences.end() && !found->second.faulted)
+                script::merge_controller_samples(m_samples, found->second.context->samples());
+        }
+}
+
+StageControllerFrameResult
+StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key,
+                               bool down, bool gameplay_paused,
+                               const runtime::RuntimeCapabilityIssuer& issuer,
+                               const core::StageEvaluationSamples& base, bool read_only)
+{
+    StageControllerFrameResult result;
+    if (key == core::StageControllerKey::Unknown || key == core::StageControllerKey::Count)
+        return result;
+    const bool escape =
+        key == core::StageControllerKey::Escape || key == core::StageControllerKey::GamepadEast;
+    std::vector<const core::MountedStageNode*> recipients;
+    // Stage stack is bottom-to-top and nodes are parent-first. Reverse both
+    // traversals so inner controllers and top overlays have first refusal.
+    for (auto stage = snapshot.stages.rbegin(); stage != snapshot.stages.rend(); ++stage) {
+        const bool admitted = admits_input(snapshot, *stage);
+        for (auto node = stage->nodes.rbegin(); node != stage->nodes.rend(); ++node) {
+            const auto found = m_occurrences.find(node->occurrence);
+            if (found == m_occurrences.end())
+                continue;
+            auto& occurrence = found->second;
+            if (occurrence.faulted || !occurrence.mounted || !admitted ||
+                (gameplay_paused &&
+                 occurrence.attachment.clock == core::LayoutClockDomain::Gameplay)) {
+                occurrence.context->clear_input();
+                continue;
+            }
+            if (escape && occurrence.attachment.escape_behavior !=
+                              core::StageControllerEscapeBehavior::ControllerInput)
+                continue;
+            if (occurrence.context->set_key(key, down))
+                recipients.push_back(&*node);
+        }
+    }
+    auto samples = base;
+    for (const auto* node : recipients) {
+        auto found = m_occurrences.find(node->occurrence);
+        if (found == m_occurrences.end())
+            continue;
+        samples.controllers = m_samples;
+        auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
+                               down ? "on_key_down" : "on_key_up",
+                               lua_literal(core::stage_controller_key_name(key)), result);
+        rebuild_samples(snapshot);
+        if (consumed && (*consumed || escape)) {
+            result.consumed = true;
+            break;
+        }
+    }
+    return result;
+}
+
+} // namespace noveltea::host

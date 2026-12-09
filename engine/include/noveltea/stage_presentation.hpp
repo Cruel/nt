@@ -290,6 +290,11 @@ public:
                                                                const Admission& admit = {},
                                                                bool current_only = false);
     void realize(const core::RuntimeClockUpdate& clock);
+    void set_controller_samples(
+        const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
+    {
+        m_controller_samples = samples;
+    }
     // A render-only copy. Never publish these outputs as gameplay input.
     [[nodiscard]] std::optional<RealizedStageFrame>
     sample_reactive(const RealizedStageFrame& source,
@@ -387,6 +392,7 @@ private:
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
+    std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
     std::vector<RealizedStageOutput> m_input_sample;
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
     std::uint64_t m_input_sample_generation = 0;

@@ -172,6 +172,8 @@ struct HostInputRouteDiagnostics {
     bool runtime_ui_processed = false;
     bool gameplay_event = false;
     bool gameplay_admitted = false;
+    // Gameplay pause alone does not block unscaled Controller input.
+    bool controller_input_admitted = false;
     HostGameplayInputBlockReason block_reason = HostGameplayInputBlockReason::None;
     std::optional<core::MountedLayoutInstanceId> governing_layout;
     core::LayoutInputMode governing_layout_mode = core::LayoutInputMode::None;

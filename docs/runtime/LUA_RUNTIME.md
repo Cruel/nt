@@ -32,6 +32,41 @@ committed state throughout the callback. Callback failure discards the buffer ra
 submitting it. The remaining gameplay command families are not admitted by this partial
 transaction path until their atomic dispatch contracts are implemented.
 
+The live gameplay host initializes a separate controller VM without running gameplay bootstrap
+hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,
+`on_update(ctx, dt)`, `on_key_down(ctx, key)`, and `on_key_up(ctx, key)` functions. `dt` is in
+seconds. Key callbacks may return `true` to consume input. The host retires environments on
+unmount or session replacement and quarantines a faulted occurrence without retiring siblings.
+
+For example, the following moves a node using disposable controller samples:
+
+```lua
+local root
+return {
+    on_mount = function(ctx)
+        root = assert(ctx:root())
+    end,
+    on_update = function(ctx, dt)
+        local p = assert(root:position())
+        p.x = p.x + ctx.input:axis('left', 'right') * 120 * dt
+        assert(root:set_position(p))
+    end,
+}
+```
+
+`ctx:node('child/grandchild')` resolves a path relative to the controller's mounted root, never
+an absolute or parent path. Handles may be retained between callbacks but are revalidated on
+each access. `position`, `scale`, and `pivot` return `{x, y, z}` tables; the matching `set_*`
+methods accept a table or three numbers. `rotation` returns a quaternion `{x, y, z, w}`;
+`set_rotation` accepts Euler degrees (`x, y, z`) or a quaternion (four numbers or a table with
+`w`). `billboard`/`set_billboard` use `none`, `y-axis`, and `full`. `visible`/`set_visible`
+control disposable visibility and `set_admits_input(regionId, boolean)` controls a node's Input
+Region. `commit_transform()` queues the evaluated local transform of a writable authored node;
+it is not available under read-only authority. Parent-to-child sample merging gives the child
+controller precedence on overlapping fields. Input polling uses `ctx.input:is_down(key)`,
+`ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
+These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
+
 ## Canonical visibility and off-screen relocation
 
 `noveltea.interactables.canonical_visibility(id)` returns a table containing `visible` and

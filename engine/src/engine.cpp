@@ -2295,9 +2295,13 @@ bool Engine::Impl::tick()
             update_host_clocks(m_static_focused_preview      ? 0.0
                                : m_fixed_delta_seconds > 0.0 ? m_fixed_delta_seconds
                                                              : m_platform.delta_time())) {
-        (void)m_game_host.advance({.frame_clock = m_game_host_values.frame_clock,
-                                   .effective_gameplay_pause = std::move(*effective_pause),
-                                   .runtime_input_admitted = runtime_input_admitted});
+        (void)m_game_host.advance(
+            {.frame_clock = m_game_host_values.frame_clock,
+             .effective_gameplay_pause = std::move(*effective_pause),
+             .runtime_input_admitted = runtime_input_admitted,
+             .stage_samples = m_stage_presentation.frame()
+                                  ? &m_stage_presentation.frame()->ambient_samples.eval
+                                  : nullptr});
         update_presentation_audio_backends(runtime_input_admitted);
     }
     if (auto* game = m_game_host.running_game()) {
@@ -2944,6 +2948,7 @@ void Engine::Impl::handle_events()
             case Kind::TouchMotion:
             case Kind::TouchCanceled:
                 // The application overlay owns Edit input, including SDL compatibility events.
+                m_game_host.clear_stage_controller_input();
                 continue;
             default:
                 break;
@@ -3090,6 +3095,41 @@ void Engine::Impl::handle_events()
         const bool focused_stage_preview = focused_content_kind == host::FocusedContentKind::Stage;
         const bool focused_room_preview =
             focused_stage_preview && m_preview_host.focused_content_owner().room_adapter;
+        const auto controller_pause = current_effective_gameplay_pause().paused;
+        const auto controller_key_event =
+            normalized.kind == host::NormalizedHostEventKind::KeyDown ||
+            normalized.kind == host::NormalizedHostEventKind::KeyUp;
+        bool controller_consumed = false;
+        if (focused_preview_active || presentation_pointer_consumed ||
+            routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
+            routed.runtime_ui_result.wants_keyboard || routed.runtime_ui_result.wants_pointer ||
+            (routed.route_diagnostics.gameplay_event &&
+             !routed.route_diagnostics.controller_input_admitted) ||
+            normalized.kind == host::NormalizedHostEventKind::FocusLost ||
+            normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
+            normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
+            normalized.kind == host::NormalizedHostEventKind::QuitRequested) {
+            m_game_host.clear_stage_controller_input();
+        } else if (routed.route_diagnostics.controller_input_admitted) {
+            if (controller_key_event &&
+                normalized.controller_key != core::StageControllerKey::Unknown) {
+                const auto* frame = m_stage_presentation.frame();
+                controller_consumed = m_game_host.route_stage_controller_key(
+                    normalized.controller_key,
+                    normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
+                    frame ? &frame->ambient_samples.eval : nullptr);
+                if (controller_consumed)
+                    routed.disposition = host::HostInputDisposition::Consumed;
+            }
+            if (routed.pointer_update)
+                m_game_host.update_stage_controller_pointer(
+                    routed.pointer_update->valid
+                        ? std::optional{routed.pointer_update->reference_position}
+                        : std::nullopt,
+                    controller_pause);
+        } else if (routed.pointer_update && !routed.pointer_update->valid) {
+            m_game_host.update_stage_controller_pointer(std::nullopt, controller_pause);
+        }
 #if NOVELTEA_ENABLE_DEVTOOLS
         std::optional<WorldPointerEventResult> world_trace_result;
         devtools::TraceSpatialRouting spatial_trace;
@@ -3193,6 +3233,7 @@ void Engine::Impl::handle_events()
                 if (panel.consumed) {
                     world.consumed = true;
                     active_stage_input().cancel();
+                    m_game_host.clear_stage_controller_input();
                 }
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
@@ -3261,7 +3302,7 @@ void Engine::Impl::handle_events()
             }
         }
 
-        bool escape_handled = false;
+        bool escape_handled = controller_consumed;
         for (const auto& action : routed.tooling_actions) {
             std::visit(
                 [this, &escape_handled](const auto& value) {
@@ -3302,6 +3343,8 @@ void Engine::Impl::handle_events()
         }
 
         for (const auto& input : routed.runtime_inputs) {
+            if (controller_consumed)
+                continue;
             if (focused_preview_active) {
                 m_preview_host.route_focused_runtime_input(input);
                 continue;
@@ -3415,6 +3458,7 @@ void Engine::Impl::update_presentation_audio_backends(bool runtime_input_admitte
 void Engine::Impl::realize_layouts_and_bind_ui()
 {
     const auto& clocks = m_game_host_values.frame_clock;
+    m_stage_presentation.set_controller_samples(m_game_host.stage_controller_samples());
     m_stage_presentation.realize(clocks);
     append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
     m_stage_hotspots.realization_changed();

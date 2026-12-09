@@ -22,6 +22,7 @@ namespace detail {
 struct ScriptRuntimeAccess;
 }
 class WallClock;
+class StageControllerContext;
 
 struct ScriptEnvironmentHandle {
     std::uint64_t value = 0;
@@ -178,7 +179,10 @@ public:
     invoke_controller_callback(ScriptEnvironmentHandle environment,
                                const runtime::ScriptInvocationRequest& request,
                                const runtime::RuntimeCapabilityIssuer& issuer,
-                               std::optional<core::ControllerCommandBatchInput> ambient_batch);
+                               std::optional<core::ControllerCommandBatchInput> ambient_batch,
+                               const std::shared_ptr<StageControllerContext>& context = {},
+                               const core::StageSnapshot* snapshot = nullptr,
+                               const core::StageEvaluationSamples* samples = nullptr);
     [[nodiscard]] core::Result<std::string, runtime::ScriptSourceError>
     read_script_source(std::string_view logical_path) const;
 

@@ -9,6 +9,7 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/core/gameplay_pause.hpp"
 #include "noveltea/core/runtime_clock.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
 #include "noveltea/runtime/running_game.hpp"
@@ -39,6 +40,8 @@ struct ScriptDebugMessage;
 
 namespace host {
 
+class StageControllerHost;
+
 struct GameSessionGenerationTag;
 using GameSessionGeneration = runtime::RuntimeMonotonicId<GameSessionGenerationTag>;
 
@@ -65,6 +68,7 @@ struct GameHostAdvanceInput {
     core::RuntimeClockUpdate frame_clock{};
     core::EffectiveGameplayPause effective_gameplay_pause;
     bool runtime_input_admitted = true;
+    const core::StageEvaluationSamples* stage_samples = nullptr;
 };
 
 struct GameHostLoadRequest {
@@ -144,6 +148,13 @@ public:
     submit_runtime_input(GameSessionGeneration generation, core::RuntimeInputMessage input);
     [[nodiscard]] bool submit_runtime_ui_shell_command(core::RuntimeShellCommand command);
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
+    [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
+    stage_controller_samples() const noexcept;
+    void clear_stage_controller_input() noexcept;
+    [[nodiscard]] bool route_stage_controller_key(core::StageControllerKey key, bool down,
+                                                  bool gameplay_paused,
+                                                  const core::StageEvaluationSamples* samples);
+    void update_stage_controller_pointer(std::optional<Vec2> pointer, bool gameplay_paused);
     [[nodiscard]] bool dispatch_pending_runtime_inputs();
     [[nodiscard]] bool flush_runtime_presentation(core::Diagnostics* diagnostics = nullptr);
     [[nodiscard]] bool mandatory_assets_pending() const noexcept
@@ -392,6 +403,7 @@ private:
     bool m_defer_presentation_flush = false;
     bool m_backend_reset_active = false;
     bool m_shutdown = false;
+    std::unique_ptr<StageControllerHost> m_stage_controllers;
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;
     std::unique_ptr<runtime::RunningGame> m_running_game;

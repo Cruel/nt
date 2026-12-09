@@ -739,6 +739,7 @@ struct StageControllerSample {
     TransformOverride transform = {};
     std::optional<bool> visible = std::nullopt;
     std::map<InputRegionId, bool> region_admission = {};
+    bool operator==(const StageControllerSample&) const = default;
 };
 
 struct StageEvaluationSamples {

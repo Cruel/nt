@@ -1559,11 +1559,13 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             sample_canvas_groups(output, clock);
         bool changed =
             sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
-        if (!frame->ambient_motions.empty()) {
+        if (!frame->ambient_motions.empty() ||
+            frame->ambient_samples.eval.controllers != m_controller_samples) {
             auto sampled = evaluate_frame_ambient_samples(*frame, m_clock, true);
             if (!sampled) {
                 core::append_diagnostics(m_diagnostics, std::move(sampled).error());
             } else {
+                frame->ambient_samples.eval.controllers = m_controller_samples;
                 const Rect full_viewport{0, 0, frame->viewport.width, frame->viewport.height};
                 for (auto& output : frame->outputs) {
                     const auto stage =
