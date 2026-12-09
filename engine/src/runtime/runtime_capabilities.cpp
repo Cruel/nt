@@ -80,6 +80,24 @@ RuntimeCapabilitySet::buffer_controller_property(core::ControllerPropertyCommand
     return m_controller_batch->append(std::move(command));
 }
 
+core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::buffer_controller_state(RuntimeCapabilityGroup group,
+                                              core::ControllerStateCommand command) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_controller_batch || !m_controller_batch->active())
+        return Result::failure(stale());
+    if (!can_command(group))
+        return Result::failure(denied("Controller state command"));
+    auto gateway = require_query(group, "Controller state command");
+    if (!gateway)
+        return Result::failure(std::move(gateway).error());
+    auto checked = gateway.value()->validate_controller_state_command(command);
+    if (!checked)
+        return checked;
+    return m_controller_batch->append(core::ControllerCommand{std::move(command)});
+}
+
 core::Result<const RuntimeQueryProvider*, core::Diagnostics>
 RuntimeCapabilitySet::require_provider(RuntimeCapabilityGroup group,
                                        std::string_view operation) const
@@ -149,6 +167,8 @@ RuntimeCapabilitySet::command_presentation_owner(RuntimeCapabilityGroup group,
                                                  RuntimePresentationOwnerScope scope,
                                                  std::optional<core::RoomId> room) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient && can_command(group))
+        return query_presentation_owner(group, scope, std::move(room));
     return invoke_checked(require_command(group, "presentation owner command"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->presentation_owner(scope, std::move(room));
@@ -453,6 +473,14 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_interactable
     core::InteractableInstanceId interactable, core::compiled::InteractableLocation target,
     bool require_drop, std::optional<core::DropSelection> drop) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        if (require_drop || drop)
+            return core::Result<void, core::Diagnostics>::failure(
+                denied("Controller drop placement"));
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Interactable,
+            core::ControllerMoveInteractable{std::move(interactable), std::move(target)});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Interactable, "Interactable move"),
         [&](RuntimeCommandGateway* gateway) {
@@ -465,6 +493,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::request_character_location(core::CharacterId character,
                                                  core::CharacterWorldLocation target) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Character,
+            core::ControllerMoveCharacter{std::move(character), std::move(target)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Character, "Character move"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->request_character_world_state(
@@ -600,6 +632,9 @@ RuntimeCapabilitySet::layout(core::compiled::LayoutSlot slot) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_layout(core::compiled::LayoutSlot slot, core::LayoutId layout) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerReservedLayout{slot, std::move(layout)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Layout mutation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->set_layout(slot, std::move(layout));
@@ -609,6 +644,9 @@ RuntimeCapabilitySet::set_layout(core::compiled::LayoutSlot slot, core::LayoutId
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::clear_layout(core::compiled::LayoutSlot slot) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerReservedLayout{slot, std::nullopt});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "Layout clearing"),
         [&](RuntimeCommandGateway* gateway) { return gateway->clear_layout(slot); });
@@ -617,6 +655,9 @@ RuntimeCapabilitySet::clear_layout(core::compiled::LayoutSlot slot) const
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_mounted_stage(core::DesiredMountedStage value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerMountStage{std::move(value)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage mount"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->upsert_mounted_stage(std::move(value));
@@ -626,6 +667,9 @@ RuntimeCapabilitySet::upsert_mounted_stage(core::DesiredMountedStage value) cons
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::remove_mounted_stage(core::StageMountKey key) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerUnmountStage{std::move(key)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage unmount"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->remove_mounted_stage(std::move(key));
@@ -644,6 +688,12 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_mounted_layout(core::DesiredMountedLayout value,
                                             std::optional<LayoutFadeRequest> entrance) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        if (entrance)
+            return core::Result<void, core::Diagnostics>::failure(denied("Controller Layout fade"));
+        return buffer_controller_state(RuntimeCapabilityGroup::Presentation,
+                                       core::ControllerMountLayout{std::move(value)});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "custom Layout mutation"),
         [&](RuntimeCommandGateway* gateway) {
@@ -656,6 +706,13 @@ RuntimeCapabilitySet::remove_mounted_layout(core::MountedLayoutPresentationKey k
                                             core::PresentationOwner owner,
                                             std::optional<LayoutFadeRequest> exit) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
+        if (exit)
+            return core::Result<void, core::Diagnostics>::failure(denied("Controller Layout fade"));
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Presentation,
+            core::ControllerUnmountLayout{std::move(key), std::move(owner)});
+    }
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Presentation, "custom Layout clearing"),
         [&](RuntimeCommandGateway* gateway) {
@@ -1006,6 +1063,9 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::upsert_desired_audio(core::DesiredAudioInstance value) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(RuntimeCapabilityGroup::Audio,
+                                       core::ControllerSetAudio{std::move(value)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "desired audio mutation"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->upsert_desired_audio(std::move(value));
@@ -1016,6 +1076,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::remove_desired_audio(core::DesiredAudioInstanceId instance,
                                            core::PresentationOwner owner) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Audio,
+            core::ControllerRemoveAudio{std::move(instance), std::move(owner)});
     return invoke_checked(require_command(RuntimeCapabilityGroup::Audio, "desired audio clearing"),
                           [&](RuntimeCommandGateway* gateway) {
                               return gateway->remove_desired_audio(std::move(instance),
@@ -1027,6 +1091,10 @@ core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::remove_desired_audio_purpose(core::compiled::AudioPurpose purpose,
                                                    core::PresentationOwner owner) const
 {
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return buffer_controller_state(
+            RuntimeCapabilityGroup::Audio,
+            core::ControllerRemoveAudioPurpose{purpose, std::move(owner)});
     return invoke_checked(
         require_command(RuntimeCapabilityGroup::Audio, "desired audio purpose clearing"),
         [&](RuntimeCommandGateway* gateway) {

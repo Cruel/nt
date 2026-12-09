@@ -72,6 +72,11 @@ public:
                                  core::TransformOverride transform);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_controller_property(const core::ControllerPropertyCommand& command) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_state_command(const core::ControllerStateCommand& command) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_state_command(const core::CompiledProject& project, core::SessionState& state,
+                                   const core::ControllerStateCommand& command);
 
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;

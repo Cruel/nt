@@ -25,12 +25,15 @@ environment through the unguarded layout activation API.
 
 The controller callback boundary issues `StageControllerActivity` for read-only gameplay queries
 or a `StageControllerAmbient` capability set bound to a callback-local command buffer. The
-property-write and authored-transform transaction path validates the buffered writes against a
-candidate `SessionState` and the live Stage occurrence registry before publishing the candidate;
-an invalid second command cannot commit an earlier Property write. Lua gameplay reads use the
-committed state throughout the callback. Callback failure discards the buffer rather than
-submitting it. The remaining gameplay command families are not admitted by this partial
-transaction path until their atomic dispatch contracts are implemented.
+transaction path validates buffered Property writes, authored transforms, Character and Interactable
+location changes, Stage mounts and removals, immediate Layout mounts and removals (including reserved
+slots), and persistent desired audio changes against a candidate `SessionState` and the live Stage
+occurrence registry before publishing the candidate. An invalid later command cannot commit an
+earlier Property write. A batch changing dynamic Stage mounts retains its entire predecessor for
+mandatory asset admission rollback. Lua gameplay reads use the committed state throughout the
+callback. Callback failure discards the buffer rather than submitting it. Drop placement, quantity
+and instance operations, one-shot audio, finite Layout fades, Composition Signals, and Flow or
+navigation commands are not yet admitted by this partial transaction path.
 
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,

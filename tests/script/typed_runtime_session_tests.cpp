@@ -1565,6 +1565,121 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     CHECK_FALSE(invoke("return", batch()));
 }
 
+TEST_CASE("Stage Controller state commands validate atomically and roll back on Stage admission")
+{
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        auto stage = document["stages"][0];
+        stage["id"] = "controller-overlay";
+        const auto camera = std::ranges::find_if(
+            stage["nodes"], [](const auto& node) { return node["id"] == "camera"; });
+        REQUIRE(camera != stage["nodes"].end());
+        const auto camera_node = *camera;
+        stage["nodes"] = nlohmann::json::array({camera_node});
+        stage.erase("cast");
+        stage.erase("motionTracks");
+        document["stages"].push_back(std::move(stage));
+        for (auto& item : document["stages"])
+            for (auto& node : item["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto count = make_id<core::PropertyIdTag>("count");
+    auto& gateway = fixture.session->gateway();
+    const auto before = gateway.global_property(count);
+    REQUIRE(before);
+    const auto character = core::CharacterId::create("hero").value();
+    const auto character_before = gateway.character_location(character);
+    REQUIRE(character_before);
+    const auto interactable = core::InteractableInstanceId::create("coin").value();
+    const auto interactable_before = gateway.interactable_location(interactable);
+    REQUIRE(interactable_before);
+    const auto layouts_before = fixture.session->presentation_state().mounted_layouts();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    const auto invoke = [&](std::string source, bool ambient) {
+        return controllers.invoke_controller_callback(
+            environment.value(),
+            {.source = std::move(source), .chunk_name = "controller-state-test"}, issuer,
+            ambient ? std::optional{core::ControllerCommandBatchInput{
+                          camera.occurrence, camera.key, {}}}
+                    : std::nullopt);
+    };
+    auto read_only = invoke(
+        "assert(not noveltea.stages.mount('overlay', 'controller-overlay', {owner='session'}))",
+        false);
+    REQUIRE(read_only);
+    auto buffered = invoke(R"(
+        local before = Game.prop('count')
+        assert(Game.set_prop('count', 123))
+        assert(noveltea.characters.set_location('hero', {kind='room', room='hall'}))
+        assert(noveltea.interactables.set_location('coin', {kind='unplaced'}))
+        assert(noveltea.stages.mount('overlay', 'controller-overlay', {owner='session'}))
+        assert(noveltea.layouts.mount('controller-hud', 'hud-assets', {owner='session'}))
+        assert(audio.set_music('audio-voice', {owner='session'}))
+        assert(Game.prop('count') == before)
+        assert(not noveltea.stages.mount('invalid', 'missing-stage', {owner='session'}))
+    )",
+                           true);
+    if (!buffered)
+        UNSCOPED_INFO(buffered.error().message);
+    REQUIRE(buffered);
+    REQUIRE(buffered.value().batch);
+    REQUIRE(buffered.value().batch->commands.size() == 6);
+    CHECK(gateway.global_property(count).value() == before.value());
+    CHECK(gateway.character_location(character).value() == character_before.value());
+    CHECK(gateway.interactable_location(interactable).value() == interactable_before.value());
+    CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+    const auto audio_before = fixture.session->presentation_state().desired_audio();
+    auto invalid = *buffered.value().batch;
+    invalid.commands.emplace_back(core::ControllerStateCommand{
+        core::ControllerMoveCharacter{core::CharacterId::create("missing-character").value(),
+                                      core::compiled::UnplacedLocation{}}});
+    CHECK(fixture.session->dispatch(invalid).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(gateway.global_property(count).value() == before.value());
+    CHECK(gateway.character_location(character).value() == character_before.value());
+    CHECK(gateway.interactable_location(interactable).value() == interactable_before.value());
+    CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+    CHECK(fixture.session->presentation_state().desired_audio() == audio_before);
+    fixture.presentation.defer_operation_publication = true;
+    auto pending = fixture.session->dispatch(*buffered.value().batch);
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    CHECK(gateway.global_property(count).value() == before.value());
+    CHECK(gateway.character_location(character).value() == character_before.value());
+    CHECK(gateway.interactable_location(interactable).value() == interactable_before.value());
+    CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
+    CHECK(fixture.session->presentation_state().desired_audio() == audio_before);
+    fixture.presentation.defer_operation_publication = false;
+    auto accepted = fixture.session->dispatch(*buffered.value().batch);
+    REQUIRE(accepted.diagnostics.empty());
+    CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
+    CHECK(gateway.character_location(character).value() ==
+          core::CharacterWorldLocation{
+              core::compiled::RoomLocation{core::RoomId::create("hall").value()}});
+    REQUIRE(fixture.session->presentation_state().desired_mounted_stages().size() == 1);
+    CHECK(gateway.interactable_location(interactable).value() ==
+          core::compiled::InteractableLocation{core::compiled::UnplacedLocation{}});
+    CHECK(fixture.session->presentation_state().mounted_layouts() != layouts_before);
+    CHECK(fixture.session->presentation_state().desired_audio() != audio_before);
+}
+
 TEST_CASE("Stage Controller Material samples validate declared types and remain disposable")
 {
     Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {

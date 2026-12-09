@@ -2890,6 +2890,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 } else if constexpr (std::is_same_v<T, core::ControllerCommandBatchInput>) {
                     const auto* controller = m_stage_occurrences.resolve(value.occurrence);
                     if (!m_running || m_pending_operation_publication ||
+                        m_kernel->room_precommit_active() ||
                         m_kernel->pending_presentation_operation() || !controller ||
                         controller->key != value.key ||
                         !std::ranges::any_of(controller->attachments, [](const auto& attachment) {
@@ -2927,6 +2928,10 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                     return item.value
                                                ? resolver.set_global(item.property, *item.value)
                                                : resolver.unset_global(item.property);
+                                } else if constexpr (std::is_same_v<Command,
+                                                                    core::ControllerStateCommand>) {
+                                    return RuntimeCommandGateway::apply_controller_state_command(
+                                        m_project, candidate, item);
                                 } else {
                                     const auto* node = m_stage_occurrences.resolve(item.occurrence);
                                     if (!node || node->key != item.key ||
@@ -2947,6 +2952,17 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                             {diagnostic("runtime.controller_subtree",
                                                         "Controller transform target is outside "
                                                         "its subtree")});
+                                    const auto* original_mount =
+                                        m_kernel->state().mounted_stage(item.key.mount);
+                                    const auto* candidate_mount =
+                                        candidate.mounted_stage(item.key.mount);
+                                    if (original_mount &&
+                                        (!candidate_mount ||
+                                         candidate_mount->stage != original_mount->stage))
+                                        return core::Result<void, core::Diagnostics>::failure(
+                                            {diagnostic("runtime.stale_stage_node",
+                                                        "Controller batch replaced or removed the "
+                                                        "target Stage")});
                                     return candidate.set_stage_node_transform(m_project, item.key,
                                                                               item.transform);
                                 }
@@ -2956,6 +2972,18 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             result.diagnostics = std::move(changed).error();
                             return;
                         }
+                    }
+                    // Keep the whole batch predecessor for mandatory Stage admission,
+                    // including commands preceding the Stage mount or removal.
+                    const bool stages_changed = candidate.desired_mounted_stages() !=
+                                                m_kernel->state().desired_mounted_stages();
+                    if (stages_changed) {
+                        std::optional<core::RoomPresentationResolution> source_room;
+                        if (m_kernel->room_presentation())
+                            source_room = *m_kernel->room_presentation();
+                        m_kernel->stage_pending_presentation(PendingSpatialCutOperation{},
+                                                             m_kernel->state(),
+                                                             std::move(source_room));
                     }
                     m_kernel->state() = std::move(candidate);
                     record_structural_mutation();

@@ -483,6 +483,9 @@ private:
     friend class RuntimeCapabilityIssuer;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     buffer_controller_property(core::ControllerPropertyCommand command) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_state(RuntimeCapabilityGroup group,
+                            core::ControllerStateCommand command) const;
     [[nodiscard]] core::Result<const RuntimeQueryProvider*, core::Diagnostics>
     require_provider(RuntimeCapabilityGroup group, std::string_view operation) const;
     [[nodiscard]] core::Result<const RuntimeCommandGateway*, core::Diagnostics>
@@ -570,7 +573,12 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::StageControllerActivity:
         return {profile, expression_queries, 0, false, false};
     case RuntimeCapabilityProfile::StageControllerAmbient:
-        return {profile, expression_queries, capability_bit(G::Properties), false, false};
+        return {profile,
+                expression_queries | capability_bit(G::Presentation) | capability_bit(G::Audio),
+                capability_bit(G::Properties) | capability_bit(G::Interactable) |
+                    capability_bit(G::Character) | capability_bit(G::Presentation) |
+                    capability_bit(G::Audio),
+                false, false};
     case RuntimeCapabilityProfile::RoomComposition:
         return {profile, expression_queries, 0, false, true};
     case RuntimeCapabilityProfile::GameplayLayoutEvent:

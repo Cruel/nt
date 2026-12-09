@@ -165,7 +165,60 @@ struct ControllerTransformCommand {
     TransformOverride transform;
     bool operator==(const ControllerTransformCommand&) const = default;
 };
-using ControllerCommand = std::variant<ControllerPropertyCommand, ControllerTransformCommand>;
+struct ControllerMoveInteractable {
+    InteractableInstanceId instance;
+    compiled::InteractableLocation location;
+    bool operator==(const ControllerMoveInteractable&) const = default;
+};
+struct ControllerMoveCharacter {
+    CharacterId character;
+    CharacterWorldLocation location;
+    bool operator==(const ControllerMoveCharacter&) const = default;
+};
+struct ControllerMountStage {
+    DesiredMountedStage mount;
+    bool operator==(const ControllerMountStage&) const = default;
+};
+struct ControllerUnmountStage {
+    StageMountKey key;
+    bool operator==(const ControllerUnmountStage&) const = default;
+};
+struct ControllerMountLayout {
+    DesiredMountedLayout mount;
+    bool operator==(const ControllerMountLayout&) const = default;
+};
+struct ControllerUnmountLayout {
+    MountedLayoutPresentationKey key;
+    PresentationOwner owner;
+    bool operator==(const ControllerUnmountLayout&) const = default;
+};
+struct ControllerReservedLayout {
+    compiled::LayoutSlot slot;
+    std::optional<LayoutId> layout;
+    bool operator==(const ControllerReservedLayout&) const = default;
+};
+struct ControllerSetAudio {
+    DesiredAudioInstance value;
+    bool operator==(const ControllerSetAudio&) const = default;
+};
+struct ControllerRemoveAudio {
+    DesiredAudioInstanceId instance;
+    PresentationOwner owner;
+    bool operator==(const ControllerRemoveAudio&) const = default;
+};
+struct ControllerRemoveAudioPurpose {
+    compiled::AudioPurpose purpose;
+    PresentationOwner owner;
+    bool operator==(const ControllerRemoveAudioPurpose&) const = default;
+};
+// Closed state-only vocabulary. External operations require their own admission seam.
+using ControllerStateCommand =
+    std::variant<ControllerMoveInteractable, ControllerMoveCharacter, ControllerMountStage,
+                 ControllerUnmountStage, ControllerMountLayout, ControllerUnmountLayout,
+                 ControllerReservedLayout, ControllerSetAudio, ControllerRemoveAudio,
+                 ControllerRemoveAudioPurpose>;
+using ControllerCommand =
+    std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand>;
 struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;

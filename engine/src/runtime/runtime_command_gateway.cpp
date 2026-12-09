@@ -294,6 +294,60 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller
                          : resolver.validate_global_write(command.property, command.value);
 }
 
+core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_state_command(
+    const core::ControllerStateCommand& command) const
+{
+    auto candidate = m_state;
+    return apply_controller_state_command(m_project, candidate, command);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::apply_controller_state_command(const core::CompiledProject& project,
+                                                      core::SessionState& state,
+                                                      const core::ControllerStateCommand& command)
+{
+    return std::visit(
+        [&](const auto& item) -> core::Result<void, core::Diagnostics> {
+            using T = std::decay_t<decltype(item)>;
+            using Result = core::Result<void, core::Diagnostics>;
+            if constexpr (std::is_same_v<T, core::ControllerMoveInteractable>) {
+                RuntimeWorld world(project, state);
+                return world.move_interactable(item.instance, item.location);
+            } else if constexpr (std::is_same_v<T, core::ControllerMoveCharacter>) {
+                RuntimeWorld world(project, state);
+                return world.move_character(item.character, item.location);
+            } else if constexpr (std::is_same_v<T, core::ControllerMountStage>) {
+                auto valid = require_gameplay_owner(project, state, item.mount.key.owner);
+                return valid ? state.upsert_mounted_stage(project, item.mount) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerUnmountStage>) {
+                auto valid = require_gameplay_owner(project, state, item.key.owner);
+                return valid ? state.remove_mounted_stage(item.key) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerMountLayout>) {
+                auto valid = require_gameplay_owner(project, state, item.mount.owner);
+                return valid ? state.upsert_mounted_layout(project, item.mount) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerUnmountLayout>) {
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_mounted_layout(item.key, item.owner) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerReservedLayout>) {
+                if (item.slot > core::compiled::LayoutSlot::Custom)
+                    return Result::failure(
+                        gateway_error("runtime.invalid_layout_slot", "Layout slot is invalid"));
+                return item.layout ? state.set_layout(project, item.slot, *item.layout)
+                                   : state.clear_layout(item.slot);
+            } else if constexpr (std::is_same_v<T, core::ControllerSetAudio>) {
+                auto valid = require_gameplay_owner(project, state, item.value.owner);
+                return valid ? state.upsert_desired_audio(project, item.value) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerRemoveAudio>) {
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_desired_audio(item.instance, item.owner) : valid;
+            } else if constexpr (std::is_same_v<T, core::ControllerRemoveAudioPurpose>) {
+                auto valid = require_gameplay_owner(project, state, item.owner);
+                return valid ? state.remove_desired_audio_purpose(item.purpose, item.owner) : valid;
+            }
+        },
+        command);
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::set_global_property(const core::PropertyId& id, core::RuntimeValue value)
 {
