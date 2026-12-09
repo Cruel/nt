@@ -439,9 +439,11 @@ describe('compact schema reference', () => {
     expect(data.properties.lifecycle).toMatchObject({ default: expect.any(Object) });
     expect(compact['records/rooms.md']).toContain('lifecycle?: {');
     expect(compact['records/rooms.md']).toContain('condition?: Condition = "always"');
-    expect(compact['records/rooms.md']).toContain('layout: EntityId');
-    expect(compact['records/rooms.md']).toMatch(
-      /interactable: \{\s+\$ref: \{\s+registry: "interactableInstances"/,
+    expect(compact['records/rooms.md']).toContain('stage: EntityId');
+    expect(compact['records/rooms.md']).toContain('slotClaims?:');
+    expect(compact['records/rooms.md']).toContain('interactable: InteractableInstanceRef');
+    expect(compact['common.md']).toMatch(
+      /InteractableInstanceRef = \{\s+\$ref: \{\s+registry: "interactableInstances"/,
     );
 
     const variables = JSON.parse(raw['records/variables.schema.json']!) as {

@@ -113,15 +113,22 @@ beforeEach(() => {
           | Record<
               string,
               {
-                data?: { presentation?: { hotspots?: { kind?: string }; visual?: unknown } };
+                data?: {
+                  presentation?: {
+                    inputRegions?: { sampleVisualAlpha?: boolean }[];
+                    visual?: unknown;
+                    mesh?: unknown;
+                  };
+                };
               }
             >
           | undefined) ?? {};
       if (
         Object.values(interactables).some(
           (record) =>
-            record?.data?.presentation?.hotspots?.kind === 'visual-alpha' &&
-            !record?.data?.presentation?.visual,
+            record?.data?.presentation?.inputRegions?.some((region) => region.sampleVisualAlpha) &&
+            !record.data.presentation.visual &&
+            !record.data.presentation.mesh,
         )
       ) {
         return {
