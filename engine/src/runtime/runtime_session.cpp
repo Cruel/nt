@@ -612,19 +612,70 @@ void RuntimeSession::commit_logical_stage_sample()
     m_committed_stage_clock = m_logical_clock;
 }
 
+bool RuntimeSession::logical_stage_sample_settled() const
+{
+    assert_owner_thread();
+    return !(!m_current_publication || !m_current_publication->stages || m_force_publication ||
+             m_logical_stage_snapshot != m_current_publication->stages ||
+             (m_logical_stage_motion.active() && m_logical_clock != m_committed_stage_clock) ||
+             !m_script_inputs.empty() || m_pending_operation_publication ||
+             m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
+             m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
+             m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
+             m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
+             m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated));
+}
+
+core::SpatialClickability
+RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
+{
+    if (!logical_stage_sample_settled())
+        return {};
+    const auto& reference = m_project.settings().display.reference_resolution;
+    const auto samples =
+        m_logical_stage_motion.sample(*m_current_publication->stages, m_committed_stage_clock);
+    if (!samples)
+        return {};
+    const auto& snapshot = *m_current_publication->stages;
+    // Composition Input Regions route through Room-owned Signal bindings
+    // rather than direct InputRegion targets. Resolve that same neutral
+    // semantic route without dispatching a Signal or mutating publication.
+    std::optional<core::StageSnapshot> routed;
+    if (std::holds_alternative<core::RoomMode>(m_kernel->state().mode()))
+        if (const auto current = m_kernel->state().current_room_presentation_owner())
+            for (std::size_t s = 0; s < snapshot.stages.size(); ++s)
+                for (std::size_t n = 0; n < snapshot.stages[s].nodes.size(); ++n) {
+                    const auto& node = snapshot.stages[s].nodes[n];
+                    for (std::size_t a = 0; a < node.attachments.size(); ++a) {
+                        const auto* region = std::get_if<core::InputRegion>(&node.attachments[a]);
+                        if (!region || !region->signal)
+                            continue;
+                        const auto signal = core::resolve_mounted_composition_signal(
+                            snapshot, node.key, *region->signal, false);
+                        if (!signal)
+                            continue;
+                        const auto semantic = core::room_composition_signal_target(
+                            m_project, *signal, *current,
+                            m_kernel->m_world.resolved_configuration(current->room));
+                        if (!semantic)
+                            continue;
+                        if (!routed)
+                            routed = snapshot;
+                        std::get<core::InputRegion>(routed->stages[s].nodes[n].attachments[a])
+                            .target = *semantic;
+                    }
+                }
+    const auto result = core::canonical_spatial_clickability(
+        routed ? *routed : snapshot, target,
+        {static_cast<float>(reference.width), static_cast<float>(reference.height)},
+        *samples.value_if());
+    return result ? *result.value_if() : core::SpatialClickability{};
+}
+
 core::Result<InteractableVisibilityObservation, core::Diagnostics>
 RuntimeSession::interactable_visibility(const core::InteractableInstanceId& interactable) const
 {
-    assert_owner_thread();
-    if (!m_current_publication || !m_current_publication->stages || m_force_publication ||
-        m_logical_stage_snapshot != m_current_publication->stages ||
-        (m_logical_stage_motion.active() && m_logical_clock != m_committed_stage_clock) ||
-        !m_script_inputs.empty() || m_pending_operation_publication ||
-        m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation() ||
-        m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) ||
-        m_transaction_impacts.contains(MutationImpact::TimeStateChanged) ||
-        m_transaction_impacts.contains(MutationImpact::PresentationInvalidated) ||
-        m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated))
+    if (!logical_stage_sample_settled())
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
             {diagnostic("runtime.stale_visibility_revision",
                         "No settled authoritative camera revision")});

@@ -5351,6 +5351,8 @@ std::optional<TypedPlaybackExpectationKind> playback_expectation_kind(std::strin
         return TypedPlaybackExpectationKind::Event;
     if (value == "diagnostic")
         return TypedPlaybackExpectationKind::Diagnostic;
+    if (value == "spatial-clickable")
+        return TypedPlaybackExpectationKind::SpatialClickable;
     return std::nullopt;
 }
 
@@ -5448,6 +5450,23 @@ void decode_playback_expectations(const nlohmann::json& value, std::string_view 
         };
 
         switch (*kind) {
+        case TypedPlaybackExpectationKind::SpatialClickable: {
+            exact_fields(
+                item,
+                {"id", "type", "operator", "targetKind", "targetId", "roomId", "allowInconclusive"},
+                diagnostics, expectation_path);
+            require_enum("targetKind", {"interactable", "room-feature", "exit"});
+            require_string("targetId");
+            require_string("roomId");
+            const auto allow = item.find("allowInconclusive");
+            if (allow != item.end() && !allow->is_boolean())
+                diagnostics.push_back(error("editor_protocol.wrong_type",
+                                            "allowInconclusive must be boolean.",
+                                            expectation_path + "/allowInconclusive"));
+            if (*decoded_op != TypedPlaybackExpectationOperator::Present)
+                invalid_operator("Spatial clickability requires the present operator.");
+            break;
+        }
         case TypedPlaybackExpectationKind::Property:
             exact_fields(item,
                          {"id", "type", "operator", "scope", "ownerId", "propertyId", "value"},
@@ -5670,7 +5689,8 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
             const auto path = "/steps/" + std::to_string(position);
             const auto& step = (*steps)[position];
             Diagnostics step_diagnostics;
-            exact_fields(step, {"index", "input", "expectations"}, step_diagnostics, path);
+            exact_fields(step, {"index", "input", "expectations", "verifyClickable"},
+                         step_diagnostics, path);
             const auto index = step.find("index");
             const auto decoded_index =
                 index == step.end() ? std::optional<std::uint64_t>{} : nonnegative_integer(*index);
@@ -5720,6 +5740,21 @@ decode_editor_playback(const nlohmann::json& document, const EditorRuntimeProtoc
                 }
                 if (decoded_input && decoded_index) {
                     TypedPlaybackStep typed_step{*decoded_index, std::move(*decoded_input), {}};
+                    if (const auto verify = step.find("verifyClickable"); verify != step.end()) {
+                        const auto* semantic = std::get_if<RuntimeInputMessage>(&typed_step.input);
+                        if (!verify->is_boolean() ||
+                            (verify->is_boolean() && verify->get<bool>() &&
+                             (!semantic ||
+                              (!std::holds_alternative<PrimaryActivateInput>(*semantic) &&
+                               !std::holds_alternative<OpenVerbMenuInput>(*semantic)))))
+                            step_diagnostics.push_back(
+                                error("editor_protocol.invalid_verify_clickable",
+                                      "verifyClickable is a boolean for primary-activate or "
+                                      "open-verb-menu.",
+                                      path + "/verifyClickable"));
+                        else
+                            typed_step.verify_clickable = verify->get<bool>();
+                    }
                     const auto expectations = step.find("expectations");
                     if (expectations == step.end())
                         step_diagnostics.push_back(error("editor_protocol.missing_field",
@@ -5754,6 +5789,33 @@ encode_editor_playback_report(std::string_view id,
                               const std::vector<TypedPlaybackExpectationReport>& final_expectations,
                               const runtime::RuntimePublication& final_publication, bool passed)
 {
+    const auto encode_spatial = [](const SpatialClickability& spatial) {
+        const auto verdict = spatial.verdict == SpatialClickabilityVerdict::Verified ? "verified"
+                             : spatial.verdict == SpatialClickabilityVerdict::ProvenUnreachable
+                                 ? "proven-unreachable"
+                                 : "inconclusive";
+        nlohmann::json result{{"verdict", verdict}};
+        if (spatial.witness)
+            result["witness"] = {{"x", spatial.witness->x}, {"y", spatial.witness->y}};
+        if (spatial.verdict == SpatialClickabilityVerdict::Inconclusive)
+            result["warning"] = {
+                {"code", "test.spatial.inconclusive"},
+                {"message",
+                 "Neutral spatial clickability is inconclusive; verify in a rendered test."}};
+        else if (spatial.provisional)
+            result["warning"] = {{"code", "test.spatial.provisional"},
+                                 {"message", "Geometric witness is provisional because of "
+                                             "unavailable raster coverage or Material effects."}};
+        return result;
+    };
+    const auto encode_expectation = [&](const TypedPlaybackExpectationReport& expectation) {
+        nlohmann::json result{{"id", expectation.id},
+                              {"passed", expectation.passed},
+                              {"message", expectation.message}};
+        if (expectation.spatial)
+            result["spatial"] = encode_spatial(*expectation.spatial);
+        return result;
+    };
     nlohmann::json result = {{"schema", playback_report_schema},
                              {"version", editor_runtime_protocol_version},
                              {"id", id},
@@ -5772,15 +5834,13 @@ encode_editor_playback_report(std::string_view id,
         for (const auto& diagnostic : step.diagnostics)
             encoded["diagnostics"].push_back(encode_diagnostic(diagnostic));
         for (const auto& expectation : step.expectations)
-            encoded["expectations"].push_back({{"id", expectation.id},
-                                               {"passed", expectation.passed},
-                                               {"message", expectation.message}});
+            encoded["expectations"].push_back(encode_expectation(expectation));
+        if (step.pre_action_spatial)
+            encoded["preActionSpatial"] = encode_spatial(*step.pre_action_spatial);
         result["steps"].push_back(std::move(encoded));
     }
     for (const auto& expectation : final_expectations)
-        result["finalExpectations"].push_back({{"id", expectation.id},
-                                               {"passed", expectation.passed},
-                                               {"message", expectation.message}});
+        result["finalExpectations"].push_back(encode_expectation(expectation));
     return result;
 }
 

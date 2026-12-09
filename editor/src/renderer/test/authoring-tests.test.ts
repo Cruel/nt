@@ -9,6 +9,7 @@ import {
   testInteractableSubject,
   validateTestData,
 } from '../../shared/project-schema/authoring-tests';
+import { buildRuntimePlaybackSpecFromTestData } from '../../shared/project-schema/test-playback-projection';
 
 describe('authoring tests schema', () => {
   it('provides semantic playback defaults', () => {
@@ -103,6 +104,53 @@ describe('authoring tests schema', () => {
         ],
       }),
     ).not.toBeNull();
+  });
+
+  it('lowers spatial assertions and preserves an explicit pre-action opt-in', () => {
+    const data = defaultTestData('Spatial');
+    const expectation = defaultTestExpectation('spatial-clickable');
+    expect(expectation.operator).toBe('present');
+    expect(expectation.spatialClickable.allowInconclusive).toBe(false);
+    expectation.spatialClickable = {
+      targetKind: 'interactable',
+      targetId: 'door',
+      roomId: '',
+      allowInconclusive: true,
+    };
+    data.steps = [
+      {
+        ...defaultTestStep('primary-activate'),
+        subjectAction: { subject: testInteractableSubject('door') },
+        verifyClickable: true,
+        expectations: [expectation],
+      },
+    ];
+    const parsed = parseTestData(data);
+    expect(parsed).not.toBeNull();
+    const result = buildRuntimePlaybackSpecFromTestData('spatial', parsed!);
+    expect(result.ok).toBe(true);
+    expect(result.spec).toMatchObject({
+      steps: [
+        {
+          verifyClickable: true,
+          input: { type: 'primary-activate', subject: { kind: 'interactable', id: 'door' } },
+          expectations: [
+            {
+              type: 'spatial-clickable',
+              targetKind: 'interactable',
+              targetId: 'door',
+              allowInconclusive: true,
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      parseTestData({
+        ...data,
+        steps: [{ ...data.steps[0], verifyClickable: 'true' }],
+      }),
+    ).toBeNull();
   });
 
   it('accepts only canonical authored save-slot identities', () => {

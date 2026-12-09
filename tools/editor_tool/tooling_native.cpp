@@ -719,9 +719,9 @@ Result<void, Diagnostics> certify_compiled_export(const nlohmann::json& project,
     return Result<void, Diagnostics>::success();
 }
 
-std::optional<nlohmann::json> compiled_project_from_request(const nlohmann::json& request,
-                                                            nlohmann::json& error_response,
-                                                            std::set<std::string>* features = nullptr)
+std::optional<nlohmann::json>
+compiled_project_from_request(const nlohmann::json& request, nlohmann::json& error_response,
+                              std::set<std::string>* features = nullptr)
 {
     const auto project_it = request.find("project");
     if (project_it == request.end()) {
@@ -881,7 +881,19 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
     for (const auto& step : typed_spec->steps) {
         if (!std::holds_alternative<RuntimeInputMessage>(step.input))
             return fail("UI click playback input requires run-ui-test.");
-        auto result = session().dispatch(std::get<RuntimeInputMessage>(step.input));
+        editor::TypedPlaybackStepReport report;
+        report.index = step.index;
+        const auto& input = std::get<RuntimeInputMessage>(step.input);
+        if (step.verify_clickable || json_access::value_or(request, "verifySpatial", false))
+            report.pre_action_spatial = editor::verify_playback_action(input, session());
+        const bool unreachable =
+            report.pre_action_spatial &&
+            report.pre_action_spatial->verdict == SpatialClickabilityVerdict::ProvenUnreachable;
+        noveltea::runtime::RuntimeDispatchResult result;
+        if (unreachable)
+            passed = false;
+        else
+            result = session().dispatch(input);
         if (result.session_replacement_request && result.diagnostics.empty()) {
             const auto* load = std::get_if<LoadRuntimeInput>(&*result.session_replacement_request);
             if (!load)
@@ -907,8 +919,6 @@ nlohmann::json run_compiled_playback(const nlohmann::json& request)
             replacement_scripts = std::move(candidate_scripts);
         }
         settle_headless_presentation(result);
-        editor::TypedPlaybackStepReport report;
-        report.index = step.index;
         report.handled = result.disposition == noveltea::runtime::RuntimeInputDisposition::Handled;
         if (result.publication)
             final_publication = std::move(result.publication);
@@ -1496,6 +1506,8 @@ nlohmann::json run_test_suite(const nlohmann::json& request)
             return fail("Runnable test catalog entry is incomplete.");
 
         nlohmann::json single_request = {{"project", *project}, {"spec", *spec}};
+        if (json_access::value_or(request, "verifySpatial", false))
+            single_request["verifySpatial"] = true;
         if (auto root = request.find("projectRoot"); root != request.end())
             single_request["projectRoot"] = *root;
         if (auto sources = request.find("projectTextSources"); sources != request.end())
@@ -1752,9 +1764,10 @@ extern "C" std::uint64_t noveltea_tooling_run_ui_test_json(const std::uint8_t* r
         response, response_capacity);
 }
 
-extern "C" std::uint64_t noveltea_tooling_compiled_project_features_json(
-    const std::uint8_t* request, std::uint64_t request_size, std::uint8_t* response,
-    std::uint64_t response_capacity)
+extern "C" std::uint64_t
+noveltea_tooling_compiled_project_features_json(const std::uint8_t* request,
+                                                std::uint64_t request_size, std::uint8_t* response,
+                                                std::uint64_t response_capacity)
 {
     return noveltea::tooling::copy_result(
         noveltea::tooling::invoke_json_operation(

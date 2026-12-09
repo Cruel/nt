@@ -1162,6 +1162,216 @@ TEST_CASE("Canvas raster crops retain source UV and exclude authored interior ed
     CHECK(*center == Vec2{960, 540});
 }
 
+TEST_CASE("Headless clickability distinguishes effective coverage from exhausted search",
+          "[spatial][clickability]")
+{
+    const auto node = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const auto mount_key = mount(shell(), "main", "canvas").key;
+    const compiled::ResolvedHotspotTarget target = compiled::InteractionSubject{
+        compiled::InteractableInteractionSubject{id<InteractableInstanceId>("target")}};
+    CanvasStageOutputFrame frame{mount_key, node, {0, 0, 100, 100}, true, {}, {}};
+    InputRegion region{.id = id<InputRegionId>("target"),
+                       .shape = Rect{102, 40, 10, 20},
+                       .target = target,
+                       .hit_tolerance_px = 5};
+    frame.regions.push_back({node, region, identity_matrix, identity_matrix});
+    StageSnapshot snapshot;
+    const auto evaluate = [&](std::size_t budget = 256, bool controller = false) {
+        const std::array<SpatialClickabilityFrame, 1> frames{frame};
+        return evaluate_spatial_clickability(snapshot, frames, target, controller, budget);
+    };
+    auto result = evaluate();
+    REQUIRE(result.verdict == SpatialClickabilityVerdict::Verified);
+    REQUIRE(result.witness);
+    CHECK(frame.viewport.contains(*result.witness));
+    REQUIRE(pick_canvas_output(frame, *result.witness));
+    CHECK(pick_canvas_output(frame, *result.witness)->node == node);
+
+    frame.regions.front().region.shape = Rect{106, 40, 10, 20};
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    frame.regions.front().region.shape = Rect{102, 40, 10, 20};
+    InputRegion blocker{.id = id<InputRegionId>("blocker"), .shape = Rect{95, 30, 10, 40}};
+    frame.regions.push_back({other, blocker, identity_matrix, identity_matrix});
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    // Exact hits outrank tolerance-only hits even when the latter have priority.
+    frame.regions.front().region.input_order = 100;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+
+    frame.regions.front().region.shape = Rect{10, 10, 80, 80};
+    frame.regions.front().region.hit_tolerance_px = 0;
+    frame.regions.front().region.input_order = 0;
+    frame.regions.back().region.shape = Rect{9, 9, 82, 82};
+    frame.regions.back().region.input_order = 1;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    frame.regions.back().region.shape = Rect{9, 9, 80.99f, 82};
+    CHECK(evaluate(1).verdict == SpatialClickabilityVerdict::Inconclusive);
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Verified);
+    // Two overlapping exact blockers form an exhaustive proof even when
+    // neither contains the target independently.
+    frame.regions.back().region.shape = Rect{9, 9, 42, 82};
+    auto second = frame.regions.back();
+    second.region.id = id<InputRegionId>("second");
+    second.region.shape = Rect{49, 9, 42, 82};
+    frame.regions.push_back(second);
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    frame.regions.pop_back();
+
+    frame.regions.back().region.shape = Rect{9, 9, 82, 82};
+    frame.regions.back().region.sample_visual_alpha = true;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Inconclusive);
+    frame.regions.pop_back();
+    frame.regions.front().region.sample_visual_alpha = true;
+    result = evaluate();
+    CHECK(result.verdict == SpatialClickabilityVerdict::Verified);
+    CHECK(result.provisional);
+    frame.regions.clear();
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    CHECK(evaluate(256, true).verdict == SpatialClickabilityVerdict::Inconclusive);
+}
+
+TEST_CASE("Headless clickability respects Session overlay misses and solid coverage",
+          "[spatial][clickability]")
+{
+    const auto node = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const auto lower = mount(shell(), "room", "canvas").key;
+    const auto upper =
+        mount(SessionPresentationOwner{PresentationSessionId::from_number(1)}, "overlay", "overlay")
+            .key;
+    const compiled::ResolvedHotspotTarget target =
+        compiled::RoomExitRef{id<RoomId>("room"), id<RoomExitId>("exit")};
+    CanvasStageOutputFrame base{lower, node, {0, 0, 100, 100}, true, {}, {}};
+    CanvasStageOutputFrame overlay{upper, other, {0, 0, 100, 100}, true, {}, {}};
+    base.regions.push_back({node,
+                            InputRegion{.id = id<InputRegionId>("exit"),
+                                        .shape = Rect{30, 30, 40, 40},
+                                        .target = target},
+                            identity_matrix, identity_matrix});
+    StageSnapshot snapshot;
+    snapshot.outputs.push_back({lower, node, ViewportOutput{}});
+    snapshot.outputs.push_back({upper, other, ViewportOutput{.miss_pass_through = true}});
+    const auto evaluate = [&] {
+        const std::array<SpatialClickabilityFrame, 2> frames{base, overlay};
+        return evaluate_spatial_clickability(snapshot, frames, target);
+    };
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Verified);
+    auto& viewport = std::get<ViewportOutput>(snapshot.outputs.back().target);
+    viewport.miss_pass_through = false;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    viewport.miss_pass_through = true;
+    overlay.regions.push_back(
+        {other, InputRegion{.id = id<InputRegionId>("cover"), .shape = Rect{20, 20, 60, 60}},
+         identity_matrix, identity_matrix});
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    overlay.regions.front().region.sample_visual_alpha = true;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Inconclusive);
+    overlay.admits_input = false;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Verified);
+}
+
+TEST_CASE("Headless World clickability proves nearer opaque coverage but not unknown masks",
+          "[spatial][clickability]")
+{
+    const auto node = StageOccurrenceId::from_number(1);
+    const auto other = StageOccurrenceId::from_number(2);
+    const Rect viewport{0, 0, 100, 100};
+    const CameraProjection projection = Perspective3D{60, .1f, 20};
+    const auto matrices = camera_matrices(projection, identity_matrix, viewport);
+    REQUIRE(matrices);
+    WorldStageOutputFrame frame{mount(shell(), "main", "world").key,
+                                node,
+                                viewport,
+                                true,
+                                projection,
+                                identity_matrix,
+                                *matrices,
+                                {},
+                                {}};
+    const compiled::ResolvedHotspotTarget target =
+        compiled::InteractionSubject{compiled::FeatureInteractionSubject{
+            RoomFeatureRef{id<RoomId>("room"), id<FeatureId>("feature")}}};
+    auto world = identity_matrix;
+    world[14] = -6;
+    frame.regions.push_back({node,
+                             InputRegion{.id = id<InputRegionId>("target"),
+                                         .shape = InputBox{{-1, -1, -1}, {1, 1, 1}},
+                                         .target = target},
+                             world});
+    StageSnapshot snapshot;
+    const auto evaluate = [&] {
+        const std::array<SpatialClickabilityFrame, 1> frames{frame};
+        return evaluate_spatial_clickability(snapshot, frames, target);
+    };
+    auto result = evaluate();
+    REQUIRE(result.verdict == SpatialClickabilityVerdict::Verified);
+    REQUIRE(result.witness);
+    REQUIRE(pick_world_output(frame, *result.witness));
+    CHECK(pick_world_output(frame, *result.witness)->node == node);
+    auto closer = identity_matrix;
+    closer[14] = -3;
+    frame.draws.push_back({other, 0, Mesh{.primitive = MeshPrimitive::Box}, closer,
+                           InputBox{{-2, -2, -.25f}, {2, 2, .25f}}, false});
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    frame.draws.front().transparent = true;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Verified);
+    frame.draws.clear();
+    frame.regions.push_back({other,
+                             InputRegion{.id = id<InputRegionId>("mask"),
+                                         .shape = Rect{-2, -2, 4, 4},
+                                         .sample_visual_alpha = true},
+                             closer});
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::Inconclusive);
+    frame.regions.pop_back();
+    frame.regions.front().world[12] = 100;
+    CHECK(evaluate().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+    frame.regions.front().world = world;
+    frame.draws.push_back(
+        {node, 0,
+         Mesh{.primitive = MeshPrimitive::Box,
+              .material = compiled::MaterialApplication{id<MaterialId>("custom"), {}, {}}},
+         world, InputBox{{-1, -1, -1}, {1, 1, 1}}, true});
+    result = evaluate();
+    CHECK(result.verdict == SpatialClickabilityVerdict::Verified);
+    CHECK(result.provisional);
+}
+
+TEST_CASE("Canonical clickability scopes missing-region uncertainty to Controller ancestry",
+          "[spatial][clickability]")
+{
+    SpatialDefinitions source;
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1}});
+    auto controller = node("controller");
+    controller.attachments.emplace_back(StageControllerAttachment{id<ScriptId>("controller")});
+    controller.children.push_back(node("controlled"));
+    const auto stage_id = id<StageId>("canvas");
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::Canvas2D,
+                                          {camera, controller, node("ordinary")},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto controlled = id<InteractableInstanceId>("controlled");
+    const auto ordinary = id<InteractableInstanceId>("ordinary");
+    occurrences.bind_semantic_bindings(
+        {{{mounted.key, address({"controller", "controlled"})},
+          StageInteractableBinding{controlled, std::nullopt, std::nullopt}},
+         {{mounted.key, address({"ordinary"})},
+          StageInteractableBinding{ordinary, std::nullopt, std::nullopt}}});
+    const auto evaluate = [&](InteractableInstanceId instance) {
+        return canonical_spatial_clickability(
+            occurrences.snapshot(),
+            compiled::InteractionSubject{compiled::InteractableInteractionSubject{instance}},
+            {100, 100});
+    };
+    REQUIRE(evaluate(controlled));
+    CHECK(evaluate(controlled).value().verdict == SpatialClickabilityVerdict::Inconclusive);
+    REQUIRE(evaluate(ordinary));
+    CHECK(evaluate(ordinary).value().verdict == SpatialClickabilityVerdict::ProvenUnreachable);
+}
+
 TEST_CASE("Canvas polygon coverage and logical hit tolerance preserve exact priority",
           "[spatial][input-region]")
 {
