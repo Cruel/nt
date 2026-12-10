@@ -44,6 +44,34 @@ using presentation::RuntimeSystemLayoutHost;
 
 namespace {
 
+class RecordingBusAudioBackend final : public AudioBackend {
+public:
+    AudioBackendInfo backend_info() const override { return {"settings-test", true}; }
+    core::DiagnosticResult<void> initialize(const assets::AssetManager&,
+                                            const jobs::JobExecutionConfig&) override
+    {
+        return core::DiagnosticResult<void>::success();
+    }
+    void shutdown() override {}
+    std::unique_ptr<assets::AssetPreparationTask<assets::AudioAsset>>
+    create_audio_preparation_task(const assets::AssetManager&,
+                                  const assets::AudioAssetRequest&) override
+    {
+        return {};
+    }
+    AudioVoiceHandle play(AudioClipHandle, const AudioPlaybackDesc&) override { return {}; }
+    void stop(AudioVoiceHandle) override {}
+    void set_volume(AudioVoiceHandle, float) override {}
+    void set_bus_volume(AudioBus bus, float volume) override { volumes[bus] = volume; }
+    void pause() override {}
+    void resume() override {}
+    bool voice_active(AudioVoiceHandle) const override { return false; }
+    AudioBackendStats stats() const override { return {}; }
+    void collect_finished_voices() override {}
+
+    std::map<AudioBus, float> volumes;
+};
+
 class FakeScriptInvocationPort final : public runtime::ScriptInvocationPort {
 public:
     [[nodiscard]] core::Result<runtime::ScriptInvocationOutcome, runtime::ScriptInvocationError>
@@ -649,7 +677,10 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     core::TypedMemorySaveSlotStore saves;
     FakeRuntimeUiHost runtime_ui;
     FakeLayoutRealizer layout_realizer;
-    AudioSystem audio;
+    auto backend = std::make_unique<RecordingBusAudioBackend>();
+    auto* recorded_audio = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
     core::RuntimeClock runtime_clock;
     GameHostHostValues host_values;
     FakeSystemLayoutHost system_layout_host;
@@ -764,6 +795,21 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     REQUIRE(host.running_game() != nullptr);
     CHECK(host.running_game()->runtime_locale() == "es");
     CHECK(host.runtime_user_settings().preferences().text_locale == "es");
+    const auto save_contract = host.running_game()->package().project().save_contract();
+    const auto before_revision = host.runtime_publication()->revision;
+    auto preferences = host.runtime_user_settings().preferences();
+    preferences.volumes = {0.9, 0.8, 0.7, 0.6, 0.5};
+    auto adjusted = host.runtime_user_settings().with_preferences(std::move(preferences));
+    REQUIRE(adjusted);
+    host.set_runtime_user_settings(adjusted.value());
+    REQUIRE(recorded_audio->volumes.size() == 5);
+    CHECK(recorded_audio->volumes.at(AudioBus::Master) == static_cast<float>(0.9));
+    CHECK(recorded_audio->volumes.at(AudioBus::Music) == static_cast<float>(0.8));
+    CHECK(recorded_audio->volumes.at(AudioBus::Ambience) == static_cast<float>(0.7));
+    CHECK(recorded_audio->volumes.at(AudioBus::Voice) == static_cast<float>(0.6));
+    CHECK(recorded_audio->volumes.at(AudioBus::Sfx) == static_cast<float>(0.5));
+    CHECK(host.runtime_publication()->revision == before_revision);
+    CHECK(host.running_game()->package().project().save_contract() == save_contract);
     const auto before_failed_locale_load = host.runtime_user_settings();
     auto failed_locale_load = host.load_compiled_project({.logical_path = "project:/minimal.json",
                                                           .runtime_locale = "en",

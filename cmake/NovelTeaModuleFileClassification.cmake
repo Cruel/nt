@@ -111,6 +111,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/player_bootstrap.hpp
     engine/include/noveltea/core/rich_text_codec.hpp
     engine/include/noveltea/core/runtime_user_settings_codec.hpp
+    engine/include/noveltea/core/runtime_user_settings_text_codec.hpp
     engine/include/noveltea/core/save_state_codec.hpp
     engine/include/noveltea/core/save_state_text_codec.hpp
     engine/include/noveltea/render/material_codec.hpp
