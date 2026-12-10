@@ -1,0 +1,3 @@
+id: activity-entries
+label: Activity entries
+data: {type: integer, value: 0}

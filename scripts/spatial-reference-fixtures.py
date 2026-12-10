@@ -488,6 +488,15 @@ def readback(output, variant):
                 raise RuntimeError("f: missing authored stages")
             if "assets/audio/activity-cue.wav" not in archive.namelist():
                 raise RuntimeError("f: missing reachable Controller SFX")
+            if "assets/images/mask.png" not in archive.namelist():
+                raise RuntimeError("f: missing coverage mask")
+            materials = json.loads(archive.read("shader-materials.json"))
+            program = materials["materials"]["strength"]["shader"]
+            for stage in materials["shaders"][program]["stages"].values():
+                for variant_info in stage["compiled"].values():
+                    payload = archive.read(variant_info["runtimePath"].removeprefix("project:/"))
+                    if ("sha256:" + hashlib.sha256(payload).hexdigest() != variant_info["byteHash"]):
+                        raise RuntimeError("f: custom coverage shader hash mismatch")
             print("f: archive hash, features, Save Contract and Session mount: pass")
             return
         if family == "e":
@@ -1567,10 +1576,12 @@ def verify(output, variant):
         for state in (after, deferred, restored):
             values = properties(state)
             if (values.get("score") != 9 or values.get("branch") != "won" or
+                    values.get("activity-entries") != 1 or
                     values.get("background-writes", 0) != 0 or values.get("modal-active") or
                     values.get("compass-clicks") != 2):
                 raise RuntimeError("f: activity settlement or background authority mismatch")
         if (properties(retained).get("score", 7) != 7 or
+                properties(retained).get("activity-entries") != 1 or
                 properties(retained).get("branch", "") == "won" or
                 not properties(retained).get("modal-active") or
                 retained["flowStack"][-1]["position"]["nextStep"] != "activity"):

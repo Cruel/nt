@@ -1,0 +1,15 @@
+id: coverage-overlay
+label: Solid higher viewport
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: solid
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+      visualColor: "#222222"
+      inputRegions:
+        - {id: hit, shape: bounds}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, bounds: {x: 0.5, "y": 0.75, width: 0.5, height: 0.25}}

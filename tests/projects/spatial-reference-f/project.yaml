@@ -39,7 +39,18 @@ export:
 bootstrapModule: {$ref: {collection: scripts, id: bootstrap}}
 inventories:
   - {id: inventory, label: Inventory}
-interactableInstances: {}
+interactableInstances:
+  controlled:
+    id: controlled
+    definition: {$ref: {collection: interactables, id: controlled}}
+    location: {kind: room, room: {$ref: {collection: rooms, id: coverage-canvas}}}
+    enabled: true
+    visible: true
+    quantity: 1
+    traits: {add: [], remove: []}
+    localProperties: []
+    materialApplication: {material: null, parameters: {}, textures: {}}
+    featureOverrides: []
 entrypoint: {kind: room, id: hall}
 sessionStages:
   - slotId: compass

@@ -26,3 +26,27 @@ data:
       program:
         instructions:
           - {id: enter, kind: call-scene, scene: activity}
+    - id: coverage-gap
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: coverage-canvas, featureId: gap}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: room-clicked, value: true}
+    - id: coverage-blocked
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: coverage-canvas, featureId: overlay-covered}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: mark, kind: set-global-property, variable: room-clicked, value: true}

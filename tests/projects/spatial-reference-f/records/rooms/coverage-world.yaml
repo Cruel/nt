@@ -1,0 +1,15 @@
+id: coverage-world
+label: coverage-world
+data:
+  displayName: coverage-world
+  description: {source: {kind: inline, text: Spatial coverage witnesses.}}
+  stages:
+    - {slotId: coverage-world, stage: coverage-world}
+  features:
+    - {id: occluded, label: occluded, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: uncertain-depth, label: uncertain-depth, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: blocker, label: blocker, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  regionBindings:
+    - {slotId: coverage-world, node: {compositionInstances: [], terminal: [occluded]}, regionId: hit, target: {kind: owner-feature, featureId: occluded}}
+    - {slotId: coverage-world, node: {compositionInstances: [], terminal: [uncertain-depth]}, regionId: hit, target: {kind: owner-feature, featureId: uncertain-depth}}
+    - {slotId: coverage-world, node: {compositionInstances: [], terminal: [masked-blocker]}, regionId: hit, target: {kind: owner-feature, featureId: blocker}}

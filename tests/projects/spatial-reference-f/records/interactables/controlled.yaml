@@ -1,0 +1,10 @@
+id: controlled
+label: Controller-owned target
+data:
+  displayName: Controller-owned target
+  stackable: false
+  stackLimit: null
+  presentation:
+    visual: {kind: image, image: mask}
+    cursor: null
+    inputRegions: []

@@ -1,0 +1,26 @@
+id: coverage-world
+label: World depth and mask witnesses
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: occluded
+      transform: {position: [-2, 0, 0]}
+      inputRegions:
+        - {id: hit, shape: box, minimum: [-0.4, -0.4, -0.4], maximum: [0.4, 0.4, 0.4]}
+    - id: opaque
+      transform: {position: [-1, 0, 3]}
+      mesh: {primitive: box, size: [1.4, 1.4, 0.3]}
+    - id: uncertain-depth
+      transform: {position: [2, 0, 0]}
+      inputRegions:
+        - {id: hit, shape: box, minimum: [-0.4, -0.4, -0.4], maximum: [0.4, 0.4, 0.4]}
+    - id: masked-blocker
+      transform: {position: [1, 0, 3]}
+      inputRegions:
+        - {id: hit, shape: rect, rect: {x: -0.7, "y": -0.7, width: 1.4, height: 1.4}, alphaMask: mask}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

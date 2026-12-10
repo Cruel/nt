@@ -4,6 +4,12 @@ data:
   displayName: Modal activity
   stage: {kind: inherited}
   events:
+    - id: count-entry
+      label: Count the pre-entry transaction
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: run-lua
+      source: assert(Game.set_prop('activity-entries', Game.prop('activity-entries') + 1))
+      mayYield: false
     - id: enter
       label: Mark modal entry
       timeline: {trackId: main, startMs: 0, durationMs: 0}

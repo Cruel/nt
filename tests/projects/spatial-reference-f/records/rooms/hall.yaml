@@ -22,3 +22,4 @@ data:
     - {slotId: canvas, node: {compositionInstances: [], terminal: [unknown]}, regionId: hit, target: {kind: owner-feature, featureId: unknown}}
   exits:
     - {id: gallery, label: Gallery, direction: east, target: gallery}
+    - {id: coverage-canvas, label: Coverage, direction: north, target: coverage-canvas}

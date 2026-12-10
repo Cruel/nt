@@ -14,6 +14,7 @@ data:
       input: stage-activity-outcome
       stageActivityOutcome: {outcome: won, payload: 9, expectInputs: {score: 7}}
       expectations:
+        - {id: entries, type: property, operator: eq, property: {scope: global, propertyId: activity-entries, value: 1}}
         - {id: score, type: property, operator: eq, property: {scope: global, propertyId: score, value: 9}}
         - {id: background, type: property, operator: eq, property: {scope: global, propertyId: background-writes, value: 0}}
         - {id: branch, type: property, operator: eq, property: {scope: global, propertyId: branch, value: won}}

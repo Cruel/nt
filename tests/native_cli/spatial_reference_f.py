@@ -4,19 +4,23 @@ Negative Test records are isolated in a temporary copy so the permanent
 Project's Test suite remains green and validation never sees test-run warnings.
 """
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
 
-cli, source = (Path(value).resolve() for value in sys.argv[1:3])
-
-
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--semantic-only", action="store_true",
+                        help="Run the graphics-free checks only; not a full certification run.")
+    args = parser.parse_args()
+    cli, source = args.cli.resolve(), args.source.resolve()
     with TemporaryDirectory(prefix="nt-reference-f-") as temp:
         directory = Path(temp)
         root = directory / "project"
@@ -45,6 +49,8 @@ def main():
                              ("controller-dependent", "inconclusive")):
             assert results[id_]["passed"], results[id_]
             assert results[id_]["spatial"]["verdict"] == verdict, results[id_]
+        edge = results["edge"]["spatial"]["witness"]
+        assert 0 < 1922 - edge["x"] < 5 and edge["x"] <= 1920, edge
         assert any(d["code"] == "test.spatial.inconclusive" and d["severity"] == "warning"
                    for d in report["diagnostics"]), report
         validate()
@@ -52,13 +58,29 @@ def main():
         report = invoke("test", "run", "activity-mock", "--verify-spatial")
         assert all(e["passed"] for e in expectations(report).values()), report
         assert report["native"]["report"]["steps"][0]["preActionSpatial"]["verdict"] == "verified"
+        report = invoke("test", "run", "activity-restore-mock", "--verify-spatial")
+        assert all(e["passed"] for e in expectations(report).values()), report
+
+        report = invoke("test", "run", "coverage", "--verify-spatial")
+        results = expectations(report)
+        for id_ in ("gap", "controlled", "uncertain-depth"):
+            assert results[id_]["passed"] and results[id_]["spatial"]["verdict"] == "inconclusive", results[id_]
+        for id_ in ("sliver", "masked", "material"):
+            assert results[id_]["passed"] and results[id_]["spatial"]["verdict"] == "verified", results[id_]
+        assert 1099.98 <= results["sliver"]["spatial"]["witness"]["x"] <= 1100, results["sliver"]
+        for id_ in ("masked", "material"):
+            assert results[id_]["spatial"]["warning"]["code"] == "test.spatial.provisional", results[id_]
+        gap_action = report["native"]["report"]["steps"][1]
+        assert gap_action["handled"] and gap_action["preActionSpatial"]["verdict"] == "inconclusive", gap_action
+        assert results["gap-action-effect"]["passed"], results["gap-action-effect"]
+        validate()
 
         negative = root / "records/tests/spatial-negative.yaml"
 
-        def spatial(target, allowed=False):
+        def spatial(target, room="hall", kind="room-feature"):
             return {"id": target, "type": "spatial-clickable", "operator": "present",
-                    "spatialClickable": {"targetKind": "room-feature", "roomId": "hall",
-                                         "targetId": target, "allowInconclusive": allowed}}
+                    "spatialClickable": {"targetKind": kind, "targetId": target,
+                                         **({"roomId": room} if kind == "room-feature" else {})}}
 
         def write_test(steps):
             negative.write_text(json.dumps({"id": "spatial-negative", "label": "Negative witnesses",
@@ -76,6 +98,40 @@ def main():
         validate()
         negative.unlink()
 
+        print("Fixture F: Activity mock, three-state coverage, provisional witnesses and warning isolation passed.")
+        if args.semantic_only:
+            return
+
+        write_test([
+            {"id": "start", "label": "Enter Canvas", "input": "navigate",
+             "navigate": {"exitId": "coverage-canvas"},
+             "expectations": [spatial("gap", "coverage-canvas"),
+                              spatial("controlled", kind="interactable"),
+                              spatial("overlay-covered", "coverage-canvas")]},
+            {"id": "blocked", "label": "Do not dispatch covered target", "input": "primary-activate",
+             "verifyClickable": True,
+             "subjectAction": {"subject": {"kind": "feature", "feature": {
+                 "ownerKind": "room", "room": "coverage-canvas", "featureId": "overlay-covered"}}},
+             "expectations": [{"id": "no-effect", "type": "property", "operator": "eq",
+                               "property": {"scope": "global", "propertyId": "room-clicked", "value": False}}]},
+            {"id": "world", "label": "Enter World", "input": "navigate",
+             "navigate": {"exitId": "coverage-world"},
+             "expectations": [spatial("occluded", "coverage-world"),
+                              spatial("uncertain-depth", "coverage-world")]}
+        ])
+        validate()
+        report = invoke("test", "run", "spatial-negative", "--verify-spatial", expected=6)
+        results = expectations(report)
+        for id_, verdict in (("gap", "inconclusive"), ("controlled", "inconclusive"),
+                             ("overlay-covered", "proven-unreachable"), ("occluded", "proven-unreachable"),
+                             ("uncertain-depth", "inconclusive")):
+            assert not results[id_]["passed"] and results[id_]["spatial"]["verdict"] == verdict, results[id_]
+        blocked = report["native"]["report"]["steps"][1]
+        assert not blocked["handled"] and blocked["preActionSpatial"]["verdict"] == "proven-unreachable", blocked
+        assert results["no-effect"]["passed"], results["no-effect"]
+        validate()
+        negative.unlink()
+
         # Render Neutral twice at the same logical time. Neither call may
         # execute Lua or sample the live compass's elapsed-time animation.
         for kind, id_ in (("stage", "compass"), ("room", "hall")):
@@ -85,7 +141,7 @@ def main():
                 invoke("render", kind, id_, "--output", path, "--time-ms", "500")
                 hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
             assert hashes[0] == hashes[1], (kind, hashes)
-        print("Fixture F: Activity mock, three-state clickability, warning isolation and Neutral render parity passed.")
+        print("Fixture F: Neutral render parity passed.")
 
 
 if __name__ == "__main__":
