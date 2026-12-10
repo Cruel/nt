@@ -51,6 +51,8 @@ ValidationResult validate_material_source(std::string_view source_json);
 ValidationResult validate_interactable_sparse_source(std::string_view source_json);
 ValidationResult validate_dialogue_source(std::string_view source_json);
 ValidationResult validate_scene_source(std::string_view source_json);
+ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
+                                                   std::string_view normalized_manifest);
 ValidationResult validate_verb_source(std::string_view source_json);
 ValidationResult validate_interaction_source(std::string_view source_json);
 ValidationResult validate_test_source(std::string_view source_json);

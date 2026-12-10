@@ -1,0 +1,15 @@
+data:
+  displayName: Feature Lab Dialogue
+  lua:
+    sourceMode: none
+  mount:
+    defaultParent: nt-layout-preview-mount
+    scopedStyles: true
+  rcss:
+    sourceMode: file
+  rml:
+    sourceMode: file
+  script:
+    enabled: false
+id: feature-lab-dialogue
+label: Feature Lab Dialogue

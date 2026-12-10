@@ -249,12 +249,12 @@ std::string glyph_rml(const ActiveTextGlyph& glyph, const core::compiled::Resolv
     return out.str();
 }
 
-std::string text_log_body_rml(const core::TextLogEntry& entry,
-                              const assets::AssetManager* asset_manager)
+std::string static_text_body_rml(core::TextMarkup markup, const std::string& text,
+                                 const assets::AssetManager* asset_manager)
 {
-    if (entry.markup != core::TextMarkup::ActiveText)
-        return paragraph_rml(entry.text);
-    auto document = core::parse_rich_text(entry.text);
+    if (markup != core::TextMarkup::ActiveText)
+        return paragraph_rml(text);
+    auto document = core::parse_rich_text(text);
     for (auto& run : document.runs) {
         if (asset_manager && !run.style.explicit_color)
             if (const auto* style = asset_manager->font_config().named_style(run.style.style_id)) {
@@ -522,6 +522,96 @@ struct TextLogEntryProjection {
     std::string get_body_rml() { return body_rml; }
 };
 
+// RmlUi data variables resolve the recursive PersistableValue at access time.
+// The registered root is always an object; child definitions carry their actual type.
+class DialogueMetaDefinition final : public Rml::VariableDefinition {
+public:
+    explicit DialogueMetaDefinition(Rml::DataVariableType type) : Rml::VariableDefinition(type) {}
+
+    bool Get(void* ptr, Rml::Variant& variant) override
+    {
+        return std::visit(
+            [&](const auto& value) {
+                using T = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<T, core::PersistableValue::Object> ||
+                              std::is_same_v<T, core::PersistableValue::Array>)
+                    return false;
+                else if constexpr (std::is_same_v<T, std::monostate>) {
+                    variant = Rml::Variant{};
+                    return true;
+                } else {
+                    variant = value;
+                    return true;
+                }
+            },
+            static_cast<core::PersistableValue*>(ptr)->value);
+    }
+
+    int Size(void* ptr) override
+    {
+        const auto& value = static_cast<core::PersistableValue*>(ptr)->value;
+        const auto* array = std::get_if<core::PersistableValue::Array>(&value);
+        return array ? static_cast<int>(array->size()) : 0;
+    }
+
+    Rml::DataVariable Child(void* ptr, const Rml::DataAddressEntry& address) override
+    {
+        auto& value = static_cast<core::PersistableValue*>(ptr)->value;
+        if (auto* object = std::get_if<core::PersistableValue::Object>(&value)) {
+            if (address.index >= 0)
+                return {};
+            auto found = std::ranges::find(*object, address.name,
+                                           &core::PersistableValue::Object::value_type::first);
+            return found == object->end() ? Rml::DataVariable{} : child_variable(found->second);
+        }
+        if (auto* array = std::get_if<core::PersistableValue::Array>(&value)) {
+            if (address.name == "size")
+                return Rml::MakeLiteralIntVariable(static_cast<int>(array->size()));
+            if (address.index >= 0 && static_cast<std::size_t>(address.index) < array->size())
+                return child_variable((*array)[static_cast<std::size_t>(address.index)]);
+        }
+        return {};
+    }
+
+private:
+    static Rml::DataVariable child_variable(core::PersistableValue& value)
+    {
+        static DialogueMetaDefinition scalar(Rml::DataVariableType::Scalar);
+        static DialogueMetaDefinition array(Rml::DataVariableType::Array);
+        static DialogueMetaDefinition object(Rml::DataVariableType::Struct);
+        if (std::holds_alternative<core::PersistableValue::Array>(value.value))
+            return {&array, &value};
+        if (std::holds_alternative<core::PersistableValue::Object>(value.value))
+            return {&object, &value};
+        return {&scalar, &value};
+    }
+};
+
+struct DialogueWindowEntryProjection {
+    bool available = false;
+    std::uint64_t sequence = 0;
+    std::string kind;
+    bool is_current = false;
+    std::uint64_t age = 0;
+    bool seen = false;
+    std::string presentation_mode;
+    bool has_speaker = false;
+    std::string speaker_id;
+    std::string body_rml;
+    core::PersistableValue meta{core::PersistableValue::Object{}};
+    bool get_available() { return available; }
+    std::uint64_t get_sequence() { return sequence; }
+    std::string get_kind() { return kind; }
+    bool get_is_current() { return is_current; }
+    std::uint64_t get_age() { return age; }
+    bool get_seen() { return seen; }
+    std::string get_presentation_mode() { return presentation_mode; }
+    bool get_has_speaker() { return has_speaker; }
+    std::string get_speaker_id() { return speaker_id; }
+    std::string get_body_rml() { return body_rml; }
+    core::PersistableValue& get_meta() { return meta; }
+};
+
 struct DialogueStageSlotProjection {
     std::string id;
     bool populated = false;
@@ -578,11 +668,21 @@ struct DialogueMediaSlotProjection {
 
 struct DialogueProjection {
     bool available = false;
+    bool foreground = false;
+    bool line_available = false;
+    std::string presentation_mode = "adv";
+    std::vector<DialogueWindowEntryProjection> window_entries;
+    DialogueWindowEntryProjection previous_line;
     std::string id;
     std::vector<ChoiceProjection> choices;
     std::vector<DialogueStageSlotProjection> stage_slots;
     std::vector<DialogueMediaSlotProjection> media_slots;
     bool get_available() { return available; }
+    bool get_foreground() { return foreground; }
+    bool get_line_available() { return line_available; }
+    std::string get_presentation_mode() { return presentation_mode; }
+    std::vector<DialogueWindowEntryProjection>& get_window_entries() { return window_entries; }
+    DialogueWindowEntryProjection& get_previous_line() { return previous_line; }
     std::string get_id() { return id; }
     std::vector<ChoiceProjection>& get_choices() { return choices; }
     std::vector<DialogueStageSlotProjection>& get_stage_slots() { return stage_slots; }
@@ -688,6 +788,7 @@ struct GameplayProjection {
     bool can_continue = false;
     bool active_text_available = false;
     bool scene_text_available = false;
+    bool room_description_available = false;
     std::vector<ActorProjection> actors;
     SceneProjection scene;
     DialogueProjection dialogue;
@@ -703,6 +804,7 @@ struct GameplayProjection {
     bool get_can_continue() { return can_continue; }
     bool get_active_text_available() { return active_text_available; }
     bool get_scene_text_available() { return scene_text_available; }
+    bool get_room_description_available() { return room_description_available; }
     std::vector<ActorProjection>& get_actors() { return actors; }
     SceneProjection& get_scene() { return scene; }
     DialogueProjection& get_dialogue() { return dialogue; }
@@ -1000,6 +1102,21 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(TextLogEntryProjection, has_speaker),
             NT_MEMBER(TextLogEntryProjection, speaker_id), NT_MEMBER(TextLogEntryProjection, text),
             NT_MEMBER(TextLogEntryProjection, body_rml));
+        ok &= c.RegisterCustomDataVariableDefinition<core::PersistableValue>(
+            Rml::MakeUnique<DialogueMetaDefinition>(Rml::DataVariableType::Struct));
+        ok &= register_struct<DialogueWindowEntryProjection>(
+            c, NT_MEMBER(DialogueWindowEntryProjection, available),
+            NT_MEMBER(DialogueWindowEntryProjection, sequence),
+            NT_MEMBER(DialogueWindowEntryProjection, kind),
+            NT_MEMBER(DialogueWindowEntryProjection, is_current),
+            NT_MEMBER(DialogueWindowEntryProjection, age),
+            NT_MEMBER(DialogueWindowEntryProjection, seen),
+            NT_MEMBER(DialogueWindowEntryProjection, presentation_mode),
+            NT_MEMBER(DialogueWindowEntryProjection, has_speaker),
+            NT_MEMBER(DialogueWindowEntryProjection, speaker_id),
+            NT_MEMBER(DialogueWindowEntryProjection, body_rml),
+            NT_MEMBER(DialogueWindowEntryProjection, meta));
+        ok &= c.RegisterArray<std::vector<DialogueWindowEntryProjection>>();
         ok &= register_struct<DialogueStageSlotProjection>(
             c, NT_MEMBER(DialogueStageSlotProjection, id),
             NT_MEMBER(DialogueStageSlotProjection, populated),
@@ -1074,8 +1191,12 @@ struct RuntimeUiDataModel::Impl {
         ok &= register_struct<TextLogProjection>(c, NT_MEMBER(TextLogProjection, entries));
         ok &= register_struct<DialogueProjection>(
             c, NT_MEMBER(DialogueProjection, available), NT_MEMBER(DialogueProjection, id),
-            NT_MEMBER(DialogueProjection, choices), NT_MEMBER(DialogueProjection, stage_slots),
-            NT_MEMBER(DialogueProjection, media_slots));
+            NT_MEMBER(DialogueProjection, foreground),
+            NT_MEMBER(DialogueProjection, line_available),
+            NT_MEMBER(DialogueProjection, presentation_mode),
+            NT_MEMBER(DialogueProjection, window_entries),
+            NT_MEMBER(DialogueProjection, previous_line), NT_MEMBER(DialogueProjection, choices),
+            NT_MEMBER(DialogueProjection, stage_slots), NT_MEMBER(DialogueProjection, media_slots));
         ok &= register_struct<SceneProjection>(c, NT_MEMBER(SceneProjection, choices));
         ok &= register_struct<GameplayProjection>(
             c, NT_MEMBER(GameplayProjection, available), NT_MEMBER(GameplayProjection, mode),
@@ -1083,6 +1204,7 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(GameplayProjection, can_continue),
             NT_MEMBER(GameplayProjection, active_text_available),
             NT_MEMBER(GameplayProjection, scene_text_available),
+            NT_MEMBER(GameplayProjection, room_description_available),
             NT_MEMBER(GameplayProjection, actors), NT_MEMBER(GameplayProjection, scene),
             NT_MEMBER(GameplayProjection, dialogue), NT_MEMBER(GameplayProjection, room),
             NT_MEMBER(GameplayProjection, inventory), NT_MEMBER(GameplayProjection, interaction),
@@ -1431,6 +1553,8 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
         (view.dialogue && view.dialogue->line && !view.dialogue->line->text.empty()) ||
         (view.room && !view.room->description.empty());
     out.scene_text_available = view.scene && view.scene->text && !view.scene->text->text.empty();
+    out.room_description_available =
+        !view.scene && !view.dialogue && view.room && !view.room->description.empty();
 
     if (view.scene && view.scene->choice) {
         for (const auto& option : view.scene->choice->options)
@@ -1441,8 +1565,36 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
             out.dialogue.choices.push_back({option.edge.text(), option.label, option.enabled});
     }
     out.dialogue.available = view.dialogue.has_value();
+    out.dialogue.foreground = view.dialogue && !view.scene;
+    out.dialogue.line_available =
+        view.dialogue && view.dialogue->line && !view.dialogue->line->text.empty();
     if (view.dialogue) {
         out.dialogue.id = view.dialogue->dialogue.text();
+        out.dialogue.presentation_mode = view.dialogue->presentation_mode;
+        const auto newest = view.dialogue->window_entries.empty()
+                                ? 0
+                                : view.dialogue->window_entries.back().entry.sequence;
+        const auto project_entry = [&](const core::DialogueView::WindowEntry& value) {
+            const auto& entry = value.entry;
+            DialogueWindowEntryProjection projected;
+            projected.available = true;
+            projected.sequence = entry.sequence;
+            projected.kind = entry.kind == core::DialogueWindowEntryKind::Line ? "line" : "choice";
+            projected.is_current = value.is_current;
+            projected.age = newest >= entry.sequence ? newest - entry.sequence : 0;
+            projected.presentation_mode = entry.presentation_mode;
+            projected.has_speaker = entry.speaker.has_value();
+            projected.speaker_id = entry.speaker ? entry.speaker->text() : std::string{};
+            projected.meta = core::PersistableValue{entry.meta};
+            if (!value.is_current)
+                projected.body_rml =
+                    static_text_body_rml(entry.markup, value.text, m_impl->license_assets);
+            return projected;
+        };
+        for (const auto& entry : view.dialogue->window_entries)
+            out.dialogue.window_entries.push_back(project_entry(entry));
+        if (view.dialogue->previous_line)
+            out.dialogue.previous_line = project_entry(*view.dialogue->previous_line);
         for (const auto& slot : view.dialogue->stage_slots) {
             DialogueStageSlotProjection projected;
             projected.id = slot.slot.text();
@@ -1637,7 +1789,7 @@ void RuntimeUiDataModel::set_gameplay(const RuntimeUiGameplayValues& values,
         out.text_log.entries.push_back(
             {static_cast<std::uint64_t>(i), text_log_kind(entry.kind), entry.speaker.has_value(),
              entry.speaker ? entry.speaker->text() : std::string{}, entry.text,
-             text_log_body_rml(entry, m_impl->license_assets)});
+             static_text_body_rml(entry.markup, entry.text, m_impl->license_assets)});
     }
     m_impl->dirty_all();
 }

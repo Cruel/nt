@@ -92,6 +92,44 @@ TEST_CASE("mounted Layout helpers use canonical typed defaults")
           }) == 1);
 }
 
+TEST_CASE("Dialogue fallback document follows published foreground and concealment ownership")
+{
+    using namespace noveltea;
+    FakeDocumentHost host;
+    presentation::RuntimeLayoutManager manager;
+    manager.bind_document_host(&host);
+    auto request = custom_request("authored-dialogue", 25);
+    request.system_role = core::compiled::SystemLayoutRole::Dialogue;
+    const auto mounted = manager.mount(std::move(request));
+    REQUIRE(mounted);
+    const auto check = [&](core::LayoutVisibility visibility, core::LayoutInputMode input) {
+        REQUIRE(host.last_state.size() == 1);
+        CHECK(host.last_state.front().mounted.policy.visibility == visibility);
+        CHECK(host.last_state.front().mounted.policy.input == input);
+        CHECK(manager.find(mounted.value())->mounted.policy.visibility ==
+              core::LayoutVisibility::Visible);
+    };
+    const auto state = [&](bool visible, bool foreground) {
+        return manager.publish([&](auto& draft) {
+            draft.set_dialogue_document_state(visible, foreground);
+            return presentation::RuntimeLayoutManager::UpdateResult::success();
+        });
+    };
+    check(core::LayoutVisibility::Hidden, core::LayoutInputMode::None);
+    REQUIRE(state(true, true));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::Normal);
+    REQUIRE(state(true, false));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::None);
+    host.realization_succeeds = false;
+    CHECK_FALSE(state(false, false));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::None);
+    host.realization_succeeds = true;
+    REQUIRE(state(false, false));
+    check(core::LayoutVisibility::Hidden, core::LayoutInputMode::None);
+    REQUIRE(state(true, true));
+    check(core::LayoutVisibility::Visible, core::LayoutInputMode::Normal);
+}
+
 TEST_CASE("built-in realization preserves an explicitly resolved system Layout policy")
 {
     FakeDocumentHost host;

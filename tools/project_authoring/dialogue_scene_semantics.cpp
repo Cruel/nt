@@ -475,6 +475,20 @@ ValidationResult validate_dialogue_scene_dependencies(
         visit(visit, *data, "/data");
 
         if (family == "dialogues") {
+            const auto layout_id = ref(field(data, "layout"));
+            if (!layout_id.empty()) {
+                if (const auto source = resolve("layouts", layout_id)) {
+                    const auto layout = Json::parse(*source);
+                    const auto* contract = field(field(&layout, "data"), "contract");
+                    const auto* inputs = field(contract, "inputs");
+                    const auto* signals = field(contract, "signals");
+                    const auto* state = field(contract, "state");
+                    if ((inputs && !inputs->empty()) || (signals && !signals->empty()) ||
+                        (state && !state->is_null()))
+                        issue(result, "/data/layout", "dialogue.layout.custom-contract",
+                              "Dialogue Layout overrides use the fixed Dialogue Layout contract.");
+                }
+            }
             // Flow completion uses a compact target ID rather than a $ref;
             // it therefore needs an explicit Project inventory lookup.
             const auto* completion = field(data, "completion");

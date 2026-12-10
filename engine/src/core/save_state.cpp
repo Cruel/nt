@@ -43,8 +43,14 @@ SavedFlowFrame save_frame(const SavedFrameMap& frame_ids, const FlowFrame& frame
                                        std::move(handoff), preserved};
             } else if constexpr (std::is_same_v<T, DialogueFrame>)
                 return SavedDialogueFrame{
-                    snapshot_id,       value.dialogue,    value.position,       value.stage_slots,
-                    value.media_slots, value.destination, value.command_results};
+                    snapshot_id,
+                    value.dialogue,
+                    value.position,
+                    value.stage_slots,
+                    value.media_slots,
+                    value.destination,
+                    value.command_results,
+                    DialogueWindow{value.window.next_sequence, value.window.entries, std::nullopt}};
             else if constexpr (std::is_same_v<T, InteractionFrame>)
                 return SavedInteractionFrame{snapshot_id,       value.invocation,
                                              value.program,     value.position,

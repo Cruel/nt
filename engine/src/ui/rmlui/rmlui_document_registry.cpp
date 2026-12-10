@@ -31,6 +31,7 @@ constexpr char kRuntimeModalDocumentAsset[] = "system:/ui/menu/modal.rml";
 constexpr char kRuntimeCommandBuilderDocumentAsset[] = "system:/ui/runtime/command-builder.rml";
 constexpr char kRuntimeSceneTextDocumentAsset[] = "system:/ui/runtime/scene-text.rml";
 constexpr char kRuntimeSceneChoiceDocumentAsset[] = "system:/ui/runtime/scene-choice.rml";
+constexpr char kRuntimeDialogueDocumentAsset[] = "system:/ui/runtime/dialogue.rml";
 constexpr char kRuntimeLicensesDocumentAsset[] = "system:/ui/menu/licenses.rml";
 constexpr char kRuntimeInventoryDocumentAsset[] = "system:/ui/runtime/inventory.rml";
 constexpr char kRuntimeVerbMenuDocumentAsset[] = "system:/ui/runtime/verb-menu.rml";
@@ -67,6 +68,8 @@ BuiltinDescriptor builtin_descriptor(RuntimeLayoutBuiltinDocument document) noex
         return {kRuntimeSceneTextDocumentId, kRuntimeSceneTextDocumentAsset};
     case RuntimeLayoutBuiltinDocument::SceneChoice:
         return {kRuntimeSceneChoiceDocumentId, kRuntimeSceneChoiceDocumentAsset};
+    case RuntimeLayoutBuiltinDocument::Dialogue:
+        return {kRuntimeDialogueDocumentId, kRuntimeDialogueDocumentAsset};
     case RuntimeLayoutBuiltinDocument::Licenses:
         return {kRuntimeLicensesDocumentId, kRuntimeLicensesDocumentAsset};
     case RuntimeLayoutBuiltinDocument::Inventory:

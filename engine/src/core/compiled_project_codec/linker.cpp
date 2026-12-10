@@ -868,7 +868,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
                 .value_or(std::string{}),
             std::move(value.default_speaker), std::move(value.stage_slots),
             std::move(value.media_slots), std::move(value.program), std::move(value.settings),
-            std::move(value.completion)}));
+            std::move(value.completion), std::move(value.layout), std::move(value.window),
+            value.include_choices_in_window, value.max_window_entries}));
     LINK_DEFINITIONS(
         maps, maps, MapDefinition, MapId,
         (compiled::MapDefinition{std::move(identity), std::move(value.connections),
@@ -895,7 +896,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         std::move(wire.settings.audio),
         std::move(wire.settings.inventory),
         std::move(wire.settings.interaction),
-        std::move(wire.settings.cursors)};
+        std::move(wire.settings.cursors),
+        std::move(wire.settings.dialogue_line_meta_shape)};
 
     auto result = CompiledProject::create(compiled::CompiledProjectInput{
         .identity = std::move(wire.identity),

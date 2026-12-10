@@ -235,6 +235,8 @@ std::string scene_frontier(const Json& instruction)
 Json initial_dialogue_deps(const Json& dialogue)
 {
     Json result = Json::array();
+    if (truthy(get(dialogue, "layout")))
+        result.push_back({{"kind", "layout"}, {"layout", dialogue.at("layout")}});
     for (const auto& slot : array(dialogue, "stageSlots")) {
         const auto initial = get(slot, "initial");
         if (initial.is_object() && initial.value("visible", false))

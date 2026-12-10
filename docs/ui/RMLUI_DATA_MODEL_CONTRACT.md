@@ -15,6 +15,7 @@ The built-in examples are:
 
 - `engine/assets/system/ui/title/default-title.rml`
 - `engine/assets/system/ui/runtime/runtime_game.rml`
+- `engine/assets/system/ui/runtime/dialogue.rml`
 - `engine/assets/system/ui/menu/pause-menu.rml`
 - `engine/assets/system/ui/menu/save-menu.rml`
 - `engine/assets/system/ui/menu/load-menu.rml`
@@ -58,7 +59,14 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 | `gameplay.can_continue` | bool | Current typed Continue availability. |
 | `gameplay.active_text_available` | bool | Current ActiveText source is nonempty, with Scene then Dialogue then Room precedence. |
 | `gameplay.scene.choices` | array | Current Scene choices in source order. These remain independent of Dialogue choices. |
-| `gameplay.dialogue.choices` | array | Current Dialogue choices in source order. These remain projected while Scene choices are active. |
+| `gameplay.dialogue.available` | bool | A foreground or explicitly preserved Dialogue Window is available. |
+| `gameplay.dialogue.foreground` | bool | Dialogue owns foreground input; false for a preserved child Scene. |
+| `gameplay.dialogue.line_available` | bool | The foreground Dialogue has a nonempty revealing line. |
+| `gameplay.room_description_available` | bool | Exploration has a nonempty description and owns the text surface. |
+| `gameplay.dialogue.choices` | array | Current Dialogue choices in source order. |
+| `gameplay.dialogue.presentation_mode` | string | Inherited mode of the current retained Dialogue entry. |
+| `gameplay.dialogue.window_entries` | array | Retained Dialogue entries, oldest to newest. |
+| `gameplay.dialogue.previous_line` | object | Transient replaced entry for crossfade presentation. |
 | `gameplay.actors` | array | Visible Scene actors in source order. |
 | `gameplay.room.available` | bool | Current view contains a Room. |
 | `gameplay.room.has_enabled_exits` | bool | At least one Room exit is enabled. |
@@ -86,6 +94,12 @@ Initial values are `NovelTea`, empty subtitle, and `Start`.
 Collection members are exact:
 
 - `gameplay.scene.choices[]` and `gameplay.dialogue.choices[]`: `id`, `label`, `enabled`.
+- `gameplay.dialogue.window_entries[]` and `gameplay.dialogue.previous_line`: `available`,
+  `sequence`, `kind` (`line` or `choice`), `is_current`, `age` (sequence distance from the newest
+  entry), `seen` (false until profile integration), `presentation_mode`, `has_speaker`,
+  `speaker_id`, `meta` (recursive read-only object), and `body_rml`. Only the current revealing
+  entry uses ActiveText; its static body is empty. Other bodies use the same sanitized static RML
+  as Text Log. The previous line is unavailable after a restore or explicit clear.
 - `gameplay.actors[]`: `character_id`, `instance_id`, `pose_id`, `expression_id`,
   `presentation_complete`.
 - `gameplay.room.exits[]`: `id`, `target_id`, `direction`, `label`, `enabled`, `glyph`.
@@ -103,15 +117,15 @@ Collection members are exact:
   empty when the subject has no effective Room. Feature `subject_id` preserves owner qualification.
 - `gameplay.text_log.entries[]`: `sequence`, `kind` (`line`, `choice`, or `notification`),
   `has_speaker`, `speaker_id`, `text`, `body_rml`. `body_rml` is engine-generated sanitized rich RML
-  and is the only model field intended for `data-rml`.
+  and, like Dialogue Window body RML, is intended for `data-rml`.
 
 Clearing gameplay resets all gameplay scalars and arrays rather than leaving the prior declarative
 state visible.
 
-Scene and Dialogue choices intentionally remain independent. The built-in Game HUD binds
-`gameplay.dialogue.choices`, while the dedicated Scene Choice System Layout Role binds
-`gameplay.scene.choices`. A Scene choice overlay therefore does not remove or replace Dialogue
-choice presentation underneath it.
+Scene and Dialogue choices intentionally remain independent. The dedicated Dialogue System Layout
+Role binds `gameplay.dialogue.choices`, while the dedicated Scene Choice role binds
+`gameplay.scene.choices`. A preserving child Scene may leave the retained Dialogue Window visible
+but owns foreground text and Continue.
 
 ## `shell`
 
@@ -286,7 +300,8 @@ Ordinary state-driven UI should use the data model. Three custom tags remain sem
   complex grammar belongs in a named Message. NovelTea does not add localization-specific `data-*`
   attributes; RmlUi's existing `data-*` namespace remains available for ordinary data binding.
 - `nt-active-text` is the mature engine-rendered ActiveText host. RuntimeUI updates only the first
-  tag in the active `game-hud` system document; its RmlUi content box and computed presentation
+  tag in the active document (Scene Text, Dialogue override/default, or exploration Game HUD);
+  its RmlUi content box and computed presentation
   values feed engine shaping/rendering and native hit testing.
 - `nt-map-view` consumes typed Map projections. RuntimeUI refreshes every matching occurrence in the
   active `game-hud` and `text-log` system documents and in mounted gameplay Layout documents. The

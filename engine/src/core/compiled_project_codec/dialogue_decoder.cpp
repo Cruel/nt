@@ -643,6 +643,55 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
     return std::nullopt;
 }
 
+std::optional<DialogueWindowPresentation>
+decode_dialogue_window_presentation(Decoder& decoder, const nlohmann::json& value,
+                                    std::string_view pointer)
+{
+    DialogueWindowPresentation result;
+    if (const auto it = value.find("presentationMode"); it != value.end()) {
+        result.presentation_mode =
+            decoder.string(*it, pointer_child(pointer, "presentationMode"), true);
+        if (!result.presentation_mode)
+            return std::nullopt;
+    }
+    if (const auto it = value.find("windowPolicy"); it != value.end()) {
+        result.window_policy = decoder.enumeration<DialogueWindowPolicy>(
+            *it, pointer_child(pointer, "windowPolicy"),
+            {{"replace", DialogueWindowPolicy::Replace}, {"append", DialogueWindowPolicy::Append}});
+        if (!result.window_policy)
+            return std::nullopt;
+    }
+    if (const auto it = value.find("meta"); it != value.end()) {
+        auto meta = decode_persistable_value(decoder, *it, pointer_child(pointer, "meta"));
+        if (!meta || !std::holds_alternative<PersistableValue::Object>(meta->value)) {
+            decoder.error(k_code_type, "Dialogue Window metadata must be an object.",
+                          pointer_child(pointer, "meta"));
+            return std::nullopt;
+        }
+        result.meta = std::get<PersistableValue::Object>(std::move(meta->value));
+    }
+    return result;
+}
+
+template<class T>
+bool decode_dialogue_seen_fields(Decoder& decoder, const nlohmann::json& value,
+                                 std::string_view pointer, T& result)
+{
+    if (const auto it = value.find("seenTracking"); it != value.end()) {
+        auto tracking = decoder.enumeration<bool>(*it, pointer_child(pointer, "seenTracking"),
+                                                  {{"normal", true}, {"never", false}});
+        if (!tracking)
+            return false;
+        result.seen_tracking = *tracking;
+    }
+    if (const auto it = value.find("seenKey"); it != value.end()) {
+        result.seen_key = decoder.string(*it, pointer_child(pointer, "seenKey"), true);
+        if (!result.seen_key)
+            return false;
+    }
+    return true;
+}
+
 std::optional<DialogueSegment>
 decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
 {
@@ -663,7 +712,8 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
     if (*kind == "line") {
         decoder.object(value, pointer,
                        {"autosaveSafePoint", "condition", "cues", "effects", "id", "kind", "logged",
-                        "showOnce", "speaker", "text"});
+                        "showOnce", "speaker", "text", "presentationMode", "windowPolicy", "meta",
+                        "clearWindow", "seenTracking", "seenKey"});
         const auto* safe_value = decoder.member(value, "autosaveSafePoint", pointer);
         const auto* cues_value = decoder.member(value, "cues", pointer);
         const auto* effects_value = decoder.member(value, "effects", pointer);
@@ -698,11 +748,28 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
                                   return decode_dialogue_semantic_cue(decoder, cue, cue_pointer);
                               })
                         : std::nullopt;
-        if (safe && cues && effects && logged && once && speaker_ok && text)
-            return DialogueLineSegment{
-                std::move(*id),  *safe, std::move(condition), std::move(*effects),
-                *logged,         *once, std::move(speaker),   std::move(*text),
-                std::move(*cues)};
+        auto window = decode_dialogue_window_presentation(decoder, value, pointer);
+        if (safe && cues && effects && logged && once && speaker_ok && text && window) {
+            DialogueLineSegment line{std::move(*id),
+                                     *safe,
+                                     std::move(condition),
+                                     std::move(*effects),
+                                     *logged,
+                                     *once,
+                                     std::move(speaker),
+                                     std::move(*text),
+                                     std::move(*cues),
+                                     std::move(*window)};
+            if (const auto it = value.find("clearWindow"); it != value.end()) {
+                auto clear = decoder.boolean(*it, pointer_child(pointer, "clearWindow"));
+                if (!clear)
+                    return std::nullopt;
+                line.clear_window = *clear;
+            }
+            if (!decode_dialogue_seen_fields(decoder, value, pointer, line))
+                return std::nullopt;
+            return line;
+        }
         return std::nullopt;
     }
     if (*kind == "run-lua") {
@@ -759,6 +826,11 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
                                 std::move(*id), std::move(condition), std::move(payload)})
                           : std::nullopt;
     }
+    if (*kind == "clear-window") {
+        if (!decoder.object(value, pointer, {"condition", "id", "kind"}))
+            return std::nullopt;
+        return DialogueClearWindowSegment{std::move(*id), std::move(condition)};
+    }
     decoder.object(value, pointer, {"condition", "id", "kind"});
     decoder.error(k_code_variant, "Unknown Dialogue segment variant '" + *kind + "'.",
                   pointer_child(pointer, "kind"));
@@ -795,8 +867,14 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                       if (!kind || !id)
                           return std::nullopt;
                       if (*kind == "choice") {
-                          decoder.object(block, block_pointer, {"id", "kind"});
-                          return DialogueBlock{DialogueChoiceBlock{std::move(*id)}};
+                          decoder.object(
+                              block, block_pointer,
+                              {"id", "kind", "presentationMode", "windowPolicy", "meta"});
+                          auto window =
+                              decode_dialogue_window_presentation(decoder, block, block_pointer);
+                          return window ? std::optional<DialogueBlock>(DialogueChoiceBlock{
+                                              std::move(*id), std::move(*window)})
+                                        : std::nullopt;
                       }
                       if (*kind == "redirect") {
                           decoder.object(block, block_pointer, {"id", "kind", "targetBlockId"});
@@ -813,7 +891,8 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                       }
                       if (*kind == "sequence") {
                           decoder.object(block, block_pointer,
-                                         {"defaultSpeaker", "id", "kind", "segments"});
+                                         {"defaultSpeaker", "id", "kind", "segments",
+                                          "presentationMode", "windowPolicy", "meta"});
                           const auto* speaker_value =
                               decoder.member(block, "defaultSpeaker", block_pointer);
                           const auto* segments_value =
@@ -846,10 +925,12 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                                           },
                                           segment);
                                   });
-                          return speaker_ok && segments
-                                     ? std::optional<DialogueBlock>(
-                                           DialogueSequenceBlock{std::move(*id), std::move(speaker),
-                                                                 std::move(*segments)})
+                          auto window =
+                              decode_dialogue_window_presentation(decoder, block, block_pointer);
+                          return speaker_ok && segments && window
+                                     ? std::optional<DialogueBlock>(DialogueSequenceBlock{
+                                           std::move(*id), std::move(speaker), std::move(*segments),
+                                           std::move(*window)})
                                      : std::nullopt;
                       }
                       decoder.object(block, block_pointer, {"id", "kind"});
@@ -899,7 +980,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                           decoder.object(edge, edge_pointer,
                                          {"autosaveSafePoint", "condition", "effects",
                                           "fromBlockId", "id", "kind", "label", "logged",
-                                          "toBlockId"});
+                                          "toBlockId", "seenTracking", "seenKey"});
                           const auto* safe_value =
                               decoder.member(edge, "autosaveSafePoint", edge_pointer);
                           const auto* effects_value = decoder.member(edge, "effects", edge_pointer);
@@ -926,8 +1007,8 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                                             ? decoder.boolean(*logged_value,
                                                               pointer_child(edge_pointer, "logged"))
                                             : std::nullopt;
-                          if (condition_ok && safe && effects && label && logged)
-                              return DialogueChoiceEdge{std::move(*id),
+                          if (condition_ok && safe && effects && label && logged) {
+                              DialogueChoiceEdge result{std::move(*id),
                                                         *safe,
                                                         std::move(condition),
                                                         std::move(*effects),
@@ -935,6 +1016,9 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                                                         std::move(*label),
                                                         *logged,
                                                         std::move(*to)};
+                              if (decode_dialogue_seen_fields(decoder, edge, edge_pointer, result))
+                                  return result;
+                          }
                           return std::nullopt;
                       }
                       decoder.object(edge, edge_pointer,
@@ -972,7 +1056,8 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohma
 {
     if (!decoder.object(value, pointer,
                         {"completion", "defaultSpeaker", "displayName", "id", "mediaSlots",
-                         "program", "settings", "stageSlots"}))
+                         "program", "settings", "stageSlots", "layout", "presentationMode",
+                         "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries"}))
         return std::nullopt;
     auto identity = decode_definition_identity<DialogueId>(decoder, value, pointer);
     const auto* display_value = decoder.member(value, "displayName", pointer);
@@ -1099,9 +1184,36 @@ std::optional<DialogueDefinition> decode_dialogue(Decoder& decoder, const nlohma
     if (!identity || !display || !speaker_ok || !program || !settings || !completion ||
         !stage_slots || !media_slots)
         return std::nullopt;
-    return DialogueDefinition{std::move(*identity),    std::move(*display),     std::move(speaker),
+    auto window = decode_dialogue_window_presentation(decoder, value, pointer);
+    if (!window)
+        return std::nullopt;
+    DialogueDefinition result{std::move(*identity),    std::move(*display),     std::move(speaker),
                               std::move(*stage_slots), std::move(*media_slots), std::move(*program),
                               std::move(*settings),    std::move(*completion)};
+    result.window = std::move(*window);
+    if (const auto it = value.find("layout"); it != value.end() && !it->is_null()) {
+        result.layout =
+            decode_reference<LayoutId>(decoder, *it, pointer_child(pointer, "layout"), "layout");
+        if (!result.layout)
+            return std::nullopt;
+    }
+    if (const auto it = value.find("includeChoicesInWindow"); it != value.end()) {
+        auto include = decoder.boolean(*it, pointer_child(pointer, "includeChoicesInWindow"));
+        if (!include)
+            return std::nullopt;
+        result.include_choices_in_window = *include;
+    }
+    if (const auto it = value.find("maxWindowEntries"); it != value.end()) {
+        auto max = decoder.unsigned_integer<std::size_t>(
+            *it, pointer_child(pointer, "maxWindowEntries"), true);
+        if (!max || *max > 100000) {
+            decoder.error(k_code_number, "Dialogue Window limit must be between 1 and 100000.",
+                          pointer_child(pointer, "maxWindowEntries"));
+            return std::nullopt;
+        }
+        result.max_window_entries = *max;
+    }
+    return result;
 }
 
 } // namespace noveltea::core::compiled::wire::detail

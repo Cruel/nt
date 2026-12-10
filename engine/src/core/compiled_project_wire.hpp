@@ -181,6 +181,10 @@ struct DialogueDefinition {
     DialogueProgram program;
     DialogueSettings settings;
     FlowTarget completion;
+    std::optional<LayoutId> layout = std::nullopt;
+    DialogueWindowPresentation window = {};
+    bool include_choices_in_window = false;
+    std::size_t max_window_entries = 100;
 };
 struct MapDefinition {
     DefinitionIdentity<MapId> identity;
@@ -207,6 +211,7 @@ struct RuntimeSettings {
     InventorySettings inventory;
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
+    std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
 };
 
 struct SharedProject {

@@ -1318,6 +1318,15 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             return result;
         Value value = Json::parse(source_json);
         validator.parse(id, value, "", result.diagnostics);
+        if (contract == "WorkspaceManifest" && result.diagnostics.empty() && value &&
+            value->contains("settings") &&
+            value->at("settings").contains("dialogueLineMetaShape")) {
+            const auto& shape = value->at("settings").at("dialogueLineMetaShape");
+            if (shape.at("type") != "object" || shape.at("nullable") == true)
+                result.diagnostics.push_back(
+                    {"/settings/dialogueLineMetaShape", "dialogue.meta.shape",
+                     "Dialogue Line Meta Shape must be a non-nullable object shape."});
+        }
         if (contract == "WorkspaceTrackedEditor" && value && value->is_object() &&
             value->contains("recordMetadata") && value->at("recordMetadata").is_object()) {
             for (const auto& collection : value->at("recordMetadata").object_range()) {
@@ -1338,6 +1347,58 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
             result.effective_json = value->to_string();
     } catch (const std::exception& error) {
         result.diagnostics.push_back({"", "contract.failure", error.what()});
+    }
+    return result;
+}
+
+ValidationResult validate_dialogue_window_metadata(std::string_view normalized_record,
+                                                   std::string_view normalized_manifest)
+{
+    ValidationResult result{true};
+    try {
+        const auto manifest = Json::parse(normalized_manifest);
+        if (!manifest.contains("settings") ||
+            !manifest.at("settings").contains("dialogueLineMetaShape"))
+            return result;
+        const auto& shape = manifest.at("settings").at("dialogueLineMetaShape");
+        const auto record = Json::parse(normalized_record);
+        const auto& data = record.at("data");
+        const auto merge = [](Json target, const Json& scope) {
+            if (scope.contains("meta"))
+                for (const auto& item : scope.at("meta").object_range())
+                    target[item.key()] = item.value();
+            return target;
+        };
+        const auto dialogue = merge(Json(jsoncons::json_object_arg), data);
+        const auto validate = [&](const Json& meta, std::string path) {
+            if (!layout_state_matches(shape, meta)) {
+                result.accepted = false;
+                result.diagnostics.push_back(
+                    {std::move(path), "dialogue.meta.shape",
+                     "Inherited Dialogue Window metadata does not match dialogueLineMetaShape."});
+            }
+        };
+        const auto& blocks = data.at("blocks");
+        for (std::size_t index = 0; index < blocks.size(); ++index) {
+            const auto& block = blocks.at(index);
+            const auto path = "/data/blocks/" + std::to_string(index);
+            const auto inherited = merge(dialogue, block);
+            if (block.at("type") == "sequence") {
+                const auto& segments = block.at("segments");
+                for (std::size_t segment = 0; segment < segments.size(); ++segment) {
+                    const auto& line = segments.at(segment);
+                    if (line.at("type") == "line")
+                        validate(merge(inherited, line),
+                                 path + "/segments/" + std::to_string(segment) + "/meta");
+                }
+            } else if (block.at("type") == "choice" && data.contains("includeChoicesInWindow") &&
+                       data.at("includeChoicesInWindow") == true) {
+                validate(inherited, path + "/meta");
+            }
+        }
+    } catch (const std::exception& error) {
+        result.accepted = false;
+        result.diagnostics.push_back({"/data", "dialogue.meta.validation", error.what()});
     }
     return result;
 }

@@ -176,6 +176,11 @@ TEST_CASE("system Layout policies derive shell pause, input, and clock behavior"
     CHECK(builder.gameplay_pause == core::GameplayPausePolicy::Continue);
     CHECK(builder.escape_dismissal == core::EscapeDismissalPolicy::Ignore);
 
+    const auto dialogue = runtime_system_layout_policy(core::compiled::SystemLayoutRole::Dialogue);
+    CHECK(dialogue.plane == core::PresentationPlane::GameUi);
+    CHECK(dialogue.clock == core::LayoutClockDomain::Gameplay);
+    CHECK(dialogue.input == core::LayoutInputMode::Normal);
+    CHECK(dialogue.gameplay_pause == core::GameplayPausePolicy::Continue);
     const auto scene_text =
         runtime_system_layout_policy(core::compiled::SystemLayoutRole::SceneText);
     const auto scene_choice =
@@ -203,12 +208,16 @@ TEST_CASE("system Layout workflow supports nested pause settings confirmation an
         mounted_role(host, core::compiled::SystemLayoutRole::CommandBuilder);
     REQUIRE(command_builder);
     CHECK(command_builder->policy.visibility == core::LayoutVisibility::Hidden);
+    const auto* dialogue = mounted_role(host, core::compiled::SystemLayoutRole::Dialogue);
+    REQUIRE(dialogue);
+    CHECK(dialogue->policy.visibility == core::LayoutVisibility::Hidden);
 
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::StartGameShellCommand{}}));
     CHECK(host.dispatched<core::StartRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::None);
     CHECK(layouts.game_active());
     CHECK(command_builder->policy.visibility == core::LayoutVisibility::Visible);
+    CHECK(dialogue->policy.visibility == core::LayoutVisibility::Visible);
 
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::OpenPauseShellCommand{}}));
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::OpenSettingsShellCommand{}}));
@@ -365,5 +374,5 @@ TEST_CASE("system Layout reset clears shell stack and supports fresh project ini
     REQUIRE(layouts.initialize(true));
     CHECK_FALSE(layouts.game_active());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
-    CHECK(host.mounted.size() == mounts_before_reload + 5);
+    CHECK(host.mounted.size() == mounts_before_reload + 6);
 }

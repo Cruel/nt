@@ -22,12 +22,18 @@ core::RichTextDocument active_text_document(const core::TypedRuntimeUIViewState&
 
 std::string active_text_content_key(const core::TypedRuntimeUIViewState& state)
 {
-    if (state.dialogue && state.dialogue->line && state.dialogue->segment)
-        return state.mode + ":dialogue:" + std::to_string(state.dialogue->frame.number()) + ":" +
-               state.dialogue->segment->text();
-    if (state.scene && state.scene->text && state.scene->text_step)
-        return state.mode + ":scene:" + state.scene->scene.text() + ":" +
-               state.scene->text_step->text();
+    if (state.scene) {
+        if (state.scene->text && state.scene->text_step)
+            return state.mode + ":scene:" + state.scene->scene.text() + ":" +
+                   state.scene->text_step->text();
+        return {};
+    }
+    if (state.dialogue) {
+        if (state.dialogue->line && state.dialogue->segment)
+            return state.mode + ":dialogue:" + std::to_string(state.dialogue->frame.number()) +
+                   ":" + state.dialogue->segment->text();
+        return {};
+    }
     if (state.room)
         return state.mode + ":room:" + state.room->room.text() + ":" +
                std::to_string(state.room->visits);
@@ -133,7 +139,8 @@ dialogue_reveal_input(const core::TypedRuntimeUIViewState* view, std::size_t pag
                       float reveal_progress, bool skipping,
                       const ShaderMaterialProject* shader_materials)
 {
-    if (view == nullptr || !view->dialogue || !view->dialogue->line || !view->dialogue->segment)
+    if (view == nullptr || view->scene || !view->dialogue || !view->dialogue->line ||
+        !view->dialogue->segment)
         return std::nullopt;
     const auto document = active_text_document(*view, shader_materials);
     const double progress = active_text_overall_progress(document, page_index, reveal_progress);
@@ -290,26 +297,26 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         view ? active_text_document(*view, m_shader_materials) : core::RichTextDocument{};
     const std::string realization_key =
         (view ? view->locale.active_locale : std::string{}) + "\x1f" + document.source;
+    const auto* dialogue = view && !view->scene && view->dialogue ? &*view->dialogue : nullptr;
     const bool same_occurrence = !content_key.empty() && content_key == m_content_key;
     const bool realization_changed =
         view && same_occurrence && realization_key != m_realization_key;
-    const bool cursor_rolled_back =
-        view && same_occurrence && view->dialogue &&
-        (view->dialogue->reveal_progress < m_committed_reveal_progress ||
-         (view->dialogue->reveal_progress == m_committed_reveal_progress &&
-          view->dialogue->reveal_page < m_committed_reveal_page));
+    const bool cursor_rolled_back = same_occurrence && dialogue &&
+                                    (dialogue->reveal_progress < m_committed_reveal_progress ||
+                                     (dialogue->reveal_progress == m_committed_reveal_progress &&
+                                      dialogue->reveal_page < m_committed_reveal_page));
     // A semantic replay can advance the committed cursor independently of
     // this presenter's clock. Ordinary acknowledgements of locally emitted
     // reveal inputs must not reset the disposable pacing state.
     const bool cursor_advanced_externally =
-        view && same_occurrence && view->dialogue &&
-        (view->dialogue->reveal_progress > m_overall_reveal_progress + 1e-8 ||
-         (std::abs(view->dialogue->reveal_progress - m_overall_reveal_progress) <= 1e-8 &&
-          view->dialogue->reveal_page > m_page_index));
+        same_occurrence && dialogue &&
+        (dialogue->reveal_progress > m_overall_reveal_progress + 1e-8 ||
+         (std::abs(dialogue->reveal_progress - m_overall_reveal_progress) <= 1e-8 &&
+          dialogue->reveal_page > m_page_index));
     const double preserved_progress =
         (realization_changed || cursor_rolled_back || cursor_advanced_externally)
-            ? (view->dialogue ? std::clamp(view->dialogue->reveal_progress, 0.0, 1.0)
-                              : m_overall_reveal_progress)
+            ? (dialogue ? std::clamp(dialogue->reveal_progress, 0.0, 1.0)
+                        : m_overall_reveal_progress)
             : 0.0;
     float initial_progress = 0.0f;
     if (!content_key.empty() && content_key != m_content_key) {
@@ -317,13 +324,12 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
         m_overall_reveal_progress = 0.0;
         m_timed_page_click_pending = false;
         m_no_wait_emitted = false;
-        if (view->dialogue &&
-            (view->dialogue->reveal_progress > 0.0 || view->dialogue->reveal_page > 0))
-            remap_active_text_progress(document, view->dialogue->reveal_progress, m_page_index,
-                                       initial_progress, view->dialogue->reveal_page);
+        if (dialogue && (dialogue->reveal_progress > 0.0 || dialogue->reveal_page > 0))
+            remap_active_text_progress(document, dialogue->reveal_progress, m_page_index,
+                                       initial_progress, dialogue->reveal_page);
     } else if (realization_changed || cursor_rolled_back || cursor_advanced_externally) {
         remap_active_text_progress(document, preserved_progress, m_page_index, initial_progress,
-                                   view->dialogue ? view->dialogue->reveal_page : m_page_index);
+                                   dialogue ? dialogue->reveal_page : m_page_index);
         m_playback.body_key.clear();
         m_timed_page_click_pending = false;
         if (cursor_rolled_back)
@@ -331,10 +337,9 @@ ActiveTextPresenter::advance(const core::TypedRuntimeUIViewState* view, float de
     }
     m_content_key = content_key;
     m_realization_key = realization_key;
-    m_committed_reveal_progress = view && view->dialogue ? view->dialogue->reveal_progress : 0.0;
-    m_committed_reveal_page = view && view->dialogue ? view->dialogue->reveal_page : 0;
-    m_dialogue_cursor_owned =
-        view && view->dialogue && view->dialogue->segment && view->dialogue->line.has_value();
+    m_committed_reveal_progress = dialogue ? dialogue->reveal_progress : 0.0;
+    m_committed_reveal_page = dialogue ? dialogue->reveal_page : 0;
+    m_dialogue_cursor_owned = dialogue && dialogue->segment && dialogue->line.has_value();
     m_page_count = active_text_page_count(document);
     m_timed_page_expired_this_tick = false;
 

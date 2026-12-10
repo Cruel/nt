@@ -591,6 +591,7 @@ mount_persistable_value(const sol::object& object, const core::LayoutStateShape&
                                                           : finish(std::nullopt);
 }
 using ui::rmlui::kRuntimeCommandBuilderDocumentId;
+using ui::rmlui::kRuntimeDialogueDocumentId;
 using ui::rmlui::kRuntimeGameDocumentId;
 using ui::rmlui::kRuntimeLoadMenuDocumentId;
 using ui::rmlui::kRuntimeModalDocumentId;
@@ -698,6 +699,8 @@ std::string_view builtin_document_id(core::compiled::SystemLayoutRole role) noex
         return kRuntimeSceneTextDocumentId;
     case core::compiled::SystemLayoutRole::SceneChoice:
         return kRuntimeSceneChoiceDocumentId;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return kRuntimeDialogueDocumentId;
     case core::compiled::SystemLayoutRole::Licenses:
         return ui::rmlui::kRuntimeLicensesDocumentId;
     case core::compiled::SystemLayoutRole::DebugOverlay:
@@ -810,6 +813,7 @@ struct RuntimeUI::State {
     system_document_id(core::compiled::SystemLayoutRole role) const;
     [[nodiscard]] Rml::ElementDocument*
     system_document(core::compiled::SystemLayoutRole role) const;
+    [[nodiscard]] Rml::ElementDocument* active_text_document() const;
     [[nodiscard]] std::optional<std::string> mount_document(ContextKey key) const;
     template<class Dispatch>
     bool with_active_layout_mount_document(const std::string& id, Dispatch&& dispatch)
@@ -1018,6 +1022,20 @@ Rml::ElementDocument* RuntimeUI::State::system_document(core::compiled::SystemLa
 {
     const auto id = system_document_id(role);
     return id && document_registry ? document_registry->document(*id) : nullptr;
+}
+
+Rml::ElementDocument* RuntimeUI::State::active_text_document() const
+{
+    const auto* view = action_gateway ? action_gateway->view() : nullptr;
+    if (!view)
+        return nullptr;
+    if (view->scene)
+        return view->scene->text ? system_document(core::compiled::SystemLayoutRole::SceneText)
+                                 : nullptr;
+    if (view->dialogue)
+        return view->dialogue->line ? system_document(core::compiled::SystemLayoutRole::Dialogue)
+                                    : nullptr;
+    return system_document(core::compiled::SystemLayoutRole::GameHud);
 }
 
 std::optional<std::string> RuntimeUI::State::mount_document(ContextKey key) const
@@ -1654,7 +1672,7 @@ void RuntimeUI::State::refresh_active_text_layout()
 {
     if (!active_text_presenter)
         return;
-    auto* doc = system_document(core::compiled::SystemLayoutRole::GameHud);
+    auto* doc = active_text_document();
     const auto* view = action_gateway ? action_gateway->view() : nullptr;
     if (!view) {
         active_text_presenter->refresh_layout(nullptr, std::nullopt);
@@ -1677,7 +1695,8 @@ void RuntimeUI::State::RuntimeInputListener::ProcessEvent(Rml::Event& event)
         return;
 
     if (owner.action_gateway && owner.action_gateway->has_input_sink() &&
-        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text")) {
+        owner.active_text_presenter && find_ancestor_tag(target, "nt-active-text") &&
+        target->GetOwnerDocument() == owner.active_text_document()) {
         const auto* gameplay_view = owner.action_gateway->view();
         // RmlUi event coordinates are already in this document's context-logical space. ActiveText
         // hit testing deliberately remains in that same space.
@@ -1792,7 +1811,7 @@ bool RuntimeUI::initialize(assets::AssetManager* assets, SDL_Window* window,
     m_state->action_gateway->bind_continue_handler([state = m_state]() -> std::optional<bool> {
         if (!state->active_text_presenter || !state->host)
             return std::nullopt;
-        auto* doc = state->system_document(core::compiled::SystemLayoutRole::GameHud);
+        auto* doc = state->active_text_document();
         if (!doc || !active_text_surface(*doc, *state->host))
             return std::nullopt;
         auto activation =

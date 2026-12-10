@@ -271,7 +271,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     start_transient(const core::DialogueId& dialogue);
     [[nodiscard]] core::Result<core::SceneView, core::Diagnostics> scene_view() const;
-    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics> dialogue_view() const;
+    [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
+    dialogue_view(std::string_view runtime_locale = {}) const;
     [[nodiscard]] core::Result<core::RoomView, RuntimeExecutionError>
     room_view(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::InteractionView, RuntimeExecutionError>
@@ -408,7 +409,7 @@ private:
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_dialogue_unit(std::string_view runtime_locale);
     [[nodiscard]] core::Result<core::DialogueView, core::Diagnostics>
-    dialogue_view(const core::DialogueFrame& frame) const;
+    dialogue_view(const core::DialogueFrame& frame, std::string_view runtime_locale) const;
     [[nodiscard]] std::optional<core::FlowRunOutcome>
     run_room_unit(std::string_view runtime_locale);
     [[nodiscard]] std::optional<core::FlowRunOutcome>

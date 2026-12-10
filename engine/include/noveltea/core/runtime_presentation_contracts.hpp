@@ -67,6 +67,7 @@ struct PresentationMountedLayout {
     std::vector<PresentationMaterialTextureBinding> material_textures;
     std::optional<TriggerContext> trigger_context;
     std::optional<PresentationLayoutRoomGeometry> room_geometry;
+    bool dialogue_document = false;
     bool operator==(const PresentationMountedLayout&) const = default;
 };
 
@@ -155,6 +156,10 @@ struct RuntimePresentationSnapshot {
     // through mandatory asset readiness, predecessor retention and host admission.
     // RuntimeSession interns unchanged snapshots, so equality is inexpensive.
     std::shared_ptr<const StageSnapshot> stages = nullptr;
+    // Shell-owned fallback Dialogue Layout follows Flow ownership, not the
+    // shell's requested gameplay visibility alone.
+    bool dialogue_visible = false;
+    bool dialogue_foreground = false;
     bool operator==(const RuntimePresentationSnapshot&) const = default;
 };
 

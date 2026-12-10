@@ -198,8 +198,14 @@ Json sequence_segments(const Json& project, const NativeMessageProjection& messa
                 result["kind"] = "handoff";
                 if (segment.contains("payload"))
                     result["payload"] = segment.at("payload");
+            } else if (kind == "clear-window") {
+                result["kind"] = "clear-window";
             } else if (kind == "line") {
                 result["kind"] = "line";
+                for (const auto* field : {"presentationMode", "windowPolicy", "meta", "clearWindow",
+                                          "seenTracking", "seenKey"})
+                    if (segment.contains(field))
+                        result[field] = segment.at(field);
                 result["speaker"] = reference(optional(segment, "speaker"), "character");
                 result["text"] =
                     lower_authoring_text(project, messages, segment.at("text"), path + "/text");
@@ -258,6 +264,9 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
             throw std::runtime_error("at " + path + "/blocks/@" + escape(str(block, "id")) +
                                      ": Unsupported Dialogue block '" + kind + "'.");
         }
+        for (const auto* field : {"presentationMode", "windowPolicy", "meta"})
+            if (block.contains(field))
+                item[field] = block.at(field);
         blocks.push_back(std::move(item));
     }
     Json edges = Json::array();
@@ -273,6 +282,9 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
             result["effects"] =
                 commands(project, messages, array(edge, "effects"), at + "/effects");
             result.update(fields(edge, {"logged", "autosaveSafePoint"}));
+            for (const auto* field : {"seenTracking", "seenKey"})
+                if (edge.contains(field))
+                    result[field] = edge.at(field);
         } else if (kind != "next") {
             throw std::runtime_error("Unsupported Dialogue edge '" + kind + "'.");
         }
@@ -298,6 +310,12 @@ void dialogue(const Json& project, const NativeMessageProjection& messages, cons
                          {"blocks", std::move(blocks)},
                          {"edges", std::move(edges)}};
     target["completion"] = flow_target(data.at("completion"));
+    for (const auto* field :
+         {"presentationMode", "windowPolicy", "meta", "includeChoicesInWindow", "maxWindowEntries"})
+        if (data.contains(field))
+            target[field] = data.at(field);
+    if (data.contains("layout") && !data.at("layout").is_null())
+        target["layout"] = reference(data.at("layout"), "layout");
 }
 
 } // namespace

@@ -45,6 +45,14 @@ core::MountedLayoutPolicy runtime_system_layout_policy(core::compiled::SystemLay
         policy.gameplay_pause = core::GameplayPausePolicy::Continue;
         policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
         break;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        policy.plane = core::PresentationPlane::GameUi;
+        policy.local_order = 25;
+        policy.clock = core::LayoutClockDomain::Gameplay;
+        policy.input = core::LayoutInputMode::Normal;
+        policy.gameplay_pause = core::GameplayPausePolicy::Continue;
+        policy.escape_dismissal = core::EscapeDismissalPolicy::Ignore;
+        break;
     case core::compiled::SystemLayoutRole::SceneText:
         policy.plane = core::PresentationPlane::GameUi;
         policy.local_order = 30;
@@ -170,6 +178,14 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::initialize(bool show
         return core::Result<void, core::Diagnostics>::failure(std::move(scene_choice).error());
     }
     m_scene_choice = *scene_choice.value_if();
+    auto dialogue = m_host.mount_system_layout(
+        core::compiled::SystemLayoutRole::Dialogue,
+        runtime_system_layout_policy(core::compiled::SystemLayoutRole::Dialogue, !show_title));
+    if (!dialogue) {
+        reset();
+        return core::Result<void, core::Diagnostics>::failure(std::move(dialogue).error());
+    }
+    m_dialogue = *dialogue.value_if();
     m_game_active = !show_title;
     publish();
     return core::Result<void, core::Diagnostics>::success();
@@ -180,6 +196,9 @@ void RuntimeSystemLayouts::reset() noexcept
     for (auto it = m_stack.rbegin(); it != m_stack.rend(); ++it)
         (void)m_host.unmount_system_layout(it->instance);
     m_stack.clear();
+    if (m_dialogue)
+        (void)m_host.unmount_system_layout(*m_dialogue);
+    m_dialogue.reset();
     if (m_command_builder)
         (void)m_host.unmount_system_layout(*m_command_builder);
     if (m_scene_choice)
@@ -278,6 +297,11 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::start_game()
         if (!shown)
             return shown;
     }
+    if (m_dialogue) {
+        auto shown = m_host.set_system_layout_visible(*m_dialogue, true);
+        if (!shown)
+            return shown;
+    }
     if (m_scene_text) {
         auto shown = m_host.set_system_layout_visible(*m_scene_text, true);
         if (!shown)
@@ -305,6 +329,11 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::return_to_title()
             "runtime_shell.return_to_title_failed", "Runtime rejected the return-to-title reset"));
     if (m_command_builder) {
         auto hidden = m_host.set_system_layout_visible(*m_command_builder, false);
+        if (!hidden)
+            return hidden;
+    }
+    if (m_dialogue) {
+        auto hidden = m_host.set_system_layout_visible(*m_dialogue, false);
         if (!hidden)
             return hidden;
     }
@@ -390,6 +419,8 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::confirm()
             (void)m_host.set_system_layout_visible(*m_game_hud, true);
         if (m_command_builder)
             (void)m_host.set_system_layout_visible(*m_command_builder, true);
+        if (m_dialogue)
+            (void)m_host.set_system_layout_visible(*m_dialogue, true);
         if (m_scene_text)
             (void)m_host.set_system_layout_visible(*m_scene_text, true);
         if (m_scene_choice)

@@ -2,6 +2,9 @@ id: dialogue-presentation-pilot
 label: Dialogue & Presentation Pilot
 data:
   displayName: Dialogue & Presentation Pilot
+  presentationMode: nvl
+  windowPolicy: append
+  includeChoicesInWindow: true
   defaultSpeaker: pilot-guide
   stageSlots:
     - id: guide

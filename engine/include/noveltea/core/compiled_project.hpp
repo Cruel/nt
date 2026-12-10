@@ -649,6 +649,7 @@ enum class SystemLayoutRole : std::uint8_t {
     CommandBuilder,
     SceneText,
     SceneChoice,
+    Dialogue,
     Licenses
 };
 struct SystemLayout {
@@ -772,6 +773,7 @@ struct RuntimeSettings {
     InventorySettings inventory;
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
+    std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
 };
 
 enum class BackgroundFit : std::uint8_t {
@@ -2234,6 +2236,17 @@ struct DialogueCameraCue {
 using DialogueSemanticCue =
     std::variant<DialogueSpeakerExpressionCue, DialogueStageCue, DialogueMediaCue,
                  DialogueGestureCue, DialogueVoiceCue, DialogueSoundEffectCue, DialogueCameraCue>;
+enum class DialogueWindowPolicy : std::uint8_t {
+    Replace,
+    Append,
+};
+
+struct DialogueWindowPresentation {
+    std::optional<std::string> presentation_mode = std::nullopt;
+    std::optional<DialogueWindowPolicy> window_policy = std::nullopt;
+    PersistableValue::Object meta = {};
+};
+
 struct DialogueLineSegment {
     DialogueSegmentId id;
     bool autosave_safe_point;
@@ -2244,6 +2257,10 @@ struct DialogueLineSegment {
     std::optional<CharacterId> speaker;
     TextContent text;
     std::vector<DialogueSemanticCue> cues;
+    DialogueWindowPresentation window = {};
+    bool clear_window = false;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 struct DialogueRunLuaSegment {
     DialogueSegmentId id;
@@ -2267,15 +2284,22 @@ struct DialogueHandoffSegment {
     std::optional<Condition> condition;
     std::optional<RuntimeValue> payload;
 };
-using DialogueSegment = std::variant<DialogueLineSegment, DialogueRunLuaSegment,
-                                     DialogueCallSceneSegment, DialogueHandoffSegment>;
+struct DialogueClearWindowSegment {
+    DialogueSegmentId id;
+    std::optional<Condition> condition;
+};
+using DialogueSegment =
+    std::variant<DialogueLineSegment, DialogueRunLuaSegment, DialogueCallSceneSegment,
+                 DialogueHandoffSegment, DialogueClearWindowSegment>;
 struct DialogueSequenceBlock {
     DialogueBlockId id;
     std::optional<CharacterId> default_speaker;
     std::vector<DialogueSegment> segments;
+    DialogueWindowPresentation window = {};
 };
 struct DialogueChoiceBlock {
     DialogueBlockId id;
+    DialogueWindowPresentation window = {};
 };
 struct DialogueRedirectBlock {
     DialogueBlockId id;
@@ -2297,6 +2321,8 @@ struct DialogueChoiceEdge {
     TextContent label;
     bool logged;
     DialogueBlockId to_block_id;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 using DialogueEdge = std::variant<DialogueNextEdge, DialogueChoiceEdge>;
 struct DialogueProgram {
@@ -2323,6 +2349,10 @@ struct DialogueDefinition {
     DialogueProgram program;
     DialogueSettings settings;
     FlowTarget completion;
+    std::optional<LayoutId> layout = std::nullopt;
+    DialogueWindowPresentation window = {};
+    bool include_choices_in_window = false;
+    std::size_t max_window_entries = 100;
 };
 
 struct MapPolygon {

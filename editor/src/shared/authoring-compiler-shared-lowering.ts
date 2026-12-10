@@ -4,7 +4,7 @@ import {
   resolveGameplayInstanceRecord,
 } from './project-schema/authoring-archetypes';
 import { parseCharacterData } from './project-schema/authoring-characters';
-import { lowerLayoutContractForWire } from './layout-contract-lowering';
+import { lowerLayoutContractForWire, lowerLayoutStateShapeForWire } from './layout-contract-lowering';
 import type {
   CompiledProjectWire,
   CompiledText,
@@ -2134,6 +2134,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
     project: { ...project.project },
     ...(project.typography ? { typography: compileTypography(project) } : {}),
     settings: {
+      ...(settings.dialogueLineMetaShape
+        ? { dialogueLineMetaShape: lowerLayoutStateShapeForWire(settings.dialogueLineMetaShape) }
+        : {}),
       display: {
         referenceResolution: { ...settings.display.referenceResolution },
         worldRasterPolicy: settings.display.worldRasterPolicy,

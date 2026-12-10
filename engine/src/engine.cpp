@@ -624,6 +624,8 @@ const char* system_layout_role_key(core::compiled::SystemLayoutRole role)
         return "scene-text";
     case core::compiled::SystemLayoutRole::SceneChoice:
         return "scene-choice";
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return "dialogue";
     case core::compiled::SystemLayoutRole::Licenses:
         return "licenses";
     }
@@ -656,6 +658,8 @@ system_layout_builtin(core::compiled::SystemLayoutRole role)
         return RuntimeLayoutBuiltinDocument::SceneText;
     case core::compiled::SystemLayoutRole::SceneChoice:
         return RuntimeLayoutBuiltinDocument::SceneChoice;
+    case core::compiled::SystemLayoutRole::Dialogue:
+        return RuntimeLayoutBuiltinDocument::Dialogue;
     case core::compiled::SystemLayoutRole::Licenses:
         return RuntimeLayoutBuiltinDocument::Licenses;
     case core::compiled::SystemLayoutRole::DebugOverlay:
@@ -1697,7 +1701,8 @@ Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
     const bool gameplay_owned = role == core::compiled::SystemLayoutRole::GameHud ||
                                 role == core::compiled::SystemLayoutRole::CommandBuilder ||
                                 role == core::compiled::SystemLayoutRole::SceneText ||
-                                role == core::compiled::SystemLayoutRole::SceneChoice;
+                                role == core::compiled::SystemLayoutRole::SceneChoice ||
+                                role == core::compiled::SystemLayoutRole::Dialogue;
     request.owner =
         gameplay_owned ? core::MountedLayoutOwner::Gameplay : core::MountedLayoutOwner::Shell;
     request.policy = policy;

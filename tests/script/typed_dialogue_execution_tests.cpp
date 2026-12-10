@@ -257,6 +257,14 @@ TEST_CASE("typed Dialogue execution covers blocks segments edges waits history a
     CHECK(kernel->gateway().global_property(core::PropertyId::create("flag").value()).value() ==
           core::RuntimeValue{true});
     CHECK(kernel->state().presented_text()->text == "Welcome.");
+    view = kernel->dialogue_view("en");
+    REQUIRE(view);
+    REQUIRE(view.value().window_entries.size() == 1);
+    CHECK(view.value().window_entries.front().text == "Welcome.");
+    CHECK(view.value().window_entries.front().is_current);
+    REQUIRE(view.value().previous_line);
+    CHECK(view.value().previous_line->text == "Inline dialogue.");
+    CHECK_FALSE(view.value().previous_line->is_current);
     REQUIRE(kernel->gateway().command_queue().size() == 1);
     auto first_autosave = kernel->gateway().command_queue().pop_front();
     REQUIRE(first_autosave.has_value());
@@ -301,6 +309,77 @@ TEST_CASE("typed Dialogue execution covers blocks segments edges waits history a
     REQUIRE(std::holds_alternative<core::FlowBlockedOutcome>(kernel->run_until_blocked(100, "en")));
     CHECK(active_dialogue(*kernel).dialogue == core::DialogueId::create("epilogue").value());
     CHECK(kernel->state().presented_text()->text == "Epilogue.");
+}
+
+TEST_CASE("Dialogue Window retains inherited presentation and bounds entries independently of log")
+{
+    RuntimeFixture fixture;
+    install_dialogue_functions(fixture.runtime);
+    auto document = load_document("dialogue-program.json");
+    auto& dialogue = definition_by_id(document["definitions"], "dialogues", "intro");
+    dialogue["presentationMode"] = "nvl";
+    dialogue["windowPolicy"] = "append";
+    dialogue["includeChoicesInWindow"] = true;
+    dialogue["maxWindowEntries"] = 3;
+    dialogue["meta"] = {{"base", true}, {"tone", "dialogue"}};
+    auto& block = dialogue["program"]["blocks"][0];
+    block["meta"] = {{"tone", "block"}};
+    block["segments"][2]["meta"] = {{"tone", "line"}};
+    SECTION("clear-before-append on the next line")
+    {
+        dialogue["program"]["blocks"][3]["segments"][0]["clearWindow"] = true;
+    }
+    SECTION("explicit clear-window segment")
+    {
+        auto& segments = dialogue["program"]["blocks"][3]["segments"];
+        segments.insert(segments.begin(),
+                        nlohmann::json{{"id", "clear-window"}, {"kind", "clear-window"}});
+    }
+    auto project = decode_document(std::move(document), "dialogue-window.json");
+    auto created = test_support::create_execution_kernel(project, fixture.runtime);
+    REQUIRE(created);
+    auto kernel = std::move(created).value();
+    for (int i = 0; i < 3; ++i) {
+        require_input_blocker(kernel->run_until_blocked(100, "en"));
+        REQUIRE(active_dialogue(*kernel).window.entries.size() == static_cast<std::size_t>(i + 1));
+        if (i != 2)
+            complete_input(*kernel);
+    }
+    auto view = kernel->dialogue_view("en");
+    REQUIRE(view);
+    REQUIRE(view.value().window_entries.size() == 3);
+    CHECK(view.value().presentation_mode == "nvl");
+    CHECK(view.value().window_entries[0].text == "Inline dialogue.");
+    CHECK(view.value().window_entries[1].text == "Welcome.");
+    CHECK(view.value().window_entries[2].text == "Lua line.");
+    CHECK_FALSE(view.value().window_entries[0].is_current);
+    CHECK(view.value().window_entries[2].is_current);
+    const auto& metadata = view.value().window_entries[2].entry.meta;
+    REQUIRE(metadata.size() == 2);
+    CHECK(metadata[0].first == "base");
+    CHECK(metadata[1].first == "tone");
+    CHECK(metadata[0].second == core::PersistableValue{true});
+    CHECK(metadata[1].second == core::PersistableValue{std::string{"line"}});
+    complete_input(*kernel);
+    REQUIRE(std::holds_alternative<core::FlowBlockedOutcome>(kernel->run_until_blocked(100, "en")));
+    resume_active_script(*kernel);
+    require_input_blocker(kernel->run_until_blocked(100, "en"));
+    const auto blocker = active_blocker(*kernel);
+    const auto* input = std::get_if<core::InputFlowBlocker>(&blocker);
+    REQUIRE(input);
+    REQUIRE(kernel->choose_dialogue_option(
+        input->owner, input->handle, core::DialogueEdgeId::create("choice-redirect").value()));
+    const auto& chosen = active_dialogue(*kernel).window.entries;
+    REQUIRE(chosen.size() == 3);
+    CHECK(chosen.front().sequence == 2);
+    CHECK(chosen.back().kind == core::DialogueWindowEntryKind::Choice);
+    CHECK(chosen.back().sequence == 4);
+    require_input_blocker(kernel->run_until_blocked(100, "en"));
+    const auto& cleared = active_dialogue(*kernel).window.entries;
+    REQUIRE(cleared.size() == 1);
+    CHECK(cleared.front().sequence == 5);
+    CHECK(cleared.front().raw_text == "Final line.");
+    CHECK(kernel->state().text_log().size() >= 2);
 }
 
 TEST_CASE("Dialogue nested If resumes a yielding command without re-evaluating the branch")

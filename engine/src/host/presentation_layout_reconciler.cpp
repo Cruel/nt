@@ -120,6 +120,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             core::PresentationCompositionGroup::Interface;
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
+        bool dialogue_document = false;
     };
 
     double camera_zoom = 1.0;
@@ -145,14 +146,27 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
         desired.push_back(
             {presentation_layout_owner_text(mount.owner) + "/" +
                  presentation_layout_key_text(mount.key),
-             mount.key, mount.layout, mount.owner,
+             mount.key,
+             mount.layout,
+             mount.owner,
              core::presentation_authority(mount.owner) == core::PresentationAuthority::Gameplay
                  ? core::MountedLayoutOwner::Gameplay
                  : core::MountedLayoutOwner::Shell,
-             mount.policy, mount.scale_overrides, mount.occurrence, mount.inputs,
-             mount.connected_signals, mount.state_shape, mount.state_values,
-             std::move(material_parameters), mount.material_textures, camera_zoom,
-             mount.trigger_context, mount.composition_group, mount.room_geometry});
+             mount.policy,
+             mount.scale_overrides,
+             mount.occurrence,
+             mount.inputs,
+             mount.connected_signals,
+             mount.state_shape,
+             mount.state_values,
+             std::move(material_parameters),
+             mount.material_textures,
+             camera_zoom,
+             mount.trigger_context,
+             mount.composition_group,
+             mount.room_geometry,
+             std::nullopt,
+             mount.dialogue_document});
     }
     if (stage) {
         for (const auto& [node, pass] : stage->layout_surfaces) {
@@ -206,6 +220,7 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
     std::unordered_map<std::string, MountedPresentationLayout> next;
     auto retained = m_retained;
     const auto prepare = [&](presentation::RuntimeLayoutManager::PublicationDraft& draft) {
+        draft.set_dialogue_document_state(snapshot.dialogue_visible, snapshot.dialogue_foreground);
         const auto retain_layout = [&](const MountedPresentationLayout& layout) {
             auto source_policy = layout.policy;
             // Only the current Stage routes panel rays. Keep the predecessor producer's
@@ -298,6 +313,8 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                     : presentation::RuntimeLayoutSource{presentation::RuntimeLayoutProjectSource{}};
             request.composition_group = item.composition_group;
             request.publication_revision = snapshot.revision;
+            if (item.dialogue_document)
+                request.system_role = core::compiled::SystemLayoutRole::Dialogue;
             if (existing != m_current.end() && existing->second.layout == item.layout) {
                 auto updated = draft.update(existing->second.instance, std::move(request));
                 if (!updated) {

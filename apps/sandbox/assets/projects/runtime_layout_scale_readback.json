@@ -63,7 +63,8 @@
       { "role": "debug-overlay", "layout": null },
       { "role": "command-builder", "layout": null },
       { "role": "scene-text", "layout": null },
-      { "role": "scene-choice", "layout": null }
+      { "role": "scene-choice", "layout": null },
+      { "role": "dialogue", "layout": null }
     ],
     "audio": {
       "purposes": {

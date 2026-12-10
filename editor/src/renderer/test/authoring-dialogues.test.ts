@@ -23,6 +23,41 @@ import {
 } from '../../shared/project-schema/dialogue-project';
 
 describe('authoring dialogues schema', () => {
+  it('validates merged Dialogue Window metadata and clear-window segments', () => {
+    const project = createAuthoringProject();
+    project.settings.dialogueLineMetaShape = {
+      type: 'object',
+      nullable: false,
+      fields: {
+        tone: { required: true, shape: { type: 'string', nullable: false } },
+        count: { required: true, shape: { type: 'integer', nullable: false } },
+      },
+    };
+    const data = defaultDialogueData('Intro');
+    data.presentationMode = 'nvl';
+    data.windowPolicy = 'append';
+    data.meta = { tone: 'dialogue' };
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default Sequence and Line.');
+    block.meta = { count: 1 };
+    block.segments[0].meta = { tone: 'line' };
+    block.segments[0].text = inlineTextContent('Hello');
+    block.segments.push(defaultDialogueSegment('clear-window', 'clear'));
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data };
+    expect(dialogueDataSchema.safeParse(data).success).toBe(true);
+    expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual([]);
+    block.segments[0].meta = { tone: 7 };
+    expect(validateDialogueData(project, 'intro', project.dialogues.intro)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/dialogues/intro/data/blocks/0/segments/0/meta',
+          severity: 'error',
+        }),
+      ]),
+    );
+  });
+
   it('round-trips ActiveText and semantic markup through one positioned cue model', () => {
     const source =
       '[b]Hi[nt-cue id=pose kind=speaker-expression data=%7B%22expressionId%22%3A%22angry%22%7D] there[/b]';

@@ -1,0 +1,23 @@
+<rml>
+<head><title>Feature Lab Dialogue</title></head>
+<body data-model="noveltea">
+  <div id="feature-lab-text-panel"
+       data-class-dialogue-nvl="gameplay.dialogue.presentation_mode == 'nvl'"
+       data-if="gameplay.dialogue.available && (gameplay.dialogue.window_entries.size > 0 || gameplay.dialogue.line_available || gameplay.dialogue.choices.size > 0)"
+       data-style-pointer-events="gameplay.dialogue.foreground && (gameplay.can_continue || gameplay.dialogue.choices.size > 0) ? 'auto' : 'none'">
+    <div data-for="entry : gameplay.dialogue.window_entries">
+      <div class="dialogue-retained-entry"
+           data-if="!entry.is_current && (gameplay.dialogue.presentation_mode == 'nvl' || entry.age == 0)"
+           data-rml="entry.body_rml"></div>
+    </div>
+    <nt-active-text id="rt_body" data-if="gameplay.dialogue.foreground && gameplay.dialogue.line_available"></nt-active-text>
+    <div id="rt_options" data-if="gameplay.dialogue.foreground">
+      <button data-for="choice : gameplay.dialogue.choices"
+              class="option"
+              data-class-disabled="!choice.enabled"
+              data-attrif-disabled="!choice.enabled"
+              data-event-click="ui_choose('dialogue', choice.id)">{{ choice.label }}</button>
+    </div>
+  </div>
+</body>
+</rml>

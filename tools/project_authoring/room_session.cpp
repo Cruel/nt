@@ -3515,6 +3515,15 @@ RoomSessionSnapshot ProjectSession::snapshot_with_dirty_count(std::size_t* dirty
             }
         }
         if (record.valid && (family == "dialogues" || family == "scenes")) {
+            if (family == "dialogues") {
+                const auto metadata = validate_dialogue_window_metadata(record.normalized_json,
+                                                                        state.normalized_json);
+                state.valid &= metadata.accepted;
+                for (auto diagnostic : metadata.diagnostics) {
+                    diagnostic.path = "/" + owner + diagnostic.path;
+                    state.diagnostics.push_back(std::move(diagnostic));
+                }
+            }
             const auto entrypoint = validate_dialogue_scene_entrypoint(
                 family, record.normalized_json, state.normalized_json);
             state.valid &= entrypoint.accepted;
