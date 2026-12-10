@@ -1020,6 +1020,41 @@ describe('ProjectSettingsEditor', () => {
     expect(screen.queryByText('Stateful UI')).not.toBeInTheDocument();
   });
 
+  it('authors ordered Session Stages through the Project Settings Save owner', async () => {
+    const next = project();
+    next.stages.overlay = {
+      id: 'overlay',
+      label: 'Overlay',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+    };
+    admitNativeRendererCommandFixture(next);
+    render(<ProjectSettingsEditor tab={tab} />);
+    selectProjectSettingsCategory('Runtime');
+    const add = screen.getByRole('button', { name: 'Add Session Stage' });
+    fireEvent.click(add);
+    const mounts = () => (useProjectStore.getState().document as typeof next).sessionStages;
+    await waitFor(() => expect(mounts()?.[0]?.stage.$ref.id).toBe('overlay'));
+    fireEvent.click(add);
+    await waitFor(() =>
+      expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay', 'overlay-2']),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Move overlay-2 up' }));
+    await waitFor(() =>
+      expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay-2', 'overlay']),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay', 'overlay-2']);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay-2', 'overlay']);
+    expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
+      'project:settings',
+    );
+  });
+
   it('updates runtime defaults, title screen, and icon settings', async () => {
     admitNativeRendererCommandFixture(project());
     render(<ProjectSettingsEditor tab={tab} />);

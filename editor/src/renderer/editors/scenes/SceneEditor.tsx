@@ -3,6 +3,12 @@ import {
   SemanticNumberInput,
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
+import {
+  SceneActivityFields,
+  SceneStageMountFields,
+  configureActivityStep,
+} from './SceneStageFields';
+import { activityStages } from '../stages/stage-activity-contract';
 import { RecursiveConditionEditor } from '@/components/conditions/ConditionEditor';
 import {
   GameplayCommandListEditor,
@@ -395,8 +401,21 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       { ...data, events: data.events.map((step) => (step.id === next.id ? next : step)) },
       'Update scene step',
     );
-  const stepForProject = (type: SceneStepType, label?: string): SceneStepData | null => {
+  const stepForProject = (
+    type: SceneStepType,
+    label?: string,
+    id?: string,
+  ): SceneStepData | null => {
     const step = defaultSceneStep(type, label) as SceneStepData;
+    if (id) step.id = id;
+    if (step.type === 'mount-stage') {
+      const id = Object.keys(project.stages)[0];
+      return id ? { ...step, stage: { $ref: { collection: 'stages', id } } } : null;
+    }
+    if (step.type === 'run-stage-activity') {
+      const id = Object.keys(activityStages(project))[0];
+      return id ? configureActivityStep(step, id, project, data) : null;
+    }
     if (step.type === 'actor-cue') {
       const id = Object.keys(project.characters)[0];
       return id ? { ...step, character: sceneCharacterRef(id) } : null;
@@ -479,13 +498,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   };
   const changeType = (type: SceneStepType) => {
     if (!selected) return;
-    const created = stepForProject(type, selected.label);
+    const created = stepForProject(type, selected.label, selected.id);
     if (!created) return;
     const next = { ...created, id: selected.id } as SceneStepData;
     replaceStep(next);
   };
   const addStep = (type: SceneStepType) => {
-    const created = stepForProject(type, title(type));
+    const created = stepForProject(type, title(type), uniqueId(data.events, type));
     if (!created) return;
     const step = { ...created, id: uniqueId(data.events, type) } as SceneStepData;
     commit({ ...data, events: [...data.events, step] }, 'Add scene event');
@@ -535,6 +554,21 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             ...branch,
             targetStepId: branch.targetStepId === previousId ? nextId : branch.targetStepId,
           })),
+        };
+      if (renamed.type === 'run-stage-activity')
+        return {
+          ...renamed,
+          outcomes: Object.fromEntries(
+            Object.entries(renamed.outcomes).map(([name, branch]) => [
+              name,
+              {
+                ...branch,
+                targetStepId: branch.targetStepId === previousId ? nextId : branch.targetStepId,
+              },
+            ]),
+          ),
+          ...(renamed.onCancel === previousId ? { onCancel: nextId } : {}),
+          ...(renamed.onFault === previousId ? { onFault: nextId } : {}),
         };
       if (renamed.type === 'choice')
         return {
@@ -622,7 +656,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               {sceneStepTypeValues.map((type) => (
-                <DropdownMenuItem key={type} onClick={() => addStep(type as SceneStepType)}>
+                <DropdownMenuItem
+                  key={type}
+                  disabled={
+                    type === 'run-stage-activity'
+                      ? !Object.keys(activityStages(project)).length
+                      : type === 'mount-stage' && !Object.keys(project.stages).length
+                  }
+                  onClick={() => addStep(type as SceneStepType)}
+                >
                   Add {title(type)}
                 </DropdownMenuItem>
               ))}
@@ -1185,7 +1227,15 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 onValueChange={(value) => changeType(value as SceneStepType)}
               >
                 {sceneStepTypeValues.map((type) => (
-                  <SelectItem key={type} value={type}>
+                  <SelectItem
+                    key={type}
+                    value={type}
+                    disabled={
+                      type === 'run-stage-activity'
+                        ? !Object.keys(activityStages(project)).length
+                        : type === 'mount-stage' && !Object.keys(project.stages).length
+                    }
+                  >
                     {title(type)}
                   </SelectItem>
                 ))}
@@ -1329,6 +1379,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   )}
                 </Select>
               </Label>
+            )}
+            {selected.type === 'run-stage-activity' && (
+              <SceneActivityFields
+                step={selected}
+                scene={data}
+                project={project}
+                onChange={replaceStep}
+              />
+            )}
+            {(selected.type === 'mount-stage' || selected.type === 'unmount-stage') && (
+              <SceneStageMountFields step={selected} project={project} onChange={replaceStep} />
             )}
             {selected.type === 'set-background' && (
               <>

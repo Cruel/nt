@@ -100,6 +100,15 @@ Controller API authority. Controller-bearing Compositions cannot be transient sp
 targets. The authored attachment and its derived resource evidence participate in the
 compiled Save Contract without adding fields to Controller-free Projects.
 
+In the Stage and Composition editors, select an authored node in Edit mode to add or
+remove its Controller attachment, choose and open its Script Module, configure its clock,
+fixed step, escape behavior and transient-node cap, and manage the seven explicit
+dependency families. The Activity Contract editor is available only for a Stage-owned
+node when that Stage has no other primary Activity Controller. Input and payload type
+domains are edited from their declarations; cancellation and cancel-activity escape
+behavior are coordinated in one node-owned command. Changes target the exact authored
+attachment, not a private expanded Composition occurrence.
+
 The pure Motion Track evaluator in `core/motion_track.hpp` accepts absolute integer
 milliseconds (`evaluate_motion_track`) or continuous floating-point milliseconds
 (`evaluate_motion_track_at`) and produces typed channels without touching clocks, gameplay state,

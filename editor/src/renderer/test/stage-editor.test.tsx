@@ -275,6 +275,46 @@ describe('Stage editor viewport command boundary', () => {
     });
   }
 
+  it('authors a Controller and single Stage Activity contract through native commands', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    project.scripts = {};
+    project.bootstrapModule = { $ref: { collection: 'scripts', id: 'controller' } };
+    project.scripts.controller = {
+      id: 'controller',
+      label: 'Controller script',
+      data: { kind: 'script-module', source: { kind: 'inline-lua', source: 'return {}' } },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const add = screen.getByRole('button', { name: 'Add Controller' });
+    expect(add).toBeEnabled();
+    fireEvent.click(add);
+    const read = () =>
+      useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.controller;
+    await waitFor(() => expect(read()?.script.$ref.id).toBe('controller'));
+    fireEvent.click(screen.getByRole('switch', { name: 'Activity contract' }));
+    await waitFor(() => expect(read()?.activityContract?.outcomes).toEqual({ complete: {} }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Allow cancel' }));
+    await waitFor(() => expect(read()?.activityContract?.allowCancel).toBe(true));
+    fireEvent.change(screen.getByLabelText('New input name'), { target: { value: 'enabled' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add input' }));
+    await waitFor(() =>
+      expect(read()?.activityContract?.inputs).toEqual({ enabled: { type: 'boolean' } }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(read()?.activityContract?.inputs).toBeUndefined();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(read()?.activityContract?.inputs).toEqual({ enabled: { type: 'boolean' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Controller' }));
+    await waitFor(() => expect(read()).toBeUndefined());
+  });
+
   it('links to the Rooms mounting the Stage', () => {
     const project = structuredClone(useProjectStore.getState().admittedProject!);
     project.rooms.foyer = {

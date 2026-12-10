@@ -1,3 +1,4 @@
+import { SessionStagesEditor } from './SessionStagesEditor';
 import { listComfyUiWorkflowLibrary } from '@/comfyui/comfyui-service';
 import { PackagedReactInputBaseline } from '@/benchmarks/PackagedReactInputBaseline';
 import { projectEdits } from '@/commands/project-editing';
@@ -255,6 +256,7 @@ function projectSettingsCategoryForTarget(targetId: string): ProjectSettingsCate
     return 'general';
   if (
     targetId.startsWith('projectSettings.runtime') ||
+    targetId.startsWith('projectSettings.sessionStages') ||
     targetId.startsWith('projectSettings.field.systemLayout') ||
     targetId === PROJECT_SETTINGS_FIELD_ANCHORS['/typography/defaultFontFamily']
   )
@@ -2018,6 +2020,7 @@ export function ProjectSettingsEditor({ tab }: WorkbenchEditorProps) {
               </div>
             </CardContent>
           </Card>
+          <SessionStagesEditor project={project} />
           <Card data-workbench-anchor="projectSettings.undefinedInteraction">
             <CardHeader>
               <CardTitle>Undefined Interaction Behavior</CardTitle>

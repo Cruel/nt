@@ -379,6 +379,10 @@
       "onSelect": 3,
       "onValueChange": 1
     },
+    "project/SessionStagesEditor.tsx": {
+      "onClick": 4,
+      "onValue": 3
+    },
     "project/TagsEditor.tsx": {
       "onClick": 1,
       "onValueChange": 1
@@ -442,11 +446,16 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 64,
+      "onChange": 66,
       "onCheckedChange": 15,
       "onClick": 22,
       "onCommit": 5,
       "onValueChange": 68
+    },
+    "scenes/SceneStageFields.tsx": {
+      "onClick": 1,
+      "onValue": 10,
+      "onValueChange": 6
     },
     "scripts/ScriptModuleEditor.tsx": {
       "onChange": 2,
@@ -508,15 +517,30 @@
       "onChange": 15,
       "onClick": 6
     },
+    "stages/StageControllerInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onCheckedChange": 5,
+      "onClick": 8,
+      "onValue": 6,
+      "onValueChange": 6
+    },
     "stages/StageEditor.tsx": {
       "onChange": 6,
       "onClick": 14,
-      "onError": 4,
+      "onCommit": 1,
+      "onError": 5,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
       "onSelection": 1,
       "onValue": 1
+    },
+    "stages/StageMountFields.tsx": {
+      "onBlur": 3,
+      "onCheckedChange": 3,
+      "onValue": 1,
+      "onValueChange": 2
     },
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,

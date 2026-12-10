@@ -202,6 +202,8 @@ export function resolveProjectDiagnosticTarget(
   const [collection, id, scope, field] = segments;
   const settingsTab = buildProjectSettingsTab();
 
+  if (collection === 'sessionStages') return target(settingsTab, 'projectSettings.sessionStages');
+
   if (collection === 'entrypoint') {
     return fieldTarget(settingsTab, 'projectSettings.field.entrypoint');
   }

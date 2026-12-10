@@ -17,6 +17,7 @@ export const PROJECT_SETTINGS_OWNED_PATHS: JsonPointer[] = [
   '/undefinedInteractionProgram',
   '/entrypoint',
   '/prefetchHints',
+  '/sessionStages',
   '/export/assetMemoryPolicies',
 ];
 

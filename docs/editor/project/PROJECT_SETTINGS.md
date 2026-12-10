@@ -38,6 +38,12 @@ Project Settings edits the authoring project document through undoable command-b
 does not write editor preferences, runtime user settings, or game progress. Editor preferences remain
 in the Electron `noveltea-preferences` store; runtime user settings and typed saves use their separate
 C++ versioned contracts.
+Runtime → Session Stages edits the ordered `/sessionStages` manifest list. Each
+entry has a unique slot, standalone Stage, optional order and viewport bounds,
+visibility, input admission and modal-activity policy. Moving a row changes the
+equal-order tie break without changing its slot. Each list operation is a separate
+undoable Project Settings command and uses the same scoped autosave owner.
+
 The Project owns one canonical Inventory (`inventory`, displayed as `Inventory`). Project Settings
 authors its starting contents directly: adding an Interactable creates an exact declared Interactable
 Instance located in that Inventory, stackable Definitions expose an initial quantity, and removing a

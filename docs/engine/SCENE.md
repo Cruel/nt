@@ -42,6 +42,16 @@ and, for scalar payloads, an optional `payloadProperty` Global Property referenc
 is required when cancellation is allowed; `onFault` is optional. An optional normalized `bounds`
 rectangle specifies the activity viewport. The activity is not a skippable wait.
 
+The Scene editor filters the Activity Stage selector to Stages with exactly one
+Activity contract and exposes compatible literal, Global Property, and Scene-input
+sources. Outcome targets and cancel/fault targets select enabled runtime Events (not
+editor-only Comments). A contract change is reconciled explicitly with **Sync Activity
+contract**. A newly configured branch prefers the next enabled runtime Event; if no
+such Event exists, the author must select a continuation instead of implicitly looping.
+The Mount Stage and Unmount Stage event editors expose the owner and slot; Mount Stage
+also exposes Stage, order, normalized viewport bounds, visibility, input admission and
+modal-activity policy. All are Scene-owned undoable edits.
+
 The primary Controller receives evaluated inputs in `on_mount(ctx, inputs)` and can
 read them again through `ctx.inputs`. Only that Controller may settle the invocation
 with `ctx:finish(outcome, payload)` or `ctx:cancel()`. Settlement is buffered until

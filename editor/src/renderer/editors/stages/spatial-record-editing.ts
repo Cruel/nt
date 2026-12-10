@@ -1,4 +1,5 @@
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
+import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
 import { useCommandStore } from '@/commands/command-store';
 import type { CanvasDropRecord } from '../../../shared/preview-protocol';
 import { useProjectStore } from '@/project/project-store';
@@ -182,6 +183,52 @@ export function commitSpatialNodes(
       },
       toJsonValue(edit(record.data.nodes)),
     );
+  });
+}
+
+/** A Controller edit owns exactly the attachment; unchanged siblings and
+ * normalized shorthand references are not written back to sparse YAML. */
+export function commitSpatialController(
+  collection: 'stages' | 'compositions',
+  id: string,
+  nodePath: readonly string[],
+  before: StageNodeData['controller'],
+  after: StageNodeData['controller'],
+  label: string,
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, collection, id);
+    if (latest.projectInstanceId !== projectId || !owner || !nodePath.length)
+      throw new Error('Controller owner no longer exists.');
+    let nodes = owner.record.data.nodes;
+    const pathParts = [...owner.dataPath, 'nodes'];
+    let node: StageNodeData | undefined;
+    for (const [depth, nodeId] of nodePath.entries()) {
+      const index = nodes.findIndex((item) => item.id === nodeId);
+      if (index < 0) throw new Error('Controller node no longer exists.');
+      node = nodes[index]!;
+      pathParts.push(String(index));
+      if (depth + 1 < nodePath.length) pathParts.push('children');
+      nodes = node.children ?? [];
+    }
+    if (!node || !jsonValuesEqual(toJsonValue(node.controller), toJsonValue(before)))
+      throw new Error('Controller attachment changed before the edit was applied.');
+    const path = buildJsonPointer([...pathParts, 'controller']);
+    const patches =
+      after === undefined
+        ? [{ op: 'remove' as const, path }]
+        : before === undefined
+          ? [{ op: 'add' as const, path, value: toJsonValue(after) }]
+          : nativeFieldJsonPatches(toJsonValue(before), toJsonValue(after), path);
+    return {
+      type: 'project.applyPatch',
+      label,
+      payload: patches,
+      originSaveUnitId: owner.saveUnitId,
+      persistencePolicy: 'manual-save' as const,
+    };
   });
 }
 

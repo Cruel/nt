@@ -28,11 +28,14 @@ import {
   expandedInlineStage,
   commitMountedCompositionInput,
   commitSpatialNodes,
+  commitSpatialController,
   editSpatialChildren,
 } from './spatial-record-editing';
 import { StageTextInspector } from './StageTextInspector';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
 import { StageAttachmentInspector } from './StageAttachmentInspector';
+import { StageControllerInspector } from './StageControllerInspector';
+import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
@@ -1084,6 +1087,32 @@ export function StageEditor({
                       .catch((reason: unknown) =>
                         setError(reason instanceof Error ? reason.message : String(reason)),
                       );
+                  }}
+                />
+              )}
+              {!selection.compositionId && project && (
+                <StageControllerInspector
+                  key={`controller:${selection.key}`}
+                  value={selection.node.controller}
+                  project={project}
+                  allowActivity={
+                    !composition && stageActivityContracts(stage.data.nodes).length === 0
+                  }
+                  disabled={!edit || selectedKeys.length !== 1}
+                  onError={setError}
+                  onCommit={async (controller) => {
+                    const path = JSON.parse(selection.key) as string[];
+                    const result = await commitSpatialController(
+                      collection,
+                      stageId,
+                      path,
+                      selection.node.controller,
+                      controller,
+                      t('stageController.edit'),
+                    );
+                    if (!result.ok)
+                      setError(result.diagnostics[0]?.message ?? t('stageController.invalid'));
+                    return result.ok;
                   }}
                 />
               )}
