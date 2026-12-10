@@ -3,6 +3,7 @@
 #include "../narrative/catalog.hpp"
 #include "native_cli_paths.hpp"
 #include "native_cli_daemon.hpp"
+#include "native_cli_output.hpp"
 #include "native_cli_agent.hpp"
 #include "native_cli_narrative_coverage.hpp"
 #include "native_cli_narrative_report.hpp"
@@ -159,13 +160,19 @@ Json diagnostic(std::string code, std::string path, std::string message)
     return {{"code", code}, {"severity", "error"}, {"path", path}, {"message", message}};
 }
 
-int emit(Json envelope, bool json, const std::string& message = {})
+int emit(Json envelope, bool json, const std::string& message = {},
+         bool completed_validation = false)
 {
     envelope["protocolVersion"] = 1;
     auto& diagnostics = envelope["diagnostics"];
-    std::sort(diagnostics.begin(), diagnostics.end(), [](const Json& a, const Json& b) {
+    const auto field = [](const Json& item, const char* key) -> std::string_view {
+        const auto found = item.find(key);
+        return found == item.end() ? std::string_view{}
+                                   : std::string_view(found->get_ref<const std::string&>());
+    };
+    std::sort(diagnostics.begin(), diagnostics.end(), [&](const Json& a, const Json& b) {
         for (const auto* key : {"code", "path", "sourceUrl"}) {
-            const auto left = a.value(key, std::string{}), right = b.value(key, std::string{});
+            const auto left = field(a, key), right = field(b, key);
             if (left != right)
                 return left < right;
         }
@@ -174,28 +181,18 @@ int emit(Json envelope, bool json, const std::string& message = {})
             if (left != right)
                 return left < right;
         }
-        return a.value("message", std::string{}) < b.value("message", std::string{});
+        return field(a, "message") < field(b, "message");
     });
+    if (completed_validation)
+        capture_completed_validation(envelope, message);
     if (json) {
         std::cout << envelope.dump() << '\n';
     } else {
-        for (const auto& item : diagnostics) {
-            std::cerr << '[' << item.at("severity").get<std::string>() << "] "
-                      << item.at("code").get<std::string>() << ' '
-                      << item.at("path").get<std::string>();
-            if (item.contains("sourceUrl")) {
-                std::cerr << " (" << item.at("sourceUrl").get<std::string>();
-                if (item.contains("line")) {
-                    std::cerr << ':' << item.at("line");
-                    if (item.contains("column"))
-                        std::cerr << ':' << item.at("column");
-                }
-                std::cerr << ')';
-            }
-            std::cerr << ": " << item.at("message").get<std::string>() << '\n';
-        }
-        if (!message.empty())
-            (envelope.at("success").get<bool>() ? std::cout : std::cerr) << message << '\n';
+        auto [output, errors] = human_diagnostic_output(envelope, message);
+        if (!errors.empty())
+            std::cerr << errors;
+        if (!output.empty())
+            std::cout << output;
     }
     return envelope.at("exitCode").get<int>();
 }
@@ -353,6 +350,14 @@ Json native_request(const Json& request)
 {
     if (const auto pinned = pinned_native_project_request(request))
         return *pinned;
+    // Saved validation uses the same linked native owner. Avoid an entire
+    // intermediate serialization, 16 MiB buffer and JSON parse on that path.
+    // Keep the external ABI and all other command paths unchanged.
+    if (const auto action = request.value("action", std::string{});
+        action == "project-validate" || action == "validation-source-generation-proof" ||
+        action == "project-diagnostic-locations" || action == "entity-inspect" ||
+        action == "entity-usages")
+        return Json(noveltea::tooling::execute_native_project_command(nlohmann::json(request)));
     const auto serialized = request.dump();
     // No length probe or retry: an operation may have committed before its response is read.
     thread_local std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
@@ -1816,7 +1821,7 @@ int inspect(const Arguments& args)
         if (errors.empty())
             errors.push_back(
                 diagnostic(missing ? "authoring.entity.not_found" : "WORKSPACE_SOURCE_READ",
-                           diagnostic_path, malformed ? "Record is malformed." : message));
+                           diagnostic_path, message));
         for (const auto& item : diagnostics)
             errors.push_back(item);
         int code = response.value("exitCode", 0);
@@ -1971,7 +1976,7 @@ int project_read(const Arguments& args, std::string action,
                 return failure(args.json, 70, "NATIVE_PROJECT_VALIDATION_UNAVAILABLE", "/",
                                "Native validation omitted downstream or generation authority.",
                                "Native validation omitted downstream or generation authority.");
-            for (auto item : response.at("downstreamDiagnostics")) {
+            for (auto& item : response.at("downstreamDiagnostics")) {
                 if (item.value("code", std::string{}) == "source.portable")
                     item["code"] = "WORKSPACE_SOURCE_READ";
                 // A downstream compiler can already know the physical source
@@ -2018,30 +2023,50 @@ int project_read(const Arguments& args, std::string action,
                                                .count());
 #endif
             Json paths = Json::array();
-            std::vector<std::size_t> indices;
+            std::map<std::string, std::size_t, std::less<>> path_indices;
+            std::vector<std::pair<std::size_t, std::size_t>> indices;
             for (std::size_t i = 0; i < diagnostics.size(); ++i) {
                 const auto source_url = diagnostics[i].value("sourceUrl", std::string{});
                 if (source_url.empty() ||
                     (!diagnostics[i].contains("line") && source_url.ends_with(".yaml"))) {
-                    indices.push_back(i);
-                    paths.push_back(diagnostics[i].at("path"));
+                    const auto& pointer = diagnostics[i].at("path").get_ref<const std::string&>();
+                    const auto [entry, inserted] = path_indices.try_emplace(pointer, paths.size());
+                    if (inserted)
+                        paths.push_back(pointer);
+                    indices.emplace_back(i, entry->second);
                 }
             }
             if (!indices.empty()) {
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+                const auto locations_started = std::chrono::steady_clock::now();
+#endif
                 const auto locations =
                     native_request({{"action", "project-diagnostic-locations"},
                                     {"projectRoot", root_text},
                                     {"expectedSourceGeneration", response.at("sourceGeneration")},
-                                    {"paths", paths}});
+                                    {"paths", paths},
+                                    {"profileWork", profile_work}});
                 if (!locations.value("ok", false) || !locations.contains("locations") ||
-                    locations.at("locations").size() != indices.size())
+                    locations.at("locations").size() != paths.size())
                     return failure(args.json, 5, "WORKSPACE_REVISION_CONFLICT", "/",
                                    "Project sources changed during diagnostic source lookup.",
                                    "Project sources changed during diagnostic source lookup.");
-                for (std::size_t i = 0; i < indices.size(); ++i)
+                for (const auto& [diagnostic_index, location_index] : indices)
                     for (const auto* field : {"sourceUrl", "line", "column"})
-                        if (locations.at("locations")[i].contains(field))
-                            diagnostics[indices[i]][field] = locations.at("locations")[i].at(field);
+                        if (locations.at("locations")[location_index].contains(field))
+                            diagnostics[diagnostic_index][field] =
+                                locations.at("locations")[location_index].at(field);
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+                if (profile_work) {
+                    auto work = locations.value("work", Json::object());
+                    work["findings"] = indices.size();
+                    work["uniquePaths"] = paths.size();
+                    work["micros"] = std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - locations_started)
+                                         .count();
+                    work_profile["diagnosticLocations"] = std::move(work);
+                }
+#endif
             }
         }
         const bool errors =
@@ -2079,14 +2104,14 @@ int project_read(const Arguments& args, std::string action,
                          : workspace    ? 3
                          : native_error ? 6
                                         : 4},
-            {"diagnostics", diagnostics},
+            {"diagnostics", std::move(diagnostics)},
             {"projectRoot", working_view ? path_text(working_view->original_root) : root_text}};
         if (working_view)
             output["working"] = true;
         if (profile_work && work_profile.is_object())
             output["validationWork"] = std::move(work_profile);
-        return emit(output, args.json,
-                    valid ? "NovelTea validate succeeded." : "NovelTea validate failed.");
+        return emit(std::move(output), args.json,
+                    valid ? "NovelTea validate succeeded." : "NovelTea validate failed.", true);
     }
     if (!response.value("ok", false)) {
         const auto message = response.value("error", std::string("Native Project read failed."));

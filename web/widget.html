@@ -126,6 +126,7 @@
       const navigation=stageNavigation;
       stageNavigation=null;
       if (navigation) {
+        if (navigation.mode==='camera-preview') cameraPreviewInput('cancel');
         const canvas=document.getElementById('canvas');
         if (canvas.hasPointerCapture(navigation.pointerId)) canvas.releasePointerCapture(navigation.pointerId);
       }
@@ -349,6 +350,12 @@
         (Number(event.ctrlKey===true || event.metaKey===true)<<2);
     }
 
+    function cameraPreviewInput(action, point=[0,0], value=0) {
+      return runtimeReady && nativeExportAvailable('noveltea_viewport_camera_preview_input') &&
+        Boolean(Module.ccall('noveltea_viewport_camera_preview_input','number',
+          ['string','number','number','number'],[action,...point,value]));
+    }
+
     function stagePointerDown(event) {
       if (!stageEditConfiguration || !previewActivityActive || !previewActivityVisible) return;
       if (!event.hostPoint) document.getElementById('canvas').focus({ preventScroll: true });
@@ -356,6 +363,13 @@
       event.stopImmediatePropagation();
       stageLastPointer=stagePointer(event);
       if (!stageDrag && !stageNavigation && event.isPrimary) navigateStageCamera('stop-zoom',stageLastPointer);
+      if (!stageDrag && !stageNavigation && event.isPrimary && [0,1,2].includes(event.button) &&
+          cameraPreviewInput('down',stageLastPointer,event.button)) {
+        stageNavigation={pointerId:event.pointerId,point:stageLastPointer,origin:stagePointerOrigin(event),
+          button:event.button,mode:'camera-preview'};
+        if (!event.hostPoint) document.getElementById('canvas').setPointerCapture(event.pointerId);
+        return;
+      }
       const spacePan=stageEditConfiguration.space!=='world-3d' && event.button===0 && (event.spaceKey || stageSpaceDown);
       if (!stageDrag && !stageNavigation && event.isPrimary && (event.button===1||event.button===2||spacePan)) {
         stageNavigation={pointerId:event.pointerId,point:stageLastPointer,
@@ -478,7 +492,8 @@
         traceStageInput(event,stageLastPointer);
         const [x,y]=stageLastPointer;
         const [oldX,oldY]=stageNavigation.point;
-        if (stageNavigation.mode==='marquee') stageMarquee('update',stageLastPointer);
+        if (stageNavigation.mode==='camera-preview') cameraPreviewInput('move',stageLastPointer);
+        else if (stageNavigation.mode==='marquee') stageMarquee('update',stageLastPointer);
         else if (x!==oldX || y!==oldY) navigateStageCamera(stageNavigation.mode,stageNavigation.point,x-oldX,y-oldY);
         stageNavigation.point=stageLastPointer;
         return;
@@ -516,7 +531,8 @@
         if (event.button!==stageNavigation.button) return;
         const point = capturedStagePointer(event, stageNavigation.origin);
         const [oldX,oldY] = stageNavigation.point;
-        if (stageNavigation.mode==='marquee') {
+        if (stageNavigation.mode==='camera-preview') cameraPreviewInput('up',point);
+        else if (stageNavigation.mode==='marquee') {
           const json=stageMarquee('release',point);
           if (json) {
             const paths=JSON.parse(json);
@@ -601,7 +617,7 @@
         return true;
       }
       if (message.kind === 'fly') {
-        if (stageNavigation?.button===2 && Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)) && Math.hypot(...message.delta)<=4.000001)
+        if (stageNavigation?.button===2 && stageNavigation.mode!=='camera-preview' && Array.isArray(message.delta) && message.delta.length === 3 && message.delta.every(v=>Number.isFinite(v)) && Math.hypot(...message.delta)<=4.000001)
           navigateStageCamera('fly',stageNavigation.point,...message.delta);
         return true;
       }
@@ -639,7 +655,7 @@
         return true;
       }
       if (message.kind === 'wheel') {
-        if (!stageDrag && !stageNavigation && Number.isFinite(message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
+        if (!stageDrag && !stageNavigation && Number.isFinite(message.delta) && !cameraPreviewInput('wheel',point,message.delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,message.delta))*.002);
         return true;
       }
       if (!['down','move','up'].includes(message.kind) || !Number.isSafeInteger(message.pointerId) ||
@@ -1264,8 +1280,9 @@ thead, tbody, tfoot {
             stage.id === builtinStageId && ['world-3d', 'canvas-2d'].includes(stage.space) &&
             Array.isArray(stage.nodes) && stage.nodes.every(node =>
               keysOnly(node, stage.space === 'canvas-2d'
-                ? ['id', 'transform', 'camera', 'bounds']
+                ? ['id', 'transform', 'camera', 'bounds', 'visualColor']
                 : ['id', 'transform', 'camera', 'mesh', 'motion', 'composition']) &&
+              (node.visualColor === undefined || (typeof node.visualColor === 'string' && /^#[0-9a-f]{6}$/i.test(node.visualColor))) &&
               (!node.mesh || localMesh(node.mesh)) &&
               (!node.composition || (keysOnly(node.composition, ['kind', 'id']) &&
                 node.composition.kind === 'composition' && node.composition.id === localCompositionId))) &&
@@ -1291,6 +1308,7 @@ thead, tbody, tfoot {
         case 'set-preview-mode':
           return message.mode === 'stage';
         case 'reset-stage-workspace-camera':
+        case 'set-stage-camera-preview':
         case 'set-stage-viewport-style':
         case 'finish-stage-viewport-drag':
         case 'clear-stage-viewport-overlays':
@@ -2509,6 +2527,15 @@ thead, tbody, tfoot {
         } else if (message.type === 'set-stage-viewport-edit') {
           setStageEditConfiguration(message.configuration);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        } else if (message.type === 'set-stage-camera-preview') {
+          const p=message.preferences;
+          const edges=['top','bottom','left','right'];
+          if (p !== null && (!p || !Number.isFinite(p.size) || p.size<15 || p.size>50 ||
+              !edges.includes(p.edge) || !Number.isFinite(p.offset) || p.offset<0 || p.offset>1))
+            throw new Error('Invalid camera preview preferences.');
+          completeNativeCommand(message, 'noveltea_viewport_camera_preview', 'number',
+            ['number','number','number','number'],
+            p ? [1,p.size,edges.indexOf(p.edge),p.offset] : [0,0,0,0], 'Camera preview rejected.');
         } else if (message.type === 'set-stage-viewport-style') {
           const validStyle=style=>{
             const within=(key,min,max)=>typeof style?.[key]==='number' &&
@@ -2614,7 +2641,7 @@ thead, tbody, tfoot {
       if (!stageEditConfiguration || stageEditConfiguration.hostInput || !previewActivityActive || !previewActivityVisible || event.isComposing) return;
       const key=event.key.toLowerCase();
       const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
-      if (stageNavigation?.button===2 && stageEditConfiguration.space!=='canvas-2d' &&
+      if (stageNavigation?.button===2 && stageNavigation.mode!=='camera-preview' && stageEditConfiguration.space!=='canvas-2d' &&
           (Object.hasOwn(stageFlySteps,key) || key==='shift')) {
         stop();
         stageFlyBoost=event.shiftKey || key==='shift';
@@ -2664,7 +2691,8 @@ thead, tbody, tfoot {
       event.stopImmediatePropagation();
       if (stageDrag || stageNavigation) return;
       const unit=event.deltaMode===1?16:event.deltaMode===2?window.innerHeight:1;
-      navigateStageCamera('zoom',stagePointer(event),0,0,-Math.max(-300,Math.min(300,event.deltaY*unit))*.002);
+      const point=stagePointer(event), delta=event.deltaY*unit;
+      if (!cameraPreviewInput('wheel',point,delta)) navigateStageCamera('zoom',point,0,0,-Math.max(-300,Math.min(300,delta))*.002);
     },{capture:true,passive:false});
     window.addEventListener('contextmenu',(event)=>{
       if (stageEditConfiguration) event.preventDefault();
@@ -2691,6 +2719,11 @@ thead, tbody, tfoot {
     }
 
     globalThis.NovelTeaPreviewBridge = {
+      cameraPreviewPreferences(preferences) {
+        const config = stageEditConfiguration;
+        if (config && config.ownerKind !== 'room-preview') send({version:protocolVersion,type:'stage-camera-preview-preferences',
+          configurationId:config.configurationId, routeId:config.routeId, preferences});
+      },
       send,
       setPort(nextPort) {
         if (port) {

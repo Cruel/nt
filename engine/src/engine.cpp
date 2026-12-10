@@ -2922,6 +2922,128 @@ void Engine::Impl::finish_frame_timing_sample()
     m_fps_sample_start_counter = now;
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+void Engine::Impl::draw_focused_camera_preview()
+{
+    if (!m_camera_preview || !focused_stage_edit_active() ||
+        m_renderer.screenshot_capture_frame_active()) {
+        m_camera_preview_surfaces.clear();
+        return;
+    }
+    const auto* frame = m_focused_stage.frame();
+    if (!frame)
+        return;
+    const auto reference = m_presentation_settings.reference.size;
+    const Size authored{static_cast<float>(reference.width), static_cast<float>(reference.height)};
+    const auto inset = *m_camera_preview;
+    const auto raster_extent =
+        m_camera_preview_raster_extent.value_or(Size{inset.width, inset.height});
+    const auto& workspace = m_presentation.reference.size;
+    std::size_t slot = 0;
+    const auto allocate = [&](Rect rect, bool depth) -> RenderSurfaceLease {
+        const Size size{rect.width / authored.width * raster_extent.width * workspace.width,
+                        rect.height / authored.height * raster_extent.height * workspace.height};
+        if (slot < m_camera_preview_surfaces.size()) {
+            const auto& entry = m_camera_preview_surfaces[slot];
+            if (entry.size == size && entry.depth == depth) {
+                ++slot;
+                return entry.lease;
+            }
+            m_camera_preview_surfaces.resize(slot);
+        }
+        auto surface = m_renderer.allocate_stage_surface({0, 0, size.width, size.height}, depth);
+        if (!surface)
+            return {};
+        m_camera_preview_surfaces.push_back({size, depth, surface.value()});
+        ++slot;
+        return surface.value();
+    };
+    const auto& sample = m_focused_stage_samples;
+    const bool current = sample && sample->generation == m_focused_stage.generation();
+    auto rendered = m_focused_stage.sample_disposable(
+        *frame, current ? sample->transforms : core::StageTransformSamples{}, {},
+        current ? sample->bounds : core::StageBoundsSamples{}, authored, allocate);
+    if (!rendered)
+        return;
+    m_camera_preview_surfaces.resize(slot);
+    auto& outputs = rendered.value().outputs;
+    std::erase_if(outputs, [](const auto& output) { return bool(output.surface); });
+    auto plan = make_stage_draw_plan(outputs, authored);
+    // Offscreen authored producers are already submitted by the workspace.
+    // Only the independent screen-camera and flatten producers are added.
+    if (!plan.surfaces.empty() && !m_renderer.draw_stage_surface_passes(plan.surfaces))
+        return;
+    const Rect full{0, 0, authored.width, authored.height};
+    QuadBatch background;
+    background.draw_colored_quad(full, {.125f, .141f, .173f, 1});
+    m_renderer.draw_editor_camera_preview(background, full, inset, authored);
+    for (const auto& output : plan.outputs)
+        m_renderer.draw_editor_camera_preview(output.world, output.viewport, inset, authored);
+    for (const auto& overlay : plan.overlays)
+        m_renderer.draw_editor_camera_preview(overlay.batch, full, inset, authored);
+    for (const auto& output : plan.outputs)
+        m_renderer.draw_editor_camera_preview(output.underlay, output.viewport, inset, authored);
+    m_renderer.draw_editor_camera_preview_border(inset, authored);
+}
+
+bool Engine::Impl::sync_focused_workspace_presentation(bool edit)
+{
+    auto metrics = make_presentation_metrics(m_platform.surface(), m_presentation_settings);
+    if (!metrics)
+        return false;
+    auto& next = *metrics.value_if();
+    if (edit) {
+        // Preserve a uniform reference-space scale at the original contain fit,
+        // but extend its coordinate domain across the entire workspace.
+        const auto& fitted = next.viewport.host_logical_rect;
+        const auto logical = next.host.logical_size;
+        const auto reference = next.reference.size;
+        const double scale =
+            std::max(std::min(static_cast<double>(fitted.width) / reference.width,
+                              static_cast<double>(fitted.height) / reference.height),
+                     static_cast<double>(std::max(logical.width, logical.height)) / 10000.0);
+        next.reference.size = {std::max(1, static_cast<int>(std::lround(logical.width / scale))),
+                               std::max(1, static_cast<int>(std::lround(logical.height / scale)))};
+        next.viewport.reference_size = next.reference.size;
+        next.viewport.host_logical_rect = {0, 0, logical.width, logical.height};
+        const auto framebuffer = next.host.framebuffer_size;
+        next.viewport.host_framebuffer_rect = {0, 0, framebuffer.width, framebuffer.height};
+        next.ui_raster.size = framebuffer;
+        next.world_raster.size = resolve_world_raster_size(
+            framebuffer, next.reference.size, m_presentation_settings.world_raster_policy);
+    }
+    const auto previous = m_presentation;
+    const bool metrics_changed = previous != next;
+    if (metrics_changed) {
+        m_presentation = next;
+        m_renderer.resize(m_presentation);
+    }
+    const Size viewport{static_cast<float>(next.reference.size.width),
+                        static_cast<float>(next.reference.size.height)};
+    auto resized = m_focused_stage.resize(
+        viewport, metrics_changed,
+        [this](const RealizedStageFrame& frame) {
+            return admit_focused_stage(frame, false, m_focused_stage);
+        },
+        true, edit);
+    if (!resized) {
+        append_runtime_diagnostics(std::move(resized).error());
+        if (metrics_changed) {
+            m_presentation = previous;
+            m_renderer.resize(m_presentation);
+        }
+        return false;
+    }
+    if (metrics_changed) {
+        m_runtime_ui.cancel_layout_surface_pointer();
+        m_runtime_ui.resize(m_presentation);
+    }
+    if (metrics_changed || *resized.value_if())
+        m_focused_stage_sampled_frame.reset();
+    return true;
+}
+#endif
+
 void Engine::Impl::resize(const HostSurfaceMetrics& surface) { resize_host(surface); }
 
 void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
@@ -2940,6 +3062,13 @@ void Engine::Impl::resize_host(const HostSurfaceMetrics& surface)
     const auto lifecycle_before_resize = m_game_host.lifecycle_state();
 
     m_platform.set_surface_metrics(sanitized);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (focused_stage_edit_active()) {
+        if (!sync_focused_workspace_presentation(true))
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[presentation] workspace resize rejected");
+        return;
+    }
+#endif
     auto presentation = make_presentation_metrics(sanitized, m_presentation_settings);
     if (!presentation) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[presentation] resize rejected: %s",
@@ -4481,7 +4610,7 @@ void Engine::Impl::render()
         clocks,
         !m_static_focused_preview &&
             (!pointer_stage || pointer_stage->layout_surfaces.empty() || !m_panel_host_pointer));
-    if (m_stage_resize_pending)
+    if (m_stage_resize_pending && !focused_stage_edit_active())
         resize_stage_presentation();
     // UI updates can enqueue presentation work before this frame chooses its render passes.
     (void)m_game_host.flush_runtime_presentation();
@@ -4934,6 +5063,9 @@ void Engine::Impl::render()
         m_renderer.draw_active_text(m_runtime_ui.active_text_render_snapshot());
     }
     m_renderer.composite_postprocess_surface(PostprocessScope::FullGameViewport);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    draw_focused_camera_preview();
+#endif
     if (m_game_host.runtime_presentation().mandatory_asset_overlay_visible()) {
         m_renderer.draw_fullscreen_color(Color{0.0f, 0.0f, 0.0f, 0.78f});
         if (const auto* progress = m_game_host.runtime_presentation().mandatory_asset_progress()) {
@@ -5871,6 +6003,10 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation || lease_id.empty() || !draw)
         return false;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (!engine.m_impl->sync_focused_workspace_presentation(true))
+        return false;
+#endif
     auto& registered = engine.m_impl->m_focused_stage_overlay;
     if (registered && registered->project_instance_id == view->project_instance_id &&
         registered->record_id == view->record_id && registered->lease_id == lease_id) {
@@ -5906,9 +6042,67 @@ bool Engine::Impl::focused_stage_edit_active() const noexcept
            owner.kind == host::FocusedContentKind::Stage && !owner.room_adapter;
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool EngineTooling::set_focused_camera_preview(Engine& engine, std::optional<Rect> inset,
+                                               std::optional<Size> raster_extent)
+{
+    if (inset && (!std::isfinite(inset->x) || !std::isfinite(inset->y) ||
+                  !std::isfinite(inset->width) || !std::isfinite(inset->height) || inset->x < 0 ||
+                  inset->y < 0 || inset->width <= 0 || inset->height <= 0 ||
+                  inset->x + inset->width > 1.001f || inset->y + inset->height > 1.001f))
+        return false;
+    if (raster_extent &&
+        (!std::isfinite(raster_extent->width) || !std::isfinite(raster_extent->height) ||
+         raster_extent->width <= 0 || raster_extent->height <= 0 || raster_extent->width > 1 ||
+         raster_extent->height > 1))
+        return false;
+    engine.m_impl->m_camera_preview = inset;
+    engine.m_impl->m_camera_preview_raster_extent = inset ? raster_extent : std::nullopt;
+    if (!inset)
+        engine.m_impl->m_camera_preview_surfaces.clear();
+    return true;
+}
+
+std::optional<EngineTooling::CameraPreviewMetrics>
+EngineTooling::focused_camera_preview_metrics(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    if (!impl.focused_stage_edit_active())
+        return std::nullopt;
+    const auto& logical = impl.m_presentation.viewport.host_logical_rect;
+    const auto& reference = impl.m_presentation_settings.reference.size;
+    if (logical.width <= 0 || logical.height <= 0 || reference.width <= 0 || reference.height <= 0)
+        return std::nullopt;
+    return CameraPreviewMetrics{{float(logical.width), float(logical.height)},
+                                {float(reference.width), float(reference.height)}};
+}
+
+std::optional<Rect> EngineTooling::focused_camera_preview(const Engine& engine)
+{
+    const auto& impl = *engine.m_impl;
+    return impl.focused_stage_edit_active() ? impl.m_camera_preview : std::nullopt;
+}
+#endif
+
 void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
 {
-    engine.m_impl->m_focused_stage_overlay.reset();
+    auto& impl = *engine.m_impl;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    const bool was_edit = impl.m_focused_stage_overlay.has_value();
+#endif
+    impl.m_focused_stage_overlay.reset();
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (was_edit) {
+        impl.m_camera_preview.reset();
+        impl.m_camera_preview_raster_extent.reset();
+        impl.m_camera_preview_surfaces.clear();
+        impl.m_focused_stage_samples.reset();
+        impl.m_focused_stage_sampled_frame.reset();
+        if (!impl.sync_focused_workspace_presentation(false))
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[presentation] Preview framing restore rejected");
+    }
+#endif
 }
 
 const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engine& engine)

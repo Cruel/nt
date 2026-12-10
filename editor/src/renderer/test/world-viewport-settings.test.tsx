@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { WorldViewportSettings } from '@/components/WorldViewportSettings';
 import { usePreferencesStore } from '@/stores/preferences-store';
+import { DEFAULT_CAMERA_PREVIEW } from '../../shared/camera-preview-preferences';
 
 vi.mock('@/preview/BuiltinViewportPreview', () => ({
   BuiltinViewportPreview: ({
@@ -26,6 +27,7 @@ afterEach(() => {
   vi.useRealTimers();
   usePreferencesStore.getState().resetWorldViewportStyle();
   usePreferencesStore.getState().resetCanvasViewportStyle();
+  usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
 });
 
 it('temporarily reveals the actual hit-region overlay on tolerance changes without toggling the persistent diagnostic', async () => {
@@ -123,4 +125,40 @@ it('edits and resets independent profiles with just one preview', () => {
   expect(size()).toHaveValue('60');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Show hit regions' }));
   expect(screen.getByTestId('preview')).toHaveAttribute('data-hit-regions', 'true');
+});
+
+it('stores camera inset visibility per space but shares size and shortcut', () => {
+  render(<WorldViewportSettings />);
+  const toggle = screen.getByRole('checkbox', { name: 'Show camera preview' });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByRole('slider', { name: /Preview size/ }), {
+    target: { value: '42' },
+  });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Toggle preview shortcut' }), {
+    target: { value: 'c' },
+  });
+  expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+    worldEnabled: true,
+    canvasEnabled: false,
+    size: 42,
+    shortcut: 'c',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Canvas2D' }));
+  expect(screen.getByRole('checkbox', { name: 'Show camera preview' })).not.toBeChecked();
+  expect(screen.getByRole('slider', { name: /Preview size/ })).toHaveValue('42');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show camera preview' }));
+  expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+    canvasEnabled: true,
+    worldEnabled: true,
+    size: 42,
+    shortcut: 'c',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+    canvasEnabled: false,
+    worldEnabled: true,
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'World3D' }));
+  expect(screen.getByRole('checkbox', { name: 'Show camera preview' })).toBeChecked();
 });

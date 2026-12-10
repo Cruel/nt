@@ -30,6 +30,7 @@ struct RoomPatch {
     std::string path;       // RFC 6901 within the Room record, never a filesystem path
     std::string value_json; // required for add/replace, absent for remove
     YamlCommentDisposition comments = YamlCommentDisposition::Keep;
+    bool operator==(const RoomPatch&) const = default;
 };
 
 struct RoomSessionSnapshot {
@@ -161,7 +162,8 @@ private:
     RoomSession(std::filesystem::path path, std::string room_id, std::string source,
                 std::string source_json);
     RoomSessionResult result(bool accepted, std::string error = {}, bool changed = false) const;
-    YamlSourceResult working_yaml_source() const;
+    const YamlSourceResult& working_yaml_source() const;
+    bool has_working_source_changes() const;
     ValidationResult
     validate_source(std::string_view source_json,
                     const std::map<std::string, std::string>* layout_companions = nullptr) const;
@@ -188,6 +190,16 @@ private:
     std::string layout_companion_origin_;
     std::vector<std::string> conflicting_paths_;
     std::vector<ProjectFile> file_inventory_;
+    // The exact projected YAML is independent of unrelated Project edits.
+    // Include the patch decisions, not just the effective JSON: equal values
+    // can deliberately retain/remove different authored comments.
+    struct WorkingYamlCache {
+        std::string disk_revision;
+        std::string working_json;
+        std::vector<RoomPatch> patches;
+        YamlSourceResult result;
+    };
+    mutable std::shared_ptr<const WorkingYamlCache> working_yaml_cache_;
     mutable std::optional<RoomSessionSnapshot> snapshot_cache_;
     // Companion contents and physical Asset membership are the external inputs
     // missing from a YAML-only snapshot revision. Never cache solely by YAML.
@@ -232,6 +244,10 @@ public:
     // against the resident physical observation. An intact watcher fence
     // replaces redundant scans; physical mutations still take the full path.
     RoomSessionSnapshot validate_working_project();
+    // Isolate semantic work on a disposable, independently watched native
+    // owner. Only the serialized authoring owner can adopt its derived caches.
+    std::unique_ptr<ProjectSession> fork_working_validation();
+    bool adopt_working_validation(ProjectSession& fork);
     // Detached, revision-pinned downstream snapshot; no saved publication.
     std::string working_validation_projection(std::uint64_t expected_revision);
     std::vector<Diagnostic> locate_working_diagnostics(std::uint64_t expected_revision,
@@ -511,6 +527,9 @@ public:
     // Reconciliation can read disk contributors when stale localization alone
     // prevents a whole-Project validation proof.
     std::map<std::string, RoomSessionSnapshot> reconciliation_disk_record_snapshots() const;
+    // Only for disk queries immediately following validated source admission.
+    // Returns no evidence if the current revision is not the validated one.
+    const ValidationResult* validated_disk_localization() const;
     RoomSessionResult save(std::string_view disk_revision)
     {
         for (const auto& [owner, record] : records_) {
@@ -566,6 +585,10 @@ public:
         return source_authority_->source_capture_count();
     }
     std::uint64_t source_watch_epoch() const noexcept { return source_authority_->watch_epoch(); }
+    std::uint64_t source_revision_generation() const noexcept
+    {
+        return source_authority_->revision_generation();
+    }
     // The observer's immutable, exactly hashed capture. Diagnostic projections
     // must consume these same bytes, not reopen files after observation.
     const VerifiedProjectSource* verified_observed_source(std::string_view path) const
@@ -674,6 +697,8 @@ private:
     void revoke_clean_validation();
     std::function<bool()> pending_clean_hydration_;
     std::string pending_clean_resident_json_;
+    std::string pending_clean_cache_file_revision_;
+    std::string pending_clean_cache_stage_revision_;
     mutable ValidationWork validation_work_;
     mutable bool validation_view_active_ = false;
     struct ValidationContribution {

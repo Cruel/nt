@@ -791,11 +791,10 @@ canonical_interactable_visible(const StageSnapshot& snapshot,
 
 // The target viewport is in logical pixels; a ViewportOutput maps its normalized
 // rectangle into it. A surface output uses the supplied surface extent directly.
-[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
-evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
-                       Rect target_viewport, const StageDesiredState& desired,
-                       const StageEvaluationSamples& samples,
-                       const StageViewOverride* workspace_view = nullptr);
+[[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics> evaluate_canvas_output(
+    const MountedStage& stage, const StageOutputSnapshot& output, Rect target_viewport,
+    const StageDesiredState& desired, const StageEvaluationSamples& samples,
+    const StageViewOverride* workspace_view = nullptr, bool workspace_viewport = false);
 
 [[nodiscard]] Result<CanvasStageOutputFrame, Diagnostics>
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,

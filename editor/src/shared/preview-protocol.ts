@@ -1,3 +1,7 @@
+import {
+  isCameraPreviewPlacement,
+  type CameraPreviewPlacement,
+} from './camera-preview-preferences';
 import type { PreviewWheelPolicy } from './preview-wheel-routing';
 import {
   appliedPreviewDocumentResultSchema,
@@ -1498,6 +1502,12 @@ export type EditorToPreviewMessage =
     }
   | {
       version: 1;
+      type: 'set-stage-camera-preview';
+      requestId: string;
+      preferences: CameraPreviewPlacement | null;
+    }
+  | {
+      version: 1;
       type: 'finish-stage-viewport-drag';
       requestId: string;
       configurationId: string;
@@ -1529,6 +1539,13 @@ export type EditorToPreviewMessage =
 
 export type PreviewToEditorMessage =
   | StageViewportEvent
+  | {
+      version: 1;
+      type: 'stage-camera-preview-preferences';
+      configurationId: string;
+      routeId: string;
+      preferences: CameraPreviewPlacement;
+    }
   | {
       version: 1;
       type: 'ready';
@@ -3225,6 +3242,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
         (value.fadeHitRegions === undefined || typeof value.fadeHitRegions === 'boolean') &&
         !(value.showHitRegions && value.fadeHitRegions)
       );
+    case 'set-stage-camera-preview':
+      return value.preferences === null || isCameraPreviewPlacement(value.preferences);
     case 'finish-stage-viewport-drag':
       return typeof value.configurationId === 'string' && typeof value.dragId === 'string';
     case 'clear-stage-viewport-overlays':
@@ -3267,6 +3286,14 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-camera-preview-preferences':
+      return (
+        typeof value.configurationId === 'string' &&
+        value.configurationId.length > 0 &&
+        typeof value.routeId === 'string' &&
+        value.routeId.length > 0 &&
+        isCameraPreviewPlacement(value.preferences)
+      );
     case 'stage-viewport-shortcut':
       return (
         typeof value.configurationId === 'string' &&

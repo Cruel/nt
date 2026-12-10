@@ -75,6 +75,8 @@ struct Canvas2D {
     Size reference_size{1920, 1080};
     float zoom = 1;
     float parallax_reference_distance = 1000;
+    // Evaluated editor workspace lens only; never an authored camera field.
+    bool workspace_uniform_scale = false;
     bool operator==(const Canvas2D&) const = default;
 };
 struct Orthographic3D {

@@ -1,10 +1,78 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import { usePreferencesStore } from '@/stores/preferences-store';
+import { DEFAULT_CAMERA_PREVIEW } from '../../shared/camera-preview-preferences';
 import { StageViewportInputSurface } from '@/preview/StageViewportInputSurface';
 import type { EnginePreviewController } from '@/hooks/use-engine-preview';
 import type { StageViewportEditConfig } from '../../shared/preview-protocol';
 
 describe('top-level Stage viewport input capture', () => {
+  it('toggles only the active coordinate space using the shared shortcut', () => {
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+    let config: StageViewportEditConfig = {
+      configurationId: 'camera-toggle',
+      routeId: 'lease-1',
+      projectInstanceId: 'project',
+      recordId: 'stage',
+      revision: 'sha256:' + 'a'.repeat(64),
+      nodePath: [],
+      hostInput: true,
+      space: 'world-3d',
+    };
+    let listener: (() => void) | undefined;
+    const controller = {
+      stageInputConfiguration: () => config,
+      subscribeStageInputConfiguration: (next: () => void) => {
+        listener = next;
+        return () => {
+          listener = undefined;
+        };
+      },
+      sendStageInput: vi.fn(),
+      setStageCameraPreview: vi.fn().mockResolvedValue(undefined),
+    } as unknown as EnginePreviewController;
+    const { unmount } = render(
+      <StageViewportInputSurface
+        controller={controller}
+        routeId="lease-1"
+        visible
+        activate={() => {}}
+      />,
+    );
+    const key = () =>
+      fireEvent.keyDown(screen.getByLabelText('Stage viewport controls'), { key: 'p' });
+    key();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      worldEnabled: true,
+      canvasEnabled: false,
+    });
+    act(() => {
+      config = { ...config, space: 'canvas-2d' };
+      listener?.();
+    });
+    key();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      worldEnabled: true,
+      canvasEnabled: true,
+    });
+    key();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      worldEnabled: true,
+      canvasEnabled: false,
+    });
+    act(() => {
+      config = { ...config, space: 'world-3d' };
+      listener?.();
+    });
+    key();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      worldEnabled: false,
+      canvasEnabled: false,
+    });
+    unmount();
+    usePreferencesStore.getState().setCameraPreview(DEFAULT_CAMERA_PREVIEW);
+  });
+
   it('normalizes document-level motion without grabbing the pointer, forwards camera keys, and cancels on lease loss', () => {
     let config: StageViewportEditConfig | null = {
       configurationId: 'edit-1',

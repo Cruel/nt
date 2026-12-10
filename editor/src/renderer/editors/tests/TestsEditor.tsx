@@ -13,9 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
+import { DiagnosticList, type EditorDiagnosticItem } from '@/diagnostics/DiagnosticList';
 import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { getNativeTestRunReadiness } from '@/project/native-test-readiness';
 import { flushNativeProjectSources } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
@@ -915,8 +914,6 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
   const setStatusMessage = useWorkspaceStore((state) => state.setStatusMessage);
   const lastPlaybackReport = useWorkspaceStore((state) => state.lastPlaybackReport);
   const setBottomPanel = useBottomPanelStore((state) => state.setActivePanelId);
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/tests/${testId}`);
-  const diagnostics = nativeDiagnostics;
   const [readiness, setReadiness] = useState<TestRunReadiness>({
     runnable: false,
     reason: 'not-runnable-invalid-test',
@@ -941,14 +938,10 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
       current = false;
     };
   }, [project, testId]);
-  const diagnosticItems = useMemo(
-    () =>
-      [...diagnostics, ...readiness.diagnostics].map((item) => ({
-        ...item,
-        target: project ? resolveProjectDiagnosticTarget(project, item.path) : null,
-      })),
-    [diagnostics, project, readiness.diagnostics],
-  );
+  const prepareDiagnostic = (item: EditorDiagnosticItem) => ({
+    ...item,
+    target: project && item.path ? resolveProjectDiagnosticTarget(project, item.path) : null,
+  });
 
   useWorkbenchEditorTabState<TestsEditorTabState>(
     tab.id,
@@ -1835,13 +1828,15 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
             </section>
           ) : null}
 
-          <section
-            className="space-y-2 rounded border p-3"
-            data-workbench-anchor="test.diagnostics"
-          >
-            <h3 className="text-sm font-medium">Diagnostics</h3>
-            <DiagnosticList items={diagnosticItems} emptyMessage="No test diagnostics." />
-          </section>
+          {readiness.diagnostics.length > 0 ? (
+            <section
+              className="space-y-2 rounded border p-3"
+              data-workbench-anchor="test.diagnostics"
+            >
+              <h3 className="text-sm font-medium">Run readiness</h3>
+              <DiagnosticList items={readiness.diagnostics} prepareItem={prepareDiagnostic} />
+            </section>
+          ) : null}
         </aside>
       </div>
     </div>

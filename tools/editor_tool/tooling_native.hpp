@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json_fwd.hpp>
+
 #include <string>
 #include <string_view>
 #include <map>
@@ -28,16 +30,19 @@ struct FontCoverageSourceProofs {
     std::map<std::string, Source> project_fonts;
     std::uint64_t watch_epoch = 0;
 };
-[[nodiscard]] NativeOperationResult validate_font_coverage(
-    std::string_view request_json,
-    const std::map<std::string, std::string>* observed_project_revisions,
-    FontCoverageSourceProofs& proofs);
+[[nodiscard]] NativeOperationResult
+validate_font_coverage(std::string_view request_json,
+                       const std::map<std::string, std::string>* observed_project_revisions,
+                       FontCoverageSourceProofs& proofs);
 // Optional same-build ledger data; imported entries must establish fresh physical authority.
 std::string font_coverage_ledger();
 bool restore_font_coverage_ledger(std::string_view snapshot);
 // Fast fail-closed fence for already-certified system font bytes; Linux's
 // inode+parent watches must still match current file metadata.
-bool retained_font_system_sources_current();
+std::uint64_t retained_font_system_sources_generation();
+// In-process typed entrypoint for the native CLI. External callers continue
+// to use the bounded, single-dispatch C JSON ABI.
+[[nodiscard]] nlohmann::json execute_native_project_command(const nlohmann::json& request);
 // Release the short-lived CLI's native Project resident before process-local
 // validation statics begin their C++ teardown.
 void release_native_disk_validation_owner() noexcept;

@@ -4,6 +4,7 @@ import type {
   NativeValidationStatus,
   ToolDiagnostic,
 } from '../../shared/editor-tooling';
+import { jsonValuesEqual } from './json-value';
 import { mergeEditorValidationDiagnostics } from '../diagnostics/validation-diagnostic-merge';
 import { useCommandStore } from '../commands/command-store';
 import { useProjectStore } from './project-store';
@@ -53,6 +54,7 @@ const EMPTY_DIAGNOSTICS: ToolDiagnostic[] = [];
 let requested = '';
 let diagnostics: ToolDiagnostic[] = [];
 let visibleInstance: string | null = null;
+let retainedComplete: { id: string; instance: string; diagnostics: ToolDiagnostic[] } | null = null;
 let validationStatus: NativeValidationStatus = 'superseded';
 let stage1: ToolDiagnostic[] = [];
 let downstream: ToolDiagnostic[] = [];
@@ -160,8 +162,11 @@ function publishStage1(reply: NativeProjectValidationResponse) {
     reply.validationStatus !== 'pending'
   )
     return;
-  stage1 = workingFindings(reply);
-  diagnostics = mergeEditorValidationDiagnostics(stage1, downstream);
+  const nextStage1 = workingFindings(reply);
+  if (visibleInstance !== current.instance || !jsonValuesEqual(stage1, nextStage1)) {
+    stage1 = nextStage1;
+    diagnostics = mergeEditorValidationDiagnostics(stage1, downstream);
+  }
   visibleInstance = current.instance;
   // A null projection is the initial Stage 1 publication, before the settle delay.
   if (reply.projectionId !== null && !checkingTimer && !checking) {
@@ -212,6 +217,7 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
     diagnostics = [];
     downstream = [];
     visibleInstance = null;
+    retainedComplete = null;
   }
   const token = ++generation;
   if (
@@ -227,6 +233,7 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
     pending = null;
     return Promise.resolve(validationStatus);
   }
+  const retained = retainedComplete?.instance === current.instance ? retainedComplete : null;
   pending = Promise.resolve()
     .then(() =>
       window.noveltea.nativeProjectValidate(
@@ -234,6 +241,7 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
         current.revision,
         force,
         current.projection,
+        ...(retained ? [retained.id] : []),
       ),
     )
     .then((reply) => {
@@ -256,24 +264,33 @@ export function refreshNativeProjectDiagnostics(force = false): Promise<NativeVa
       }
       // These findings describe native acknowledged *working* authoring state.
       // They are not evidence that any particular unsaved edit caused the issue.
-      diagnostics = workingFindings(reply);
-      downstream =
-        reply.validationStatus === 'complete'
-          ? diagnostics.filter(
-              (item) =>
-                !stage1.some(
-                  (prior) =>
-                    prior.code === item.code &&
-                    prior.path === item.path &&
-                    prior.severity === item.severity &&
-                    prior.message === item.message,
-                ),
-            )
-          : [];
-      stage1 =
-        reply.validationStatus === 'complete'
-          ? diagnostics.filter((item) => !downstream.includes(item))
-          : diagnostics;
+      if (
+        reply.diagnosticsUnchanged &&
+        (reply.validationStatus !== 'complete' ||
+          !retained ||
+          reply.diagnosticsId !== retained.id ||
+          reply.diagnostics.length !== 0)
+      )
+        throw new Error('Native validation diagnostic identity mismatch.');
+      const nextDiagnostics =
+        reply.diagnosticsUnchanged && retained ? retained.diagnostics : workingFindings(reply);
+      if (!jsonValuesEqual(diagnostics, nextDiagnostics)) diagnostics = nextDiagnostics;
+      if (reply.validationStatus === 'complete') {
+        retainedComplete = reply.diagnosticsId
+          ? { id: reply.diagnosticsId, instance: current.instance, diagnostics }
+          : null;
+        const key = (item: ToolDiagnostic) =>
+          JSON.stringify([item.code, item.path, item.severity, item.message]);
+        const priorKeys = new Set(stage1.map(key));
+        stage1 = [];
+        downstream = [];
+        for (const item of diagnostics) {
+          (priorKeys.has(key(item)) ? stage1 : downstream).push(item);
+        }
+      } else {
+        downstream = [];
+        stage1 = diagnostics;
+      }
       visibleInstance = current.instance;
       validationStatus = reply.validationStatus;
       notify();
@@ -330,6 +347,7 @@ export function useNativeProjectDiagnostics(ownerPath?: string) {
         validationStatus = 'superseded';
         pending = null;
         visibleInstance = null;
+        retainedComplete = null;
         generation++;
       }
     };

@@ -128,6 +128,39 @@ describe('preferences-store', () => {
     );
   });
 
+  it('migrates shared camera visibility and persists separate 2D and 3D flags', async () => {
+    const load = vi.mocked(window.noveltea.loadUserPreferences);
+    const save = vi.mocked(window.noveltea.saveUserPreferences);
+    load.mockResolvedValueOnce({
+      cameraPreview: { enabled: true, size: 40, edge: 'left', offset: 0.25 },
+    });
+    const dispose = await initializeSharedPreferencesPersistence();
+    expect(usePreferencesStore.getState().cameraPreview).toMatchObject({
+      canvasEnabled: true,
+      worldEnabled: true,
+      size: 40,
+      edge: 'left',
+      offset: 0.25,
+    });
+    expect(usePreferencesStore.getState().cameraPreview).not.toHaveProperty('enabled');
+    save.mockClear();
+    usePreferencesStore.getState().setCameraPreview({ canvasEnabled: false });
+    const saved = save.mock.calls.at(-1)![0];
+    expect(saved.cameraPreview).toMatchObject({
+      canvasEnabled: false,
+      worldEnabled: true,
+      size: 40,
+      edge: 'left',
+      offset: 0.25,
+    });
+    dispose();
+    usePreferencesStore.getState().resetToDefaults();
+    load.mockResolvedValueOnce(saved);
+    const disposeReloaded = await initializeSharedPreferencesPersistence();
+    expect(usePreferencesStore.getState().cameraPreview).toEqual(saved.cameraPreview);
+    disposeReloaded();
+  });
+
   it('detects defaults and resets all preferences without clearing the recent project', () => {
     expect(selectEditorPreferencesAreDefaults(usePreferencesStore.getState())).toBe(true);
     usePreferencesStore.getState().setTheme('dark');

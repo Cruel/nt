@@ -1,5 +1,6 @@
 #include "viewport_edit_overlay.hpp"
 #include "viewport_zoom_motion.hpp"
+#include "viewport_camera_preview.hpp"
 
 #include "noveltea/animation/tween_service.hpp"
 #include "noveltea/core/json_access.hpp"
@@ -24,6 +25,9 @@ ViewportEditOverlay overlay;
 std::optional<std::uint64_t> generation;
 std::string result_json;
 core::StageViewOverrides workspace_views;
+// Dolly reference is camera state, not transient wheel-animation state.
+using WorkspaceZoomTargets = std::map<core::StageOccurrenceId, Vec3>;
+WorkspaceZoomTargets workspace_zoom_targets;
 std::string workspace_project, workspace_record, workspace_lease;
 std::optional<core::CompositionId> composition_owner;
 // A lease is input authority, not the identity of a camera. Keep only
@@ -35,6 +39,7 @@ struct RetainedWorkspace {
     std::optional<core::CompositionId> composition;
     std::uint64_t generation;
     core::StageViewOverrides views;
+    WorkspaceZoomTargets zoom_targets;
 };
 std::optional<RetainedWorkspace> retained_workspace;
 struct PendingWorkspaceZoom {
@@ -47,6 +52,48 @@ struct PendingWorkspaceZoom {
     std::chrono::steady_clock::time_point last_sample;
 };
 std::optional<PendingWorkspaceZoom> workspace_zoom;
+
+ViewportCameraPreview camera_preview;
+std::chrono::steady_clock::time_point camera_preview_last_sample;
+
+// Report durable preference edits only, never intermediate geometry.
+// clang-format off
+EM_JS(void, report_camera_preview_preferences, (float size, int edge, float offset), {
+    globalThis.NovelTeaPreviewBridge?.cameraPreviewPreferences?.({size, edge:['top','bottom','left','right'][edge], offset});
+});
+// clang-format on
+void publish_camera_preview_preferences()
+{
+    if (const auto& prefs = camera_preview.preferences())
+        report_camera_preview_preferences(prefs->size, static_cast<int>(prefs->edge),
+                                          prefs->offset);
+}
+void sync_camera_preview()
+{
+    if (!g_engine)
+        return;
+    const auto metrics = EngineTooling::focused_camera_preview_metrics(*g_engine);
+    if (!metrics || !camera_preview.enabled()) {
+        if (EngineTooling::focused_camera_preview(*g_engine))
+            (void)EngineTooling::set_focused_camera_preview(*g_engine, std::nullopt);
+        return;
+    }
+    const auto rect = camera_preview.rect(metrics->viewport, metrics->authored);
+    const auto target = camera_preview.target_rect(metrics->viewport, metrics->authored);
+    (void)EngineTooling::set_focused_camera_preview(*g_engine, rect,
+                                                    Size{target.width, target.height});
+}
+void advance_camera_preview_scale()
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::microseconds>(now - camera_preview_last_sample);
+    camera_preview_last_sample = now;
+    if (!camera_preview.enabled())
+        return;
+    camera_preview.advance(elapsed);
+    sync_camera_preview();
+}
 
 std::optional<core::StageNodeAddress> selected_address;
 std::optional<core::StageNodeKey> hovered_node;
@@ -1068,6 +1115,21 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
     const auto ui =
         output.world ? 1.f : EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
     const float diagnostic = hit_region_opacity();
+    if (!output.world && output.geometry.projection.workspace_uniform_scale) {
+        const auto& canvas = output.geometry;
+        const auto& size = canvas.projection.reference_size;
+        if (const auto view = core::canvas_view_matrix(canvas.projection, canvas.camera_world,
+                                                       canvas.viewport, 0, true)) {
+            const std::array<Vec3, 4> corners{
+                {{0, 0, 0}, {size.width, 0, 0}, {size.width, size.height, 0}, {0, size.height, 0}}};
+            for (std::size_t i = 0; i < corners.size(); ++i) {
+                const auto a = core::transform_point(*view, corners[i]);
+                const auto b = core::transform_point(*view, corners[(i + 1) % corners.size()]);
+                line(batch, {a.x, a.y}, {b.x, b.y}, {.62f, .68f, .76f, .55f}, canvas.viewport,
+                     ui * .5f);
+            }
+        }
+    }
     if (output.world && diagnostic > 0) {
         const auto handles = selected_world_gizmo(*stage, output, frame.ambient_samples.eval);
         const Rect clip = output.geometry.viewport;
@@ -1406,6 +1468,7 @@ void cancel(bool clear_released = false)
                 EngineTooling::clear_focused_stage_samples(*g_engine);
         } else {
             workspace_views.clear();
+            workspace_zoom_targets.clear();
             EngineTooling::clear_focused_stage_samples(*g_engine);
         }
     }
@@ -1493,10 +1556,16 @@ bool update(float x, float y, unsigned modifiers)
 }
 } // namespace
 
-void stop_workspace_zoom() { workspace_zoom.reset(); }
+void stop_workspace_zoom()
+{
+    workspace_zoom.reset();
+    camera_preview.settle();
+    sync_camera_preview();
+}
 
 void advance_workspace_zoom()
 {
+    advance_camera_preview_scale();
     if (!workspace_zoom || !g_engine)
         return;
     const auto view = EngineTooling::focused_stage_view(*g_engine);
@@ -1563,6 +1632,68 @@ using namespace noveltea::editor_preview;
 
 extern "C" {
 
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera_preview(int enabled, float size, int edge,
+                                                          float offset)
+{
+    if (!g_engine || (enabled && (!std::isfinite(size) || size < ViewportCameraPreview::min_size ||
+                                  size > ViewportCameraPreview::max_size || edge < 0 || edge > 3 ||
+                                  !std::isfinite(offset) || offset < 0 || offset > 1)))
+        return 0;
+    if (!enabled) {
+        camera_preview.configure(std::nullopt);
+        (void)EngineTooling::set_focused_camera_preview(*g_engine, std::nullopt);
+        return 1;
+    }
+    if (!EngineTooling::focused_camera_preview_metrics(*g_engine))
+        return 0;
+    camera_preview.configure(
+        CameraPreviewPreferences{size, static_cast<CameraPreviewEdge>(edge), offset});
+    sync_camera_preview();
+    return 1;
+}
+
+// Browser glue only routes native-consumed gestures. All hit-testing, wheel
+// policy, drag state, snapping and motion stay inside the native controller.
+EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera_preview_input(const char* action, float x,
+                                                                float y, float value)
+{
+    if (!g_engine || !action || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(value))
+        return 0;
+    const auto metrics = EngineTooling::focused_camera_preview_metrics(*g_engine);
+    if (!metrics || !camera_preview.enabled())
+        return 0;
+    const std::string_view kind{action};
+    const Vec2 point{x, y};
+    const auto viewport = metrics->viewport, authored = metrics->authored;
+    if (kind == "hit")
+        return camera_preview.hit(point, viewport, authored);
+    if (kind == "down") {
+        if (!camera_preview.begin(point, viewport, authored, value == 0))
+            return 0;
+        sync_camera_preview();
+        return 1;
+    }
+    if (kind == "move") {
+        camera_preview.move(point, viewport, authored);
+    } else if (kind == "up") {
+        const auto before = camera_preview.preferences();
+        if (camera_preview.finish(point, viewport, authored) &&
+            before != camera_preview.preferences())
+            publish_camera_preview_preferences();
+    } else if (kind == "cancel") {
+        camera_preview.cancel();
+    } else if (kind == "wheel") {
+        const auto before = camera_preview.preferences();
+        if (!camera_preview.wheel(point, viewport, authored, value))
+            return 0;
+        if (before != camera_preview.preferences())
+            publish_camera_preview_preferences();
+    } else
+        return 0;
+    sync_camera_preview();
+    return 1;
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_style(const char* style_json, int show_regions)
 {
     if (!g_engine || show_regions < 0 || show_regions > 2)
@@ -1599,9 +1730,13 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
             retained_workspace.reset();
             if (view && view->project_instance_id == workspace_project &&
                 view->record_id == workspace_record && view->composition_owner == composition_owner)
-                retained_workspace = RetainedWorkspace{
-                    workspace_project, workspace_record, composition_owner, view->generation,
-                    EngineTooling::focused_stage_workspace_views(*g_engine)};
+                retained_workspace =
+                    RetainedWorkspace{workspace_project,
+                                      workspace_record,
+                                      composition_owner,
+                                      view->generation,
+                                      EngineTooling::focused_stage_workspace_views(*g_engine),
+                                      workspace_zoom_targets};
         }
         (void)overlay.set_snap_config(std::nullopt);
         composition_owner.reset();
@@ -1618,9 +1753,11 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
         hover_point.reset();
         pivot_edit = false;
         workspace_views.clear();
+        workspace_zoom_targets.clear();
         workspace_project.clear();
         workspace_record.clear();
         workspace_lease.clear();
+        camera_preview.configure(std::nullopt);
         EngineTooling::clear_focused_stage_overlay(*g_engine);
         EngineTooling::clear_focused_stage_samples(*g_engine);
         return 1;
@@ -1661,18 +1798,25 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
                            composition_owner == view->composition_owner;
     const bool same_owner = same_root && workspace_lease == lease;
     core::StageViewOverrides retained_views;
-    if (!same_owner && same_root)
+    WorkspaceZoomTargets retained_targets;
+    if (!same_owner && same_root) {
         retained_views = EngineTooling::focused_stage_workspace_views(*g_engine);
-    else if (!same_owner && retained_workspace && retained_workspace->project == project &&
-             retained_workspace->record == record &&
-             retained_workspace->composition == view->composition_owner &&
-             retained_workspace->generation == view->generation)
+        retained_targets = workspace_zoom_targets;
+    } else if (!same_owner && retained_workspace && retained_workspace->project == project &&
+               retained_workspace->record == record &&
+               retained_workspace->composition == view->composition_owner &&
+               retained_workspace->generation == view->generation) {
         retained_views = std::move(retained_workspace->views);
+        retained_targets = std::move(retained_workspace->zoom_targets);
+    }
     retained_workspace.reset();
     if (!same_owner) {
+        camera_preview.configure(std::nullopt);
+        (void)EngineTooling::set_focused_camera_preview(*g_engine, std::nullopt);
         overlay.clear();
         set_hit_region_visibility(0);
         workspace_views.clear();
+        workspace_zoom_targets.clear();
         EngineTooling::clear_focused_stage_samples(*g_engine);
     } else if (configured_generation != view->generation) {
         // Normal publication uses rebase. A fallback configuration must never
@@ -1689,8 +1833,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     show_grid = grid_enabled != 0;
     if (same_owner)
         workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
-    else
+    else {
         workspace_views = std::move(retained_views);
+        workspace_zoom_targets = std::move(retained_targets);
+    }
     workspace_project = project;
     workspace_record = record;
     workspace_lease = lease;
@@ -1701,6 +1847,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
             return output.geometry.camera == item.first;
         });
     });
+    std::erase_if(workspace_zoom_targets,
+                  [&](const auto& item) { return !workspace_views.contains(item.first); });
     configured_generation = view->generation;
     if (!workspace_views.empty() || !overlay.displayed_samples(view->generation).empty() ||
         !overlay.displayed_bounds_samples(view->generation).empty())
@@ -1784,6 +1932,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_edit_hover(float x, float y, 
     if (!g_engine || !configured_generation || overlay.dragging() || marquee || !std::isfinite(x) ||
         !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1)
         return "default";
+    if (const auto metrics = EngineTooling::focused_camera_preview_metrics(*g_engine);
+        metrics && camera_preview.hit({x, y}, metrics->viewport, metrics->authored))
+        return "grab";
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
     const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
@@ -1994,6 +2145,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
         return 1;
     if (camera_action == "reset") {
         workspace_views.clear();
+        workspace_zoom_targets.clear();
         // Fit is a disposable reference-canvas view, independent of the
         // authored Canvas camera's pan, rotation and zoom.
         if (view->frame)
@@ -2004,6 +2156,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
         return apply_workspace(view->generation) ? 1 : 0;
     }
     if (std::string_view(action) == "frame") {
+        workspace_zoom_targets.clear();
         const auto* frame = EngineTooling::focused_stage_sampled_frame(*g_engine);
         if (!frame || !frame->snapshot)
             return 0;
@@ -2087,12 +2240,25 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
                 const auto motion = WorkspaceZoomMotion::create();
                 if (!motion)
                     return 0;
-                // With no selection, retain the existing default target
-                // (10 units forward) for the duration of the wheel burst.
-                if (it->world && !orbit_target) {
-                    const auto eye = core::transform_point(candidate.world, {});
-                    const auto forward = core::transform_vector(candidate.world, {0, 0, -10});
-                    orbit_target = Vec3{eye.x + forward.x, eye.y + forward.y, eye.z + forward.z};
+                // A pause only retires the smoothing controller. Reuse the
+                // camera's reference target for later bursts so reversing a
+                // distant dolly has the same distance scale as zooming out.
+                if (it->world) {
+                    if (!orbit_target) {
+                        if (const auto saved = workspace_zoom_targets.find(camera);
+                            saved != workspace_zoom_targets.end()) {
+                            orbit_target = saved->second;
+                        } else {
+                            const auto matrices = core::camera_matrices(candidate.projection,
+                                                                        candidate.world, viewport);
+                            const auto pose =
+                                matrices ? core::inverse_affine(matrices->view) : std::nullopt;
+                            if (!pose)
+                                return 0;
+                            orbit_target = core::transform_point(*pose, {0, 0, -10});
+                        }
+                    }
+                    workspace_zoom_targets.insert_or_assign(camera, *orbit_target);
                 }
                 workspace_zoom = PendingWorkspaceZoom{camera,
                                                       view->generation,
@@ -2109,6 +2275,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
         if (!navigate_workspace(candidate, it->geometry.viewport, operation, {dx, dy, dz},
                                 orbit_target, *point))
             return 0;
+        // Explicit non-wheel navigation establishes a new camera context.
+        workspace_zoom_targets.erase(camera);
         workspace_views.insert_or_assign(camera, std::move(candidate));
         return apply_workspace(view->generation) ? 1 : 0;
     }
@@ -2118,6 +2286,9 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_camera(const char* action, float x, f
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_project_canvas_point(float x, float y)
 {
     if (!g_engine || !configured_generation)
+        return "";
+    if (const auto metrics = EngineTooling::focused_camera_preview_metrics(*g_engine);
+        metrics && camera_preview.hit({x, y}, metrics->viewport, metrics->authored))
         return "";
     const auto view = EngineTooling::focused_stage_view(*g_engine);
     const auto point = EngineTooling::focused_stage_reference_point(*g_engine, {x, y});
@@ -2572,6 +2743,8 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
     if (overlay.dragging())
         generation = view->generation;
     workspace_views = EngineTooling::focused_stage_workspace_views(*g_engine);
+    std::erase_if(workspace_zoom_targets,
+                  [&](const auto& item) { return !workspace_views.contains(item.first); });
     return apply_workspace(view->generation) && EngineTooling::set_focused_stage_overlay(
                                                     *g_engine, view->generation, workspace_lease,
                                                     selection_overlay, world_overlay_frame)

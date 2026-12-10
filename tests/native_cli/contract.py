@@ -282,6 +282,20 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
     malformed = envelope(*selected, code=3)
     assert any(item['code'] == 'WORKSPACE_SOURCE_READ' for item in malformed['diagnostics'])
     assert record.read_text() == 'id: [broken\n'
+    # A generic YAML/JSON Schema reader accepts a plain y key, but the
+    # restricted source profile requires it to be quoted. Keep the parser
+    # reason visible across public validation and both scoped read paths.
+    record.write_text('id: witness-room\ndata:\n  bounds:\n    y: 1\n')
+    reason = 'Quote numeric or ambiguous YAML mapping keys.'
+    path = '/records/rooms/witness-room.yaml'
+    for args in [selected, ['--project', str(damaged), 'fmt', '--check']]:
+        rejected = envelope(*args, code=3)
+        assert any(d['code'] == 'WORKSPACE_SOURCE_READ' and d['path'] == path
+                   and reason in d['message'] for d in rejected['diagnostics']), rejected
+    rejected = envelope('--project', str(damaged), 'validate', code=3)
+    assert any(d['code'] == 'WORKSPACE_SOURCE_READ' and d['path'] == path
+               and reason in d['message'] and d['line'] == 4 and d['column'] == 5
+               for d in rejected['diagnostics']), rejected
     record.write_bytes(original)
     assert envelope(*selected)['record'] == value['record']
     manifest = damaged / 'project.yaml'
@@ -936,6 +950,37 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
         assert reference.returncode == 6
         assert uncovered == json.loads(reference.stdout)
     print('Native CLI font coverage validation matches production.')
+
+    # Repeated missing clusters share one finding per Message/locale/stack/cluster,
+    # with an exact count and the same source coordinates.
+    original_messages = message_file.read_text(encoding='utf-8')
+    message_file.write_text(original_messages.replace('source: "珍"',
+                                                      'source: "' + '珍' * 256 + '"'),
+                            encoding='utf-8')
+    repeated = subprocess.run(
+        [str(installed), '--no-daemon', '--json', '--project', str(coverage_root), 'validate'],
+        cwd=root, env={**environment, 'NOVELTEA_VALIDATION_WORK_PROFILE': '1'},
+        capture_output=True, text=True, timeout=60)
+    profiled = json.loads(repeated.stdout)
+    if repeated.returncode == 70:
+        assert profiled['diagnostics'][0]['code'] == 'VALIDATION_PROFILE_UNAVAILABLE', profiled
+        profiled = envelope('--project', str(coverage_root), 'validate', code=6)
+    else:
+        assert repeated.returncode == 6 and not repeated.stderr, repeated
+        work = profiled['validationWork']['diagnosticLocations']
+        assert work['findings'] <= 3, work
+        assert work['uniquePaths'] <= 2, work
+        assert work['sources'] <= 2, work
+        assert work['sourceReads'] == work['yamlDecodes'] == 0, work
+    repeated_gaps = [d for d in profiled['diagnostics']
+                     if d['code'] == 'localization.font_coverage']
+    assert len(repeated_gaps) == 2, len(repeated_gaps)
+    for gap in repeated_gaps:
+        locale = gap['message'].split("Locale '", 1)[1].split("'", 1)[0]
+        original = next(d for d in gaps if "Locale '" + locale + "'" in d['message'])
+        assert gap == {**original, 'message': original['message'].replace(
+            ' Message:', ' (256 occurrences). Message:', 1)}, gap
+    message_file.write_text(original_messages, encoding='utf-8')
 
     # Portable-source and entrypoint failures must not suppress font coverage.
     coverage_manifest = coverage_root / 'project.yaml'

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json_fwd.hpp>
+
 #include "tooling_project_authority.hpp"
 
 #include <cstddef>
@@ -12,6 +14,10 @@
 #include <vector>
 
 namespace noveltea::tooling::daemon {
+
+// The native CLI links the broker directly. Preserve the C adapter for
+// external consumers without serializing an already parsed local reply.
+[[nodiscard]] nlohmann::json execute_daemon_request(const nlohmann::json& request);
 
 inline constexpr std::uint32_t protocol_version = 1;
 inline constexpr std::size_t max_frame_bytes = 16 * 1024 * 1024;
@@ -34,6 +40,9 @@ private:
 };
 
 [[nodiscard]] std::vector<std::uint8_t> encode_frame(std::string_view payload);
+// Installed runtime data is outside Project source authority. Exact cache
+// reuse requires independent byte evidence from the current CLI installation.
+[[nodiscard]] std::optional<std::string> bundled_validation_inputs_revision();
 [[nodiscard]] std::string endpoint_identity(std::string_view build_identity,
                                             std::uint32_t daemon_protocol_version);
 
@@ -115,6 +124,8 @@ struct RetainedExactValidationResult {
     std::string semantic_key;
     ProjectAuthorityCheckpoint authority;
     std::string semantic_result_json;
+    bool human_renderable = false;
+    std::string external_inputs_revision;
     std::uint64_t revision = 0;
     std::size_t byte_size = 0;
     std::uint64_t last_used_millis = 0;

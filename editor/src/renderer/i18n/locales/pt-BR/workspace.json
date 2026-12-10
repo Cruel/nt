@@ -271,6 +271,13 @@
     "groupPivotUnavailable": "A edição do pivô requer uma seleção individual."
   },
   "diagnostics": {
+    "fontCoverageGroup": "Cobertura de fontes",
+    "groupErrors_one": "{{count, number}} erro",
+    "groupErrors_other": "{{count, number}} erros",
+    "groupWarnings_one": "{{count, number}} aviso",
+    "groupWarnings_other": "{{count, number}} avisos",
+    "groupInfo_one": "{{count, number}} informação",
+    "groupInfo_other": "{{count, number}} informações",
     "observedWorking": "Estado de trabalho",
     "observedDisk": "Disco salvo",
     "observedWorkingFile": "Arquivo de trabalho externo",

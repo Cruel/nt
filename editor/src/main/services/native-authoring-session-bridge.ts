@@ -47,7 +47,6 @@ interface OpenSession {
   generation: number;
   ready: boolean;
   sequence: number;
-  lastResponse: number;
   requestId: number;
   pending: Map<
     number,
@@ -199,7 +198,6 @@ export class NativeAuthoringSessionBridge {
         ready: false,
         sequence: 0,
         requestId: 0,
-        lastResponse: 0,
         pending: new Map(),
         startResolve: resolve,
         startReject: reject,
@@ -338,7 +336,12 @@ export class NativeAuthoringSessionBridge {
       }
     } else {
       const pending = state.pending.get(event.requestId);
-      if (!state.ready || event.requestId !== state.lastResponse + 1 || !pending) {
+      // Only detached semantic validation may be bypassed by later
+      // replies. All other commands retain their original ordered contract.
+      const blocked = [...state.pending].some(
+        ([id, request]) => id < event.requestId && request.command.operation !== 'validateWorking',
+      );
+      if (!state.ready || !pending || blocked) {
         this.fail(state, new Error('Out-of-order native Project response.'));
         return;
       }
@@ -351,7 +354,6 @@ export class NativeAuthoringSessionBridge {
           this.fail(state, new Error('Unexpected native validation request failure.'));
           return;
         }
-        state.lastResponse = event.requestId;
         state.pending.delete(event.requestId);
         pending.reject(new WorkingValidationError(event.code, event.error));
         return;
@@ -429,7 +431,6 @@ export class NativeAuthoringSessionBridge {
           return;
         }
       }
-      state.lastResponse = event.requestId;
       state.pending.delete(event.requestId);
       pending.resolve(event.result);
     }

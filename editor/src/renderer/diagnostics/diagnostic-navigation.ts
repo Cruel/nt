@@ -377,7 +377,7 @@ export function resolveProjectDiagnosticTarget(
         ? 'layout.source.rcss'
         : source.includes('lua')
           ? 'layout.source.lua'
-          : 'layout.diagnostics';
+          : 'layout.summary';
     return target(buildLayoutDetailTabForRecord(id, recordLabel(project, 'layouts', id)), anchor);
   }
 

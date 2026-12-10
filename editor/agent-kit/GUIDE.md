@@ -17,17 +17,18 @@ Do not edit the NovelTea-managed block in the root `AGENTS.md`.
 
 1. Read the relevant page under `.noveltea/agent/concepts/` to understand identity, ownership, and
    how the domain composes.
+   For Stage, Room visuals, camera, spatial interaction or motion, read `concepts/spatial-presentation.md`.
 2. Read the matching generated page under `.noveltea/agent/reference/` for the exact current shape,
    defaults, variants, constraints, semantic notes, lifecycle notes, and checked examples.
-3. Inspect nearby initialized project records. When a new top-level record is needed, prefer
-   `noveltea entity create` to obtain a current canonical starting shape rather than inventing one.
+3. Inspect nearby project records for existing intent and IDs; use the installed schema for the
+   current shape. For new records, prefer `noveltea entity create`.
 4. Use `.noveltea/agent/schemas/` only when an exhaustive machine-oriented JSON Schema view is useful.
 5. Make the complete coherent project edit, optionally run `noveltea fmt`, then run the read-only
    `noveltea validate` semantic check and relevant authored Tests.
 
-Do not guess behavior from field names or JSON shape when the generated reference contains semantic
-or lifecycle notes. Do not treat old examples from memory as more authoritative than the installed
-reference.
+Use documented semantics over assumptions from field names or old examples. For uncertain behavior,
+make a reversible edit and verify it with validation, rendering or Tests; see
+`workflows/AUTHORING.md` for recovery and diagnostic ordering.
 
 ## Source map
 
@@ -75,7 +76,7 @@ Composition (`--space canvas-2d|world-3d`, optional `--inputs <file.json>`) and
 options. Use `render layout <id>` for a standalone document or fragment host
 with authored defaults and restricted initialization. Use `render room <id>`
 for the initial declared Room presentation, including its authored Stage stack
-or implicit Canvas and pure compose hooks, without gameplay entry or lifecycle
+and pure resolve hooks, without gameplay entry or lifecycle
 execution. Use `render text-style <id>` with optional `--sample <text>`
 to capture the authored Text Style using static ActiveText markup. Composition
 Text Style input values in `--inputs` are objects of the form

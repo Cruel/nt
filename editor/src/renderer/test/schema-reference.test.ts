@@ -119,6 +119,26 @@ describe('compact schema reference', () => {
       "Every select pattern must contain an 'other' fallback case.",
     );
     expect(localizationDocumentation).toContain('Plural with nested select fallback');
+    for (const [id, examples] of [
+      [
+        'records/rooms',
+        [
+          'Inline Canvas with background, camera and Interactable slot',
+          'Mount a continuous Stage and select its camera',
+          'Bind a scenic door region to a Room Exit',
+        ],
+      ],
+      ['records/stages', ['Shared 3D Stage with two camera poses']],
+    ] as const) {
+      const document = website.documents.find((entry) => entry.id === id)!;
+      const titles = schemaDocumentationEntries(document.model).flatMap((entry) =>
+        (entry.documentation.examples ?? []).map((example) => example.title),
+      );
+      for (const title of examples) {
+        expect(files[`${id}.md`]).toContain(title);
+        expect(titles).toContain(title);
+      }
+    }
     expect(createNovelTeaCompactReferenceFiles()).toEqual(files);
   });
 

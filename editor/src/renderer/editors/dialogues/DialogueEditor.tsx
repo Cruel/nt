@@ -12,11 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { DiagnosticList } from '@/diagnostics/DiagnosticList';
-import { resolveProjectDiagnosticTarget } from '@/diagnostics/diagnostic-navigation';
 import type { AuthoringEditorProject } from '@/editors/interactions/InteractionProgramEditor';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
-import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectStore } from '@/project/project-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
@@ -391,17 +388,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
   const [showConditions, setShowConditions] = useState(true);
   const [previewBackground, setPreviewBackground] = useState<DialoguePreviewBackground>('dark');
   const sourceEditors = useSourceEditorViewStateRefs<'segmentText' | 'segmentLua'>();
-
-  const nativeDiagnostics = useNativeProjectDiagnostics(`/dialogues/${dialogueId}`);
-  const diagnostics = nativeDiagnostics;
-  const diagnosticItems = useMemo(
-    () =>
-      diagnostics.map((item) => ({
-        ...item,
-        target: project ? resolveProjectDiagnosticTarget(project, item.path) : null,
-      })),
-    [diagnostics, project],
-  );
 
   useWorkbenchEditorTabState<DialogueEditorTabState>(
     tab.id,
@@ -3899,14 +3885,6 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
               )}
             </section>
           ) : null}
-
-          <section
-            className="space-y-2 rounded border p-3"
-            data-workbench-anchor="dialogue.diagnostics"
-          >
-            <h3 className="text-sm font-medium">Diagnostics</h3>
-            <DiagnosticList items={diagnosticItems} emptyMessage="No dialogue diagnostics." />
-          </section>
         </aside>
       </div>
     </div>

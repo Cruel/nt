@@ -16,6 +16,11 @@ namespace noveltea::cli {
 // daemon without changing the build/protocol identity.
 std::optional<std::string> native_daemon_certification_runtime_root();
 
+// The resident owner captures a completed validation envelope before rendering
+// it, allowing either public output format to use the same proven result.
+void capture_completed_validation(const nlohmann::ordered_json& envelope,
+                                  std::string_view human_message);
+
 // Nullopt means the broker could not be started before dispatch, so the native
 // caller may execute locally. An attempted invocation is never replayed.
 std::optional<int> route_native_project_owner(const std::vector<std::string>& argv,

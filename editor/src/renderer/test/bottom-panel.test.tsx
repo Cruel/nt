@@ -609,6 +609,71 @@ describe('BottomPanel', () => {
     expect(screen.getByRole('button', { name: /^Problems\s*4$/u })).toBeInTheDocument();
   });
 
+  it('groups busy records and repeated codes while preserving filters, repair targets and expansion', () => {
+    const glyphs = Array.from({ length: 5 }, (_, index) => ({
+      code: 'localization.font_coverage',
+      severity: 'error' as const,
+      path: '/characters/dfs/data/displayName',
+      sourcePath: 'records/characters/dfs.yaml',
+      message: `Missing glyph ${index}`,
+    }));
+    const diagnostics = [
+      ...glyphs,
+      ...Array.from({ length: 5 }, (_, index) => ({
+        code: 'test.reference',
+        severity: 'warning' as const,
+        path: '/characters/dfs/data',
+        message: `Reference warning ${index}`,
+      })),
+      { severity: 'warning' as const, path: '/characters/dfs/data', message: 'Other DFS warning' },
+      { severity: 'error' as const, path: '/rooms/other/data', message: 'Separate Room error' },
+      ...Array.from({ length: 4 }, (_, index) => ({
+        severity: 'error' as const,
+        path: '/rooms/small/data',
+        message: `Small finding ${index}`,
+      })),
+    ];
+    useWorkspaceStore.getState().setDiagnostics(diagnostics);
+    const { container } = render(<BottomPanel />);
+    const group = () =>
+      screen.getByRole('button', {
+        name: /DFS 5 errors 6 warnings Font coverage, test.reference/u,
+      });
+    expect(group()).toHaveAttribute('aria-expanded', 'false');
+    expect(group().querySelector('[data-diagnostic-group-summary]')).toHaveTextContent(
+      'Font coverage, test.reference',
+    );
+    expect(screen.queryByText('Missing glyph 0')).not.toBeInTheDocument();
+    expect(screen.getByText('Separate Room error')).toBeInTheDocument();
+    expect(screen.getByText('Small finding 3')).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-diagnostic-group="record"]')).toHaveLength(1);
+    fireEvent.click(group());
+    const code = () => screen.getByRole('button', { name: /Font coverage 5 errors/u });
+    expect(code()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Other DFS warning')).toBeInTheDocument();
+    fireEvent.click(code());
+    expect(screen.getByText('Missing glyph 4')).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByText('Missing glyph 4'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fix with AI' }));
+    expect(useRepairPromptStore.getState().draft?.selectedKey).toBe(
+      repairDiagnosticKey(glyphs[4]!),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    expect(container.querySelectorAll('[data-diagnostic-group="record"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-diagnostic-group="code"]')).toHaveLength(0);
+    expect(screen.getByText('Reference warning 4')).toBeInTheDocument();
+    expect(screen.getByText('Other DFS warning')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }));
+    expect(group()).toHaveAttribute('aria-expanded', 'true');
+    expect(code()).toHaveAttribute('aria-expanded', 'true');
+    act(() => useWorkspaceStore.getState().setDiagnostics([]));
+    act(() => useWorkspaceStore.getState().setDiagnostics(diagnostics));
+    expect(group()).toHaveAttribute('aria-expanded', 'true');
+    expect(code()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Missing glyph 0')).toBeInTheDocument();
+    expect(useWorkspaceStore.getState().diagnostics).toEqual(diagnostics);
+  });
+
   it('shows candidate diagnostics Error → Warning → Info without changing native order', () => {
     const diagnostics = [
       { severity: 'warning' as const, path: '/warning/a', message: 'Candidate Warning A' },

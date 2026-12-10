@@ -867,3 +867,19 @@ Json native_working_portable_sources(
         return failure(error.what(), "invalid-project");
     }
 }
+
+
+std::optional<std::string> native_read_pinned_working_source(
+    const std::filesystem::path& root, const std::string& relative, const std::string& revision)
+{
+    try {
+        if (revision == "absent")
+            return std::nullopt;
+        const auto bytes = bytes_at(checked_source(root, relative));
+        if (!source_revision_matches(bytes, revision))
+            return std::nullopt;
+        return bytes;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}

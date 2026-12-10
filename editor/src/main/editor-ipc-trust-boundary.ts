@@ -826,6 +826,7 @@ export const nativeProjectFullValidateArgumentsSchema = z.tuple([
   z.number().int().nonnegative(),
   z.boolean(),
   z.number().int().nonnegative().optional(),
+  z.string().min(1).max(64).optional(),
 ]);
 export const nativeProjectReconcileArgumentsSchema = z.tuple([
   projectSessionIdSchema,

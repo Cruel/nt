@@ -5,6 +5,12 @@ import { ColorField } from '@/components/ui/color-field';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { BuiltinViewportPreview } from '@/preview/BuiltinViewportPreview';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
+import {
+  CAMERA_PREVIEW_KEYS,
+  CAMERA_PREVIEW_SIZE_RANGE,
+  cameraPreviewVisibilityKey,
+  DEFAULT_CAMERA_PREVIEW,
+} from '../../shared/camera-preview-preferences';
 import { formatNumber } from '@/i18n/formatting';
 import {
   WORLD_VIEWPORT_STYLE_RANGES,
@@ -15,7 +21,10 @@ type NumericStyle = keyof typeof WORLD_VIEWPORT_STYLE_RANGES;
 
 export function WorldViewportSettings({ visible = true }: { visible?: boolean }) {
   const { t, i18n } = useTranslation('settings');
+  const cameraPreview = usePreferencesStore((s) => s.cameraPreview);
+  const setCameraPreview = usePreferencesStore((s) => s.setCameraPreview);
   const [space, setSpace] = useState<'canvas-2d' | 'world-3d'>('world-3d');
+  const visibility = cameraPreviewVisibilityKey(space);
   const location = useOptionalWorkbenchEditorLocation();
   const style = usePreferencesStore((s) =>
     space === 'canvas-2d' ? s.canvasViewportStyle : s.worldViewportStyle,
@@ -120,7 +129,18 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
     <section data-workbench-anchor="settings.viewport3d" className="@container grid min-w-0 gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-muted-foreground">{t('viewport.description')}</p>
-        <Button variant="outline" size="sm" onClick={reset}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            reset();
+            setCameraPreview({
+              ...DEFAULT_CAMERA_PREVIEW,
+              canvasEnabled: visibility === 'canvasEnabled' ? false : cameraPreview.canvasEnabled,
+              worldEnabled: visibility === 'worldEnabled' ? false : cameraPreview.worldEnabled,
+            });
+          }}
+        >
           {t('viewport.restoreDefaults')}
         </Button>
       </div>
@@ -169,6 +189,47 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
         </div>
         <div className="grid gap-4 @min-[650px]:@max-[779px]:grid-cols-2">
           <div className="grid content-start gap-3">
+            <fieldset className="grid gap-2 text-xs">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={cameraPreview[visibility]}
+                  onChange={(e) => setCameraPreview({ [visibility]: e.target.checked })}
+                />
+                {t('viewport.showCameraPreview')}
+              </label>
+              <label className="grid gap-1">
+                <span className="flex justify-between">
+                  <span>{t('viewport.cameraPreviewSize')}</span>
+                  <output>{cameraPreview.size}%</output>
+                </span>
+                <input
+                  type="range"
+                  aria-label={t('viewport.cameraPreviewSize')}
+                  min={CAMERA_PREVIEW_SIZE_RANGE.min}
+                  max={CAMERA_PREVIEW_SIZE_RANGE.max}
+                  step={1}
+                  value={cameraPreview.size}
+                  onChange={(e) => setCameraPreview({ size: Number(e.target.value) })}
+                  className="w-full accent-primary"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2">
+                {t('viewport.cameraPreviewShortcut')}
+                <select
+                  aria-label={t('viewport.cameraPreviewShortcut')}
+                  className="rounded border bg-background px-2 py-1"
+                  value={cameraPreview.shortcut}
+                  onChange={(e) => setCameraPreview({ shortcut: e.target.value })}
+                >
+                  {CAMERA_PREVIEW_KEYS.map((key) => (
+                    <option key={key} value={key}>
+                      {key.toUpperCase()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </fieldset>
             {slider('gizmoSize', 1, 1, ' px')}
             {slider('gizmoThickness', 0.05, 1, '×')}
             {slider('gizmoOpacity', 0.01, 100, '%')}

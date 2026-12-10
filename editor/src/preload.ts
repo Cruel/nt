@@ -144,13 +144,20 @@ const api: NovelTeaElectronApi = {
     ),
   nativeProjectFlushWorkingSources: (projectSessionId) =>
     invokeGuarded(IPC_CHANNELS.NATIVE_PROJECT_FLUSH_WORKING_SOURCES, projectSessionId),
-  nativeProjectValidate: (projectSessionId, expectedRevision, fullStages, projectionRevision) =>
+  nativeProjectValidate: (
+    projectSessionId,
+    expectedRevision,
+    fullStages,
+    projectionRevision,
+    knownDiagnosticsId,
+  ) =>
     invokeGuarded(
       IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
       projectSessionId,
       expectedRevision,
       fullStages ?? false,
       projectionRevision,
+      knownDiagnosticsId,
     ),
   onNativeProjectValidation: (callback) => {
     const listener = (

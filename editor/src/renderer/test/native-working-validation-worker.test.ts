@@ -8,10 +8,10 @@ import type {
 const fixture = String.raw`
 let buffer = Buffer.alloc(0);
 let acknowledged = null;
-function reply(request, status, projection, diagnostics = []) {
+function reply(request, status, projection, diagnostics = [], extra = {}) {
   const payload = Buffer.from(JSON.stringify({
     protocolVersion: 1, requestId: request.requestId ?? '',
-    status, acknowledgedProjectionId: projection, diagnostics,
+    status, acknowledgedProjectionId: projection, diagnostics, ...extra,
   }));
   const header = Buffer.alloc(4);
   header.writeUInt32BE(payload.length);
@@ -54,6 +54,23 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     acknowledged = request.targetProjectionId;
+    if (acknowledged === 'retained') {
+      if (request.knownDiagnosticsId === 'batch-1')
+        reply(request, 'ok', acknowledged, [], {
+          diagnosticsId: 'batch-1', diagnosticsUnchanged: true,
+        });
+      else
+        reply(request, 'ok', acknowledged, [{
+          code: 'font.gap', path: '/text', severity: 'error', message: 'Missing glyph',
+        }], { diagnosticsId: 'batch-1' });
+      continue;
+    }
+    if (acknowledged === 'wrong-diagnostic-id') {
+      reply(request, 'ok', acknowledged, [], {
+        diagnosticsId: 'wrong', diagnosticsUnchanged: true,
+      });
+      continue;
+    }
     reply(request, 'ok', acknowledged, [{
       code: 'test.request', path: '/', severity: 'info', message: JSON.stringify(request),
     }]);
@@ -145,6 +162,46 @@ describe('persistent working validation transport', () => {
           deletions: 'unchanged',
         },
       });
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('reuses an acknowledged diagnostic batch by identity and rejects unknown identities', async () => {
+    const transport = worker();
+    try {
+      const target = projection('retained', 1, 'same', 'same');
+      const first = await transport.validate(target, true);
+      const second = await transport.validate(target, true);
+      if (first.status !== 'complete' || second.status !== 'complete')
+        throw new Error('Expected complete validation');
+      expect(first.ack.diagnostics).toHaveLength(1);
+      expect(second.ack.diagnosticsUnchanged).toBe(true);
+      expect(second.ack.diagnostics).toBe(first.ack.diagnostics);
+      await expect(
+        transport.validate(projection('wrong-diagnostic-id', 2, 'changed', 'same'), true),
+      ).rejects.toThrow('diagnostic identity mismatch');
+      const restarted = await transport.validate(target, true);
+      if (restarted.status !== 'complete') throw new Error('Expected complete validation');
+      expect(restarted.ack.diagnostics).toEqual(first.ack.diagnostics);
+      expect(restarted.ack.diagnosticsUnchanged).toBeUndefined();
+    } finally {
+      await transport.close();
+    }
+  });
+
+  it('supersedes a running validation without waiting for its watchdog', async () => {
+    const transport = worker();
+    try {
+      await request(transport.validate(projection('first', 1, 'old', 'old'), true));
+      const obsolete = transport.validate(projection('hang', 2, 'old', 'new'), true);
+      // The running exchange has been dispatched on the already initialized child.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      transport.supersede();
+      expect(await obsolete).toEqual({ status: 'superseded' });
+      expect(
+        await request(transport.validate(projection('latest', 3, 'new', 'new'), true)),
+      ).toMatchObject({ baseProjectionId: null, targetProjectionId: 'latest' });
     } finally {
       await transport.close();
     }

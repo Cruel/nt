@@ -1,5 +1,6 @@
 #include "viewport_edit_overlay.hpp"
 #include "viewport_zoom_motion.hpp"
+#include "viewport_camera_preview.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -2766,4 +2767,122 @@ TEST_CASE("Workspace wheel zoom accumulates input and preserves velocity when re
         REQUIRE(zoom->settled());
         CHECK(std::get<Canvas2D>(camera.projection).zoom == Approx(2).margin(.0001));
     }
+}
+
+TEST_CASE("Camera preview native placement owns drag, snap and responsive geometry",
+          "[viewport-edit][camera-preview]")
+{
+    using namespace noveltea::editor_preview;
+    ViewportCameraPreview preview;
+    preview.configure(CameraPreviewPreferences{});
+    const Size authored{1920, 1080};
+    for (const auto viewport : {Size{1600, 400}, Size{300, 900}, Size{960, 540}, Size{100, 50}}) {
+        const auto r = preview.rect(viewport, authored);
+        CHECK(r.x + r.width == Approx(1));
+        CHECK(r.y + r.height == Approx(1));
+        CHECK(r.width * viewport.width / (r.height * viewport.height) == Approx(1920. / 1080));
+        CHECK(r.width * viewport.width ==
+              Approx(std::min(viewport.width, viewport.height * 1920 / 1080) * .3));
+    }
+    const Size viewport{1000, 600};
+    const auto r = preview.rect(viewport, authored);
+    const Vec2 center{r.x + r.width / 2, r.y + r.height / 2};
+    REQUIRE(preview.begin(center, viewport, authored, true));
+    preview.move({.01f, .5f}, viewport, authored);
+    CHECK(preview.rect(viewport, authored).x == 0);
+    CHECK(preview.preferences()->edge == CameraPreviewEdge::Bottom);
+    REQUIRE(preview.finish({.01f, .5f}, viewport, authored));
+    CHECK(preview.preferences()->edge == CameraPreviewEdge::Left);
+    CHECK(preview.rect(viewport, authored).x == 0);
+    const auto saved = preview.preferences();
+    const auto placed = preview.rect(viewport, authored);
+    REQUIRE(preview.begin({placed.x + placed.width / 2, placed.y + placed.height / 2}, viewport,
+                          authored, true));
+    preview.move({.9f, .9f}, viewport, authored);
+    preview.cancel();
+    CHECK(preview.preferences() == saved);
+    CHECK(preview.rect(viewport, authored) == placed);
+}
+TEST_CASE("Camera preview wheel retargets native Twink scaling without moving its edge",
+          "[viewport-edit][camera-preview]")
+{
+    using namespace noveltea::editor_preview;
+    using namespace std::chrono_literals;
+    ViewportCameraPreview preview;
+    const Size viewport{960, 540}, authored{1920, 1080};
+    preview.configure(CameraPreviewPreferences{});
+    CHECK_FALSE(preview.wheel({.1f, .1f}, viewport, authored, -100));
+    REQUIRE(preview.wheel({.9f, .9f}, viewport, authored, -100));
+    CHECK(preview.preferences()->size == 35);
+    CHECK(preview.rect(viewport, authored).width == Approx(.3));
+    preview.advance(16ms);
+    const auto first = preview.rect(viewport, authored);
+    CHECK(first.width > .3f);
+    CHECK(first.width < .35f);
+    CHECK(first.x + first.width == Approx(1));
+    REQUIRE(preview.wheel({.9f, .9f}, viewport, authored, 100));
+    CHECK(preview.preferences()->size == 30);
+    CHECK(preview.rect(viewport, authored) == first);
+    for (int i = 0; i < 120; ++i)
+        preview.advance(8ms);
+    CHECK(preview.rect(viewport, authored).width == Approx(.3));
+    REQUIRE(preview.wheel({.9f, .9f}, viewport, authored, -10000));
+    CHECK(preview.preferences()->size == 50);
+    REQUIRE(preview.wheel({.9f, .9f}, viewport, authored, 10000));
+    CHECK(preview.preferences()->size == 15);
+    preview.settle();
+    CHECK(preview.rect(viewport, authored).width == Approx(.15));
+    preview.configure(std::nullopt);
+    CHECK_FALSE(preview.hit({.9f, .9f}, viewport, authored));
+}
+
+TEST_CASE("Perspective workspace wheel dolly stays responsive through the orbit depth",
+          "[viewport-edit][workspace-zoom]")
+{
+    using namespace std::chrono_literals;
+    using noveltea::editor_preview::WorkspaceZoomMotion;
+    const Rect viewport{0, 0, 960, 540};
+    for (const auto cadence : {8ms, 16ms, 33ms}) {
+        auto world = identity_matrix;
+        world[14] = 10;
+        StageViewOverride camera{Perspective3D{}, world};
+        auto zoom = WorkspaceZoomMotion::create();
+        REQUIRE(zoom);
+        auto burst = [&](double direction) {
+            for (int i = 0; i < 60; ++i)
+                REQUIRE(zoom->add(direction * .2));
+            for (int i = 0; i < 1000 && !zoom->settled(); ++i) {
+                const auto step = zoom->advance(cadence);
+                REQUIRE(step);
+                REQUIRE(navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom,
+                                           {0, 0, static_cast<float>(*step)}, Vec3{}));
+            }
+            REQUIRE(zoom->settled());
+        };
+        burst(1);
+        // The target is not a hard stop or an exponentially slow region.
+        CHECK(camera.world[14] < -5.f);
+        const auto after = camera.world[14];
+        REQUIRE(
+            navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom, {0, 0, .2f}, Vec3{}));
+        CHECK(after - camera.world[14] == Approx(.2).margin(.001));
+        REQUIRE(navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom, {0, 0, -.2f},
+                                   Vec3{}));
+        burst(-1);
+        CHECK(camera.world[14] == Approx(10).margin(.002));
+    }
+}
+
+TEST_CASE("Perspective workspace wheel dolly uses signed view depth for an off-axis target",
+          "[viewport-edit][workspace-zoom]")
+{
+    const Rect viewport{0, 0, 960, 540};
+    auto world = identity_matrix;
+    world[14] = 10;
+    StageViewOverride camera{Perspective3D{}, world};
+    REQUIRE(navigate_workspace(camera, viewport, WorkspaceCameraAction::Zoom, {0, 0, std::log(2.f)},
+                               Vec3{100, 0, 0}));
+    CHECK(camera.world[14] == Approx(5));
+    CHECK(camera.world[12] == 0);
+    CHECK(camera.world[13] == 0);
 }

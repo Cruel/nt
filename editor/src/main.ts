@@ -1709,16 +1709,23 @@ void app.whenReady().then(async () => {
   guardedIpc.handle(
     IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
     (arguments_) => nativeProjectFullValidateArgumentsSchema.parse(arguments_),
-    (projectSessionId, expectedRevision, fullStages, projectionRevision?: number) => {
+    async (
+      projectSessionId,
+      expectedRevision,
+      fullStages,
+      projectionRevision?: number,
+      knownDiagnosticsId?: string,
+    ) => {
       if (!nativeEditorAdmission)
         throw new Error('Native Project validation is not enabled for this editor.');
-      return nativeEditorAdmission.validate(
+      const result = await nativeEditorAdmission.validate(
         projectSessionId,
         expectedRevision,
         fullStages,
         projectionRevision,
         (result) => {
           if (
+            result.validationStatus === 'pending' &&
             activeProjectSessions.isCurrent(projectSessionId) &&
             mainWindow &&
             !mainWindow.isDestroyed() &&
@@ -1727,6 +1734,13 @@ void app.whenReady().then(async () => {
             mainWindow.webContents.send(IPC_CHANNELS.NATIVE_PROJECT_VALIDATION_EVENT, result);
         },
       );
+      if (
+        result.validationStatus === 'complete' &&
+        knownDiagnosticsId &&
+        result.diagnosticsId === knownDiagnosticsId
+      )
+        return { ...result, diagnostics: [], diagnosticsUnchanged: true as const };
+      return result;
     },
   );
 

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  fontMessageId,
   fontTranslation,
   fontTranslationPath,
   missingGlyph,
@@ -74,6 +75,36 @@ try {
     );
     assert.equal(result.accepted, true, JSON.stringify(result));
   };
+  // A native validation fork must not own the command lane, or adopt evidence
+  // after an intervening edit. On a platform without independent watcher proof
+  // the native API deliberately uses the serialized exact-validation fallback.
+  const roomBefore = await readFile(path.join(root, 'records/rooms/unrelated.yaml'), 'utf8');
+  const firstDetached = native.validateWorkingDetached(handle, snapshot().workingRevision);
+  if (typeof firstDetached?.then === 'function') {
+    const obsolete = assert.rejects(firstDetached, {
+      code: 'editor.native-validation.source-conflict',
+    });
+    patch([{ operation: 'replace', path: '/rooms/unrelated/label', value: 'Concurrent edit' }]);
+    await obsolete;
+    const edited = JSON.parse(
+      await native.validateWorkingDetached(handle, snapshot().workingRevision),
+    );
+    const serial = JSON.parse(native.validateWorking(handle, snapshot().workingRevision));
+    assert.equal(edited.semanticValid, serial.semanticValid);
+    assert.deepEqual(edited.diagnostics, serial.diagnostics);
+    assert.equal(
+      await readFile(path.join(root, 'records/rooms/unrelated.yaml'), 'utf8'),
+      roomBefore,
+    );
+    native.close(handle);
+    handle = native.open(root);
+  }
+  const detached = JSON.parse(
+    await native.validateWorkingDetached(handle, snapshot().workingRevision),
+  );
+  const serial = JSON.parse(native.validateWorking(handle, snapshot().workingRevision));
+  assert.equal(detached.semanticValid, serial.semanticValid);
+  assert.deepEqual(detached.diagnostics, serial.diagnostics);
   child = spawn(cli, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   const exited = once(child, 'exit');
   const reply = responses(child.stdout);
@@ -188,6 +219,19 @@ try {
   assert.equal(beforeShift.line, 17);
   assert.equal(locationless.line, undefined);
   assert.equal(locationless.column, undefined);
+  // A high-volume downstream diagnostic batch can repeatedly address the same
+  // authored field. Preserve every finding, its order and exact coordinates.
+  const repeated = Array.from({ length: 24_000 }, (_, index) =>
+    finding(origin.path, { message: `Repeated finding ${index}` }),
+  );
+  const repeatedLocations = locate(dirty, repeated);
+  assert.equal(repeatedLocations.length, repeated.length);
+  for (const [index, diagnostic] of repeatedLocations.entries()) {
+    assert.equal(diagnostic.message, repeated[index].message);
+    assert.equal(diagnostic.sourcePath, beforeShift.sourcePath);
+    assert.equal(diagnostic.line, beforeShift.line);
+    assert.equal(diagnostic.column, beforeShift.column);
+  }
   assert.throws(() => locate({ ...dirty, projectionId: 'wrong-projection' }, [origin]));
   await writeFile(scene, '# Shifted source coordinates\n' + sceneSource);
   // Same working revision is not enough: the old physical generation must
@@ -243,6 +287,71 @@ try {
   );
   assert.equal(await readFile(room, 'utf8'), saved);
   assert.equal(await readFile(path.join(root, scriptPath), 'utf8'), script);
+
+  // A diagnostic result may be retained across unrelated unsaved edits,
+  // but only if the sources consulted for its coordinates still agree.
+  const messagesFile = path.join(root, 'i18n/messages.yaml');
+  const coverageId = '17111111-1111-4111-8111-111111111111';
+  const coveragePath = `/localization/messages/${coverageId}`;
+  patch([
+    {
+      operation: 'add',
+      path: coveragePath,
+      value: { kind: 'named', key: 'coverage.probe', source: '珍' },
+    },
+  ]);
+  const missingGlyphProjection = projection();
+  assert.equal(missingGlyphProjection.semanticValid, true);
+  const glyphBatch = await send(
+    workingValidationRequest('glyph-batch', missingGlyphProjection, deleted, true, null),
+  );
+  assert.equal(glyphBatch.status, 'ok', JSON.stringify(glyphBatch));
+  const glyph = glyphBatch.diagnostics.find((item) => item.code === 'localization.font_coverage');
+  assert.ok(glyph);
+  assert.equal(glyph.sourcePath, 'project:/i18n/messages.yaml');
+  assert.ok(glyphBatch.diagnosticsId);
+  patch([{ operation: 'replace', path: '/scenes/probe-scene/label', value: 'Unrelated edit' }]);
+  const unrelated = projection();
+  const retainedGlyph = await send(
+    workingValidationRequest(
+      'glyph-unrelated',
+      unrelated,
+      missingGlyphProjection,
+      true,
+      glyphBatch.diagnosticsId,
+    ),
+  );
+  assert.equal(retainedGlyph.status, 'ok', JSON.stringify(retainedGlyph));
+  if (
+    unrelated.sourceWatchEpoch !== 0 &&
+    unrelated.sourceWatchEpoch === missingGlyphProjection.sourceWatchEpoch
+  ) {
+    assert.equal(retainedGlyph.diagnosticsUnchanged, true);
+    assert.equal(retainedGlyph.diagnosticsId, glyphBatch.diagnosticsId);
+    assert.deepEqual(retainedGlyph.diagnostics, []);
+  } else {
+    assert.deepEqual(retainedGlyph.diagnostics, glyphBatch.diagnostics);
+  }
+  patch([{ operation: 'replace', path: `${coveragePath}/key`, value: 'coverage.renamed' }]);
+  const changedLocationSource = projection();
+  assert.notEqual(
+    changedLocationSource.domains.sourceRevisions.data['i18n/messages.yaml'],
+    unrelated.domains.sourceRevisions.data['i18n/messages.yaml'],
+  );
+  const changedGlyph = await send(
+    workingValidationRequest(
+      'glyph-changed-source',
+      changedLocationSource,
+      unrelated,
+      true,
+      retainedGlyph.diagnosticsId,
+    ),
+  );
+  assert.equal(changedGlyph.status, 'ok', JSON.stringify(changedGlyph));
+  assert.equal(changedGlyph.diagnosticsUnchanged, undefined);
+  assert.notEqual(changedGlyph.diagnosticsId, retainedGlyph.diagnosticsId);
+  assert.ok(changedGlyph.diagnostics.some((item) => item.code === 'localization.font_coverage'));
+  assert.match(await readFile(messagesFile, 'utf8'), /messages: \{\}/);
   child.stdin.end(frame({ protocolVersion: 1, type: 'shutdown' }));
   assert.deepEqual(await exited, [0, null], stderr);
   assert.equal((await reply.next()).done, true);
@@ -413,6 +522,20 @@ if (spatialFixture) {
     );
     assert.equal(shadowRemoval.accepted, true, JSON.stringify(shadowRemoval));
     const shadowRepaired = project();
+    edit([
+      {
+        operation: 'replace',
+        path: '/stages/layered-pan/data/nodes/0/transform/position/0',
+        value: 140,
+      },
+    ]);
+    const transformed = project();
+    edit([{ operation: 'replace', path: '/assets/blue/label', value: 'Renamed Blue' }]);
+    const assetRenamed = project();
+    edit([{ operation: 'replace', path: fontTranslationPath, value: missingGlyph }]);
+    const textChanged = project();
+    edit([{ operation: 'replace', path: fontTranslationPath, value: fontTranslation }]);
+    const textRestored = project();
     const requests = [
       { protocolVersion: 1, type: 'init', projectRoot, sessionId: 'spatial-witness' },
       workingValidationRequest('partial', partial, null, true),
@@ -432,6 +555,10 @@ if (spatialFixture) {
       workingValidationRequest('shadow-include', shadow, maskRepaired, true),
       workingValidationRequest('warm-shadow-include', shadow, shadow, true),
       workingValidationRequest('remove-shadow-include', shadowRepaired, shadow, true),
+      workingValidationRequest('transform', transformed, shadowRepaired, true),
+      workingValidationRequest('asset-label', assetRenamed, transformed, true),
+      workingValidationRequest('text-change', textChanged, assetRenamed, true),
+      workingValidationRequest('text-restore', textRestored, textChanged, true),
       { protocolVersion: 1, type: 'shutdown' },
     ];
     const run = spawnSync(cli, args, {
@@ -450,7 +577,7 @@ if (spatialFixture) {
       );
       offset += size + 4;
     }
-    assert.equal(acks.length, 17);
+    assert.equal(acks.length, 21);
     for (const reply of acks) assert.equal(reply.status, 'ok', JSON.stringify(reply));
     const [
       ,
@@ -470,7 +597,20 @@ if (spatialFixture) {
       shadowed,
       retainedShadow,
       fixedShadow,
+      transformAck,
+      assetAck,
+      changedTextAck,
+      restoredTextAck,
     ] = acks;
+    assert.deepEqual(transformAck.diagnostics, fixedShadow.diagnostics);
+    assert.deepEqual(assetAck.diagnostics, transformAck.diagnostics);
+    assert.ok(changedTextAck.diagnostics.some(({ severity }) => severity === 'error'));
+    assert.deepEqual(restoredTextAck.diagnostics, assetAck.diagnostics);
+    if (transformed.sourceWatchEpoch !== 0 && transformAck.work && assetAck.work) {
+      assert.equal(transformAck.work.fontInputReuses, 1);
+      assert.equal(assetAck.work.fontInputReuses, 1);
+      assert.equal(changedTextAck.work.fontInputReuses, 0);
+    }
     assert.equal(
       hydrated.diagnostics.some(({ severity }) => severity === 'error'),
       false,
@@ -530,7 +670,15 @@ if (spatialFixture) {
     assert.ok(
       !fixedInclude.diagnostics.some(({ code }) => code === 'native.shader.missing_source'),
     );
-    assert.ok(badFont.diagnostics.some(({ code }) => code === 'localization.font_coverage'));
+    const fontFinding = badFont.diagnostics.find(
+      ({ code, path }) =>
+        code === 'localization.font_coverage' &&
+        path === `/localization/messages/${fontMessageId}/source`,
+    );
+    assert.ok(fontFinding, JSON.stringify(badFont.diagnostics));
+    assert.equal(fontFinding.sourcePath, 'project:/i18n/messages.yaml');
+    assert.equal(fontFinding.line, 5);
+    assert.equal(fontFinding.column, 13);
     assert.deepEqual(retainedFont.diagnostics, badFont.diagnostics);
     assert.ok(!fixedFont.diagnostics.some(({ code }) => code === 'localization.font_coverage'));
     assert.ok(badMask.diagnostics.some(({ code }) => code === 'spatial.drop_mask_invalid'));

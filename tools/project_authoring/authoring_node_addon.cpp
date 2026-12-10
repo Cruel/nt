@@ -70,6 +70,7 @@ struct Session {
     std::map<std::string, std::vector<noveltea::authoring::Diagnostic>> record_diagnostics;
     std::optional<std::vector<noveltea::authoring::Diagnostic>> patch_diagnostics;
     std::uint64_t patch_diagnostics_generation = 0;
+    std::uint64_t command_generation = 0;
 };
 
 std::string string_arg(napi_env env, napi_value value)
@@ -450,6 +451,137 @@ Session& session_arg(napi_env env, napi_value value)
     return *session;
 }
 
+std::string working_validation_json(ProjectSession& project, std::uint64_t revision)
+{
+    noveltea::authoring::ValidationWorkCounters counts;
+    noveltea::authoring::ScopedValidationWork measure(counts);
+    const auto validated = project.validate_working_project();
+    if (static_cast<std::uint64_t>(revision) != project.working_revision())
+        throw std::runtime_error("Working Project changed during native validation.");
+    bool valid = validated.valid;
+    bool entrypoint_configured = false;
+    auto diagnostics = validated.diagnostics;
+    // Compiler readiness belongs to validation, not mutable Project admission.
+    // A Project without an entrypoint must remain editable in the editor.
+    if (!validated.normalized_json.empty()) {
+        const auto manifest = Json::parse(validated.normalized_json);
+        entrypoint_configured =
+            manifest.contains("entrypoint") && !manifest.at("entrypoint").is_null();
+        if (valid && !entrypoint_configured) {
+            noveltea::authoring::Diagnostic issue{
+                "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
+                "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
+            issue.source_path = "project.yaml";
+            diagnostics.push_back(std::move(issue));
+            valid = false;
+        }
+    }
+    Json result = Json::object();
+    result["workingRevision"] = static_cast<std::uint64_t>(revision);
+    counts.setSemanticWork(project.validation_work().rechecked_contributions,
+                           project.validation_work().reference_indexed_records,
+                           project.validation_work().localization_rebuilds);
+#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
+    result["work"] = validation_work_json(counts);
+#endif
+    result["valid"] = valid;
+    result["semanticValid"] = validated.valid;
+    result["entrypointConfigured"] = entrypoint_configured;
+    result["diagnostics"] =
+        Json::parse(noveltea::authoring::validation_result_json(
+                        noveltea::authoring::ValidationResult{valid, "", diagnostics}))
+            .at("diagnostics");
+    return result.to_string();
+}
+
+struct DetachedValidation {
+    Session* live = nullptr;
+    std::unique_ptr<ProjectSession> fork;
+    std::uint64_t revision = 0;
+    std::uint64_t command_generation = 0;
+    napi_deferred deferred = nullptr;
+    napi_async_work work = nullptr;
+    napi_ref session_ref = nullptr;
+    std::string result;
+    std::string error;
+    const char* error_code = nullptr;
+};
+
+napi_value detached_working_validation(napi_env env, napi_value handle, Session& session,
+                                       std::uint64_t revision)
+{
+    auto fork = session.project->fork_working_validation();
+    if (!fork)
+        return js_string(env, working_validation_json(*session.project, revision));
+    auto job = std::make_unique<DetachedValidation>();
+    job->live = &session;
+    job->fork = std::move(fork);
+    job->revision = revision;
+    job->command_generation = session.command_generation;
+    napi_value promise = nullptr;
+    auto cleanup = [&] {
+        if (job->work)
+            napi_delete_async_work(env, job->work);
+        if (job->session_ref)
+            napi_delete_reference(env, job->session_ref);
+    };
+    if (napi_create_promise(env, &job->deferred, &promise) != napi_ok ||
+        napi_create_reference(env, handle, 1, &job->session_ref) != napi_ok ||
+        napi_create_async_work(
+            env, nullptr, js_string(env, "NovelTea semantic validation"),
+            [](napi_env, void* opaque) {
+                auto& task = *static_cast<DetachedValidation*>(opaque);
+                try {
+                    task.result = working_validation_json(*task.fork, task.revision);
+                } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+                    task.error_code = error.code;
+                    task.error = error.what();
+                } catch (const std::exception& error) {
+                    task.error = error.what();
+                } catch (...) {
+                    task.error = "Unknown detached semantic validation failure.";
+                }
+            },
+            [](napi_env env, napi_status status, void* opaque) {
+                std::unique_ptr<DetachedValidation> task(static_cast<DetachedValidation*>(opaque));
+                if (!env)
+                    return;
+                try {
+                    if (status != napi_ok && task->error.empty())
+                        task->error = "Detached semantic validation was cancelled.";
+                    if (task->error.empty()) {
+                        if (!task->live->project ||
+                            task->live->command_generation != task->command_generation ||
+                            !task->live->project->adopt_working_validation(*task->fork))
+                            throw noveltea::authoring::WorkingValidationSourceConflict(
+                                "Working Project changed during detached semantic validation.");
+                        napi_resolve_deferred(env, task->deferred, js_string(env, task->result));
+                    }
+                } catch (const noveltea::authoring::WorkingValidationSourceConflict& error) {
+                    task->error_code = error.code;
+                    task->error = error.what();
+                } catch (const std::exception& error) {
+                    task->error = error.what();
+                }
+                if (!task->error.empty()) {
+                    napi_value error = nullptr;
+                    napi_create_error(env,
+                                      task->error_code ? js_string(env, task->error_code) : nullptr,
+                                      js_string(env, task->error), &error);
+                    napi_reject_deferred(env, task->deferred, error);
+                }
+                napi_delete_reference(env, task->session_ref);
+                napi_delete_async_work(env, task->work);
+            },
+            job.get(), &job->work) != napi_ok ||
+        napi_queue_async_work(env, job->work) != napi_ok) {
+        cleanup();
+        throw std::runtime_error("Cannot schedule detached semantic validation.");
+    }
+    job.release();
+    return promise;
+}
+
 napi_value call(napi_env env, napi_callback_info info)
 {
     void* callback_data = nullptr;
@@ -526,6 +658,12 @@ napi_value call(napi_env env, napi_callback_info info)
         if (argc < 1)
             throw std::runtime_error("Native session handle required.");
         auto& session = session_arg(env, argv[0]);
+        // Read-only polling and inspection of physical evidence do not
+        // advance the command lane. A same-revision mutable operation must
+        // not be overwritten by a detached cache publication.
+        if (name != "validateWorkingDetached" && name != "snapshot" && name != "observe" &&
+            name != "hint" && name != "coverageLost")
+            ++session.command_generation;
         if (name == "close") {
             session.project.reset();
             napi_value value = nullptr;
@@ -542,52 +680,18 @@ napi_value call(napi_env env, napi_callback_info info)
                     result["inventory"].push_back(file.path);
             return js_string(env, result.to_string());
         }
-        if (name == "validateWorking") {
+        if (name == "validateWorking" || name == "validateWorkingDetached") {
             if (argc != 2)
                 throw std::runtime_error("Working validation requires a working revision.");
             std::int64_t revision = -1;
             if (napi_get_value_int64(env, argv[1], &revision) != napi_ok || revision < 0 ||
                 static_cast<std::uint64_t>(revision) != session.project->working_revision())
                 throw std::runtime_error("Stale native working validation revision.");
-            noveltea::authoring::ValidationWorkCounters counts;
-            noveltea::authoring::ScopedValidationWork measure(counts);
-            const auto validated = session.project->validate_working_project();
-            if (static_cast<std::uint64_t>(revision) != session.project->working_revision())
-                throw std::runtime_error("Working Project changed during native validation.");
-            bool valid = validated.valid;
-            bool entrypoint_configured = false;
-            auto diagnostics = validated.diagnostics;
-            // Compiler readiness belongs to validation, not mutable Project admission.
-            // A Project without an entrypoint must remain editable in the editor.
-            if (!validated.normalized_json.empty()) {
-                const auto project = Json::parse(validated.normalized_json);
-                entrypoint_configured =
-                    project.contains("entrypoint") && !project.at("entrypoint").is_null();
-                if (valid && !entrypoint_configured) {
-                    noveltea::authoring::Diagnostic issue{
-                        "/entrypoint", "COMPILER_ENTRYPOINT_REQUIRED",
-                        "A Room, Scene, or Dialogue entrypoint is required for compiled gameplay."};
-                    issue.source_path = "project.yaml";
-                    diagnostics.push_back(std::move(issue));
-                    valid = false;
-                }
-            }
-            Json result = Json::object();
-            result["workingRevision"] = static_cast<std::uint64_t>(revision);
-            counts.setSemanticWork(session.project->validation_work().rechecked_contributions,
-                                   session.project->validation_work().reference_indexed_records,
-                                   session.project->validation_work().localization_rebuilds);
-#if NOVELTEA_ENABLE_VALIDATION_COUNTERS
-            result["work"] = validation_work_json(counts);
-#endif
-            result["valid"] = valid;
-            result["semanticValid"] = validated.valid;
-            result["entrypointConfigured"] = entrypoint_configured;
-            result["diagnostics"] =
-                Json::parse(noveltea::authoring::validation_result_json(
-                                noveltea::authoring::ValidationResult{valid, "", diagnostics}))
-                    .at("diagnostics");
-            return js_string(env, result.to_string());
+            if (name == "validateWorkingDetached")
+                return detached_working_validation(env, argv[0], session,
+                                                   static_cast<std::uint64_t>(revision));
+            return js_string(env, working_validation_json(*session.project,
+                                                          static_cast<std::uint64_t>(revision)));
         }
         if (name == "workingValidationProjection" || name == "locateWorkingDiagnostics") {
             if (argc != (name == "workingValidationProjection" ? 2 : 4))
@@ -1370,6 +1474,7 @@ napi_value initialize(napi_env env, napi_value exports)
                                     "snapshot",
                                     "validateClean",
                                     "validateWorking",
+                                    "validateWorkingDetached",
                                     "workingValidationProjection",
                                     "locateWorkingDiagnostics",
                                     "observe",

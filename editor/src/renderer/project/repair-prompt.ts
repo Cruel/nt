@@ -42,6 +42,13 @@ function ownerOf(pointer: string): string {
   return collection && id ? '/' + collection + '/' + id : pointer;
 }
 
+export function repairDiagnosticOwnerPath(diagnostic: ToolDiagnostic): string {
+  const sourceOwner = diagnostic.sourcePath?.match(/^records\/([^/]+)\/([^/]+)\.yaml$/);
+  return sourceOwner
+    ? `/${sourceOwner[1]}/${sourceOwner[2]}`
+    : ownerOf(diagnostic.ownerPaths?.[0] ?? diagnostic.path);
+}
+
 /** Ownership difference is context, never causal attribution for a diagnostic. */
 export function repairDiagnosticOwnerIsDirty(
   diagnostic: ToolDiagnostic,
@@ -49,10 +56,7 @@ export function repairDiagnosticOwnerIsDirty(
   working: JsonValue | null | undefined,
 ): boolean {
   if (saved == null || working == null) return false;
-  const sourceOwner = diagnostic.sourcePath?.match(/^records\/([^/]+)\/([^/]+)\.yaml$/);
-  const owner = sourceOwner
-    ? `/${sourceOwner[1]}/${sourceOwner[2]}`
-    : ownerOf(diagnostic.ownerPaths?.[0] ?? diagnostic.path);
+  const owner = repairDiagnosticOwnerPath(diagnostic);
   if (!owner.startsWith('/') || owner === '/') return false;
   const diskPresent = hasJsonAtPointer(saved, owner);
   const workingPresent = hasJsonAtPointer(working, owner);

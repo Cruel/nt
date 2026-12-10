@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -63,6 +64,9 @@ struct NativeDownstreamValidationOptions {
     bool readmitted = false;
     std::string_view saved_stage_ledger;
     DownstreamProjectionWork semantic_work;
+    // The detached editor owner proved that only typed presentation transforms
+    // or Asset labels differ from its previous admitted complete Project.
+    bool working_font_inputs_unchanged = false;
 };
 
 struct NativeDownstreamValidationCache {
@@ -124,10 +128,11 @@ struct NativeDownstreamValidationCache {
     };
     // Derived only from this session's last certified localization generation.
     // A new admission cannot borrow another Project's source projection.
-    std::optional<Json> font_inputs;
+    std::shared_ptr<const Json> font_inputs;
     std::map<std::string, std::string> stage_text_projection_sources;
     std::optional<Json> certified_font_result;
-    std::optional<Json> certified_font_inputs;
+    std::uint64_t certified_system_font_generation = 0;
+    std::shared_ptr<const Json> certified_font_inputs;
     std::map<std::string, std::string> certified_font_sources;
     noveltea::tooling::FontCoverageSourceProofs font_source_proofs;
     noveltea::tooling::FontCoverageSourceProofs& current_font_proofs(std::uint64_t epoch)
@@ -186,6 +191,7 @@ struct NativeDownstreamValidationCache {
         font_inputs.reset();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
+        certified_system_font_generation = 0;
         certified_font_inputs.reset();
         certified_font_sources.clear();
         if (clear_materials) {

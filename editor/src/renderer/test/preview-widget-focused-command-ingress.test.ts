@@ -107,9 +107,16 @@ describe('preview widget focused command ingress', () => {
         style: defaultWorldViewportStyle(),
         showHitRegions: true,
       });
+      harness.enqueueCommand({
+        type: 'set-stage-camera-preview',
+        requestId: 'camera-preview',
+        version: 1,
+        preferences: { size: 30, edge: 'bottom', offset: 1 },
+      });
       expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
         'demo',
         'style',
+        'camera-preview',
       ]);
 
       // Local nested geometry is not permission to admit project-backed content.
@@ -134,6 +141,7 @@ describe('preview widget focused command ingress', () => {
         expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
           'demo',
           'style',
+          'camera-preview',
         ]);
         scene.dispose();
         return;
@@ -165,6 +173,7 @@ describe('preview widget focused command ingress', () => {
       expect(harness.queuedCommands().map((message) => message.requestId)).toEqual([
         'demo',
         'style',
+        'camera-preview',
       ]);
       scene.dispose();
     },

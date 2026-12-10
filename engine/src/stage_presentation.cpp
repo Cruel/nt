@@ -392,7 +392,8 @@ core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
 StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> snapshot,
                                   Size viewport, core::PresentationSnapshotRevision revision,
                                   const RealizedStageFrame* previous, bool refresh_resources,
-                                  const core::RuntimePresentationSnapshot* metadata)
+                                  const core::RuntimePresentationSnapshot* metadata,
+                                  bool workspace_viewport)
 {
     using Result = core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>;
     if (!snapshot || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
@@ -402,6 +403,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     auto candidate = std::make_shared<RealizedStageFrame>();
     candidate->snapshot = std::move(snapshot);
     candidate->viewport = viewport;
+    candidate->workspace_viewport = workspace_viewport;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
     // A structural transient edit must not reset the admitted pose of retained
     // occurrences while rebuilding the render and picking data.
@@ -601,7 +603,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         } else {
             if (!force_visible.visibility.empty()) {
                 auto base_eval = core::evaluate_canvas_output(
-                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
+                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible,
+                    nullptr, workspace_viewport);
                 if (!base_eval)
                     return Result::failure(std::move(base_eval).error());
                 for (const auto& draw : base_eval.value().sprites)
@@ -609,9 +612,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
                                              draw.visual);
             }
-            auto evaluated = core::evaluate_canvas_output(*stage, output, full_viewport,
-                                                          candidate->snapshot->desired,
-                                                          candidate->ambient_samples.eval);
+            auto evaluated = core::evaluate_canvas_output(
+                *stage, output, full_viewport, candidate->snapshot->desired,
+                candidate->ambient_samples.eval, nullptr, workspace_viewport);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
             geometry = std::move(evaluated).value();
@@ -1143,7 +1146,9 @@ StagePresentationBackend::sample_disposable(const core::StageTransformSamples& t
 
 core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
     const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
-    const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds)
+    const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds,
+    std::optional<Size> camera_preview_viewport,
+    const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     if (!source.snapshot)
@@ -1206,6 +1211,11 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         }
         sampled.snapshot = std::move(snapshot);
     }
+    const Rect source_viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
+    if (camera_preview_viewport) {
+        sampled.viewport = *camera_preview_viewport;
+        sampled.workspace_viewport = false;
+    }
     const Rect viewport{0, 0, sampled.viewport.width, sampled.viewport.height};
     auto evaluation = sampled.ambient_samples.eval;
     evaluation.disposable = transforms;
@@ -1221,10 +1231,10 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                                           *output.surface_id};
             const auto* target = std::get_if<core::ViewportOutput>(&item.target);
             return target && target->visible &&
-                   output.geometry.viewport == Rect{target->bounds.x * viewport.width,
-                                                    target->bounds.y * viewport.height,
-                                                    target->bounds.width * viewport.width,
-                                                    target->bounds.height * viewport.height};
+                   output.geometry.viewport == Rect{target->bounds.x * source_viewport.width,
+                                                    target->bounds.y * source_viewport.height,
+                                                    target->bounds.width * source_viewport.width,
+                                                    target->bounds.height * source_viewport.height};
         });
         if (stage == snapshot.stages.end() || definition == snapshot.outputs.end())
             return failure<RealizedStageFrame>("stage.preview_sample_missing",
@@ -1244,11 +1254,29 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
             std::get<WorldMeshBatch>(output.world->pass.content).camera =
                 output.world->geometry.matrices;
         } else {
-            auto geometry = core::evaluate_canvas_output(
-                *stage, *definition, target, snapshot.desired, evaluation, override_view);
+            auto geometry =
+                core::evaluate_canvas_output(*stage, *definition, target, snapshot.desired,
+                                             evaluation, override_view, sampled.workspace_viewport);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
             output.geometry = std::move(geometry).value();
+        }
+        if (camera_preview_viewport && !output.surface) {
+            if (output.world) {
+                output.geometry.viewport = output.world->geometry.viewport;
+                output.world->pass.viewport = output.geometry.viewport;
+                output.world->pass.target = camera_preview_surface(output.geometry.viewport, true);
+                if (!output.world->pass.target)
+                    return failure<RealizedStageFrame>("stage.camera_preview_surface",
+                                                       "Camera preview surface unavailable");
+            }
+            for (auto& group : output.groups) {
+                group.surface = camera_preview_surface(output.geometry.viewport, false);
+                if (!group.surface)
+                    return failure<RealizedStageFrame>("stage.camera_preview_surface",
+                                                       "Camera preview group surface unavailable");
+                group.composite.surface_source = group.surface->surface;
+            }
         }
     }
     rebuild_batches(sampled, false);
@@ -1460,10 +1488,9 @@ StagePresentationBackend::frame(core::PresentationSnapshotRevision revision) con
     return found == m_frames.end() ? nullptr : found->second.get();
 }
 
-core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size viewport,
-                                                                       bool raster_changed,
-                                                                       const Admission& admit,
-                                                                       bool current_only)
+core::Result<bool, core::Diagnostics>
+StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admission& admit,
+                                 bool current_only, std::optional<bool> workspace_viewport)
 {
     using Result = core::Result<bool, core::Diagnostics>;
     const bool needs_surfaces =
@@ -1472,7 +1499,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
                 return output.world || output.surface || !output.groups.empty();
             });
         });
-    if (!frame() || (frame()->viewport == viewport && !needs_surfaces))
+    if (!frame() || (frame()->viewport == viewport && !needs_surfaces &&
+                     (!workspace_viewport || frame()->workspace_viewport == *workspace_viewport)))
         return Result::success(false);
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> candidates;
     std::map<const RealizedStageFrame*, std::shared_ptr<RealizedStageFrame>> prepared;
@@ -1486,8 +1514,9 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
             candidates.emplace(revision, found->second);
             continue;
         }
-        auto candidate = prepare(previous->snapshot, viewport, revision, previous.get(), false,
-                                 snapshot(revision));
+        auto candidate =
+            prepare(previous->snapshot, viewport, revision, previous.get(), false,
+                    snapshot(revision), workspace_viewport.value_or(previous->workspace_viewport));
         if (!candidate)
             return Result::failure(std::move(candidate).error());
         if (admit) {
@@ -1501,7 +1530,8 @@ core::Result<bool, core::Diagnostics> StagePresentationBackend::resize(Size view
     m_frames.swap(candidates);
     m_input_sample.clear();
     m_input_sample_resources.reset();
-    if (m_generation != std::numeric_limits<std::uint64_t>::max())
+    // An editor projection change is not a new authoring document generation.
+    if (!workspace_viewport && m_generation != std::numeric_limits<std::uint64_t>::max())
         ++m_generation;
     return Result::success(true);
 }
@@ -1712,9 +1742,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                             core::append_diagnostics(m_diagnostics, std::move(geometry).error());
                         }
                     } else {
-                        auto geometry = core::evaluate_canvas_output(*stage, *definition, target,
-                                                                     frame->snapshot->desired,
-                                                                     frame->ambient_samples.eval);
+                        auto geometry = core::evaluate_canvas_output(
+                            *stage, *definition, target, frame->snapshot->desired,
+                            frame->ambient_samples.eval, nullptr, frame->workspace_viewport);
                         if (geometry)
                             output.geometry = std::move(geometry).value();
                         else

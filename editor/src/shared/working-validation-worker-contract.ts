@@ -53,6 +53,7 @@ export const workingValidationRequestSchema = z.discriminatedUnion('type', [
       entrypointConfigured: z.boolean(),
       sourceWatchEpoch: revision,
       includeWorkCounters: z.boolean().optional(),
+      knownDiagnosticsId: identity.nullable().optional(),
       domains: z
         .object({
           completeProject: fullDomains.shape.completeProject.or(unchanged),
@@ -87,6 +88,8 @@ export const workingValidationAckSchema = z
     status: z.enum(['ok', 'resync-required', 'error']),
     acknowledgedProjectionId: identity.nullable(),
     diagnostics: z.array(workingValidationDiagnosticSchema),
+    diagnosticsId: identity.optional(),
+    diagnosticsUnchanged: z.literal(true).optional(),
     work: z.record(z.string(), revision).optional(),
     error: z.string().optional(),
   })
@@ -100,6 +103,7 @@ export function workingValidationRequest(
   target: WorkingValidationProjection,
   acknowledged: WorkingValidationProjection | null,
   includeWorkCounters = false,
+  knownDiagnosticsId?: string | null,
 ): Extract<WorkingValidationRequest, { type: 'validate' }> {
   const choose = <K extends keyof WorkingValidationProjection['domains']>(key: K) =>
     acknowledged?.domains[key].digest === target.domains[key].digest
@@ -116,6 +120,7 @@ export function workingValidationRequest(
     entrypointConfigured: target.entrypointConfigured,
     sourceWatchEpoch: target.sourceWatchEpoch,
     includeWorkCounters,
+    ...(knownDiagnosticsId !== undefined ? { knownDiagnosticsId } : {}),
     domains: {
       completeProject: choose('completeProject'),
       sourceRevisions: choose('sourceRevisions'),

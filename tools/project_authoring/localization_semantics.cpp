@@ -1642,8 +1642,12 @@ validate_project_localization(const std::filesystem::path& project_root,
             effective.insert_or_assign("messages", physical_messages);
             effective.insert_or_assign("structuredMessageIds", physical_ids);
             result.effective_json = effective.to_string();
-            if (structured_cache && structured_cache->retained && observed_revisions)
+            if (structured_cache && structured_cache->retained && observed_revisions) {
+                if (!structured_cache->retained.unique())
+                    structured_cache->retained = std::make_shared<NativeLocalizationRetainedState>(
+                        *structured_cache->retained);
                 structured_cache->retained->effective_json = result.effective_json;
+            }
         }
     } catch (const std::exception& error) {
         add(result, "/localization", "localization.source.failure", error.what(),

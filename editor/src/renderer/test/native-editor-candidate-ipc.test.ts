@@ -118,8 +118,22 @@ describe.skipIf(!process.env.NOVELTEA_AUTHORING_NODE_ADDON)(
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_VALIDATE,
         (args) => nativeProjectFullValidateArgumentsSchema.parse(args),
-        (id, revision, fullStages, projectionRevision?: number) =>
-          handoff.current()!.validate(id, revision, fullStages, projectionRevision),
+        async (
+          id,
+          revision,
+          fullStages,
+          projectionRevision?: number,
+          knownDiagnosticsId?: string,
+        ) => {
+          const result = await handoff
+            .current()!
+            .validate(id, revision, fullStages, projectionRevision);
+          return result.validationStatus === 'complete' &&
+            knownDiagnosticsId &&
+            result.diagnosticsId === knownDiagnosticsId
+            ? { ...result, diagnostics: [], diagnosticsUnchanged: true as const }
+            : result;
+        },
       );
       registrar.handle(
         IPC_CHANNELS.NATIVE_PROJECT_SEMANTIC_GRAPH,

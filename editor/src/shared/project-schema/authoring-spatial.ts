@@ -543,7 +543,42 @@ const stageDataFields = z
   })
   .strict();
 
-export const stageDataSchema = validateActivityScope(stageDataFields);
+export const stageDataSchema = withSchemaDocumentation(
+  validateActivityScope(stageDataFields),
+  {
+    notes: [
+      'A standalone Stage owns spatial geometry, not Room identity. Mount it from a Room to select its camera and semantic bindings.',
+    ],
+    examples: [
+      {
+        title: 'Shared 3D Stage with two camera poses',
+        value: {
+          kind: 'stage',
+          space: 'world-3d',
+          continuity: 'continuous',
+          nodes: [
+            {
+              id: 'cam-kitchen',
+              transform: { position: [-1, 0, 6] },
+              camera: { projection: 'perspective-3d', fovDeg: 50 },
+            },
+            {
+              id: 'cam-dining',
+              transform: { position: [1, 0, 6] },
+              camera: { projection: 'perspective-3d', fovDeg: 50 },
+            },
+          ],
+          outputs: [
+            {
+              camera: { compositionInstances: [], terminal: ['cam-kitchen'] },
+              target: { kind: 'viewport' },
+            },
+          ],
+        },
+      },
+    ],
+  },
+);
 
 export const compositionDataSchema = validateActivityScope(
   z
@@ -655,7 +690,64 @@ export const roomInlineStageMountSchema = roomStageMountSchema
 
 export type InlineStageData = z.infer<typeof inlineStageDataSchema>;
 export type RoomInlineStageMount = z.infer<typeof roomInlineStageMountSchema>;
-export const roomStageEntrySchema = z.union([roomStageMountSchema, roomInlineStageMountSchema]);
+export const roomStageEntrySchema = withSchemaDocumentation(
+  z.union([roomStageMountSchema, roomInlineStageMountSchema]),
+  {
+    notes: [
+      'Inline Stage identity is its inline.id (default: default); standalone mounts use slotId. Slot claims attach exact Instance occupants to Stage Node geometry without changing Location.',
+    ],
+    examples: [
+      {
+        title: 'Inline Canvas with background, camera and Interactable slot',
+        value: {
+          inline: {
+            nodes: [
+              { id: 'camera', camera: { projection: 'canvas-2d', referenceSize: [1920, 1080] } },
+              {
+                id: 'backdrop',
+                plane: 'world-background',
+                visualColor: '#263548',
+                bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+              },
+              {
+                id: 'table',
+                transform: { position: [960, 540, 0] },
+                bounds: { x: 0, y: 0, width: 200, height: 120 },
+              },
+              {
+                id: 'door',
+                bounds: { x: 1400, y: 300, width: 220, height: 360 },
+                visualColor: '#58a85a',
+                inputRegions: [{ id: 'enter', shape: 'bounds' }],
+              },
+            ],
+          },
+          slotClaims: [
+            {
+              node: ['table'],
+              placementId: 'table',
+              occupants: [
+                {
+                  id: 'key',
+                  interactable: { $ref: { registry: 'interactableInstances', id: 'key' } },
+                  condition: { kind: 'always' },
+                },
+              ],
+            },
+          ],
+        },
+      },
+      {
+        title: 'Mount a continuous Stage and select its camera',
+        value: {
+          slotId: 'world',
+          stage: { $ref: { collection: 'stages', id: 'mansion-floor' } },
+          camera: 'cam-kitchen',
+        },
+      },
+    ],
+  },
+);
 export type RoomStageEntry = z.infer<typeof roomStageEntrySchema>;
 
 export function roomStageSlotId(mount: RoomStageEntry): string {

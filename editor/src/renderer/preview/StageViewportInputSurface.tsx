@@ -7,6 +7,11 @@ import {
   type StageViewportCursor,
 } from '../../shared/preview-protocol';
 import { subscribeStageViewportEvents } from './stage-viewport-events';
+import {
+  cameraPreviewVisibilityKey,
+  type CameraPreviewPlacement,
+} from '../../shared/camera-preview-preferences';
+import { usePreferencesStore } from '@/stores/preferences-store';
 import { StageViewportReadoutBadge } from './StageViewportReadoutBadge';
 import { resolveEditorShortcutCommand } from '../../shared/editor-shortcuts';
 
@@ -53,6 +58,8 @@ export function StageViewportInputSurface({
   const shortcutRef = useRef(onToolShortcut);
   shortcutRef.current = onToolShortcut;
   const sendStageInput = controller.sendStageInput;
+  const sendCameraPreview = controller.setStageCameraPreview;
+  const subscribeCameraPreferences = controller.subscribeStageCameraPreviewPreferences;
   const active = visible && configuration?.routeId === routeId;
   const ownerIdentity = active
     ? JSON.stringify([configuration.projectInstanceId, configuration.recordId])
@@ -132,7 +139,46 @@ export function StageViewportInputSurface({
         return true;
       }
     });
-    hoverResetRef.current = resetHover;
+    let applyingNativePreferences = false;
+    let lastSent: string | undefined;
+    const refreshCameraPreferences = () => {
+      const config = currentConfiguration();
+      if (
+        config?.routeId !== routeId ||
+        JSON.stringify([config.projectInstanceId, config.recordId]) !== ownerIdentity
+      )
+        return;
+      const prefs = usePreferencesStore.getState().cameraPreview;
+      const placement =
+        config.ownerKind !== 'room-preview' && prefs[cameraPreviewVisibilityKey(config.space)]
+          ? { size: prefs.size, edge: prefs.edge, offset: prefs.offset }
+          : null;
+      const serialized = JSON.stringify(placement);
+      if (lastSent === serialized) return;
+      lastSent = serialized;
+      if (!applyingNativePreferences && sendCameraPreview)
+        void sendCameraPreview(placement).catch(() => {
+          if (lastSent === serialized) lastSent = undefined;
+        });
+    };
+    hoverResetRef.current = () => {
+      resetHover();
+      refreshCameraPreferences();
+    };
+    const unsubscribeCameraPreferences = subscribeCameraPreferences?.(
+      (prefs: CameraPreviewPlacement) => {
+        applyingNativePreferences = true;
+        try {
+          usePreferencesStore.getState().setCameraPreview(prefs);
+        } finally {
+          applyingNativePreferences = false;
+        }
+      },
+    );
+    const unsubscribePreferences = usePreferencesStore.subscribe((state, previous) => {
+      if (state.cameraPreview !== previous.cameraPreview) refreshCameraPreferences();
+    });
+    refreshCameraPreferences();
     const send = (input: Input) => {
       const current = currentConfiguration();
       if (
@@ -202,9 +248,9 @@ export function StageViewportInputSurface({
       event.stopPropagation();
     };
     const cancel = () => {
+      pointer = null;
       resetHover();
       clearFly();
-      pointer = null;
       spaceDown = false;
       send({ kind: 'cancel' });
     };
@@ -334,11 +380,12 @@ export function StageViewportInputSurface({
       if (current?.ownerKind === 'room-preview') return;
       stop(event);
       if (pointer) return;
-      activateRef.current();
       // DOM wheel units may be pixels, lines or pages. The port carries
       // CSS-pixel deltas regardless of the device's deltaMode.
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
-      send({ kind: 'wheel', point: point(event), delta: event.deltaY * unit });
+      const delta = event.deltaY * unit;
+      activateRef.current();
+      send({ kind: 'wheel', point: point(event), delta });
     };
     const key = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
@@ -378,6 +425,14 @@ export function StageViewportInputSurface({
         return;
       }
       if (pointer) return;
+      const prefs = usePreferencesStore.getState();
+      if (!event.shiftKey && key === prefs.cameraPreview.shortcut) {
+        stop(event);
+        const visibility = cameraPreviewVisibilityKey(current?.space);
+        if (!event.repeat)
+          prefs.setCameraPreview({ [visibility]: !prefs.cameraPreview[visibility] });
+        return;
+      }
       const command = resolveEditorShortcutCommand(
         {
           type: 'keyDown',
@@ -431,6 +486,10 @@ export function StageViewportInputSurface({
     window.addEventListener('blur', cancel);
     return () => {
       cancel();
+      unsubscribePreferences();
+      unsubscribeCameraPreferences?.();
+      if (sendCameraPreview && lastSent && lastSent !== 'null')
+        void sendCameraPreview(null).catch(() => undefined);
       unsubscribeHover();
       hoverResetRef.current = undefined;
       element.removeEventListener('pointerdown', down);
@@ -453,7 +512,15 @@ export function StageViewportInputSurface({
       element.removeEventListener('blur', cancel);
       window.removeEventListener('blur', cancel);
     };
-  }, [ownerIdentity, routeId, ownerTabId, sendStageInput, currentConfiguration]);
+  }, [
+    ownerIdentity,
+    routeId,
+    ownerTabId,
+    sendStageInput,
+    sendCameraPreview,
+    subscribeCameraPreferences,
+    currentConfiguration,
+  ]);
 
   if (!active) return null;
   return (

@@ -1,8 +1,10 @@
 #include "native_cli_daemon.hpp"
+#include "native_cli_output.hpp"
 #include "native_cli_paths.hpp"
 
 #include "native_cli_contract.hpp"
 #include "tooling_daemon_broker.hpp"
+#include "tooling_validation_result_reuse.hpp"
 #include "tooling_native_c.h"
 #include "tooling_native_project_asset.hpp"
 #include "../project_authoring/validation_work_instrumentation.hpp"
@@ -44,6 +46,7 @@ namespace {
 using Json = nlohmann::json;
 using ProjectRequest = std::function<nlohmann::ordered_json(const nlohmann::ordered_json&)>;
 std::optional<Json> pinned_project;
+std::optional<Json>* active_validation_capture = nullptr;
 std::function<bool()> disposable_cancelled;
 struct DisposableInvocation {
     Json context;
@@ -87,7 +90,7 @@ Json broker_call(const Json& context, std::string_view action, const Json& field
     Json request = context;
     request["action"] = action;
     request.update(fields);
-    return native_call(noveltea_tooling_daemon_json, request);
+    return tooling::daemon::execute_daemon_request(request);
 }
 
 std::string utf8_path(const std::filesystem::path& path)
@@ -357,34 +360,53 @@ std::string native_validation_semantic_key()
         .dump();
 }
 
-std::optional<Json> exact_public_validation_result(const Json& result)
+std::optional<Json> exact_public_validation_result(const Json& result,
+                                                   std::optional<Json> captured = std::nullopt)
 {
+    if (captured) {
+        if (!result.is_array() || result.size() != 3 || result[0] != captured->at("exitCode") ||
+            !noveltea::tooling::exact_validation_result_reusable(*captured))
+            return std::nullopt;
+        if (!result[2].get_ref<const std::string&>().empty() ||
+            !result[1].get_ref<const std::string&>().starts_with("{")) {
+            const auto [out, err] = human_diagnostic_output(
+                *captured, captured->at("humanMessage").get_ref<const std::string&>());
+            if (result[1] != out || result[2] != err)
+                return std::nullopt;
+        }
+        return captured;
+    }
     if (!result.is_array() || result.size() != 3 || !result[0].is_number_integer() ||
         !result[1].is_string() || !result[2].is_string() ||
         !result[2].get_ref<const std::string&>().empty())
         return std::nullopt;
-    const auto structured = Json::parse(result[1].get<std::string>(), nullptr, false);
+    auto structured = Json::parse(result[1].get_ref<const std::string&>(), nullptr, false);
     if (!structured.is_object() || !structured.contains("success") ||
         !structured["success"].is_boolean() || !structured.contains("diagnostics") ||
         !structured["diagnostics"].is_array() ||
         result[0].get<int>() != structured.value("exitCode", -1) ||
-        (structured.value("exitCode", -1) != 0 && structured.value("exitCode", -1) != 4))
+        !noveltea::tooling::exact_validation_result_reusable(structured))
         return std::nullopt;
     return Json{{"success", structured.at("success")},
                 {"exitCode", structured.at("exitCode")},
-                {"diagnostics", structured.at("diagnostics")},
+                {"diagnostics", std::move(structured.at("diagnostics"))},
                 {"editorDiagnostics", Json::array()}};
 }
 
 bool native_validation_argv(const Json& payload)
 {
-    return payload.value("nativeValidationRequest", false) &&
-           payload.value("outputMode", std::string{}) == "json";
+    return payload.value("nativeValidationRequest", false);
 }
 
 Json run_owner_command(const Json& payload,
-                       const std::function<int(const std::vector<std::string>&)>& run_local)
+                       const std::function<int(const std::vector<std::string>&)>& run_local,
+                       std::optional<Json>* validation_capture = nullptr)
 {
+    struct RestoreCapture {
+        std::optional<Json>* previous = active_validation_capture;
+        ~RestoreCapture() { active_validation_capture = previous; }
+    } restore_capture;
+    active_validation_capture = validation_capture;
     if (!payload.is_object() || !payload.contains("argv") || !payload["argv"].is_array() ||
         !payload.contains("cwd") || !payload["cwd"].is_string() ||
         !payload.contains("ownerProjectRoot") ||
@@ -633,17 +655,25 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                     if (before && (!last_idle_publication_generation ||
                                    *last_idle_publication_generation != generation ||
                                    last_idle_publication_watcher_epoch != last_watcher_epoch)) {
+                        const auto external_before =
+                            tooling::daemon::bundled_validation_inputs_revision();
+                        std::optional<Json> captured;
                         const auto result = run_owner_command(
                             {{"argv",
                               Json::array({"--json", "--project", canonical_root, "validate"})},
                              {"cwd", canonical_root},
                              {"ownerProjectRoot", canonical_root},
                              {"environment", Json::object()}},
-                            run_local);
+                            run_local, &captured);
                         const auto after = observe();
-                        if (after && before->at("manifest") == after->at("manifest") &&
+                        if (external_before &&
+                            external_before ==
+                                tooling::daemon::bundled_validation_inputs_revision() &&
+                            after && before->at("manifest") == after->at("manifest") &&
                             before->at("watcherEpoch") == after->at("watcherEpoch")) {
-                            if (const auto public_result = exact_public_validation_result(result)) {
+                            if (auto public_result =
+                                    exact_public_validation_result(result, std::move(captured))) {
+                                (*public_result)["externalInputsRevision"] = *external_before;
                                 const auto published =
                                     broker_call(context, "owner-idle-validation-result",
                                                 {{"ownerWorkerId", worker_id},
@@ -744,7 +774,12 @@ int owner_process(const Json& context, std::uint64_t worker_id,
                                         {"resultText", published.dump()}}));
                 continue;
             }
-            completion["result"] = run_owner_command(payload, run_local);
+            const auto external_before = validation && !profile_work
+                                             ? tooling::daemon::bundled_validation_inputs_revision()
+                                             : std::nullopt;
+            std::optional<Json> captured_validation;
+            completion["result"] = run_owner_command(
+                payload, run_local, validation && !profile_work ? &captured_validation : nullptr);
             if (cancelled())
                 throw std::runtime_error(
                     "Native Project request cancelled during execution; its disk outcome must be "
@@ -775,10 +810,13 @@ int owner_process(const Json& context, std::uint64_t worker_id,
             }
             // The broker only retains a result when two authoritative observations
             // bracket the validated source generation with no physical changes.
-            if (validation && before && after && before->at("manifest") == after->at("manifest") &&
+            if (validation && !profile_work && external_before &&
+                external_before == tooling::daemon::bundled_validation_inputs_revision() &&
+                before && after && before->at("manifest") == after->at("manifest") &&
                 before->at("watcherEpoch") == after->at("watcherEpoch")) {
-                if (const auto public_result =
-                        exact_public_validation_result(completion.at("result"))) {
+                if (auto public_result = exact_public_validation_result(
+                        completion.at("result"), std::move(captured_validation))) {
+                    (*public_result)["externalInputsRevision"] = *external_before;
                     (void)broker_call(context, "owner-validation-result",
                                       {{"ownerWorkerId", worker_id},
                                        {"token", token},
@@ -971,6 +1009,18 @@ pinned_native_project_request(const nlohmann::ordered_json& request)
                              request.value("action", std::string{}) + "'.");
 }
 
+void capture_completed_validation(const nlohmann::ordered_json& envelope,
+                                  std::string_view human_message)
+{
+    if (!active_validation_capture)
+        return;
+    *active_validation_capture = Json{{"success", envelope.at("success")},
+                                      {"exitCode", envelope.at("exitCode")},
+                                      {"diagnostics", envelope.at("diagnostics")},
+                                      {"editorDiagnostics", Json::array()},
+                                      {"humanMessage", human_message}};
+}
+
 std::optional<std::string> native_daemon_certification_runtime_root()
 {
     if (const char* certified = std::getenv("NOVELTEA_CLI_CERTIFICATION");
@@ -1006,7 +1056,7 @@ std::optional<int> route_native_project_owner(const std::vector<std::string>& ar
                  {"outputMode", json ? "json" : "human"},
                  {"nativeValidationRequest", validation},
                  {"authoringValidationSemanticKey",
-                  json && validation && std::getenv("NOVELTEA_VALIDATION_WORK_PROFILE") == nullptr
+                  validation && std::getenv("NOVELTEA_VALIDATION_WORK_PROFILE") == nullptr
                       ? native_validation_semantic_key()
                       : std::string{}}};
     if (stdin_text)
@@ -1038,7 +1088,19 @@ std::optional<int> route_native_project_owner(const std::vector<std::string>& ar
         Json cached = std::move(reply["retainedValidationResult"]);
         cached["projectRoot"] = project_root;
         cached["protocolVersion"] = 1;
-        std::cout << cached.dump() << '\n';
+        if (json)
+            std::cout << cached.dump() << '\n';
+        else {
+            if (!reply.contains("retainedValidationHumanMessage") ||
+                !reply.at("retainedValidationHumanMessage").is_string())
+                return std::nullopt;
+            const auto [output, errors] = human_diagnostic_output(
+                cached, reply.at("retainedValidationHumanMessage").get_ref<const std::string&>());
+            if (!errors.empty())
+                std::cerr << errors;
+            if (!output.empty())
+                std::cout << output;
+        }
         return cached.at("exitCode").get<int>();
     }
     if (!reply.value("ok", false) || !reply.contains("result") || !reply["result"].is_array() ||

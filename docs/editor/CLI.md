@@ -494,7 +494,7 @@ notes are preserved in the [migration archive](../archive/reports/NATIVE_CLI_CUT
 
 ## Machine-readable protocol
 
-Use `--json` on NovelTea command surfaces that support the structured protocol. Expected success and failure produce exactly one compact JSON object followed by one LF on stdout and keep stderr empty. The envelope includes `success`, `exitCode`, and deterministic `diagnostics`; source-aware diagnostics carry stable paths/codes and source locations when available.
+Use `--json` on NovelTea command surfaces that support the structured protocol. Expected success and failure produce exactly one compact JSON object followed by one LF on stdout and keep stderr empty. The envelope includes `success`, `exitCode`, and deterministic `diagnostics`; source-aware diagnostics carry stable paths/codes and source locations when available. Restricted YAML read failures preserve the parser’s reason (for example, ambiguous mapping keys), rather than replacing it with a generic malformed-record message.
 
 Exit categories are:
 

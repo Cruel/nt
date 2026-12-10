@@ -61,9 +61,34 @@ and invalid saved binaries. Compiler cache manifests and staged include trees st
 working root too; verified saved binaries can only be read. The isolated cache has a working-only
 writer lock, startup staging cleanup and a 256 MiB reclamation threshold checked before a
 compile batch. `locateWorkingDiagnostics` resolves findings against the current source-aware
-working YAML, without inventing coordinates for missing sources. Stage 1 resolves dirty YAML
+working YAML, without inventing coordinates for missing sources. The detached validation
+process resolves its downstream findings against the projected overlay bytes or exact-revision
+physical sources using the same source router and indexed coordinate resolver. Only Stage 1
+findings and the final source-generation admission proof return to the serialized authoring
+owner; the potentially large downstream diagnostic batch does not. Stage 1 resolves dirty YAML
 origins inside its own source-generation fence, including rejected semantic projections; it does
-not need an admitted downstream projection. The main-process controller
+not need an admitted downstream projection. The validation child uses below-normal process
+priority where supported, and a superseded running downstream exchange is terminated before
+the latest projection is dispatched. Changed-revision Stage 1 semantic validation runs on a read-only native fork
+with independently armed source watches, outside the serialized authoring
+lane. The live owner captures the working revision and admitted sources;
+only that owner may adopt derived validation caches after rechecking both
+watcher proofs, source generations, and intervening commands. A concurrent
+edit can complete without waiting for semantic validation, and obsolete
+results are rejected. The detached operation is serialized with other
+semantic validations, but ordinary command responses may overtake it.
+If independent watcher authority is unavailable, the exact serialized
+validation path remains the correctness fallback. Projection capture still
+runs on the native owner, with cached dirty YAML and contributor assembly. An unchanged working revision can reuse the
+last admitted projection and Stage 1 findings after a fresh native exact-source and watcher
+proof; revoked admission falls back to fresh Stage 1 and projection capture. The downstream
+worker still validates its external dependencies. When the exact projection and downstream
+findings match a batch acknowledged by the main process, the worker returns its diagnostic
+identity instead of retransmitting the findings. Across changed projections, reuse additionally
+requires an unchanged nonzero watcher epoch and identical exact source evidence for every
+diagnostic routing and location query, including absent paths and working overlays. Main and renderer retain a single complete
+batch each; unknown identities cannot authorize reuse. Only progressive pending events cross
+the notification channel; complete results are delivered once by the invoke response. The main-process controller
 owns the subprocess and publishes pending and terminal validation status with session, working
 revision and renderer projection identity. The existing validation request awaits a terminal
 result; the renderer consumes progressive findings for the active projection. Physical drift is reconciled
@@ -91,8 +116,9 @@ The host-only Node-API Project adapter lives in
 `ProjectSession` on a dedicated Node worker thread and exposes only the native
 session handle plus `snapshot`, `inspect`, `observe`, `hint`, `coverageLost`,
 `patch`, `save`, `semanticGraph` (the opt-in #536 query), and `close`.
-Native handles never cross worker IPC and
-all calls are serialized by the worker event loop.
+Native handles never cross worker IPC. Mutable authoring calls are serialized
+by the worker event loop; independently admitted semantic-validation forks
+run on native async work and return through the owning event loop.
 
 Native Project patches stage owner-local copy-on-write overlays over the
 resident record and pending-deletion maps. The manifest is cloned only for

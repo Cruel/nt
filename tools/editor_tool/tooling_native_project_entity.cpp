@@ -435,7 +435,7 @@ Json relocate_or_remove(const Json& request, ProjectSession& session,
     if (!validated.valid)
         return failure("Structural native entity operation requires a valid disk Project.");
 
-    const auto usage_result = native_project_entity_usages(request, session, root);
+    const auto usage_result = native_project_entity_usages(request, session, root, true);
     if (!usage_result.value("ok", false))
         return usage_result;
     const auto normalized_records = session.validated_disk_record_snapshots();
@@ -1003,7 +1003,7 @@ void collect_native_usages(const Json& record, const std::string& path, const st
 } // namespace
 
 Json native_project_entity_usages(const Json& request, ProjectSession& session,
-                                  const std::filesystem::path& root)
+                                  const std::filesystem::path& root, bool already_validated)
 {
     if (!request.contains("collection") || !request.at("collection").is_string() ||
         !request.contains("id") || !request.at("id").is_string())
@@ -1012,7 +1012,8 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
     const auto id = request.at("id").get<std::string>();
     if (collection != "assets" && !default_entity_source_json(collection))
         return failure("Native usages collection is not registered.");
-    session.validate_project();
+    if (!already_validated)
+        session.validate_project();
     // Semantic diagnostics elsewhere in the Project do not invalidate an
     // otherwise complete reference inventory. Physical authority and every
     // record's normalized structure are still required for a negative result.
@@ -1136,7 +1137,13 @@ Json native_project_entity_usages(const Json& request, ProjectSession& session,
     if (manifest.contains("interactableInstances"))
         for (const auto& [instance, _] : manifest.at("interactableInstances").items())
             project_field("/interactableInstances/" + pointer_segment(instance));
-    const auto localization = validate_project_localization(root);
+    // The validated disk session already computed the effective model.
+    // Preserve the conservative standalone fallback for unadmitted evidence.
+    const auto* retained_localization = session.validated_disk_localization();
+    const auto fallback = retained_localization
+                              ? std::optional<ValidationResult>{}
+                              : std::optional(validate_project_localization(root));
+    const auto& localization = retained_localization ? *retained_localization : *fallback;
     if (!localization.accepted && collection == "assets")
         return failure("Native usages cannot certify localization references.");
     if (localization.accepted) {

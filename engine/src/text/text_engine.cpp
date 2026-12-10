@@ -347,6 +347,7 @@ struct TextEngine::Impl {
     std::unordered_map<std::string, uint32_t> families_by_alias;
     mutable std::unordered_set<std::string> diagnostics;
     uint32_t default_family_id = 0;
+    uint32_t system_family_id = 0;
     uint32_t next_id = 1;
     uint32_t next_family_id = 1;
 
@@ -535,7 +536,11 @@ FontFamilyHandle TextEngine::register_private_font_family(FontFamilyDesc desc,
     const auto [stored_it, inserted] = m_impl->families.emplace(id, std::move(family));
     if (!inserted)
         return {};
-    m_impl->families_by_alias[stored_it->second.alias] = id;
+    // Asset residency may prepare another copy of the system face. Its
+    // lease owns only that copy, not the renderer's permanent fallback.
+    // Focused Stage Text deliberately relies on the permanent sys alias.
+    if (stored_it->second.alias != kSystemFontAlias || m_impl->system_family_id == 0)
+        m_impl->families_by_alias[stored_it->second.alias] = id;
     return FontFamilyHandle{id};
 }
 
@@ -560,8 +565,13 @@ bool TextEngine::unregister_font_family(FontFamilyHandle family)
         if (handle)
             m_impl->fonts.erase(handle.id);
     }
-    if (m_impl->default_family_id == family.id)
-        m_impl->default_family_id = 0;
+    if (m_impl->system_family_id == family.id)
+        m_impl->system_family_id = 0;
+    if (m_impl->default_family_id == family.id) {
+        m_impl->default_family_id = m_impl->system_family_id;
+        if (m_impl->default_family_id != 0)
+            m_impl->families_by_alias[""] = m_impl->default_family_id;
+    }
     m_impl->families.erase(found);
     return true;
 }
@@ -606,6 +616,7 @@ FontFamilyHandle TextEngine::register_font_family(const FontFamilyDesc& desc)
     const auto& stored = stored_it->second;
     m_impl->families_by_alias[stored.alias] = id;
     if (stored.alias == kSystemFontAlias) {
+        m_impl->system_family_id = id;
         m_impl->families_by_alias[std::string(kSystemFontDisplayName)] = id;
         m_impl->families_by_alias["runtime-ui"] = id;
     }
