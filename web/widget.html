@@ -212,6 +212,7 @@
           ['string','string','string','string','string','string','string','string','number','number','string'],
           config ? [config.projectInstanceId,config.recordId,config.revision,JSON.stringify(config.selectionPaths || config.selectionPath || config.nodePath),config.tool||'select',config.axis||'free',config.routeId,config.orientation||'world',config.showGrid===false?0:1,Number(config.pivotEdit===true),JSON.stringify(config.snap??null)] : ['','','','[]','select','free','','world',1,0,'null']);
         if (!ok && config) throw new Error('Native Stage revision no longer matches the Edit configuration.');
+
       }
       if (room && runtimeReady && !Module.ccall('noveltea_room_viewport_pick','string',
           ['string','string','string','number','number'],
@@ -1434,6 +1435,29 @@ thead, tbody, tfoot {
       }
     }
 
+    function setFocusedControllerMode(message) {
+      if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
+          !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
+          !['play', 'pause', 'reset'].includes(message.action) ||
+          (message.inputs !== undefined && (message.action !== 'play' ||
+            !message.inputs || typeof message.inputs !== 'object' || Array.isArray(message.inputs))) ||
+          !nativeExportAvailable('noveltea_preview_set_focused_controller_mode')) {
+        throw new Error('Focused Controller request is stale or invalid.');
+      }
+      const encoded = JSON.stringify({
+        protocol: 'noveltea.focused-controller',
+        protocolVersion: 1,
+        generation: message.generation,
+        requestSeq: message.requestSeq,
+        action: message.action,
+        ...(message.inputs === undefined ? {} : { inputs: message.inputs }),
+      });
+      if (!Module.ccall('noveltea_preview_set_focused_controller_mode', 'number', ['string'], [encoded])) {
+        throw new Error('Native focused Controller request was rejected.');
+      }
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     function setFocusedPreviewSampleTime(message) {
       if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
           !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
@@ -2533,6 +2557,8 @@ thead, tbody, tfoot {
           await applyFocusedEditorDocument(message);
         } else if (message.type === 'apply-stage-transform-delta') {
           applyStageTransformDelta(message);
+        } else if (message.type === 'set-focused-controller-mode') {
+          setFocusedControllerMode(message);
         } else if (message.type === 'set-focused-preview-sample-time') {
           setFocusedPreviewSampleTime(message);
         } else if (message.type === 'request-preview-state') {

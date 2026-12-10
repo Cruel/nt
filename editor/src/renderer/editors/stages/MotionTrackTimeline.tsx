@@ -825,6 +825,7 @@ export function MotionTrackTimeline({
   edit,
   lease,
   generation,
+  onPlayingChange,
   onError,
 }: {
   owner: TrackOwner;
@@ -834,6 +835,7 @@ export function MotionTrackTimeline({
   edit: boolean;
   lease?: PreviewHostLease | null;
   generation?: number;
+  onPlayingChange?: (playing: boolean) => void;
   onError: (message: string | null) => void;
 }) {
   const project = useProjectStore((state) => state.admittedProject);
@@ -1123,6 +1125,7 @@ export function MotionTrackTimeline({
               durationMs={duration || 1000}
               onError={onError}
               onViewChange={setView}
+              onPlayingChange={onPlayingChange}
             />
           )}
           <div className="flex min-h-12">

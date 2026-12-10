@@ -1455,6 +1455,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
         return;
     m_activity_completion.reset();
     m_preview_signals.clear();
+    m_preview_settlement.reset();
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_batch = std::move(batch);
@@ -1478,6 +1479,7 @@ void StageControllerContext::retire() noexcept
     m_retired = true;
     m_activity_completion.reset();
     m_preview_signals.clear();
+    m_preview_settlement.reset();
     end();
     if (m_retire_sfx)
         m_retire_sfx(m_owner);
@@ -1487,6 +1489,7 @@ void StageControllerContext::retire() noexcept
     m_cursor.reset();
     clear_input();
     m_project = {};
+    m_preview_inputs.reset();
     m_cursor_image_ready = {};
     m_sfx = {};
     m_retire_sfx = {};
@@ -1495,10 +1498,10 @@ void StageControllerContext::retire() noexcept
 
 const core::StageActivityContract* StageControllerContext::activity_contract() const
 {
-    if (!m_snapshot || !m_snapshot->activity)
+    if (!m_snapshot || (!m_preview_inputs && !m_snapshot->activity))
         return nullptr;
     const auto* node = resolve(m_owner);
-    if (!node || node->key.mount != m_snapshot->activity->mount ||
+    if (!node || (!m_preview_inputs && node->key.mount != m_snapshot->activity->mount) ||
         !node->key.address.composition_instances.empty())
         return nullptr;
     const auto* controller = attachment<core::StageControllerAttachment>(node);
@@ -1507,19 +1510,26 @@ const core::StageActivityContract* StageControllerContext::activity_contract() c
 
 const core::CompositionInputs* StageControllerContext::activity_inputs() const
 {
-    return activity_contract() ? &m_snapshot->activity->inputs : nullptr;
+    if (!activity_contract())
+        return nullptr;
+    return m_preview_inputs ? &*m_preview_inputs : &m_snapshot->activity->inputs;
 }
 
 bool StageControllerContext::finish_activity(std::string outcome,
                                              std::optional<core::CompositionValue> payload)
 {
     const auto* contract = activity_contract();
-    if (!contract || m_activity_completion)
+    if (!contract || m_activity_completion || m_preview_settlement)
         return false;
     const auto found = contract->outcomes.find(outcome);
     if (found == contract->outcomes.end() || found->second.has_value() != payload.has_value() ||
         (payload && !core::validate_composition_value(*found->second, *payload)))
         return false;
+    if (m_preview_inputs) {
+        m_preview_settlement = PreviewActivitySettlement{core::StageActivitySettlement::Finished,
+                                                         std::move(outcome), std::move(payload)};
+        return true;
+    }
     const auto& activity = *m_snapshot->activity;
     m_activity_completion =
         core::CompleteStageActivityInput{activity.session,
@@ -1535,8 +1545,13 @@ bool StageControllerContext::finish_activity(std::string outcome,
 bool StageControllerContext::cancel_activity()
 {
     const auto* contract = activity_contract();
-    if (!contract || !contract->allow_cancel || m_activity_completion)
+    if (!contract || !contract->allow_cancel || m_activity_completion || m_preview_settlement)
         return false;
+    if (m_preview_inputs) {
+        m_preview_settlement =
+            PreviewActivitySettlement{core::StageActivitySettlement::Cancelled, {}, {}};
+        return true;
+    }
     const auto& activity = *m_snapshot->activity;
     m_activity_completion =
         core::CompleteStageActivityInput{activity.session,

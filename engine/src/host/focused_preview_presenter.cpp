@@ -852,8 +852,8 @@ compare_scalar(const core::editor::TypedFocusedRoomQueryState& state,
         [](const auto& left, const auto& right) -> std::optional<int> {
             using L = std::decay_t<decltype(left)>;
             using R = std::decay_t<decltype(right)>;
-            if constexpr ((std::is_same_v<L, std::int64_t> || std::is_same_v<L, double>) &&
-                          (std::is_same_v<R, std::int64_t> || std::is_same_v<R, double>)) {
+            if constexpr ((std::is_same_v<L, std::int64_t> || std::is_same_v<L, double>)&&(
+                              std::is_same_v<R, std::int64_t> || std::is_same_v<R, double>)) {
                 const double a = static_cast<double>(left);
                 const double b = static_cast<double>(right);
                 return a < b ? -1 : a > b ? 1 : 0;
@@ -1544,6 +1544,7 @@ void FocusedPreviewPresenter::route_captured_runtime_input(core::RuntimeInputMes
 
 void FocusedPreviewPresenter::clear() noexcept
 {
+    reset_controller_preview();
     supersede_candidate();
     m_dependencies.layouts.clear_focused_preview();
     m_dependencies.stage.reset();
@@ -2654,6 +2655,8 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.sample_time_ms = document.sample_time_ms;
     state.hotspot_focus = document.hotspot_focus;
     state.static_only = request.static_only;
+    if (!request.static_only && !room && document.controllers)
+        state.controllers = document.controllers;
     state.world_catalog.text_style_playback = document.text_style_playback;
     if (document.localization)
         state.world_catalog.localization =
@@ -2915,6 +2918,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
         request.resource_stage_generation != m_committed.resource_stage_generation ||
         !m_committed.snapshot)
         return false;
+    reset_controller_preview();
     const auto& stages = m_committed.occurrences.snapshot().stages;
     const auto stage = std::ranges::find_if(
         stages, [&](const auto& mounted) { return mounted.stage.text() == delta.record_id; });
@@ -2934,6 +2938,7 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     m_latest_apply_sequence = request.apply_sequence;
     m_committed.sample_generation = request.apply_sequence;
     m_committed.sample_request_seq = 0;
+    m_committed.controller_request_seq = 0;
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();
     return true;
@@ -2949,6 +2954,7 @@ bool FocusedPreviewPresenter::set_sample_time(
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;
+    reset_controller_preview();
     using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
     if (state.world_catalog.text_style_playback) {
         if (!request.sample_time_ms ||
@@ -2968,6 +2974,288 @@ bool FocusedPreviewPresenter::set_sample_time(
     return true;
 }
 
+core::Result<void, core::Diagnostics>
+FocusedPreviewPresenter::publish_controller_snapshot(const core::StageSnapshot& snapshot)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* frame = m_dependencies.stage.frame();
+    if (!frame || !m_committed.snapshot)
+        return Result::failure({error("editor_preview.controller_frame_missing",
+                                      "No committed Controller preview frame.")});
+    auto publication = *m_committed.snapshot;
+    publication.stages = std::make_shared<const core::StageSnapshot>(snapshot);
+    auto reconciled = m_dependencies.stage.reconcile(publication, frame->viewport,
+                                                     m_dependencies.admit_live_stage);
+    if (!reconciled)
+        return Result::failure(std::move(reconciled).error());
+    if (reconciled.value() && m_dependencies.world_presentation_changed)
+        m_dependencies.world_presentation_changed();
+    return Result::success();
+}
+
+void FocusedPreviewPresenter::notify_controller_state() const
+{
+    if (m_dependencies.controller_state_changed && m_committed.sample_generation)
+        m_dependencies.controller_state_changed(m_committed.sample_generation, m_controller_mode,
+                                                m_controller_settlement);
+}
+
+void FocusedPreviewPresenter::reset_controller_preview()
+{
+    using Mode = core::editor::FocusedControllerMode;
+    if (!m_controller_host)
+        return;
+    m_controller_host.reset();
+    if (m_controller_queries)
+        m_controller_queries->close();
+    m_controller_queries.reset();
+    m_controller_mode = Mode::Neutral;
+    m_controller_settlement.reset();
+    m_controller_clock.reset();
+    m_dependencies.stage.set_controller_samples({});
+    if (m_committed.snapshot) {
+        auto restored = publish_controller_snapshot(m_committed.occurrences.snapshot());
+        if (!restored)
+            m_dependencies.report(std::move(restored).error());
+        // Clear live playback epochs before returning to the authored sample.
+        (void)m_dependencies.stage.set_focused_preview_sample_time(0);
+        (void)m_dependencies.stage.set_focused_preview_sample_time(m_committed.sample_time_ms);
+        m_dependencies.world_resources.set_fixed_preview_sample_time(m_committed.sample_time_ms);
+    }
+    notify_controller_state();
+}
+
+bool FocusedPreviewPresenter::set_controller_mode(
+    const core::editor::FocusedControllerRequest& request)
+{
+    using Mode = core::editor::FocusedControllerMode;
+    using Action = core::editor::FocusedControllerRequest::Action;
+    auto& state = m_committed;
+    if (state.static_only || state.owner.room_adapter || state.hotspot_focus ||
+        !state.controllers || !state.snapshot || m_candidate || m_non_room_candidate ||
+        request.generation == 0 || request.generation != m_latest_apply_sequence ||
+        request.generation != state.sample_generation ||
+        request.request_seq <= state.controller_request_seq ||
+        (request.action != Action::Play && request.inputs))
+        return false;
+    if (request.action == Action::Reset) {
+        reset_controller_preview();
+    } else if (request.action == Action::Pause) {
+        if (!m_controller_host)
+            return false;
+        m_controller_host->clear_input();
+        m_controller_mode = Mode::LivePaused;
+    } else if (m_controller_host && !request.inputs && !m_controller_settlement) {
+        m_controller_mode = Mode::LivePlay;
+    } else {
+        const auto& base = state.occurrences.snapshot();
+        const core::MountedStageNode* primary = nullptr;
+        const core::StageActivityContract* contract = nullptr;
+        bool has_controller = false;
+        for (const auto& stage : base.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* controller =
+                            std::get_if<core::StageControllerAttachment>(&attachment)) {
+                        has_controller = true;
+                        if (controller->activity_contract &&
+                            node.key.address.composition_instances.empty()) {
+                            if (primary)
+                                return false;
+                            primary = &node;
+                            contract = &*controller->activity_contract;
+                        }
+                    }
+        if (!has_controller)
+            return false;
+        const auto inputs = request.inputs.value_or(core::CompositionInputs{});
+        if ((!contract && !inputs.empty()) ||
+            (contract && inputs.size() != contract->inputs.size()))
+            return false;
+        const auto& catalog = state.controllers->catalog;
+        if (contract) {
+            core::CompositionAssetKinds kinds;
+            for (const auto& asset : catalog.assets)
+                kinds.emplace(asset.id, asset.kind);
+            for (const auto& [name, type] : contract->inputs) {
+                const auto found = inputs.find(name);
+                if (found == inputs.end())
+                    return false;
+                auto validated = core::validate_composition_value(type, found->second,
+                                                                  "/inputs/" + name, &kinds);
+                if (!validated) {
+                    m_dependencies.report(std::move(validated).error());
+                    return false;
+                }
+            }
+        }
+        reset_controller_preview();
+        auto host = std::make_unique<StageControllerHost>();
+        auto initialized = host->initialize_preview(
+            catalog, m_dependencies.assets, m_dependencies.controller_debug_sink, {},
+            [this](const core::StageSnapshot& snapshot) {
+                return publish_controller_snapshot(snapshot);
+            });
+        if (!initialized) {
+            m_dependencies.report(script_error(initialized.error()));
+            return false;
+        }
+        if (primary)
+            host->set_preview_activity(primary->occurrence, inputs);
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(state.owner.apply_sequence);
+        if (!generation)
+            return false;
+        core::editor::TypedFocusedRoomLuaAdmission admission;
+        const auto& queries = state.controllers->queries;
+        for (const auto& variable : queries.variables)
+            admission.variable_ids.push_back(variable.id);
+        for (const auto& definition : queries.definitions)
+            admission.definitions.push_back({definition.collection, definition.id});
+        m_controller_queries =
+            std::make_shared<FocusedRoomQueryProvider>(admission, queries, *generation);
+        m_controller_host = std::move(host);
+        m_controller_clock.reset();
+        m_controller_mode = Mode::LivePlay;
+        (void)m_dependencies.stage.set_focused_preview_sample_time(0);
+        (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
+        m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
+    }
+    state.controller_request_seq = request.request_seq;
+    notify_controller_state();
+    return true;
+}
+
+void FocusedPreviewPresenter::accept_controller_frame(StageControllerFrameResult result)
+{
+    using Mode = core::editor::FocusedControllerMode;
+    if (result.preview_settlement) {
+        m_controller_settlement = std::move(result.preview_settlement);
+        m_controller_mode = Mode::LivePaused;
+        m_controller_host->clear_input();
+        notify_controller_state();
+    }
+    if (m_dependencies.controller_debug_sink) {
+        for (const auto& diagnostic : result.diagnostics)
+            m_dependencies.controller_debug_sink({script::ScriptDebugSeverity::Warning,
+                                                  diagnostic.message,
+                                                  "Controller preview",
+                                                  {}});
+        for (const auto& signal : result.preview_signals)
+            m_dependencies.controller_debug_sink({script::ScriptDebugSeverity::Info,
+                                                  "Composition signal: " + signal.signal,
+                                                  signal.composition.text(),
+                                                  {}});
+        if (m_controller_settlement)
+            m_dependencies.controller_debug_sink(
+                {script::ScriptDebugSeverity::Info,
+                 "Activity settlement: " + m_controller_settlement->outcome,
+                 "Controller preview",
+                 {}});
+    }
+    // No gameplay command or terminal input from this host is dispatched.
+    m_dependencies.report(std::move(result.diagnostics));
+    m_dependencies.stage.set_controller_samples(m_controller_host->samples());
+    const auto composed = m_controller_host->compose_transients(m_committed.snapshot->stages);
+    const auto* frame = m_dependencies.stage.frame();
+    if (frame && frame->snapshot && *frame->snapshot == *composed)
+        return;
+    auto published = publish_controller_snapshot(*composed);
+    if (!published) {
+        m_dependencies.report(std::move(published).error());
+        reset_controller_preview();
+    }
+}
+
+bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeClockUpdate& host_clock)
+{
+    if (!m_controller_host)
+        return false;
+    if (controller_playing()) {
+        const auto delta =
+            std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();
+        auto clock = m_controller_clock.advance(delta, false, false);
+        const auto generation =
+            runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+        if (clock && generation && m_controller_queries) {
+            runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+            const auto* frame = m_dependencies.stage.frame();
+            const auto motion = m_dependencies.stage.controller_motion_sample();
+            m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+            auto result = m_controller_host->advance(
+                m_committed.occurrences.snapshot(), clock.value(), issuer,
+                frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+            m_controller_host->set_motion_sample(nullptr);
+            accept_controller_frame(std::move(result));
+        }
+    }
+    if (!m_controller_host)
+        return false;
+    auto clock = m_controller_clock.current();
+    if (!controller_playing()) {
+        clock.gameplay_delta = {};
+        clock.unscaled_presentation_delta = {};
+        clock.sanitized_host_delta = {};
+    }
+    m_dependencies.stage.realize(clock);
+    return true;
+}
+
+bool FocusedPreviewPresenter::route_controller_key(core::StageControllerKey key, bool down)
+{
+    if (!controller_playing() || !m_controller_queries)
+        return false;
+    const auto generation =
+        runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+    if (!generation)
+        return false;
+    runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+    const auto* frame = m_dependencies.stage.frame();
+    const auto motion = m_dependencies.stage.controller_motion_sample();
+    m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+    auto result = m_controller_host->route_key(
+        m_committed.occurrences.snapshot(), key, down, false, issuer,
+        frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+    m_controller_host->set_motion_sample(nullptr);
+    const bool consumed = result.consumed;
+    accept_controller_frame(std::move(result));
+    return consumed;
+}
+
+bool FocusedPreviewPresenter::route_controller_pointer(
+    const WorldPointerEvent& event, const std::optional<core::SpatialHitResult>& hit)
+{
+    if (!controller_playing() || !m_controller_queries)
+        return false;
+    const auto generation =
+        runtime::CapabilityGeneration::from_number(m_committed.owner.apply_sequence);
+    if (!generation)
+        return false;
+    runtime::RuntimeCapabilityIssuer issuer(*m_controller_queries, *generation);
+    const auto* frame = m_dependencies.stage.frame();
+    const auto motion = m_dependencies.stage.controller_motion_sample();
+    m_controller_host->set_motion_sample(motion ? &*motion : nullptr);
+    auto result = m_controller_host->route_pointer(
+        m_committed.occurrences.snapshot(), event, hit, false, issuer,
+        frame ? frame->ambient_samples.eval : core::StageEvaluationSamples{}, true);
+    m_controller_host->set_motion_sample(nullptr);
+    const bool consumed = result.consumed;
+    accept_controller_frame(std::move(result));
+    return consumed;
+}
+
+void FocusedPreviewPresenter::update_controller_pointer(std::optional<Vec2> pointer)
+{
+    if (controller_playing())
+        m_controller_host->update_pointer(m_committed.occurrences.snapshot(), pointer, false);
+}
+
+void FocusedPreviewPresenter::clear_controller_input() noexcept
+{
+    if (m_controller_host)
+        m_controller_host->clear_input();
+}
+
 bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest request)
 {
     const auto reject = [&](core::Diagnostics diagnostics) {
@@ -2983,6 +3271,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         return reject({error("editor_preview.static_initialization_context",
                              "Static native rendering requires restricted Lua initialization.")});
     if (request.project_instance_id != m_project_instance_id) {
+        reset_controller_preview();
         supersede_candidate();
         m_dependencies.layouts.clear_focused_preview();
         m_dependencies.stage.reset();
@@ -3000,6 +3289,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         return reject({error("editor_preview.stale_apply_sequence",
                              "Focused preview apply sequence is stale or invalid.")});
     }
+    reset_controller_preview();
     m_latest_apply_sequence = request.apply_sequence;
     // Keep the superseded group's interest until the replacement has submitted
     // its requests. Otherwise a shared in-flight request can attach to a job
@@ -3126,6 +3416,10 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                         {error("editor_preview.text_style_invalid",
                                "Text Style preview does not match its selected style")});
             }
+            if (request.static_only && decoded.value().controllers)
+                return core::Result<FocusedState, core::Diagnostics>::failure(
+                    {error("editor_preview.static_controller_authority",
+                           "Static rendering cannot admit live Controller resources.")});
             if (request.static_only && !decoded.value().sample_time_ms)
                 return core::Result<FocusedState, core::Diagnostics>::failure(
                     {error("editor_preview.static_sample_required",

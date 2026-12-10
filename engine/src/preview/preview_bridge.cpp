@@ -53,6 +53,13 @@ EM_JS(void, nt_preview_emit_diagnostic,
     }
 });
 
+EM_JS(void, nt_preview_emit_focused_controller_state, (const char* state_json), {
+    const bridge = globalThis.NovelTeaPreviewBridge;
+    if (bridge && typeof bridge.send === 'function') {
+        bridge.send(JSON.parse(UTF8ToString(state_json)));
+    }
+});
+
 EM_JS(void, nt_preview_emit_fps, (float fps, float frame_time_ms, int fps_cap), {
     const bridge = globalThis.NovelTeaPreviewBridge;
     if (bridge && typeof bridge.setFpsCounter === 'function') {
@@ -139,6 +146,15 @@ void emit_diagnostic(const char* severity, const char* category, const char* pat
     (void)path;
     (void)message;
     (void)source_url;
+#endif
+}
+
+void emit_focused_controller_state(const char* state_json)
+{
+#if defined(__EMSCRIPTEN__)
+    nt_preview_emit_focused_controller_state(state_json);
+#else
+    (void)state_json;
 #endif
 }
 

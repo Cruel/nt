@@ -11,12 +11,14 @@ export function FocusedPreviewPlayhead({
   onError,
   durationMs = 1000,
   onViewChange,
+  onPlayingChange,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
   onError: (message: string) => void;
   durationMs?: number;
   onViewChange?: (view: TimelineView) => void;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const { t } = useTranslation('workspace');
   const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(null);
@@ -24,6 +26,10 @@ export function FocusedPreviewPlayhead({
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(false);
   const [zoom, setZoom] = useState(1);
+  useEffect(() => {
+    onPlayingChange?.(playing);
+    return () => onPlayingChange?.(false);
+  }, [playing, onPlayingChange]);
   const positionRef = useRef(position);
   positionRef.current = position;
   const total = Math.max(1, durationMs, position);

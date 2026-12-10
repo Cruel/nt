@@ -8,6 +8,8 @@ import {
   type StageTransformDelta,
 } from './focused-preview-contracts';
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
+import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
+import type { StageNodeWire } from './project-schema/compiled-project';
 import { entityIdPattern } from './project-schema/authoring-common';
 import {
   isAssetProfilerWirePayload,
@@ -16,6 +18,15 @@ import {
 } from './asset-profiler-protocol';
 
 export const PREVIEW_PROTOCOL_VERSION = 1;
+export type FocusedControllerAction = 'play' | 'pause' | 'reset';
+export type FocusedControllerInputs = NonNullable<StageNodeWire['inputs']>;
+export type FocusedControllerState = {
+  generation: number;
+  mode: 'neutral' | 'live-play' | 'live-paused';
+  settlement?:
+    | { kind: 'finished'; outcome: string; payload?: boolean | number | string }
+    | { kind: 'cancelled' | 'faulted' };
+};
 
 export interface PreviewPosition {
   x: number;
@@ -1451,6 +1462,15 @@ export type EditorToPreviewMessage =
       sampleTimeMs: number | null;
       textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
     }
+  | {
+      version: 1;
+      type: 'set-focused-controller-mode';
+      requestId: string;
+      generation: number;
+      requestSeq: number;
+      action: FocusedControllerAction;
+      inputs?: FocusedControllerInputs;
+    }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
   | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
   | {
@@ -1519,6 +1539,7 @@ export type PreviewToEditorMessage =
       errorCode?: string;
     }
   | { version: 1; type: 'preview-state'; state: PreviewStateSnapshot }
+  | ({ version: 1; type: 'focused-controller-state' } & FocusedControllerState)
   | { version: 1; type: 'preview-snapshot'; snapshotId: string; dataUrl: string }
   | {
       version: 1;
@@ -3132,6 +3153,30 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             value.sampleTimeMs >= 0 &&
             value.sampleTimeMs <= 86_400_000))
       );
+    case 'set-focused-controller-mode':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'generation', 'requestSeq', 'action', 'inputs'].includes(
+            key,
+          ),
+        ) &&
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        typeof value.requestSeq === 'number' &&
+        Number.isSafeInteger(value.requestSeq) &&
+        value.requestSeq > 0 &&
+        (value.action === 'play' || value.action === 'pause' || value.action === 'reset') &&
+        (value.inputs === undefined ||
+          (value.action === 'play' &&
+            isRecord(value.inputs) &&
+            Object.keys(value.inputs).length <= 8192 &&
+            Object.entries(value.inputs).every(
+              ([name, input]) =>
+                name.length <= 16384 && (typeof input !== 'string' || input.length <= 16384),
+            ) &&
+            compiledCompositionSchemas.values.safeParse(value.inputs).success))
+      );
     case 'set-preview-mode':
       return isPreviewMode(value.mode);
     case 'reset-stage-workspace-camera':
@@ -3320,6 +3365,29 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         value.payload === undefined &&
         value.state === undefined
       );
+    case 'focused-controller-state': {
+      if (
+        typeof value.generation !== 'number' ||
+        !Number.isSafeInteger(value.generation) ||
+        value.generation <= 0 ||
+        (value.mode !== 'neutral' && value.mode !== 'live-play' && value.mode !== 'live-paused')
+      )
+        return false;
+      const result = value.settlement;
+      if (result === undefined) return true;
+      if (value.mode !== 'live-paused' || !isRecord(result)) return false;
+      if (result.kind === 'cancelled' || result.kind === 'faulted')
+        return result.outcome === undefined && result.payload === undefined;
+      return (
+        result.kind === 'finished' &&
+        typeof result.outcome === 'string' &&
+        result.outcome.length > 0 &&
+        (result.payload === undefined ||
+          typeof result.payload === 'boolean' ||
+          typeof result.payload === 'string' ||
+          (typeof result.payload === 'number' && Number.isFinite(result.payload)))
+      );
+    }
     case 'preview-state':
       return isPreviewStateSnapshot(value.state);
     case 'preview-snapshot':

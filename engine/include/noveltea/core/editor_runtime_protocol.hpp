@@ -115,6 +115,15 @@ decode_focused_editor_document_request_text(std::string_view request_text,
 decode_stage_transform_delta_request_text(std::string_view request_text,
                                           const FocusedEditorDocumentLimits& limits = {});
 
+[[nodiscard]] Result<FocusedControllerRequest, Diagnostics>
+decode_focused_controller_request_text(std::string_view request_text,
+                                       const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] std::string encode_focused_controller_state_text(
+    std::uint64_t generation, FocusedControllerMode mode,
+    std::optional<StageActivitySettlement> settlement = std::nullopt, std::string_view outcome = {},
+    const std::optional<CompositionValue>& payload = std::nullopt);
+
 [[nodiscard]] Result<FocusedPreviewSampleTimeRequest, Diagnostics>
 decode_focused_preview_sample_time_request_text(std::string_view request_text,
                                                 const FocusedEditorDocumentLimits& limits = {});

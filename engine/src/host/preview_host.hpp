@@ -90,6 +90,8 @@ public:
             prepare_focused_environment;
         std::function<void()> world_presentation_changed;
         bool& preview_running;
+        StagePresentationBackend::Admission admit_live_stage;
+        std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
     };
 
     explicit PreviewHost(Dependencies dependencies) noexcept;
@@ -158,6 +160,42 @@ public:
     apply_stage_transform_delta(const core::editor::StageTransformDeltaRequest& request);
     [[nodiscard]] bool
     set_focused_preview_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] bool
+    set_focused_controller_mode(const core::editor::FocusedControllerRequest& request)
+    {
+        return m_focused_presenter->set_controller_mode(request);
+    }
+    [[nodiscard]] bool realize_focused_controller_preview(const core::RuntimeClockUpdate& clock)
+    {
+        return m_focused_presenter->realize_controller_preview(clock);
+    }
+    [[nodiscard]] auto focused_controller_mode() const noexcept
+    {
+        return m_focused_presenter->controller_mode();
+    }
+    [[nodiscard]] bool focused_controller_playing() const noexcept
+    {
+        return m_focused_presenter->controller_playing();
+    }
+    [[nodiscard]] bool route_focused_controller_key(core::StageControllerKey key, bool down)
+    {
+        return m_focused_presenter->route_controller_key(key, down);
+    }
+    [[nodiscard]] bool
+    route_focused_controller_pointer(const WorldPointerEvent& event,
+                                     const std::optional<core::SpatialHitResult>& hit)
+    {
+        return m_focused_presenter->route_controller_pointer(event, hit);
+    }
+    void update_focused_controller_pointer(std::optional<Vec2> pointer)
+    {
+        m_focused_presenter->update_controller_pointer(pointer);
+    }
+    void clear_focused_controller_input() noexcept
+    {
+        m_focused_presenter->clear_controller_input();
+    }
+    void reset_focused_controller_preview() { m_focused_presenter->reset_controller_preview(); }
     void update_focused_preview();
     void clear_focused_preview() noexcept;
     void route_focused_runtime_input(core::RuntimeInputMessage input);

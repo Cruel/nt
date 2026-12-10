@@ -2709,6 +2709,106 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
 }
 
+Result<FocusedControllerRequest, Diagnostics>
+decode_focused_controller_request_text(std::string_view request_text,
+                                       const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<FocusedControllerRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Focused Controller request exceeds size limit.")});
+    const auto document = nlohmann::json::parse(request_text, nullptr, false);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-controller");
+    if (!decoder.object(
+            document, "/",
+            {"protocol", "protocolVersion", "generation", "requestSeq", "action", "inputs"}))
+        return ResultType::failure(decoder.take_diagnostics());
+    if (json_access::member_as<std::string>(document, "protocol") !=
+            "noveltea.focused-controller" ||
+        json_access::member_as<int>(document, "protocolVersion") != editor_runtime_protocol_version)
+        decoder.error(wire::k_code_enum, "Unsupported focused Controller protocol.", "/");
+    const auto sequence = [&](std::string_view field) {
+        const auto* value = decoder.member(document, field, "/");
+        const auto number = value ? nonnegative_integer(*value) : std::nullopt;
+        if (!number || *number == 0 || *number > 9007199254740991ULL)
+            decoder.error(wire::k_code_number, "Invalid Controller request sequence.",
+                          wire::pointer_child("/", field));
+        return number.value_or(0);
+    };
+    FocusedControllerRequest result;
+    result.generation = sequence("generation");
+    result.request_seq = sequence("requestSeq");
+    using Action = FocusedControllerRequest::Action;
+    if (const auto* action = decoder.member(document, "action", "/"))
+        if (auto decoded = decoder.enumeration<Action>(
+                *action, "/action",
+                {{"play", Action::Play}, {"pause", Action::Pause}, {"reset", Action::Reset}}))
+            result.action = *decoded;
+    if (const auto* inputs = json_access::member(document, "inputs")) {
+        if (result.action != Action::Play || !inputs->is_object() ||
+            inputs->size() > limits.max_items_per_array)
+            decoder.error(wire::k_code_type, "Only Play accepts a bounded input mapping.",
+                          "/inputs");
+        else {
+            result.inputs.emplace();
+            for (const auto& [name, value] : inputs->items()) {
+                const auto path = wire::pointer_child("/inputs", name);
+                if (name.empty() || name.size() > limits.max_string_bytes || !valid_utf8(name) ||
+                    name.find_first_of("./~") != std::string::npos ||
+                    (value.is_string() &&
+                     (value.get_ref<const std::string&>().size() > limits.max_string_bytes ||
+                      !valid_utf8(value.get_ref<const std::string&>())))) {
+                    decoder.error(wire::k_code_type, "Invalid Controller input name or string.",
+                                  path);
+                    continue;
+                }
+                if (auto decoded = wire::decode_composition_value(decoder, value, path))
+                    result.inputs->emplace(name, std::move(*decoded));
+            }
+        }
+    }
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(result));
+}
+
+std::string encode_focused_controller_state_text(std::uint64_t generation,
+                                                 FocusedControllerMode mode,
+                                                 std::optional<StageActivitySettlement> settlement,
+                                                 std::string_view outcome,
+                                                 const std::optional<CompositionValue>& payload)
+{
+    const auto mode_name = mode == FocusedControllerMode::LivePlay     ? "live-play"
+                           : mode == FocusedControllerMode::LivePaused ? "live-paused"
+                                                                       : "neutral";
+    nlohmann::json message{{"version", editor_runtime_protocol_version},
+                           {"type", "focused-controller-state"},
+                           {"generation", generation},
+                           {"mode", mode_name}};
+    if (settlement) {
+        const auto kind = *settlement == StageActivitySettlement::Finished    ? "finished"
+                          : *settlement == StageActivitySettlement::Cancelled ? "cancelled"
+                                                                              : "faulted";
+        nlohmann::json result{{"kind", kind}};
+        if (*settlement == StageActivitySettlement::Finished) {
+            result["outcome"] = outcome;
+            if (payload)
+                std::visit(
+                    [&](const auto& value) {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::int64_t> ||
+                                      std::is_same_v<T, double> || std::is_same_v<T, std::string>)
+                            result["payload"] = value;
+                    },
+                    *payload);
+        }
+        message["settlement"] = std::move(result);
+    }
+    return message.dump();
+}
+
 Result<FocusedPreviewSampleTimeRequest, Diagnostics>
 decode_focused_preview_sample_time_request_text(std::string_view request_text,
                                                 const FocusedEditorDocumentLimits& limits)

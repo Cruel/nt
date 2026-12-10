@@ -7,6 +7,9 @@ import {
   type AuthoredPreviewEnvironment,
   type PreviewDocument,
   type PreviewMode,
+  type FocusedControllerAction,
+  type FocusedControllerInputs,
+  type FocusedControllerState,
   type StageViewportEditConfig,
   type WorldViewportStyle,
   type StageViewportInput,
@@ -78,6 +81,18 @@ export function usePreviewTransport({
 }: PreviewTransportOptions) {
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
+  const controllerState = useRef<FocusedControllerState | null>(null);
+  const controllerListeners = useRef(new Set<(state: FocusedControllerState | null) => void>());
+  const subscribeFocusedControllerState = useCallback(
+    (listener: (state: FocusedControllerState | null) => void) => {
+      controllerListeners.current.add(listener);
+      listener(controllerState.current);
+      return () => {
+        controllerListeners.current.delete(listener);
+      };
+    },
+    [],
+  );
   const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
   const admittedStageConfig = useRef<{
     sequence: number;
@@ -123,6 +138,8 @@ export function usePreviewTransport({
   onErrorRef.current = onError;
 
   const cleanupPort = useCallback(() => {
+    controllerState.current = null;
+    for (const listener of controllerListeners.current) listener(null);
     stageConfigSequence.current++;
     admittedStageConfig.current = { sequence: stageConfigSequence.current, configuration: null };
     stageConfigPending.current = false;
@@ -315,6 +332,10 @@ export function usePreviewTransport({
         if (message.type === 'ready') {
           onReadyRef.current();
         }
+        if (message.type === 'focused-controller-state') {
+          controllerState.current = message;
+          for (const listener of controllerListeners.current) listener(message);
+        }
         onMessageRef.current(message);
       };
       channel.port1.start();
@@ -387,6 +408,7 @@ export function usePreviewTransport({
       cleanupPort,
       stageInputConfiguration,
       subscribeStageInputConfiguration,
+      subscribeFocusedControllerState,
       sendStageInput,
       reset: () => send({ type: 'runtime-reset' }),
       runtimeReset: () => send({ type: 'runtime-reset' }),
@@ -532,6 +554,19 @@ export function usePreviewTransport({
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      setFocusedControllerMode: (
+        generation: number,
+        requestSeq: number,
+        action: FocusedControllerAction,
+        inputs?: FocusedControllerInputs,
+      ) =>
+        send({
+          type: 'set-focused-controller-mode',
+          generation,
+          requestSeq,
+          action,
+          ...(inputs === undefined ? {} : { inputs }),
+        }),
       setFocusedPreviewSampleTime: (
         generation: number,
         requestSeq: number,
@@ -646,6 +681,7 @@ export function usePreviewTransport({
       publishStageConfiguration,
       stageInputConfiguration,
       subscribeStageInputConfiguration,
+      subscribeFocusedControllerState,
       sendStageInput,
       measureProjectViewport,
     ],

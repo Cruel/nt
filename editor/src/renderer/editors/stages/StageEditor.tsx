@@ -41,6 +41,7 @@ import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store'
 import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focus-session';
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
+import { FocusedControllerControls } from './FocusedControllerControls';
 import {
   handleField,
   handleTool,
@@ -122,6 +123,7 @@ export function StageEditor({
     [selectNodes],
   );
   const [edit, setEdit] = useState(true);
+  const [timelinePlaying, setTimelinePlaying] = useState(false);
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [proof, setProof] = useState<{
     result: AppliedPreviewDocumentResult;
@@ -651,6 +653,16 @@ export function StageEditor({
         {composition ? 'Composition' : 'Stage'} not found.
       </div>
     );
+  const generation =
+    proof?.result.sampleGeneration &&
+    proof.inputs === inputs &&
+    proof.projectRevision === projectRevision &&
+    proof.result.projectInstanceId === projectInstanceId &&
+    proof.result.recordId === stageId &&
+    lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
+      ? proof.result.sampleGeneration
+      : undefined;
+  const activity = !composition ? stageActivityContracts(stage.data.nodes)[0] : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex items-center justify-between border-b px-3 py-2 text-sm">
@@ -911,6 +923,21 @@ export function StageEditor({
           ))}
         </aside>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {!edit &&
+            lease &&
+            generation &&
+            project &&
+            layers.some(({ node }) => node.controller) && (
+              <FocusedControllerControls
+                key={generation}
+                lease={lease}
+                generation={generation}
+                project={project}
+                contract={activity}
+                timelinePlaying={timelinePlaying}
+                onError={setError}
+              />
+            )}
           <DerivedPreviewPane
             ownerTabId={tab.id}
             previewMode="stage"
@@ -930,16 +957,8 @@ export function StageEditor({
             inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
             edit={edit}
             lease={lease}
-            generation={
-              proof?.result.sampleGeneration &&
-              proof.inputs === inputs &&
-              proof.projectRevision === projectRevision &&
-              proof.result.projectInstanceId === projectInstanceId &&
-              proof.result.recordId === stageId &&
-              lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
-                ? proof.result.sampleGeneration
-                : undefined
-            }
+            generation={generation}
+            onPlayingChange={setTimelinePlaying}
             onError={setError}
           />
           {edit && (

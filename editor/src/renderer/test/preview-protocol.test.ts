@@ -2068,3 +2068,33 @@ describe('preview protocol validation', () => {
     ).toBe(false);
   });
 });
+
+it('validates focused Controller commands and typed Activity inputs', () => {
+  const command = {
+    version: 1,
+    type: 'set-focused-controller-mode',
+    requestId: 'controller',
+    generation: 4,
+    requestSeq: 2,
+    action: 'play',
+  };
+  expect(isEditorToPreviewMessage(command)).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      ...command,
+      inputs: { count: 7, enabled: true, image: { kind: 'asset', id: 'image' } },
+    }),
+  ).toBe(true);
+  for (const invalid of [
+    { generation: 0 },
+    { requestSeq: 1.5 },
+    { action: 'run' },
+    { inputs: { count: null } },
+    { inputs: { 'bad/name': true } },
+    { inputs: { asset: { $ref: { collection: 'assets', id: 'asset' } } } },
+    { action: 'pause', inputs: {} },
+    { action: 'reset', inputs: {} },
+    { extra: true },
+  ])
+    expect(isEditorToPreviewMessage({ ...command, ...invalid })).toBe(false);
+});

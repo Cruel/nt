@@ -460,23 +460,17 @@ Engine::Impl::Impl()
           },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),
-      m_preview_host(host::PreviewHost::Dependencies{
-          .game_host = m_game_host,
-          .runtime_ui = m_runtime_ui,
-          .scripts = m_scripts,
-          .renderer = m_renderer,
-          .screenshots = &m_screenshot_service,
-          .shader_materials = m_shader_materials,
-          .assets = m_assets,
-          .world_resources = &m_focused_stage_resources,
-          .stage = &m_focused_stage,
+      m_preview_host(host::PreviewHost::Dependencies {
+          .game_host = m_game_host, .runtime_ui = m_runtime_ui, .scripts = m_scripts,
+          .renderer = m_renderer, .screenshots = &m_screenshot_service,
+          .shader_materials = m_shader_materials, .assets = m_assets,
+          .world_resources = &m_focused_stage_resources, .stage = &m_focused_stage,
           .admit_stage =
               [this](StagePresentationBackend& prepared,
                      const core::editor::FocusedEditorDocumentRequest& request) {
                   return admit_focused_stage(*prepared.frame(), true, prepared, &request);
               },
-          .audio_backend = m_audio,
-          .layout_realizer = m_layout_realizer,
+          .audio_backend = m_audio, .layout_realizer = m_layout_realizer,
           .load_game =
               [this](host::GameHostLoadRequest request) {
                   return load_compiled_project(request.logical_path, request.load_title_screen,
@@ -528,6 +522,18 @@ Engine::Impl::Impl()
                   sync_world_hotspot_cursor();
               },
           .preview_running = m_preview_running,
+          .admit_live_stage =
+              [this](const RealizedStageFrame& frame) {
+                  return admit_focused_stage(frame, false, m_focused_stage);
+              },
+          .controller_debug_sink =
+#if NOVELTEA_ENABLE_DEVTOOLS
+              [this](const script::ScriptDebugMessage& message) {
+                  append_script_debug_message(message);
+              },
+#else
+              {},
+#endif
       }),
       m_runtime_preview(m_preview_host)
 {
@@ -2996,14 +3002,12 @@ void Engine::Impl::handle_events()
         auto routed = m_input_router.route(
             normalized,
             {
-                .presentation = &m_presentation,
-                .layout_admission = layout_input,
+                .presentation = &m_presentation, .layout_admission = layout_input,
                 .effective_pause = current_effective_gameplay_pause(),
                 .escape_dismissal = m_game_host.runtime_layouts().escape_dismissal_target(),
                 .mode =
                     m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-                .preview_visible = m_preview_running,
-                .devtools_enabled = m_debug_ui_enabled,
+                .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
                 .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
@@ -3121,6 +3125,8 @@ void Engine::Impl::handle_events()
             normalized.kind == host::NormalizedHostEventKind::KeyDown ||
             normalized.kind == host::NormalizedHostEventKind::KeyUp;
         bool controller_consumed = false;
+        const bool focused_controller_playing =
+            focused_stage_preview && m_preview_host.focused_controller_playing();
         if (focused_preview_active || presentation_pointer_consumed ||
             routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
             routed.runtime_ui_result.wants_keyboard || routed.runtime_ui_result.wants_pointer ||
@@ -3152,6 +3158,33 @@ void Engine::Impl::handle_events()
                     controller_pause);
         } else if (routed.pointer_update && !routed.pointer_update->valid) {
             m_game_host.update_stage_controller_pointer(std::nullopt, controller_pause);
+        }
+        if (focused_controller_playing) {
+            const bool blocked =
+                presentation_pointer_consumed || routed.debug_result.consumed ||
+                routed.runtime_ui_result.consumed || routed.runtime_ui_result.wants_keyboard ||
+                routed.runtime_ui_result.wants_pointer ||
+                normalized.kind == host::NormalizedHostEventKind::FocusLost ||
+                normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
+                normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
+                normalized.kind == host::NormalizedHostEventKind::QuitRequested;
+            if (blocked)
+                m_preview_host.clear_focused_controller_input();
+            else {
+                if (controller_key_event &&
+                    normalized.controller_key != core::StageControllerKey::Unknown) {
+                    controller_consumed = m_preview_host.route_focused_controller_key(
+                        normalized.controller_key,
+                        normalized.kind == host::NormalizedHostEventKind::KeyDown);
+                    if (controller_consumed)
+                        routed.disposition = host::HostInputDisposition::Consumed;
+                }
+                if (routed.pointer_update)
+                    m_preview_host.update_focused_controller_pointer(
+                        routed.pointer_update->valid
+                            ? std::optional{routed.pointer_update->reference_position}
+                            : std::nullopt);
+            }
         }
 #if NOVELTEA_ENABLE_DEVTOOLS
         std::optional<WorldPointerEventResult> world_trace_result;
@@ -3266,6 +3299,9 @@ void Engine::Impl::handle_events()
                         controller_event, stage_hit, controller_pause,
                         frame ? &frame->ambient_samples.eval : nullptr,
                         controller_motion ? &*controller_motion : nullptr);
+                } else if (!panel.consumed && focused_controller_playing) {
+                    controller_pointer_consumed =
+                        m_preview_host.route_focused_controller_pointer(pointer_event, stage_hit);
                 }
                 auto world = panel.consumed || controller_pointer_consumed
                                  ? WorldPointerEventResult{}
@@ -3273,8 +3309,10 @@ void Engine::Impl::handle_events()
                 if (panel.consumed || controller_pointer_consumed) {
                     world.consumed = true;
                     active_stage_input().cancel();
-                    if (panel.consumed)
+                    if (panel.consumed) {
                         m_game_host.clear_stage_controller_input();
+                        m_preview_host.clear_focused_controller_input();
+                    }
                 }
 #if NOVELTEA_ENABLE_DEVTOOLS
                 world_trace_result = world;
@@ -3504,7 +3542,8 @@ void Engine::Impl::realize_layouts_and_bind_ui()
     append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
     m_stage_hotspots.realization_changed();
     if (m_focused_stage.frame()) {
-        m_focused_stage.realize(clocks);
+        if (!m_preview_host.realize_focused_controller_preview(clocks))
+            m_focused_stage.realize(clocks);
         append_runtime_diagnostics(m_focused_stage.take_diagnostics());
         m_focused_stage_input.realization_changed();
     }
@@ -4243,14 +4282,13 @@ void Engine::Impl::settle_layout_surface_pointer()
     motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = m_panel_host_pointer->x;
     motion.motion.y = m_panel_host_pointer->y;
-    const auto context = host::HostInputRoutingContext{
+    const auto context = host::HostInputRoutingContext
+    {
         .presentation = &m_presentation,
         .layout_admission = m_game_host.runtime_layouts().evaluate_input_policy(),
-        .effective_pause = current_effective_gameplay_pause(),
-        .escape_dismissal = std::nullopt,
+        .effective_pause = current_effective_gameplay_pause(), .escape_dismissal = std::nullopt,
         .mode = m_preview_widget ? host::HostInputMode::Preview : host::HostInputMode::Runtime,
-        .preview_visible = m_preview_running,
-        .devtools_enabled = m_debug_ui_enabled,
+        .preview_visible = m_preview_running, .devtools_enabled = m_debug_ui_enabled,
 #if defined(SDL_PLATFORM_ANDROID)
         .devtools_touch_gestures = m_debug_ui_enabled,
 #endif
@@ -5665,6 +5703,24 @@ bool EngineTooling::apply_stage_transform_delta(
     return true;
 }
 
+bool EngineTooling::set_focused_controller_mode(
+    Engine& engine, const core::editor::FocusedControllerRequest& request)
+{
+    if (!focused_stage_view(engine))
+        return false;
+    auto& impl = *engine.m_impl;
+    if (!impl.m_preview_host.set_focused_controller_mode(request))
+        return false;
+    impl.m_focused_stage_sampled_frame.reset();
+    return true;
+}
+
+void EngineTooling::reset_focused_controller_preview(Engine& engine)
+{
+    engine.m_impl->m_preview_host.reset_focused_controller_preview();
+    engine.m_impl->m_focused_stage_sampled_frame.reset();
+}
+
 bool EngineTooling::set_focused_preview_sample_time(
     Engine& engine, const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
@@ -5790,7 +5846,10 @@ bool EngineTooling::set_focused_stage_overlay(Engine& engine, std::uint64_t gene
 bool Engine::Impl::focused_stage_edit_active() const noexcept
 {
     const auto& owner = m_preview_host.focused_content_owner();
-    return m_preview_widget && m_focused_stage_overlay &&
+    return m_preview_widget &&
+           m_preview_host.focused_controller_mode() ==
+               core::editor::FocusedControllerMode::Neutral &&
+           m_focused_stage_overlay &&
            m_focused_stage_overlay->generation == m_focused_stage.generation() &&
            m_focused_stage_overlay->project_instance_id == owner.project_instance_id &&
            m_focused_stage_overlay->record_id == owner.record_id &&

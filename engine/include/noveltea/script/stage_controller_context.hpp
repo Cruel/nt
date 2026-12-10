@@ -49,6 +49,14 @@ private:
     Admission m_admit;
 };
 
+// A preview settlement carries no gameplay Flow identity and cannot be enqueued
+// as a runtime input.
+struct PreviewActivitySettlement {
+    core::StageActivitySettlement settlement;
+    std::string outcome;
+    std::optional<core::CompositionValue> payload;
+};
+
 // Owned by the mounted controller; Lua handles retain this state rather than
 // borrowing StageSnapshot node addresses. All borrowed data is callback-scoped.
 class StageControllerContext final {
@@ -78,6 +86,15 @@ public:
     [[nodiscard]] std::vector<core::MountedCompositionSignal> take_preview_signals()
     {
         return std::exchange(m_preview_signals, {});
+    }
+
+    void set_preview_activity_inputs(core::CompositionInputs inputs)
+    {
+        m_preview_inputs = std::move(inputs);
+    }
+    [[nodiscard]] std::optional<PreviewActivitySettlement> take_preview_settlement()
+    {
+        return std::exchange(m_preview_settlement, std::nullopt);
     }
 
     void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
@@ -197,6 +214,8 @@ private:
     ControllerSfxRetire m_retire_sfx;
     core::Diagnostics m_diagnostics;
     bool m_preview = false;
+    std::optional<core::CompositionInputs> m_preview_inputs;
+    std::optional<PreviewActivitySettlement> m_preview_settlement;
     std::vector<core::MountedCompositionSignal> m_preview_signals;
 };
 

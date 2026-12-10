@@ -37,6 +37,34 @@ TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-pr
     CHECK_FALSE(decode_focused_preview_sample_time_request_text(request.dump()));
 }
 
+TEST_CASE("Focused Controller commands admit typed inputs only for Play",
+          "[editor-protocol][stage][controller]")
+{
+    nlohmann::json request{{"protocol", "noveltea.focused-controller"},
+                           {"protocolVersion", 1},
+                           {"generation", 4},
+                           {"requestSeq", 2},
+                           {"action", "play"},
+                           {"inputs", {{"count", 7}, {"enabled", true}}}};
+    const auto decoded = decode_focused_controller_request_text(request.dump());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().inputs.has_value());
+    CHECK(decoded.value().generation == 4);
+    CHECK(decoded.value().request_seq == 2);
+    CHECK(decoded.value().action == FocusedControllerRequest::Action::Play);
+    CHECK(std::get<std::int64_t>(decoded.value().inputs->at("count")) == 7);
+    SECTION("Pause may not replace Activity inputs") { request["action"] = "pause"; }
+    SECTION("Reset may not replace Activity inputs") { request["action"] = "reset"; }
+    SECTION("Unknown action") { request["action"] = "execute"; }
+    SECTION("Invalid value") { request["inputs"]["count"] = nullptr; }
+    SECTION("Invalid name") { request["inputs"]["bad/name"] = true; }
+    SECTION("Zero generation") { request["generation"] = 0; }
+    SECTION("Fractional sequence") { request["requestSeq"] = 0.5; }
+    SECTION("Unknown field") { request["unexpected"] = true; }
+    SECTION("Wrong version") { request["protocolVersion"] = 2; }
+    CHECK_FALSE(decode_focused_controller_request_text(request.dump()));
+}
+
 TEST_CASE("Stage transform delta admits only bounded direct targets", "[editor-protocol][stage]")
 {
     const auto base = "sha256:" + std::string(64, 'a');

@@ -1,5 +1,18 @@
 {
   "stageController": {
+    "preview": {
+      "title": "[Controller preview]",
+      "play": "[Play]",
+      "pause": "[Pause]",
+      "reset": "[Reset]",
+      "neutral": "[Ready]",
+      "live-play": "[Playing]",
+      "live-paused": "[Paused]",
+      "finished": "[Finished: {{outcome}}]",
+      "cancelled": "[Cancelled]",
+      "faulted": "[Faulted]",
+      "noValue": "[No compatible value]"
+    },
     "selectScript": "⟦Select script⟧",
     "title": "⟦Controller⟧",
     "add": "⟦Add Controller⟧",

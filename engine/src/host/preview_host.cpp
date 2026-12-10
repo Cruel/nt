@@ -404,6 +404,18 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
               },
           .report =
               [this](core::Diagnostics diagnostics) { report_diagnostics(std::move(diagnostics)); },
+          .admit_live_stage = m_dependencies.admit_live_stage,
+          .controller_debug_sink = m_dependencies.controller_debug_sink,
+          .controller_state_changed =
+              [](std::uint64_t generation, auto mode, const auto& settlement) {
+                  auto text =
+                      settlement
+                          ? core::editor::encode_focused_controller_state_text(
+                                generation, mode, settlement->settlement, settlement->outcome,
+                                settlement->payload)
+                          : core::editor::encode_focused_controller_state_text(generation, mode);
+                  preview_bridge::emit_focused_controller_state(text.c_str());
+              },
       }))
 {
 }

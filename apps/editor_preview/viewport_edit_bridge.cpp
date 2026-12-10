@@ -1592,7 +1592,7 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
 {
     if (!g_engine)
         return 0;
-    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    auto view = EngineTooling::focused_stage_view(*g_engine);
     if (!project || !*project) {
         workspace_zoom.reset();
         if (configured_generation) {
@@ -1651,6 +1651,10 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_configure(const char* project, c
     if (!operation || (o != "local" && o != "world") || (grid_enabled != 0 && grid_enabled != 1) ||
         (pivot != 0 && pivot != 1) ||
         !parse_selection(selection, view->composition_owner.has_value()))
+        return 0;
+    EngineTooling::reset_focused_controller_preview(*g_engine);
+    view = EngineTooling::focused_stage_view(*g_engine);
+    if (!view)
         return 0;
     operation->orientation = o == "local" ? EditOrientation::Local : EditOrientation::World;
     const bool same_root = workspace_project == project && workspace_record == record &&
@@ -2497,6 +2501,15 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_apply_stage_transform_delta(const char
         return 0;
     overlay.retire_prefix(retired.size());
     return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_controller_mode(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return 0;
+    auto decoded = core::editor::decode_focused_controller_request_text(encoded);
+    return decoded && EngineTooling::set_focused_controller_mode(*g_engine, decoded.value()) ? 1
+                                                                                             : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_sample_time(const char* encoded)

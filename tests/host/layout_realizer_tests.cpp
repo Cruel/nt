@@ -2021,7 +2021,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
             "stages":[{"id":"canvas","space":"canvas-2d","nodes":[
                 {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}},
                 {"id":"draft","bounds":{"x":192,"y":108,"width":384,"height":216},
-                 "inputRegion":{"shape":"bounds","admitsInput":false}}
+                 "inputRegion":{"shape":"bounds"}}
             ]}],
             "mounts":[{"slotId":"default","stageId":"canvas"}],
             "roomStageMounts":{"foyer":[{"slotId":"default","stage":{"kind":"stage","id":"canvas"}}]}
@@ -2199,8 +2199,127 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         presenter.clear();
         return;
     }
-    REQUIRE(presenter.apply(
-        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-fail", room, 2)));
+    SECTION("Focused Stage Controller playback is disposable and pauses on an Activity outcome")
+    {
+        auto canvas = nlohmann::json::parse(R"json({
+            "schema":"noveltea.stage-preview",
+            "mounts":[{"slotId":"record","stageId":"record"}],
+            "stages":[{"id":"record","space":"canvas-2d","nodes":[
+                {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}},
+                {"id":"root","controller":{"script":{"kind":"script","id":"controller"},
+                    "activityContract":{"inputs":{"count":{"type":"integer"}},
+                    "outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true}}}
+            ]}],
+            "sampleTimeMs":75,
+            "localization":{"sourceLocale":"en","defaultLocale":"en","locales":[{
+                "locale":"en","parentLocale":null,"supported":true,"nativeName":"English",
+                "displayName":"English","rightToLeft":false,"fontStack":[],
+                "pluralCategories":["other"],"pluralRules":[],
+                "numberFormat":{"decimalSeparator":".","groupSeparator":",",
+                    "primaryGroupSize":3,"secondaryGroupSize":3,
+                    "digits":["0","1","2","3","4","5","6","7","8","9"]}}],"catalogs":[]},
+            "controllerResources":{"assets":[],"scripts":[],"layouts":[],"materialInterfaces":[],
+                "variables":[{"id":"count","type":"integer","value":7}],
+                "definitions":[],"namedCursors":[]}
+        })json");
+        canvas["environment"] = environment;
+        canvas["shaderMaterials"] = nlohmann::json{{"schema", "noveltea.shader-materials"},
+                                                   {"shaders", nlohmann::json::object()},
+                                                   {"materials", nlohmann::json::object()}};
+        ui_values_succeed = true;
+        canvas["controllerResources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+                return {
+                    on_mount = function(ctx, inputs)
+                        assert(inputs.count == 7 and ctx.inputs.count == 7)
+                        assert(Game.prop('count') == 7)
+                        assert(not Game.set_prop('count', 99))
+                        assert(ctx:root():set_position(3, 0, 0))
+                        assert(not ctx:root():commit_transform())
+                        local child = assert(ctx:spawn_node())
+                        assert(child:set_position(4, 0, 0))
+                    end,
+                    on_update = function(ctx)
+                        local root = ctx:root()
+                        assert(root:set_position(root:position().x + 1, 0, 0))
+                    end,
+                    on_key_down = function(ctx, key)
+                        if key == 'a' then
+                            assert(ctx:finish('done', 9))
+                            assert(not ctx:cancel())
+                            return true
+                        end
+                    end
+                }
+            )lua"}}}});
+        auto request =
+            make_request(core::editor::FocusedEditorDocumentKind::Stage, "canvas", canvas, 6);
+        request.room_adapter = false;
+        REQUIRE(presenter.apply(std::move(request)));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back().second == "applied");
+        using Mode = core::editor::FocusedControllerMode;
+        using Action = core::editor::FocusedControllerRequest::Action;
+        core::RuntimeClockUpdate clock;
+        clock.unscaled_presentation_delta = std::chrono::milliseconds{16};
+        const auto node_count = [&] {
+            return world_backend.frame()->snapshot->stages.front().nodes.size();
+        };
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        CHECK_FALSE(presenter.realize_controller_preview(clock));
+        REQUIRE(node_count() == 2);
+        CHECK_FALSE(presenter.set_controller_mode({5, 1, Action::Play, {}}));
+        CHECK_FALSE(presenter.set_controller_mode({6, 1, Action::Play, {}}));
+        const core::CompositionInputs inputs{{"count", std::int64_t{7}}};
+        REQUIRE(presenter.set_controller_mode({6, 1, Action::Play, inputs}));
+        REQUIRE(presenter.realize_controller_preview(clock));
+        INFO(last_diagnostic);
+        CHECK(presenter.controller_mode() == Mode::LivePlay);
+        REQUIRE(node_count() == 3);
+        CHECK(world_backend.frame()->snapshot->stages.front().nodes.back().transient);
+        const auto samples = [&] {
+            return world_backend.frame()->ambient_samples.eval.controllers;
+        };
+        const auto playing_samples = samples();
+        REQUIRE_FALSE(playing_samples.empty());
+        CHECK_FALSE(presenter.set_controller_mode({6, 1, Action::Reset, {}}));
+        REQUIRE(presenter.set_controller_mode({6, 2, Action::Pause, {}}));
+        CHECK(presenter.controller_mode() == Mode::LivePaused);
+        REQUIRE(presenter.realize_controller_preview(clock));
+        CHECK(samples() == playing_samples);
+        CHECK_FALSE(presenter.route_controller_key(core::StageControllerKey::A, true));
+        REQUIRE(presenter.set_controller_mode({6, 3, Action::Play, {}}));
+        REQUIRE(presenter.realize_controller_preview(clock));
+        CHECK(samples() != playing_samples);
+        CHECK(presenter.route_controller_key(core::StageControllerKey::A, true));
+        CHECK(presenter.controller_mode() == Mode::LivePaused);
+        REQUIRE(presenter.controller_settlement());
+        CHECK(presenter.controller_settlement()->settlement ==
+              core::StageActivitySettlement::Finished);
+        CHECK(presenter.controller_settlement()->outcome == "done");
+        REQUIRE(presenter.controller_settlement()->payload.has_value());
+        CHECK(*presenter.controller_settlement()->payload ==
+              core::CompositionValue{std::int64_t{9}});
+        REQUIRE(presenter.set_controller_mode({6, 4, Action::Reset, {}}));
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        CHECK_FALSE(presenter.controller_settlement());
+        CHECK(node_count() == 2);
+        CHECK(samples().empty());
+        REQUIRE(presenter.set_controller_mode({6, 5, Action::Play, inputs}));
+        REQUIRE(presenter.realize_controller_preview(clock));
+        REQUIRE(presenter.set_sample_time({6, 1, 250}));
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        CHECK(node_count() == 2);
+        CHECK_FALSE(presenter.realize_controller_preview(clock));
+        CHECK(samples().empty());
+        return;
+    }
+
+    const bool room_accepted = presenter.apply(
+        make_request(core::editor::FocusedEditorDocumentKind::Stage, "room-fail", room, 2));
+    INFO(last_diagnostic);
+    REQUIRE(room_accepted);
     presenter.update();
     CHECK(presenter.committed_owner().kind == FocusedContentKind::Layout);
     CHECK(completions.back() == std::pair<std::string, std::string>{"room-fail", "failed"});

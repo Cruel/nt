@@ -1,5 +1,18 @@
 {
   "stageController": {
+    "preview": {
+      "title": "Prévia do controlador",
+      "play": "Reproduzir",
+      "pause": "Pausar",
+      "reset": "Redefinir",
+      "neutral": "Pronto",
+      "live-play": "Reproduzindo",
+      "live-paused": "Pausado",
+      "finished": "Concluído: {{outcome}}",
+      "cancelled": "Cancelado",
+      "faulted": "Falhou",
+      "noValue": "Nenhum valor compatível"
+    },
     "selectScript": "Selecionar script",
     "title": "Controlador",
     "add": "Adicionar controlador",

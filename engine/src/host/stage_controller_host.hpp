@@ -13,7 +13,12 @@ struct StageControllerFrameResult {
     std::optional<core::CompleteStageActivityInput> activity_completion;
     core::Diagnostics diagnostics;
     std::vector<core::MountedCompositionSignal> preview_signals;
+    std::optional<script::PreviewActivitySettlement> preview_settlement;
     bool consumed = false;
+    [[nodiscard]] bool terminal() const noexcept
+    {
+        return activity_completion.has_value() || preview_settlement.has_value();
+    }
 };
 
 // Presentation-owned VM. Never bootstraps Project gameplay hooks or shares
@@ -37,6 +42,11 @@ public:
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     void reset() noexcept;
+    void set_preview_activity(core::StageOccurrenceId owner, core::CompositionInputs inputs)
+    {
+        m_preview_activity = owner;
+        m_preview_inputs = std::move(inputs);
+    }
     void retire_unmounted(const core::StageSnapshot& snapshot);
     [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
                                                      const core::RuntimeClockUpdate& clock,
@@ -104,6 +114,8 @@ private:
     script::ScriptRuntime m_scripts;
     core::StageControllerResourceView m_project;
     bool m_preview = false;
+    std::optional<core::StageOccurrenceId> m_preview_activity;
+    core::CompositionInputs m_preview_inputs;
     const core::StageMotionNodeSamples* m_motion_samples = nullptr;
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;

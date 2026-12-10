@@ -487,6 +487,10 @@
       "onChange": 3,
       "onKeyDown": 1
     },
+    "stages/FocusedControllerControls.tsx": {
+      "onClick": 3,
+      "onValue": 1
+    },
     "stages/FocusedPreviewPlayhead.tsx": {
       "onChange": 3,
       "onClick": 4
@@ -499,6 +503,7 @@
       "onKeyDown": 2,
       "onLostPointerCapture": 1,
       "onMove": 2,
+      "onPlayingChange": 1,
       "onPointerCancel": 1,
       "onPointerDown": 1,
       "onPointerMove": 1,
@@ -529,10 +534,11 @@
       "onChange": 6,
       "onClick": 14,
       "onCommit": 1,
-      "onError": 5,
+      "onError": 6,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1,
+      "onPlayingChange": 1,
       "onSelection": 1,
       "onValue": 1
     },

@@ -162,6 +162,8 @@ void StageControllerHost::reset() noexcept
     m_samples.clear();
     m_project = {};
     m_preview = false;
+    m_preview_activity.reset();
+    m_preview_inputs.clear();
     m_cursor_image_ready = {};
     m_transients.reset();
     m_transient_admission = {};
@@ -212,12 +214,13 @@ std::optional<bool> StageControllerHost::invoke(
     bool read_only, std::string_view callback, std::string_view args,
     StageControllerFrameResult& result)
 {
-    if (occurrence.faulted || occurrence.activity_settled || result.activity_completion)
+    if (occurrence.faulted || occurrence.activity_settled || result.terminal())
         return std::nullopt;
     const auto& attachment = occurrence.attachment;
-    const bool primary = snapshot.activity && node.key.mount == snapshot.activity->mount &&
-                         attachment.activity_contract &&
-                         node.key.address.composition_instances.empty();
+    const bool preview_primary = m_preview_activity == node.occurrence;
+    const bool primary =
+        attachment.activity_contract && node.key.address.composition_instances.empty() &&
+        (preview_primary || (snapshot.activity && node.key.mount == snapshot.activity->mount));
     std::string source =
         "(function() local entry = import(" + lua_literal(attachment.script.text()) + ")\n";
     source += "local callback = entry." + std::string(callback) + "\n";
@@ -261,7 +264,12 @@ std::optional<bool> StageControllerHost::invoke(
                 for (auto& diagnostic : cleaned.error())
                     result.diagnostics.push_back(std::move(diagnostic));
         }
-        if (primary) {
+        if (preview_primary) {
+            result.preview_settlement =
+                script::PreviewActivitySettlement{core::StageActivitySettlement::Faulted, {}, {}};
+            occurrence.activity_settled = true;
+            clear_input();
+        } else if (primary) {
             result.activity_completion =
                 core::CompleteStageActivityInput{snapshot.activity->session,
                                                  snapshot.activity->owner,
@@ -282,6 +290,13 @@ std::optional<bool> StageControllerHost::invoke(
                                   std::make_move_iterator(signals.begin()),
                                   std::make_move_iterator(signals.end()));
     auto& value = invoked.value();
+    if (auto terminal = occurrence.context->take_preview_settlement()) {
+        if (preview_primary) {
+            result.preview_settlement = std::move(terminal);
+            occurrence.activity_settled = true;
+            clear_input();
+        }
+    }
     if (auto terminal = occurrence.context->take_activity_completion()) {
         if (primary) {
             result.activity_completion = std::move(terminal);
@@ -365,12 +380,19 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             {},
                                             !environment})
                         .first;
+            if (m_preview_activity == node.occurrence)
+                found->second.context->set_preview_activity_inputs(m_preview_inputs);
             if (!environment)
                 result.diagnostics.push_back(controller_diagnostic(
                     node, attachment, "stage.controller_fault", environment.error().message));
         }
         auto& occurrence = found->second;
         if (occurrence.faulted) {
+            if (m_preview_activity == node.occurrence && !occurrence.activity_settled) {
+                result.preview_settlement = script::PreviewActivitySettlement{
+                    core::StageActivitySettlement::Faulted, {}, {}};
+                occurrence.activity_settled = true;
+            }
             if (snapshot.activity && node.key.mount == snapshot.activity->mount &&
                 attachment.activity_contract && node.key.address.composition_instances.empty() &&
                 !occurrence.activity_settled) {
@@ -386,7 +408,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
             }
             continue;
         }
-        if (occurrence.activity_settled || result.activity_completion)
+        if (occurrence.activity_settled || result.terminal())
             continue;
         if (clock.gameplay_paused && attachment.clock == core::LayoutClockDomain::Gameplay)
             occurrence.context->clear_input();
@@ -400,11 +422,10 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         const auto schedule =
             occurrence.clock.advance(clock, attachment.clock, attachment.fixed_step_ms);
         for (std::uint32_t step = 0;
-             step < schedule.fixed_steps && !occurrence.faulted && !result.activity_completion;
-             ++step)
+             step < schedule.fixed_steps && !occurrence.faulted && !result.terminal(); ++step)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_fixed_update",
                          seconds(schedule.fixed_delta), result);
-        if (!occurrence.faulted && !result.activity_completion && schedule.frame_delta.count() > 0)
+        if (!occurrence.faulted && !result.terminal() && schedule.frame_delta.count() > 0)
             (void)invoke(occurrence, node, snapshot, samples, issuer, read_only, "on_update",
                          seconds(schedule.frame_delta), result);
         if (occurrence.faulted)
@@ -552,6 +573,28 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
         return result;
     const bool escape =
         key == core::StageControllerKey::Escape || key == core::StageControllerKey::GamepadEast;
+    if (escape && m_preview_activity) {
+        const auto found = m_occurrences.find(*m_preview_activity);
+        if (found != m_occurrences.end()) {
+            auto& occurrence = found->second;
+            if (occurrence.attachment.escape_behavior ==
+                core::StageControllerEscapeBehavior::CancelActivity) {
+                result.consumed = true;
+                if (down && !occurrence.faulted && !occurrence.activity_settled &&
+                    occurrence.attachment.activity_contract &&
+                    occurrence.attachment.activity_contract->allow_cancel) {
+                    result.preview_settlement = script::PreviewActivitySettlement{
+                        core::StageActivitySettlement::Cancelled, {}, {}};
+                    occurrence.activity_settled = true;
+                    clear_input();
+                }
+                return result;
+            }
+            if (occurrence.attachment.escape_behavior ==
+                core::StageControllerEscapeBehavior::ShellPause)
+                return result;
+        }
+    }
     if (escape && snapshot.activity) {
         for (const auto& stage : snapshot.stages) {
             if (stage.key != snapshot.activity->mount)
@@ -620,12 +663,12 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
                                down ? "on_key_down" : "on_key_up",
                                lua_literal(core::stage_controller_key_name(key)), result);
         rebuild_samples(snapshot);
-        if (result.activity_completion || (consumed && (*consumed || escape))) {
+        if (result.terminal() || (consumed && (*consumed || escape))) {
             result.consumed = true;
             break;
         }
     }
-    if (snapshot.activity && !escape)
+    if ((snapshot.activity || m_preview_activity) && !escape)
         result.consumed = true;
     return result;
 }
@@ -641,7 +684,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                                : std::nullopt;
     const auto& snapshot = augmented ? *augmented : base_snapshot;
     StageControllerFrameResult result;
-    result.consumed = snapshot.activity.has_value() && event.admitted;
+    result.consumed =
+        (snapshot.activity.has_value() || m_preview_activity.has_value()) && event.admitted;
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
         clear_input();
         return result;
@@ -723,7 +767,7 @@ StageControllerFrameResult StageControllerHost::route_pointer(
         return result;
     }
     if (!hit) {
-        result.consumed = snapshot.activity.has_value();
+        result.consumed = snapshot.activity.has_value() || m_preview_activity.has_value();
         return result;
     }
     for (const auto& stage : snapshot.stages) {
@@ -749,8 +793,8 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                                        read_only, callback, args(hit->region, hit->node), result);
                 rebuild_samples(snapshot);
                 samples.controllers = m_samples;
-                if (result.activity_completion || consumed.value_or(false)) {
-                    if (down && !result.activity_completion)
+                if (result.terminal() || consumed.value_or(false)) {
+                    if (down && !result.terminal())
                         m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
                                                    event.pointer_id, touch,     event.primary};
                     result.consumed = true;

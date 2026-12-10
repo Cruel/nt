@@ -1,6 +1,7 @@
 #pragma once
 
 #include "host/layout_realizer.hpp"
+#include "host/stage_controller_host.hpp"
 
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
@@ -82,6 +83,11 @@ public:
                            const core::Diagnostics&)>
             complete;
         std::function<void(core::Diagnostics)> report;
+        StagePresentationBackend::Admission admit_live_stage;
+        std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
+        std::function<void(std::uint64_t, core::editor::FocusedControllerMode,
+                           const std::optional<script::PreviewActivitySettlement>&)>
+            controller_state_changed;
     };
 
     explicit FocusedPreviewPresenter(Dependencies dependencies) noexcept;
@@ -95,6 +101,27 @@ public:
     apply_transform_delta(const core::editor::StageTransformDeltaRequest& request);
     [[nodiscard]] bool
     set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
+    [[nodiscard]] bool set_controller_mode(const core::editor::FocusedControllerRequest& request);
+    // True when the preview owns its clock (including frozen LivePaused).
+    [[nodiscard]] bool realize_controller_preview(const core::RuntimeClockUpdate& host_clock);
+    [[nodiscard]] bool controller_playing() const noexcept
+    {
+        return m_controller_mode == core::editor::FocusedControllerMode::LivePlay;
+    }
+    [[nodiscard]] core::editor::FocusedControllerMode controller_mode() const noexcept
+    {
+        return m_controller_mode;
+    }
+    [[nodiscard]] const auto& controller_settlement() const noexcept
+    {
+        return m_controller_settlement;
+    }
+    [[nodiscard]] bool route_controller_key(core::StageControllerKey key, bool down);
+    [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
+                                                const std::optional<core::SpatialHitResult>& hit);
+    void update_controller_pointer(std::optional<Vec2> pointer);
+    void clear_controller_input() noexcept;
+    void reset_controller_preview();
     void update();
     void clear() noexcept;
     void route_captured_runtime_input(core::RuntimeInputMessage input);
@@ -133,6 +160,8 @@ private:
         std::optional<std::uint64_t> sample_time_ms;
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;
+        std::optional<core::editor::TypedFocusedControllerResources> controllers;
+        std::uint64_t controller_request_seq = 0;
         std::uint64_t sample_generation = 0;
         std::uint64_t sample_request_seq = 0;
         core::editor::TypedEditorPreviewCursorSettings cursors;
@@ -222,6 +251,11 @@ private:
                                              const std::function<bool()>& dispatch);
     [[nodiscard]] bool submit_focused_preview_input(const core::RuntimeInputMessage& input);
 
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    publish_controller_snapshot(const core::StageSnapshot& snapshot);
+    void accept_controller_frame(StageControllerFrameResult result);
+    void notify_controller_state() const;
+
     Dependencies m_dependencies;
     assets::MandatoryPublicationScope m_publication_scope;
     FocusedState m_committed;
@@ -232,6 +266,12 @@ private:
     std::uint64_t m_latest_apply_sequence = 0;
     std::uint64_t m_resource_generation = 0;
     PassiveInputSink m_passive_input;
+    std::unique_ptr<StageControllerHost> m_controller_host;
+    std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
+    core::RuntimeClock m_controller_clock;
+    core::editor::FocusedControllerMode m_controller_mode =
+        core::editor::FocusedControllerMode::Neutral;
+    std::optional<script::PreviewActivitySettlement> m_controller_settlement;
 };
 
 } // namespace host

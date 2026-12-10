@@ -111,6 +111,25 @@ struct StageTransformDeltaRequest {
     StageTransformDelta delta;
 };
 
+enum class FocusedControllerMode : std::uint8_t {
+    Neutral,
+    LivePlay,
+    LivePaused
+};
+struct FocusedControllerRequest {
+    enum class Action : std::uint8_t {
+        Play,
+        Pause,
+        Reset
+    };
+    std::uint64_t generation = 0;
+    std::uint64_t request_seq = 0;
+    Action action = Action::Reset;
+    // Omitted inputs resume an existing paused VM. A supplied map starts a
+    // new preview and is checked against the primary Activity contract.
+    std::optional<CompositionInputs> inputs;
+};
+
 struct FocusedPreviewSampleTimeRequest {
     std::uint64_t generation = 0;
     std::uint64_t request_seq = 0;
