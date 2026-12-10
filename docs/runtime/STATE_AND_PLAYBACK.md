@@ -234,6 +234,9 @@ both device fields. Reconciliation discards overrides for action IDs no longer a
 newly declared IDs inheriting defaults. Loading clamps scales against the accessibility policy on
 the validated loaded compiled project, while disabled settings resolve to `1.0`. Accessibility
 reconfiguration preserves the other user preferences.
+Project admission synchronizes the settings text locale with the negotiated startup locale
+and drops an explicit Voice locale no longer present in the package. A rejected Project
+replacement restores the previous settings together with the previous running game.
 
 At the compiled-project lookup boundary, an explicitly authored localized Source realization is
 distinct from an absent realization. The purpose-aware audio lookup consults the voice locale

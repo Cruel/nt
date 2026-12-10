@@ -257,7 +257,11 @@ decode_runtime_user_settings(const nlohmann::json& document,
 
     if (!diagnostics.empty())
         return Result<RuntimeUserSettings, Diagnostics>::failure(std::move(diagnostics));
-    auto loaded = RuntimeUserSettings::load(*decoded_ui_scale, *decoded_text_scale, accessibility);
+    // The persisted wire requires positive finite scales even when the Project
+    // disables a scale control. Only a valid document can be policy-clamped.
+    auto loaded = RuntimeUserSettings::create(*decoded_ui_scale, *decoded_text_scale);
+    if (loaded)
+        loaded = loaded.value().with_accessibility(accessibility);
     if (!loaded) {
         for (auto& error : loaded.error()) {
             error.source_path = source_path;

@@ -7,6 +7,7 @@
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/world_transition.hpp"
 
+#include <algorithm>
 #include <iterator>
 #include <set>
 #include <utility>
@@ -642,6 +643,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
     const bool previous_show_title = !m_system_layouts.game_active();
     const auto previous_lifecycle_state = m_lifecycle_state;
+    const auto previous_user_settings = m_runtime_user_settings;
     auto previous_compiled_project_path = std::move(m_compiled_project_path);
     auto previous_pending_runtime_inputs = std::move(m_pending_runtime_inputs);
     // Keep the rollback publication off the WebAssembly stack. RuntimePublication is large enough
@@ -670,6 +672,22 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_running_game = std::move(candidate);
     m_project_scripts = std::move(candidate_scripts);
     m_running_game_presentation_port = std::move(candidate_presentation);
+    // The negotiated startup locale, not the settings object's construction
+    // default, is the active text locale. Preserve preferences on rollback.
+    auto preferences = m_runtime_user_settings.preferences();
+    preferences.text_locale = m_running_game->runtime_locale();
+    const auto& localization = m_running_game->package().project().localization();
+    if (preferences.voice_locale) {
+        const auto& voice = *preferences.voice_locale;
+        if (std::find(localization.audio_locales.begin(), localization.audio_locales.end(),
+                      voice) == localization.audio_locales.end() &&
+            std::none_of(
+                localization.locales.begin(), localization.locales.end(),
+                [&](const auto& locale) { return locale.supported && locale.locale == voice; }))
+            preferences.voice_locale.reset();
+    }
+    if (auto settings = m_runtime_user_settings.with_preferences(std::move(preferences)))
+        set_runtime_user_settings(std::move(settings).value());
     m_runtime_audio_adapter.set_mix_settings(m_running_game->package().project().settings().audio);
 
     const auto rollback_to_previous = [&](core::Diagnostics diagnostics) {
@@ -698,6 +716,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         m_runtime_observations = std::move(previous_runtime_observations);
         m_runtime_diagnostics = std::move(previous_runtime_diagnostics);
         m_runtime_diagnostic_records = std::move(previous_runtime_diagnostic_records);
+        set_runtime_user_settings(previous_user_settings);
 
         if (!m_running_game)
             return core::Result<void, core::Diagnostics>::failure(std::move(diagnostics));
@@ -994,6 +1013,10 @@ runtime::RuntimeDispatchResult GameHost::commit_runtime_locale(std::string local
         core::append_diagnostics(result.diagnostics, std::move(application_diagnostics));
         result.disposition = runtime::RuntimeInputDisposition::Failed;
     } else {
+        auto preferences = m_runtime_user_settings.preferences();
+        preferences.text_locale = m_running_game->runtime_locale();
+        if (auto settings = m_runtime_user_settings.with_preferences(std::move(preferences)))
+            set_runtime_user_settings(std::move(settings).value());
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale(),
                                        m_runtime_user_settings.preferences().voice_locale);

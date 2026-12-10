@@ -145,6 +145,15 @@ TEST_CASE("runtime user settings codec rejects malformed types and values")
     REQUIRE_FALSE(nonpositive_result);
     CHECK(nonpositive_result.error().front().code == "runtime_user_settings.invalid_text_scale");
     CHECK(nonpositive_result.error().front().json_pointer == "/textScale");
+    auto disabled = kAccessibility;
+    disabled.text_scale.enabled = false;
+    const auto disabled_result = decode_runtime_user_settings(nonpositive, disabled);
+    REQUIRE_FALSE(disabled_result);
+    CHECK(disabled_result.error().front().code == "runtime_user_settings.invalid_text_scale");
+    nonpositive["textScale"] = 0.25;
+    const auto clamped = decode_runtime_user_settings(nonpositive, disabled);
+    REQUIRE(clamped);
+    CHECK(clamped.value().text_scale() == 1.0);
 
     const auto malformed = decode_runtime_user_settings_text("{", kAccessibility, "settings.json");
     REQUIRE_FALSE(malformed);

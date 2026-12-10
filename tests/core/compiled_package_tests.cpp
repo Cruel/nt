@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <noveltea/core/compiled_package.hpp>
 #include <noveltea/core/compiled_package_codec.hpp>
@@ -470,6 +471,60 @@ TEST_CASE("runtime package still requires localized base asset used by a support
                                             std::nullopt, std::move(files));
     REQUIRE_FALSE(loaded.has_value());
     CHECK(has_code(loaded.error(), "runtime_package.missing_asset"));
+}
+
+TEST_CASE("runtime package retains source audio for explicit voice-only Source realizations")
+{
+    auto document = read_json("minimal");
+    auto& localization = document["localization"];
+    localization["sourceLocale"] = "fr";
+    localization["defaultLocale"] = "fr";
+    localization["locales"][0]["locale"] = "fr";
+    localization["catalogs"][0]["locale"] = "fr";
+    localization["audioLocales"] = {"ja"};
+    auto& assets = document["resources"]["assets"];
+    for (const auto* id : {"voice", "voice-fr", "other", "other-fr", "other-ja"})
+        assets.push_back({{"id", id},
+                          {"kind", "audio"},
+                          {"path", std::string("assets/audio/") + id + ".ogg"},
+                          {"aliases", nlohmann::json::array()}});
+    const auto variant = [](const char* locale, const char* id) {
+        return nlohmann::json{
+            {"locale", locale}, {"state", "variant"}, {"asset", {{"kind", "asset"}, {"id", id}}}};
+    };
+    for (auto& asset : assets) {
+        if (asset["id"] == "voice")
+            asset["localized"] = {variant("fr", "voice-fr")};
+        else if (asset["id"] == "other")
+            asset["localized"] = {variant("fr", "other-fr"), variant("ja", "other-ja")};
+    }
+    const bool explicit_source = GENERATE(false, true);
+    if (explicit_source)
+        for (auto& asset : assets)
+            if (asset["id"] == "voice")
+                asset["localized"].push_back({{"locale", "ja"}, {"state", "source"}});
+    auto decoded = decode_compiled_project(document, "voice-localized-package.json");
+    REQUIRE(decoded);
+    auto project = std::move(decoded).value();
+    const auto voice = AssetId::create("voice").value();
+    CHECK(
+        project.resolve_audio_asset(voice, compiled::AudioPurpose::Voice, "fr", "ja")->id.text() ==
+        (explicit_source ? "voice" : "voice-fr"));
+    CHECK(project.resolve_audio_asset(voice, compiled::AudioPurpose::SoundEffect, "fr", "ja")
+              ->id.text() == "voice-fr");
+    auto manifest_document = package_manifest_for(project, false);
+    erase_manifest_entry(manifest_document, "assets/audio/voice.ogg");
+    auto manifest = decode_runtime_package_manifest(manifest_document);
+    REQUIRE(manifest);
+    auto files = inventory_for(manifest.value());
+    auto assembled = assemble_compiled_package(std::move(project), std::move(manifest).value(),
+                                               std::nullopt, std::move(files));
+    if (explicit_source) {
+        REQUIRE_FALSE(assembled);
+        CHECK(has_code(assembled.error(), "runtime_package.missing_asset"));
+    } else {
+        REQUIRE(assembled);
+    }
 }
 
 TEST_CASE("compiled package validates every localized ActiveText Material occurrence")

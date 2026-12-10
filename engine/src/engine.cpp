@@ -2778,11 +2778,6 @@ void Engine::Impl::finish_pending_runtime_locale_change(runtime::RunningGame& ru
                                                         const std::string& target)
 {
     m_runtime_ui.bind_message_localization(running_game.package().project().localization(), target);
-    const auto& current = m_game_host.runtime_user_settings();
-    auto preferences = current.preferences();
-    preferences.text_locale = target;
-    if (auto settings = current.with_preferences(std::move(preferences)))
-        m_game_host.set_runtime_user_settings(std::move(settings).value());
 
     // Locale-positioned Dialogue Cues are semantic post-commit work. Reconcile them only after
     // every commit-critical locale surface has published successfully, so a failed locale switch

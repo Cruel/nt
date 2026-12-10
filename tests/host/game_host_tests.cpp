@@ -763,6 +763,16 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     REQUIRE(default_locale_loaded);
     REQUIRE(host.running_game() != nullptr);
     CHECK(host.running_game()->runtime_locale() == "es");
+    CHECK(host.runtime_user_settings().preferences().text_locale == "es");
+    const auto before_failed_locale_load = host.runtime_user_settings();
+    auto failed_locale_load = host.load_compiled_project({.logical_path = "project:/minimal.json",
+                                                          .runtime_locale = "en",
+                                                          .load_title_screen = false,
+                                                          .stop_runtime_after_load = true},
+                                                         first_load_failure_hooks);
+    REQUIRE_FALSE(failed_locale_load);
+    CHECK(host.running_game()->runtime_locale() == "es");
+    CHECK(host.runtime_user_settings() == before_failed_locale_load);
 }
 
 TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
@@ -888,6 +898,7 @@ TEST_CASE(
 
     auto changed = host.commit_runtime_locale("es");
     REQUIRE(changed.accepted());
+    CHECK(host.runtime_user_settings().preferences().text_locale == "es");
     REQUIRE(changed.publication);
     REQUIRE(changed.publication->gameplay_ui.dialogue);
     REQUIRE(changed.publication->gameplay_ui.dialogue->line);
