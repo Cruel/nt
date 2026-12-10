@@ -543,42 +543,39 @@ const stageDataFields = z
   })
   .strict();
 
-export const stageDataSchema = withSchemaDocumentation(
-  validateActivityScope(stageDataFields),
-  {
-    notes: [
-      'A standalone Stage owns spatial geometry, not Room identity. Mount it from a Room to select its camera and semantic bindings.',
-    ],
-    examples: [
-      {
-        title: 'Shared 3D Stage with two camera poses',
-        value: {
-          kind: 'stage',
-          space: 'world-3d',
-          continuity: 'continuous',
-          nodes: [
-            {
-              id: 'cam-kitchen',
-              transform: { position: [-1, 0, 6] },
-              camera: { projection: 'perspective-3d', fovDeg: 50 },
-            },
-            {
-              id: 'cam-dining',
-              transform: { position: [1, 0, 6] },
-              camera: { projection: 'perspective-3d', fovDeg: 50 },
-            },
-          ],
-          outputs: [
-            {
-              camera: { compositionInstances: [], terminal: ['cam-kitchen'] },
-              target: { kind: 'viewport' },
-            },
-          ],
-        },
+export const stageDataSchema = withSchemaDocumentation(validateActivityScope(stageDataFields), {
+  notes: [
+    'A standalone Stage owns spatial geometry, not Room identity. Mount it from a Room to select its camera and semantic bindings.',
+  ],
+  examples: [
+    {
+      title: 'Shared 3D Stage with two camera poses',
+      value: {
+        kind: 'stage',
+        space: 'world-3d',
+        continuity: 'continuous',
+        nodes: [
+          {
+            id: 'cam-kitchen',
+            transform: { position: [-1, 0, 6] },
+            camera: { projection: 'perspective-3d', fovDeg: 50 },
+          },
+          {
+            id: 'cam-dining',
+            transform: { position: [1, 0, 6] },
+            camera: { projection: 'perspective-3d', fovDeg: 50 },
+          },
+        ],
+        outputs: [
+          {
+            camera: { compositionInstances: [], terminal: ['cam-kitchen'] },
+            target: { kind: 'viewport' },
+          },
+        ],
       },
-    ],
-  },
-);
+    },
+  ],
+});
 
 export const compositionDataSchema = validateActivityScope(
   z

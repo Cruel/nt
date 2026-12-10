@@ -91,7 +91,18 @@ function ProblemsPanel() {
   const sourceFiles = useProjectSourceStore((state) => state.files);
   const sourceBuffers = useProjectSourceStore((state) => state.buffersById);
   const project = isAuthoringProjectView(projectDocument) ? projectDocument : null;
-  const dirtyOwners = useMemo(() => new Map<string, boolean>(), [savedDocument, projectDocument]);
+  const dirtyOwnerFor = useMemo(() => {
+    const dirtyOwners = new Map<string, boolean>();
+    return (diagnostic: Parameters<typeof repairDiagnosticOwnerPath>[0]) => {
+      const owner = repairDiagnosticOwnerPath(diagnostic);
+      let dirty = dirtyOwners.get(owner);
+      if (dirty === undefined) {
+        dirty = repairDiagnosticOwnerIsDirty(diagnostic, savedDocument, projectDocument);
+        dirtyOwners.set(owner, dirty);
+      }
+      return dirty;
+    };
+  }, [savedDocument, projectDocument]);
   const dirtySourcePaths = useMemo(
     () =>
       new Set(
@@ -104,12 +115,7 @@ function ProblemsPanel() {
   const prepareDiagnostic = useCallback(
     (_item: EditorDiagnosticItem, index: number) => {
       const diagnostic = orderedDiagnostics[index]!;
-      const owner = repairDiagnosticOwnerPath(diagnostic);
-      let dirtyOwner = dirtyOwners.get(owner);
-      if (dirtyOwner === undefined) {
-        dirtyOwner = repairDiagnosticOwnerIsDirty(diagnostic, savedDocument, projectDocument);
-        dirtyOwners.set(owner, dirtyOwner);
-      }
+      const dirtyOwner = dirtyOwnerFor(diagnostic);
       return {
         ...diagnostic,
         dirtyOwner:
@@ -133,15 +139,7 @@ function ProblemsPanel() {
               : null,
       };
     },
-    [
-      orderedDiagnostics,
-      project,
-      sourceFiles,
-      dirtyOwners,
-      dirtySourcePaths,
-      savedDocument,
-      projectDocument,
-    ],
+    [orderedDiagnostics, project, sourceFiles, dirtyOwnerFor, dirtySourcePaths],
   );
   const groupByRecord = useCallback(
     (_item: EditorDiagnosticItem, index: number): DiagnosticRecordGroup | null => {

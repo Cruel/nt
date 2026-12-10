@@ -2241,7 +2241,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
     auto camera_world =
         workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
-    if (!workspace_view && !evaluated_projection.workspace_uniform_scale && authored_lens &&
+    if (!workspace_view && !sampled_projection.workspace_uniform_scale && authored_lens &&
         authored_lens->canvas_containment) {
         // Clamp the evaluated camera, not the authored transform. Runtime
         // motion and desired poses use the same framing policy; editor

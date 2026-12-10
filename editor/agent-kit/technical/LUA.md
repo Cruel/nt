@@ -103,15 +103,15 @@ Runtime scalar values accepted by `Game.set_prop` and `noveltea.properties.set` 
 
 NovelTea selects capabilities from the invocation site. Code must not assume that every globally visible function is authorized in every context.
 
-| Invocation             | Author-visible authority                                                                                              | Yield?                                            |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Gameplay Script        | All normal gameplay queries and mutations below; definition lookup remains query-only.                                | Yes, when the invocation itself is yield-capable. |
-| On Game Ready          | All normal gameplay queries, but no gameplay mutation; intended for rebuilding transient/module-local Lua state.      | No.                                               |
-| Synchronous expression | Query-only access to definitions, Properties, Room/Character/Interactable state, Game state, and Text Log state.      | No.                                               |
-| Stage/Room resolution  | Same query surface as a synchronous expression plus admitted presentation-draft commands. | No.                                               |
-| Gameplay Layout event  | Normal gameplay queries/mutations plus current `Game.ui.*` Layout input helpers.                                      | No.                                               |
-| Shell Layout event     | Narrow runtime capability surface for Save/Game operations plus current `Game.shell.*` shell helpers.                 | No.                                               |
-| Tooling/preview host   | Engine/editor-owned tooling profile.                                                                                  | Do not depend on it in shipped game code.         |
+| Invocation             | Author-visible authority                                                                                         | Yield?                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| Gameplay Script        | All normal gameplay queries and mutations below; definition lookup remains query-only.                           | Yes, when the invocation itself is yield-capable. |
+| On Game Ready          | All normal gameplay queries, but no gameplay mutation; intended for rebuilding transient/module-local Lua state. | No.                                               |
+| Synchronous expression | Query-only access to definitions, Properties, Room/Character/Interactable state, Game state, and Text Log state. | No.                                               |
+| Stage/Room resolution  | Same query surface as a synchronous expression plus admitted presentation-draft commands.                        | No.                                               |
+| Gameplay Layout event  | Normal gameplay queries/mutations plus current `Game.ui.*` Layout input helpers.                                 | No.                                               |
+| Shell Layout event     | Narrow runtime capability surface for Save/Game operations plus current `Game.shell.*` shell helpers.            | No.                                               |
+| Tooling/preview host   | Engine/editor-owned tooling profile.                                                                             | Do not depend on it in shipped game code.         |
 
 A function can therefore exist in the Lua table but fail because the current invocation does not possess that capability, because its capability generation is stale, or because the target is not currently valid. Handle returned errors instead of using API presence as an authority check.
 
