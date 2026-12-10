@@ -3146,6 +3146,7 @@ void Engine::Impl::handle_events()
         case host::NormalizedHostEventKind::MouseMotion:
         case host::NormalizedHostEventKind::MouseButtonDown:
         case host::NormalizedHostEventKind::MouseButtonUp:
+        case host::NormalizedHostEventKind::MouseWheel:
             if (!normalized.touch_generated_mouse && normalized.has_host_position)
                 m_panel_host_pointer = normalized.host_position;
             break;
@@ -3293,6 +3294,9 @@ void Engine::Impl::handle_events()
         const bool controller_ui_capture = controller_key_event
                                                ? routed.runtime_ui_result.wants_keyboard
                                                : routed.runtime_ui_result.wants_pointer;
+        const bool focused_controller_input_admitted =
+            focused_controller_playing && !presentation_pointer_consumed &&
+            routed.route_diagnostics.controller_input_admitted;
         if (focused_preview_active || presentation_pointer_consumed ||
             routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
             controller_ui_capture ||
@@ -3329,6 +3333,7 @@ void Engine::Impl::handle_events()
             const bool blocked =
                 presentation_pointer_consumed || routed.debug_result.consumed ||
                 routed.runtime_ui_result.consumed || controller_ui_capture ||
+                (routed.route_diagnostics.gameplay_event && !focused_controller_input_admitted) ||
                 normalized.kind == host::NormalizedHostEventKind::FocusLost ||
                 normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
                 normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||
@@ -3375,6 +3380,9 @@ void Engine::Impl::handle_events()
             case host::NormalizedHostEventKind::MouseButtonUp:
                 world_kind = WorldPointerEventKind::MouseUp;
                 break;
+            case host::NormalizedHostEventKind::MouseWheel:
+                world_kind = WorldPointerEventKind::MouseWheel;
+                break;
             case host::NormalizedHostEventKind::TouchDown:
                 world_kind = WorldPointerEventKind::TouchDown;
                 break;
@@ -3396,7 +3404,7 @@ void Engine::Impl::handle_events()
             default:
                 break;
             }
-            if (focused_room_preview && world_kind &&
+            if (focused_room_preview && !focused_controller_playing && world_kind &&
                 *world_kind != WorldPointerEventKind::MouseMove &&
                 *world_kind != WorldPointerEventKind::Cancel)
                 world_kind.reset();
@@ -3415,11 +3423,14 @@ void Engine::Impl::handle_events()
                     .reference_position = reference,
                     .pointer_id = touch ? normalized.touch_id : 0,
                     .primary = touch || normalized.mouse_button == SDL_BUTTON_LEFT,
-                    .admitted = focused_room_preview ||
-                                routed.route_diagnostics.gameplay_admitted ||
-                                (focused_stage_preview && !routed.runtime_ui_result.consumed &&
-                                 !routed.debug_result.consumed && m_pointer_valid),
-                    .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT};
+                    .admitted =
+                        focused_controller_playing
+                            ? focused_controller_input_admitted
+                            : focused_room_preview || routed.route_diagnostics.gameplay_admitted ||
+                                  (focused_stage_preview && !routed.runtime_ui_result.consumed &&
+                                   !routed.debug_result.consumed && m_pointer_valid),
+                    .secondary = !touch && normalized.mouse_button == SDL_BUTTON_RIGHT,
+                    .wheel_delta = {normalized.wheel_x, normalized.wheel_y}};
                 std::optional<std::string> panel_document;
                 std::optional<Vec2> panel_uv;
                 std::optional<core::SpatialHitResult> stage_hit;
@@ -3434,7 +3445,8 @@ void Engine::Impl::handle_events()
                     spatial_trace.hit = hit;
 #endif
                     const auto revision = active_stage().revision();
-                    if (pointer_event.admitted && !focused_room_preview && hit && hit->uv &&
+                    if (pointer_event.admitted &&
+                        (!focused_room_preview || focused_controller_playing) && hit && hit->uv &&
                         revision) {
                         panel_document =
                             focused_stage_preview
@@ -3465,10 +3477,17 @@ void Engine::Impl::handle_events()
                         frame ? &frame->ambient_samples.eval : nullptr,
                         controller_motion ? &*controller_motion : nullptr);
                 } else if (!panel.consumed && focused_controller_playing) {
-                    controller_pointer_consumed =
-                        m_preview_host.route_focused_controller_pointer(pointer_event, stage_hit);
+                    auto controller_event = pointer_event;
+                    controller_event.admitted =
+                        focused_controller_input_admitted && pointer_event.admitted;
+                    controller_pointer_consumed = m_preview_host.route_focused_controller_pointer(
+                        controller_event, stage_hit);
                 }
-                auto world = panel.consumed || controller_pointer_consumed
+                auto world = panel.consumed || controller_pointer_consumed ||
+                                     pointer_event.kind == WorldPointerEventKind::MouseWheel ||
+                                     (focused_room_preview && focused_controller_playing &&
+                                      pointer_event.kind != WorldPointerEventKind::MouseMove &&
+                                      pointer_event.kind != WorldPointerEventKind::Cancel)
                                  ? WorldPointerEventResult{}
                                  : active_stage_input().handle(pointer_event);
                 if (panel.consumed || controller_pointer_consumed) {

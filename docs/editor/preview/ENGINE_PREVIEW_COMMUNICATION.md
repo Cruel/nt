@@ -1765,7 +1765,7 @@ uses the normal Emscripten/bgfx canvas path.
 
 ### Detached Controller resource catalog
 
-Interactive Stage and Composition documents containing Controllers may include a
+Interactive Stage, Composition and Room documents containing Controllers may include a
 `controllerResources` projection. It is prepared from the admitted working
 snapshot, and travels inside the existing opaque focused-document `data`
 envelope. It includes compiled Asset, Script Module, Layout and Material
@@ -1784,7 +1784,7 @@ not mount or tick a Controller.
 
 ### Focused Controller playback
 
-Stage and Composition Preview expose an independent Controller toolbar. Edit,
+Stage, Composition and Room Preview expose an independent Controller toolbar. Edit,
 document replacement and timeline sampling retire the disposable Controller
 VMs and restore the authored Stage. Neutral previews never mount Controllers.
 Play starts a detached host, with a scoped read-only query provider and a
@@ -1792,13 +1792,14 @@ preview-local clock. Pause freezes that clock and clears input; Play without
 new inputs resumes the same host. Reset retires transient occurrences and
 controller samples. The Activity contract declares input types rather than
 authored defaults; the toolbar starts with editable type-appropriate sample
-values. No Activity completion enters the gameplay Flow scheduler.
+values. Room Preview runs mounted Controllers without a modal Activity contract.
+No Activity completion enters the gameplay Flow scheduler.
 
 The V1 `set-focused-controller-mode` command carries the admitted focused
 document generation, a monotonically increasing request sequence, an action
 (`play`, `pause`, or `reset`) and, for a new Play, a compiled typed input map.
 The native decoder and presenter reject stale generations, duplicate sequences,
-invalid input types and attempts to play static or Room documents. Native
+invalid input types and attempts to play static documents. Native
 `focused-controller-state` events report the generation and authoritative
 mode (`neutral`, `live-play`, `live-paused`), plus a terminal Activity
 settlement and its typed scalar payload where applicable. An Activity

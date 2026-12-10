@@ -923,8 +923,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             !options.hotspot_focus.at("selectedRegion").is_null())
             data["hotspotFocus"] = {{"nodePath", options.hotspot_focus.at("nodePath")},
                                     {"regionId", options.hotspot_focus.at("selectedRegion")}};
-        // Live execution resources are only projected for interactive Stage or
-        // Composition documents which can actually mount Controllers. The
+        // Live execution resources are only projected for interactive spatial
+        // documents which can actually mount Controllers. The
         // static CLI wire and neutral no-controller previews remain unchanged.
         const auto contains_controller = [](const auto& self, const Json& value) -> bool {
             if (value.is_object() && value.contains("controller"))
@@ -935,7 +935,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         return true;
             return false;
         };
-        const bool controller_preview = interactive && !room && !standalone_layout && !animation &&
+        const bool controller_preview = interactive && !standalone_layout && !animation &&
                                         !text_style && options.hotspot_focus.is_null() &&
                                         contains_controller(contains_controller, spatial);
         if (controller_preview) {
@@ -1039,7 +1039,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "No unique authored viewport camera output: " + *options.camera);
             auto& stage_wires = data.at("stages");
             const auto wire = std::ranges::find_if(stage_wires, [&](const auto& candidate) {
-                return candidate.at("id") == stage.id.text();
+                // Inline Stage decoding qualifies its identity with the Room,
+                // but the source wire retains the local authored identity.
+                return candidate.at("id") == local_id;
             });
             if (wire == stage_wires.end())
                 throw Failure(4, "Focused Stage wire is not present in the prepared definitions.");
@@ -1386,7 +1388,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 for (const auto* field :
                      {"stages", "mounts", "compositions", "motionTracks", "animations", "layouts"})
                     stack[field] = data.at(field);
-                for (const auto* field : {"localization", "typography", "roomStageMounts"})
+                for (const auto* field :
+                     {"localization", "typography", "roomStageMounts", "controllerResources"})
                     if (data.contains(field))
                         stack[field] = data.at(field);
                 room_document["spatial"] = std::move(stack);

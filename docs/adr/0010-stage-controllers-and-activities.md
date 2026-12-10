@@ -1,6 +1,6 @@
 # Mount-Owned Stage Controllers, Modal Stage Activities, Session-Mounted Stages, and Spatial Clickability Verification
 
-Status: accepted (2026-12-10; Phase 4 spatial presentation runtime; follows Room–Stage ownership in ADR `0008`). Functional acceptance under the maintainer-approved reduced certification scope in [the Phase 4 ledger](../architecture/certifications/spatial-phase4-certification.md); remaining full native and matched-host qualification is tracked by `#757`.
+Status: accepted (2026-12-10; Phase 4 spatial presentation runtime; follows Room–Stage ownership in ADR `0008`). Functional acceptance under the maintainer-approved reduced certification scope in [the Phase 4 ledger](../architecture/certifications/spatial-phase4-certification.md); the separate qualification follow-up `#757` was closed by maintainer direction without running the deferred gates.
 
 ## Decision
 
@@ -188,6 +188,9 @@ headless `noveltea test run` determinism:
      falls through to admitting Stages underneath (while a hit on an eligible overlay `Input Region`
      consumes the click; hidden or faulted controllers never block lower Stages).
    - `HostInputRouter` routes in order `PlatformLifecycle → Devtools → RuntimeUi → MountedLayoutAdmission → FastForwardPresentation → Controller / Exploration`:
+     - Controller input uses modality-specific Lua callbacks (`on_key_down`, `on_key_up`,
+       `on_pointer_down`, `on_pointer_move`, `on_pointer_up`, `on_wheel`), rather than a
+       generic `on_input` callback. Consumption and explicit pointer capture/release are separate.
      - Keyboard/gamepad events route exclusively to an active modal `Stage Activity` when present;
        otherwise they walk admitting unpaused controllers top-down (Session overlay descending
        `order` → Room/Scene stack top-to-bottom, innermost-to-outermost) until consumed, with

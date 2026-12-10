@@ -1,4 +1,5 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 
 #include "noveltea/core/runtime_diagnostic_context.hpp"
 #include "noveltea/core/flow_executor.hpp"
@@ -303,6 +304,24 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller
     core::PropertyResolver resolver(m_project, candidate.value());
     return command.owner ? resolver.validate_write(*command.owner, command.property, command.value)
                          : resolver.validate_global_write(command.property, command.value);
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::validate_controller_stage_mount(core::StageOccurrenceId owner,
+                                                       const core::StageId& stage) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* graph = m_project.feature_contract();
+    if (!m_services || !graph)
+        return Result::failure(gateway_error("spatial.resource_not_admitted",
+                                             "Controller has no Stage resource allowlist"));
+    auto allowed = graph->controller_allowlist(m_services->controller_stage_snapshot(), owner);
+    if (!allowed)
+        return Result::failure(std::move(allowed).error());
+    if (!allowed.value().admitted.contains(core::FeatureDependency{stage}))
+        return Result::failure(gateway_error("spatial.resource_not_admitted",
+                                             "Controller Stage is not admitted: " + stage.text()));
+    return Result::success();
 }
 
 core::Result<void, core::Diagnostics> RuntimeCommandGateway::validate_controller_state_command(

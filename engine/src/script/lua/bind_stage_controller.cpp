@@ -2100,6 +2100,26 @@ bool StageControllerContext::emit_signal(std::string name, core::CompositionInpu
     return static_cast<bool>(m_batch->append(std::move(*mounted)));
 }
 
+namespace {
+int capture_pointer(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle || !handle->context->request_pointer_capture())
+        return rejected(state, "stage.pointer_capture_unavailable");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int release_pointer(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle || !handle->context->request_pointer_release())
+        return rejected(state, "stage.pointer_capture_unavailable");
+    lua_pushboolean(state, true);
+    return 1;
+}
+} // namespace
+
 void bind_stage_controller_context(lua_State* state, int environment,
                                    const std::shared_ptr<StageControllerContext>& context)
 {
@@ -2110,6 +2130,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"pointer", pointer},
                                                {"emit_signal", emit_signal},
                                                {"pointer_target", pointer_target},
+                                               {"capture_pointer", capture_pointer},
+                                               {"release_pointer", release_pointer},
                                                {"spawn_node", spawn<SpawnKind::Node>},
                                                {"spawn_sprite", spawn<SpawnKind::Sprite>},
                                                {"spawn_mesh", spawn<SpawnKind::Mesh>},

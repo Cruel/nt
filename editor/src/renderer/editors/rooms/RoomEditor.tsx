@@ -87,6 +87,7 @@ import {
   type RoomExitData,
 } from '../../../shared/project-schema/authoring-rooms';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
+import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 import { projectSettingsFromProject } from '../../../shared/project-schema/authoring-project-settings';
 import { textContentSchema, type TextContent } from '../../../shared/project-schema/authoring-flow';
 import { changeRoomNavigationKind, RoomNavigationPolicyFields } from './RoomNavigationPolicyFields';
@@ -508,6 +509,25 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
       ? resolveArchetypeConfiguration(project, record.archetype.$ref.id)
       : null;
   const data = editableRoomData(effectiveRecord?.data, record?.label ?? roomId ?? 'Room');
+  const hasMountedControllers = useMemo(() => {
+    if (!project) return false;
+    const visited = new Set<string>();
+    const visit = (nodes: readonly StageNodeData[]): boolean =>
+      nodes.some((node) => {
+        if (node.controller || visit(node.children ?? [])) return true;
+        const id = node.composition?.$ref.id;
+        if (!id || visited.has(id)) return false;
+        visited.add(id);
+        return visit(project.compositions[id]?.data.nodes ?? []);
+      });
+    return (data.stages ?? []).some((mount) =>
+      visit(
+        'inline' in mount
+          ? (mount.inline.nodes ?? [])
+          : (project.stages[mount.stage.$ref.id]?.data.nodes ?? []),
+      ),
+    );
+  }, [project, data.stages]);
   const selectNativeMount = useCallback(
     (mount: RoomViewportMount | null, open: boolean) => {
       const current = useProjectStore.getState().admittedProject;
@@ -767,6 +787,7 @@ export function RoomEditor({ tab }: WorkbenchEditorProps) {
                 enabled={!previewCollapsed}
                 reveal
                 selectMounts={presentationMode === 'edit'}
+                controllerProject={hasMountedControllers ? project : null}
                 onMount={selectNativeMount}
               />
             </div>

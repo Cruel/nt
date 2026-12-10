@@ -2406,6 +2406,75 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 }
     CHECK(found_inert_draft);
 
+    SECTION("Focused Room plays mounted Controllers without granting gameplay authority")
+    {
+        auto live_room = room;
+        auto& spatial = live_room["spatial"];
+        spatial["stages"][0]["nodes"][1]["controller"] = {
+            {"script", {{"kind", "script"}, {"id", "room-controller"}}}};
+        spatial["controllerResources"] = nlohmann::json::parse(R"({
+            "assets":[],"scripts":[],"layouts":[],"materialInterfaces":[],
+            "variables":[{"id":"count","type":"integer","value":7}],
+            "definitions":[],"properties":[],"interactableLocations":[],
+            "characterLocations":[],"namedCursors":[]
+        })");
+        spatial["controllerResources"]["scripts"].push_back(
+            {{"id", "room-controller"}, {"source", {{"kind", "inline-lua"}, {"source", R"lua(
+                 return {
+                     on_mount = function(ctx)
+                         assert(Game.prop('count') == 7)
+                         assert(not Game.set_prop('count', 99))
+                         assert(ctx:root():set_admits_input('draft', true))
+                     end,
+                     on_pointer_down = function(ctx, event)
+                         assert(event.region == 'draft')
+                         assert(ctx:root():set_pivot(8, 0, 0))
+                         return true
+                     end
+                 }
+             )lua"}}}});
+        backend.on_show = {};
+        REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                             "room-controller", live_room, 6)));
+        presenter.update();
+        INFO(last_diagnostic);
+        REQUIRE(completions.back().second == "applied");
+        REQUIRE(presenter.committed_owner().room_adapter);
+        using Mode = core::editor::FocusedControllerMode;
+        using Action = core::editor::FocusedControllerRequest::Action;
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        REQUIRE(presenter.set_controller_mode({6, 1, Action::Play, core::CompositionInputs{}}));
+        core::RuntimeClockUpdate clock;
+        clock.unscaled_presentation_delta = std::chrono::milliseconds{16};
+        REQUIRE(presenter.realize_controller_preview(clock));
+        CHECK(presenter.controller_mode() == Mode::LivePlay);
+        const Vec2 point{384, 216};
+        auto hit = world_backend.pick(point);
+        REQUIRE(hit);
+        CHECK(hit->region.text() == "draft");
+        REQUIRE(presenter.route_controller_pointer({.kind = WorldPointerEventKind::MouseDown,
+                                                    .reference_position = point,
+                                                    .primary = true,
+                                                    .admitted = true},
+                                                   hit));
+        REQUIRE(presenter.realize_controller_preview(clock));
+        REQUIRE(world_backend.frame()->ambient_samples.eval.controllers.contains(hit->node));
+        CHECK(
+            world_backend.frame()->ambient_samples.eval.controllers.at(hit->node).transform.pivot ==
+            Vec3{8, 0, 0});
+        REQUIRE(presenter.set_controller_mode({6, 2, Action::Pause, {}}));
+        CHECK_FALSE(presenter.route_controller_pointer({.kind = WorldPointerEventKind::MouseDown,
+                                                        .reference_position = point,
+                                                        .primary = true,
+                                                        .admitted = true},
+                                                       hit));
+        REQUIRE(presenter.set_controller_mode({6, 3, Action::Reset, {}}));
+        CHECK(presenter.controller_mode() == Mode::Neutral);
+        CHECK(world_backend.frame()->ambient_samples.eval.controllers.empty());
+        CHECK_FALSE(presenter.controller_settlement());
+        return;
+    }
+
     SECTION("Explicit Room stack retains slot identity")
     {
         auto explicit_room = room;

@@ -142,6 +142,7 @@ public:
     }
 
     [[nodiscard]] bool active() const noexcept { return m_input.has_value(); }
+    [[nodiscard]] core::StageOccurrenceId owner() const noexcept { return m_input->occurrence; }
     [[nodiscard]] std::span<const core::ControllerCommand> commands() const noexcept
     {
         return m_input ? std::span<const core::ControllerCommand>(m_input->commands)

@@ -2794,7 +2794,11 @@ RuntimeUiEventResult RuntimeUI::process_layout_surface_pointer(const WorldPointe
                         event.kind == WorldPointerEventKind::TouchUp;
         (void)dispatch(*document, [&] {
             context->ProcessMouseMove(x, y, 0);
-            if (down && !state.layout_surface_capture && (event.primary || event.secondary)) {
+            if (event.kind == WorldPointerEventKind::MouseWheel) {
+                context->ProcessMouseWheel(
+                    Rml::Vector2f{-event.wheel_delta.x, -event.wheel_delta.y}, 0);
+            } else if (down && !state.layout_surface_capture &&
+                       (event.primary || event.secondary)) {
                 state.layout_surface_capture = event.pointer_id;
                 state.layout_surface_secondary = event.secondary;
                 context->ProcessMouseButtonDown(event.secondary ? 1 : 0, 0);

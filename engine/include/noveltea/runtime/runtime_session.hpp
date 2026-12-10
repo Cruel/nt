@@ -313,6 +313,10 @@ private:
                   double pan, bool await_completion, core::compiled::AudioCausality causality,
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior) override;
+    [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
+    {
+        return m_stage_occurrences.snapshot();
+    }
     [[nodiscard]] const core::TypedRuntimeUIViewState& current_view() const noexcept override
     {
         return m_script_view;

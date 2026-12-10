@@ -2532,6 +2532,8 @@ FocusedPreviewPresenter::prepare_room_state(
     }
     state.occurrences = std::move(spatial.value().occurrences);
     state.world_catalog = std::move(spatial.value().world_catalog);
+    state.controllers = std::move(spatial.value().controllers);
+    state.controller_audio_paths = std::move(spatial.value().controller_audio_paths);
     snapshot.value_if()->publication.stages =
         std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
     state.snapshot = std::move(snapshot.value_if()->publication);
@@ -2719,7 +2721,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.sample_time_ms = document.sample_time_ms;
     state.hotspot_focus = document.hotspot_focus;
     state.static_only = request.static_only;
-    if (!request.static_only && !room && document.controllers)
+    if (!request.static_only && document.controllers)
         state.controllers = document.controllers;
     if (state.controllers) {
         for (const auto& asset : state.controllers->catalog.assets) {
@@ -3112,9 +3114,9 @@ bool FocusedPreviewPresenter::set_controller_mode(
     using Mode = core::editor::FocusedControllerMode;
     using Action = core::editor::FocusedControllerRequest::Action;
     auto& state = m_committed;
-    if (state.static_only || state.owner.room_adapter || state.hotspot_focus ||
-        !state.controllers || !state.snapshot || m_candidate || m_non_room_candidate ||
-        request.generation == 0 || request.generation != m_latest_apply_sequence ||
+    if (state.static_only || state.hotspot_focus || !state.controllers || !state.snapshot ||
+        m_candidate || m_non_room_candidate || request.generation == 0 ||
+        request.generation != m_latest_apply_sequence ||
         request.generation != state.sample_generation ||
         request.request_seq <= state.controller_request_seq ||
         (request.action != Action::Play && request.inputs))
@@ -3139,7 +3141,7 @@ bool FocusedPreviewPresenter::set_controller_mode(
                     if (const auto* controller =
                             std::get_if<core::StageControllerAttachment>(&attachment)) {
                         has_controller = true;
-                        if (controller->activity_contract &&
+                        if (!state.owner.room_adapter && controller->activity_contract &&
                             node.key.address.composition_instances.empty()) {
                             if (primary)
                                 return false;

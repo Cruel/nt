@@ -3560,9 +3560,9 @@ decode_editor_stage_preview_document_json(const nlohmann::json& document,
     if (json_access::member(document, "typography"))
         result.typography = wire::decode_typography(decoder, document);
     if (const auto* controllers = json_access::member(document, "controllerResources")) {
-        if (room_stack || result.text_style_playback || result.hotspot_focus)
+        if (result.text_style_playback || result.hotspot_focus)
             decoder.error(wire::k_code_type,
-                          "Controller resources require a standalone interactive spatial preview.",
+                          "Controller resources require an interactive spatial preview.",
                           "/controllerResources");
         else
             result.controllers =
@@ -3724,6 +3724,11 @@ decode_editor_room_preview_document_text(std::string_view data_text,
             return ResultType::failure(std::move(project).error());
         if (!stages)
             return ResultType::failure(std::move(stages).error());
+        if (stages.value().controllers)
+            diagnostics.push_back(
+                error("editor_preview.static_controller_resources",
+                      "Static Room previews cannot admit live Controller resources.",
+                      "/spatial/controllerResources"));
         const auto room_id = id ? RoomId::create(*id) : RoomId::create("");
         if (!room_id || !project.value().find_room(room_id.value()) ||
             !stages.value().sample_time_ms || !stages.value().localization ||
@@ -3765,7 +3770,8 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         } else {
             exact_fields(*spatial,
                          {"stages", "mounts", "compositions", "motionTracks", "animations",
-                          "layouts", "localization", "typography", "roomStageMounts"},
+                          "layouts", "localization", "typography", "roomStageMounts",
+                          "controllerResources"},
                          diagnostics, "/spatial");
             if (document.contains("environment") && document["environment"].is_object() &&
                 document["environment"].contains("profile") &&

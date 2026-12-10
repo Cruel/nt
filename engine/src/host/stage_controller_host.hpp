@@ -111,6 +111,7 @@ private:
            const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
            std::string_view callback, std::string_view args, StageControllerFrameResult& result);
     void rebuild_samples(const core::StageSnapshot& snapshot);
+    void suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot);
     struct PointerCapture {
         core::StageOccurrenceId owner;
         core::StageOccurrenceId target;

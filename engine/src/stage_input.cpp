@@ -184,6 +184,8 @@ WorldPointerEventResult StageInputController::handle(const WorldPointerEvent& ev
         result.pressed = m_capture ? m_capture->target.ref : std::nullopt;
         return result;
     };
+    if (event.kind == WorldPointerEventKind::MouseWheel)
+        return {};
     if (event.kind == WorldPointerEventKind::Cancel) {
         cancel();
         return finish();

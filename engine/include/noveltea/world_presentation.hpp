@@ -147,6 +147,7 @@ enum class WorldPointerEventKind : std::uint8_t {
     TouchMove,
     TouchUp,
     Cancel,
+    MouseWheel,
 };
 
 struct WorldPointerEvent {
@@ -157,6 +158,7 @@ struct WorldPointerEvent {
     bool primary = false;
     bool admitted = false;
     bool secondary = false;
+    Vec2 wheel_delta{};
 };
 
 struct WorldPointerEventResult {

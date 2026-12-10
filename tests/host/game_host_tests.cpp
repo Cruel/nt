@@ -2038,6 +2038,19 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
         {"bounds", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
     nodes.push_back(
         {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
+    auto fault_overlay = project["stages"][0];
+    fault_overlay["id"] = "fault-overlay";
+    auto overlay_camera = nodes[0];
+    overlay_camera.erase("controller");
+    auto overlay_fault = nodes[0]["children"][0];
+    overlay_fault["controller"] = nodes.back()["controller"];
+    overlay_fault.erase("text");
+    overlay_camera["children"] = nlohmann::json::array({overlay_fault});
+    fault_overlay["nodes"] = nlohmann::json::array({overlay_camera});
+    project["stages"].push_back(std::move(fault_overlay));
+    project["sessionStages"] = nlohmann::json::parse(R"([
+      {"slotId":"fault-overlay","stage":{"kind":"stage","id":"fault-overlay"}}
+    ])");
     auto& modules = project["resources"]["scripts"];
     const auto add_module = [&](std::string id, std::string source) {
         modules.push_back({{"id", std::move(id)},
@@ -2088,12 +2101,23 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 end
             end,
             on_pointer_down = function(ctx, event)
-                assert(event.region == 'child' and event.primary and event.x == 10.125)
+                assert(event.region == 'child' and event.primary)
                 assert(event.y == 20.375)
+                if event.x == 11.125 then return true end
+                if event.x == 12.125 then
+                    assert(ctx:capture_pointer())
+                    return false
+                end
+                assert(event.x == 10.125)
                 assert(root:set_pivot(1, 0, 0))
+                assert(ctx:capture_pointer())
                 return true
             end,
             on_pointer_move = function(ctx, event)
+                if event.x == 201.125 then
+                    assert(ctx:release_pointer())
+                    return true
+                end
                 assert(event.region == 'child' and event.x == 200.125)
                 assert(math.abs(event.y - 0.12345678) < 0.00000001)
                 assert(root:set_pivot(2, 0, 0))
@@ -2103,7 +2127,13 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 assert(event.region == 'child')
                 assert(root:set_pivot(3, 0, 0))
                 assert(ctx.cursor.clear())
+                assert(ctx:release_pointer())
                 return false
+            end,
+            on_wheel = function(ctx, event)
+                assert(event.region == 'child' and event.delta_x == 0.25 and event.delta_y == -2)
+                assert(root:set_pivot(4, 0, 0))
+                return true
             end,
             on_key_down = function(ctx, key)
                 if key == 'a' then return true end
@@ -2192,6 +2222,50 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     };
     tick(0.020);
     const auto& samples = host.stage_controller_samples();
+    // The neutral overlay hits at the same point as the lower Room. Once the
+    // overlay Controller faults, only its authored region stops admitting input.
+    REQUIRE(snapshot->stages.size() == 2);
+    const auto& upper = snapshot->stages.back();
+    const Rect viewport{0, 0, 1280, 720};
+    const auto lower_output =
+        std::ranges::find(snapshot->outputs, stage.key, &core::StageOutputSnapshot::stage);
+    const auto upper_output =
+        std::ranges::find(snapshot->outputs, upper.key, &core::StageOutputSnapshot::stage);
+    REQUIRE(lower_output != snapshot->outputs.end());
+    REQUIRE(upper_output != snapshot->outputs.end());
+    const auto lower = core::evaluate_canvas_output(
+        stage, *lower_output, viewport, snapshot->desired, core::StageEvaluationSamples{});
+    const auto neutral = core::evaluate_canvas_output(
+        upper, *upper_output, viewport, snapshot->desired, core::StageEvaluationSamples{});
+    REQUIRE(lower);
+    REQUIRE(neutral);
+    REQUIRE(neutral.value().regions.size() == 1);
+    const auto& region = neutral.value().regions.front();
+    const auto point =
+        core::transform_point(core::multiply(region.view, region.world), {20, 20, 0});
+    const Vec2 pointer_point{point.x, point.y};
+    REQUIRE(core::pick_canvas_output(neutral.value(), pointer_point));
+    REQUIRE(core::pick_canvas_output(lower.value(), pointer_point));
+    REQUIRE(samples.contains(region.node));
+    core::StageEvaluationSamples quarantine_only;
+    quarantine_only.controllers.emplace(region.node, samples.at(region.node));
+    const auto quarantined = core::evaluate_canvas_output(upper, *upper_output, viewport,
+                                                          snapshot->desired, quarantine_only);
+    REQUIRE(quarantined);
+    const auto pick_stack = [&](const core::CanvasStageOutputFrame& overlay) {
+        const std::array frames{&lower.value(), &overlay};
+        return core::pick_admitting_stage_stack(
+            snapshot.get(), frames.size(), pointer_point,
+            [&](std::size_t i) {
+                return core::StageStackInputOutput{frames[i]->stage, frames[i]->viewport,
+                                                   frames[i]->admits_input};
+            },
+            [&](std::size_t i) { return core::pick_canvas_output(*frames[i], pointer_point); });
+    };
+    REQUIRE(pick_stack(neutral.value()));
+    CHECK(pick_stack(neutral.value())->hit.node == region.node);
+    REQUIRE(pick_stack(quarantined.value()));
+    CHECK(pick_stack(quarantined.value())->hit.node == child.occurrence);
     REQUIRE(samples.contains(camera.occurrence));
     REQUIRE(samples.contains(child.occurrence));
     CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
@@ -2219,6 +2293,11 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     REQUIRE(cursor(hit));
     CHECK(cursor(hit)->occurrence == child.occurrence.number());
     CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("move")});
+    pointer.kind = WorldPointerEventKind::MouseWheel;
+    pointer.wheel_delta = {0.25f, -2.f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{4, 0, 0});
+    pointer.kind = WorldPointerEventKind::MouseDown;
     CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
     CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
@@ -2234,6 +2313,24 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     REQUIRE(cursor(hit));
     CHECK(cursor(hit)->occurrence == camera.occurrence.number());
     CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("crosshair")});
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    // Event consumption alone must not capture the pointer. Conversely, an
+    // explicit capture consumes the press even if the callback returns false.
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {11.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {12.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    pointer.reference_position = {201.125f, 20.375f};
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseUp;
     CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     pointer.kind = WorldPointerEventKind::MouseDown;
     pointer.reference_position = {10.125f, 20.375f};
@@ -2264,7 +2361,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
               return diagnostic.code == "stage.controller_fault" &&
                      diagnostic.message.find("deliberate controller fault") != std::string::npos;
-          }) == 1);
+          }) == 2);
     // Restore a clean runtime generation; tick controllers at a different cadence and
     // replay only the committed typed batch, not the presentation callbacks' writes.
     REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
@@ -2366,6 +2463,7 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
             assert(event.local_position.x==5 and event.world_position.x==6)
             assert(event.uv.x==0.25 and not event.ray_distance and not event.surface_normal)
             assert(event.node:set_pivot(9,0,0))
+            assert(ctx:capture_pointer())
             return true
           end,
           on_pointer_up=function(ctx,event)

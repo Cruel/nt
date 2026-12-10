@@ -158,11 +158,18 @@ controller precedence on overlapping fields. Input polling uses `ctx.input:is_do
 `ctx.input:axis(negative, positive)` and `ctx.input:pointer()` (reference-pixel `{x, y}` or nil).
 These are presentation-side APIs; no SDL keycodes or raw node addresses are exposed.
 
-Pointer events call `on_pointer_down(ctx, event)`, `on_pointer_move(ctx, event)`, and
-`on_pointer_up(ctx, event)` after UI and Layout Surface admission. `event` contains reference
+Controller calls to `noveltea.stages.mount` also require the destination Stage to be in the
+mounted occurrence's declared or statically inferred resource allowlist. The command is checked
+again when its batch is admitted, independently of other Project resource closures.
+
+Pointer events call `on_pointer_down(ctx, event)`, `on_pointer_move(ctx, event)`,
+`on_pointer_up(ctx, event)` and `on_wheel(ctx, event)` after UI and Layout Surface admission. `event` contains reference
 pixel `x` and `y`, the hit `region` ID, and boolean `primary`, `secondary`, and `touch` fields.
 The innermost controller containing the hit Region receives first refusal. Returning `true`
-on pointer down captures that pointer until release; captured movement and release keep the
+consumes an event without capturing it. Call `ctx:capture_pointer()` during a pointer-down
+callback to consume and capture the pointer, and `ctx:release_pointer()` to release a capture
+owned by this Controller during a callback. Wheel events include `delta_x` and `delta_y` in
+normalized scroll units. Captured movement and release keep the
 original Region identity even outside its bounds. UI consumption, focus loss, gameplay pause
 for gameplay-clock owners, unmount, and faults release capture.
 

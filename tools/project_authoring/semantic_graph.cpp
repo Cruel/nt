@@ -3655,7 +3655,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         // initial authored query world separately from the render closure:
         // no query-only entity contributes its scripts, Stages or assets.
         std::set<std::string> controller_query_paths;
-        if (interactive_editor && (subject == "stage" || subject == "composition")) {
+        if (interactive_editor &&
+            (subject == "stage" || subject == "composition" || subject == "room")) {
             const auto has_controller = [](const auto& self, const Json& value) -> bool {
                 if (value.is_object()) {
                     if (value.contains("controller") && !value.at("controller").is_null())
@@ -3673,7 +3674,9 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             if ((project.contains("stages") &&
                  has_controller(has_controller, project.at("stages"))) ||
                 (project.contains("compositions") &&
-                 has_controller(has_controller, project.at("compositions")))) {
+                 has_controller(has_controller, project.at("compositions"))) ||
+                (project.contains("rooms") &&
+                 has_controller(has_controller, project.at("rooms")))) {
                 Json queries = Json::object();
                 if (project.contains("interactableInstances"))
                     queries.insert_or_assign("interactableInstances",

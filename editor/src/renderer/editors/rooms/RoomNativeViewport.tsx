@@ -5,6 +5,8 @@ import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
 import type { AppliedPreviewDocumentResult } from '../../../shared/focused-preview-contracts';
 import type { RoomViewportMount, StageViewportEditConfig } from '../../../shared/preview-protocol';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
+import { FocusedControllerControls } from '../stages/FocusedControllerControls';
 
 /** The full Room stack is a preview and mount navigator. Geometry editing is
  * performed only by the native Stage viewport for the selected Stage owner. */
@@ -14,6 +16,7 @@ export function RoomNativeViewport({
   enabled,
   reveal,
   selectMounts,
+  controllerProject,
   onApplied,
   onMount,
 }: {
@@ -22,6 +25,7 @@ export function RoomNativeViewport({
   enabled: boolean;
   reveal: boolean;
   selectMounts: boolean;
+  controllerProject: AuthoringProject | null;
   onApplied?: (result: AppliedPreviewDocumentResult) => void;
   onMount: (mount: RoomViewportMount | null, open: boolean) => void;
 }) {
@@ -151,10 +155,26 @@ export function RoomNativeViewport({
   }, [enabled, lease, projectInstanceId, projectRevision, proof, roomId, selectMounts]);
 
   return (
-    <>
+    <div className="flex h-full min-h-0 flex-col">
+      {enabled &&
+        !selectMounts &&
+        controllerProject &&
+        lease &&
+        proof?.projectRevision === projectRevision &&
+        proof.result.sampleGeneration && (
+          <FocusedControllerControls
+            key={proof.result.sampleGeneration}
+            lease={lease}
+            generation={proof.result.sampleGeneration}
+            project={controllerProject}
+            timelinePlaying={false}
+            onError={setError}
+          />
+        )}
       <DerivedPreviewPane
         ownerTabId={tabId}
         previewMode="room"
+        className="min-h-0 flex-1"
         enabled={enabled}
         root={root}
         inputs={inputs}
@@ -163,11 +183,11 @@ export function RoomNativeViewport({
         onLease={setLease}
         revealFocusedDocument={reveal}
       />
-      {selectMounts && error && (
+      {error && (
         <div className="absolute bottom-2 left-2 right-2 text-xs text-destructive" role="alert">
           {error}
         </div>
       )}
-    </>
+    </div>
   );
 }

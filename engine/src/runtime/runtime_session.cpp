@@ -3361,6 +3361,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerStateCommand>) {
                                     using Result = core::Result<void, core::Diagnostics>;
+                                    if (const auto* mount =
+                                            std::get_if<core::ControllerMountStage>(&item)) {
+                                        auto admitted =
+                                            m_kernel->gateway().validate_controller_stage_mount(
+                                                value.occurrence, mount->mount.stage);
+                                        if (!admitted)
+                                            return admitted;
+                                    }
                                     world_changed =
                                         world_changed ||
                                         std::holds_alternative<core::ControllerWorldCommand>(

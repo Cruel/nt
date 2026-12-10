@@ -658,6 +658,37 @@ data:
             require(neutral.prepared &&
                         !neutral.prepared->request_wire.at("data").contains("controllerResources"),
                     "Static rendering received live Controller execution authority.");
+            const auto room_admission = controller_session->prepare_focused_working(
+                controller_session->working_revision(), "room", "hall", "", {}, true);
+            require(room_admission.accepted, room_admission.error);
+            cli::FocusedStageOptions room_live{.id = "hall", .request_id = "room-controller-live"};
+            room_live.subject = "room";
+            room_live.locale = room_admission.locale;
+            room_live.context = cli::FocusedPreparationContext::InteractiveEditor;
+            const auto room_live_dir = controller_fixture.directory / "room-live";
+            fs::create_directory(room_live_dir);
+            const auto room_candidate = cli::prepare_focused_stage(room_admission, controller_root,
+                                                                   room_live_dir, room_live);
+            require(room_candidate.prepared.has_value(),
+                    room_candidate.diagnostics.empty()
+                        ? "Room Controller preview preparation failed."
+                        : room_candidate.diagnostics.front().message);
+            const auto& room_data = room_candidate.prepared->request_wire.at("data");
+            require(room_data.at("spatial").contains("controllerResources"),
+                    "Interactive Room omitted its mounted Controller execution catalog.");
+            auto decoded_room =
+                core::editor::decode_editor_room_preview_document_text(room_data.dump());
+            require(decoded_room && decoded_room.value().spatial &&
+                        decoded_room.value().spatial->controllers &&
+                        decoded_room.value().spatial->controllers->catalog.graph.has_value(),
+                    "Room Controller resources failed native preview decoding.");
+            require(std::ranges::any_of(
+                        decoded_room.value().spatial->controllers->queries.variables,
+                        [](const auto& value) {
+                            return value.id == "preview-count" &&
+                                   value.value == core::editor::TypedFocusedScalar{std::int64_t{7}};
+                        }),
+                    "Mounted Room Controller omitted its independent Global query evidence.");
             const auto saved = controller_session->save_owners(
                 controller_session->working_revision(), {"stages/layered", "rooms/hall-pan"}, false,
                 authoring::TransactionDecision::KeepComments);

@@ -99,6 +99,12 @@ RuntimeCapabilitySet::buffer_controller_state(RuntimeCapabilityGroup group,
     auto gateway = require_query(group, "Controller state command");
     if (!gateway)
         return Result::failure(std::move(gateway).error());
+    if (const auto* mount = std::get_if<core::ControllerMountStage>(&command)) {
+        auto admitted = gateway.value()->validate_controller_stage_mount(
+            m_controller_batch->owner(), mount->mount.stage);
+        if (!admitted)
+            return admitted;
+    }
     auto checked =
         gateway.value()->validate_controller_state_command(command, m_controller_batch->commands());
     if (!checked)

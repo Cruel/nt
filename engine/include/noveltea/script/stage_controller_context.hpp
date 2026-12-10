@@ -173,6 +173,32 @@ public:
         return m_cursor;
     }
     [[nodiscard]] bool pointer_admitted() const noexcept { return m_pointer.has_value(); }
+    enum class CaptureRequest {
+        None,
+        Capture,
+        Release
+    };
+    void prepare_pointer_capture(bool can_capture, bool owns_capture) noexcept
+    {
+        m_can_capture = can_capture;
+        m_owns_capture = owns_capture;
+        m_capture_request = CaptureRequest::None;
+    }
+    [[nodiscard]] bool request_pointer_capture() noexcept
+    {
+        if (!m_snapshot || !m_can_capture || !pointer_target())
+            return false;
+        m_capture_request = CaptureRequest::Capture;
+        return true;
+    }
+    [[nodiscard]] bool request_pointer_release() noexcept
+    {
+        if (!m_snapshot || (!m_owns_capture && m_capture_request != CaptureRequest::Capture))
+            return false;
+        m_capture_request = CaptureRequest::Release;
+        return true;
+    }
+    [[nodiscard]] CaptureRequest capture_request() const noexcept { return m_capture_request; }
     void clear_input() noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
     void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }
@@ -213,6 +239,9 @@ private:
     std::set<core::StageControllerKey> m_held;
     std::optional<Vec2> m_pointer;
     std::optional<core::StageOccurrenceId> m_pointer_target;
+    CaptureRequest m_capture_request = CaptureRequest::None;
+    bool m_can_capture = false;
+    bool m_owns_capture = false;
     std::optional<core::StageControllerCursor> m_cursor;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;
     std::shared_ptr<StageControllerTransientForest> m_transients;

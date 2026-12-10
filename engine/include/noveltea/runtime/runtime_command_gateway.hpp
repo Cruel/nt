@@ -35,6 +35,7 @@ public:
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior) = 0;
     [[nodiscard]] virtual const core::TypedRuntimeUIViewState& current_view() const noexcept = 0;
+    [[nodiscard]] virtual const core::StageSnapshot& controller_stage_snapshot() const noexcept = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     set_gameplay_cursor(std::string name) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
@@ -77,6 +78,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_controller_state_command(const core::ControllerStateCommand& command,
                                       std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_stage_mount(core::StageOccurrenceId owner,
+                                    const core::StageId& stage) const;
     [[nodiscard]] core::Result<core::ControllerWorldCommand, core::Diagnostics>
     prepare_controller_world_command(std::span<const core::ControllerCommand> prior,
                                      core::ControllerWorldOperation operation) const;

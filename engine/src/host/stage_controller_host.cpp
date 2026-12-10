@@ -234,6 +234,8 @@ std::optional<bool> StageControllerHost::invoke(
     }
     source += ") == true end)()";
     occurrence.context->set_motion_sample(m_motion_samples);
+    occurrence.context->prepare_pointer_capture(callback == "on_pointer_down" && !m_capture,
+                                                m_capture && m_capture->owner == node.occurrence);
     if (m_counters)
         ++m_counters->first;
     auto invoked = m_scripts.invoke_controller_callback(
@@ -289,6 +291,10 @@ std::optional<bool> StageControllerHost::invoke(
         return std::nullopt;
     }
     auto signals = occurrence.context->take_preview_signals();
+    if (occurrence.context->capture_request() ==
+            script::StageControllerContext::CaptureRequest::Release &&
+        m_capture && m_capture->owner == node.occurrence)
+        m_capture.reset();
     result.preview_signals.insert(result.preview_signals.end(),
                                   std::make_move_iterator(signals.begin()),
                                   std::make_move_iterator(signals.end()));
@@ -448,6 +454,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         script::merge_controller_samples(samples.controllers, occurrence.context->samples());
     }
     m_samples = std::move(samples.controllers);
+    suppress_faulted_overlay_regions(snapshot);
     return result;
 }
 
@@ -579,6 +586,30 @@ void StageControllerHost::rebuild_samples(const core::StageSnapshot& snapshot)
             if (found != m_occurrences.end() && !found->second.faulted)
                 script::merge_controller_samples(m_samples, found->second.context->samples());
         }
+    suppress_faulted_overlay_regions(snapshot);
+}
+
+void StageControllerHost::suppress_faulted_overlay_regions(const core::StageSnapshot& snapshot)
+{
+    if (std::ranges::none_of(m_occurrences, [](const auto& entry) { return entry.second.faulted; }))
+        return;
+    for (const auto& stage : snapshot.stages) {
+        if (!core::stage_output_miss_passes(snapshot, stage.key))
+            continue;
+        std::set<core::StageOccurrenceId> suppressed;
+        for (const auto& node : stage.nodes) {
+            const auto found = m_occurrences.find(node.occurrence);
+            const bool faulted = found != m_occurrences.end()
+                                     ? found->second.faulted
+                                     : node.parent && suppressed.contains(*node.parent);
+            if (!faulted)
+                continue;
+            suppressed.insert(node.occurrence);
+            for (const auto& attachment : node.attachments)
+                if (const auto* region = std::get_if<core::InputRegion>(&attachment))
+                    m_samples[node.occurrence].region_admission.insert_or_assign(region->id, false);
+        }
+    }
 }
 
 StageControllerFrameResult
@@ -720,7 +751,11 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                     event.kind == WorldPointerEventKind::TouchUp;
     if ((down || up) && !event.primary && !event.secondary)
         return result;
-    const auto callback = down ? "on_pointer_down" : up ? "on_pointer_up" : "on_pointer_move";
+    const bool wheel = event.kind == WorldPointerEventKind::MouseWheel;
+    const auto callback = wheel  ? "on_wheel"
+                          : down ? "on_pointer_down"
+                          : up   ? "on_pointer_up"
+                                 : "on_pointer_move";
     const auto eligible = [&](const Occurrence& occurrence) {
         return occurrence.mounted && !occurrence.faulted &&
                (!gameplay_paused ||
@@ -734,6 +769,9 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                       ",secondary=" + (event.secondary ? "true" : "false") +
                       ",touch=" + (touch ? "true" : "false") +
                       ",node=__nt_controller_ctx:pointer_target()";
+        if (wheel)
+            result += ",delta_x=" + lua_number(event.wheel_delta.x) +
+                      ",delta_y=" + lua_number(event.wheel_delta.y);
         if (hit && hit->node == target && hit->region == region) {
             result += ",local_position=" + lua_vector(hit->local_position);
             result += ",world_position=" + lua_vector(hit->world_position);
@@ -812,8 +850,12 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                                        read_only, callback, args(hit->region, hit->node), result);
                 rebuild_samples(snapshot);
                 samples.controllers = m_samples;
-                if (result.terminal() || consumed.value_or(false)) {
-                    if (down && !result.terminal())
+                const bool requested_capture =
+                    consumed.has_value() && down &&
+                    found->second.context->capture_request() ==
+                        script::StageControllerContext::CaptureRequest::Capture;
+                if (result.terminal() || consumed.value_or(false) || requested_capture) {
+                    if (requested_capture && !result.terminal())
                         m_capture = PointerCapture{node->occurrence, hit->node, hit->region,
                                                    event.pointer_id, touch,     event.primary};
                     result.consumed = true;

@@ -1857,10 +1857,16 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
         stage.erase("cast");
         stage.erase("motionTracks");
         document["stages"].push_back(std::move(stage));
+        auto undeclared = document["stages"].back();
+        undeclared["id"] = "undeclared-overlay";
+        document["stages"].push_back(std::move(undeclared));
         for (auto& item : document["stages"])
             for (auto& node : item["nodes"])
                 if (node["id"] == "camera")
-                    node["controller"] = {{"script", {{"kind", "script"}, {"id", "controller"}}}};
+                    node["controller"] = {
+                        {"script", {{"kind", "script"}, {"id", "controller"}}},
+                        {"dependencies",
+                         {{"stages", {{{"kind", "stage"}, {"id", "controller-overlay"}}}}}}};
         document["resources"]["scripts"].push_back(
             {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
     });
@@ -1910,6 +1916,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
         assert(audio.play('audio-voice', 'voice'))
         assert(Game.prop('count') == before)
         assert(not noveltea.stages.mount('invalid', 'missing-stage', {owner='session'}))
+        assert(not noveltea.stages.mount('invalid', 'undeclared-overlay', {owner='session'}))
     )",
                            true);
     if (!buffered)
@@ -1925,6 +1932,15 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     const auto audio_before = fixture.session->presentation_state().desired_audio();
     const auto operations_before = fixture.presentation.audio_operations.size();
     auto invalid = *buffered.value().batch;
+    auto undeclared_batch = *buffered.value().batch;
+    for (auto& command : undeclared_batch.commands)
+        if (auto* state = std::get_if<core::ControllerStateCommand>(&command))
+            if (auto* mount = std::get_if<core::ControllerMountStage>(state))
+                mount->mount.stage = core::StageId::create("undeclared-overlay").value();
+    CHECK(fixture.session->dispatch(undeclared_batch).disposition ==
+          runtime::RuntimeInputDisposition::Failed);
+    CHECK(gateway.global_property(count).value() == before.value());
+    CHECK(fixture.session->presentation_state().desired_mounted_stages().empty());
     invalid.commands.emplace_back(core::ControllerStateCommand{
         core::ControllerMoveCharacter{core::CharacterId::create("missing-character").value(),
                                       core::compiled::UnplacedLocation{}}});
