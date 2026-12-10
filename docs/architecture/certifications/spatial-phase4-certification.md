@@ -83,7 +83,28 @@ Local implementation evidence on top of `f92591c96`:
 | `pnpm -C editor run check` | Passed; schema, generated contracts, lint, typechecking |
 | `pnpm -C editor run test` (concurrent with native build) | 2717 passed, 286 skipped, 1 Project Explorer test timed out; the same file passed in isolation (26/26) |
 
-The harness accepts `--fixture phase4` to run all four permanent Fixture F schedules. The CLI driver executes every negative coverage witness and the selector Test before its `--semantic-only` early return. Feature Lab is already covered by its existing tests and was not edited; the transient/UI arbitration case belongs to dedicated Fixture F. Full clean-revision verification (including the exact rollback/save-contract/preview witnesses, native quick, editor/Web, and matched baseline reproduction) remains pending.
+The harness accepts `--fixture phase4` to run all four permanent Fixture F schedules. The CLI driver executes every negative coverage witness and the selector Test before its `--semantic-only` early return. Feature Lab is already covered by its existing tests and was not edited; the transient/UI arbitration case belongs to dedicated Fixture F.
+
+The complete Editor test rerun passed (2718 passed, 286 skipped; no failures), and `pnpm -C editor run engine:preview:build` completed with the installed Emscripten SDK. The integration reports are in `build/reports/spatial-756-local/integration/`. The subsequent test-only addition for the exact Save Contract passed its 25-case TypeScript suite.
+
+### Room query and detached Stage closure regression
+
+The Session compass reads the Hall-owned `compass-speed` Property as well as the global click count. Gallery entry changes the Hall Property from 60 to 90, which the same mounted Controller observes immediately and the restored Session observes on reconstruction. All four rendered schedules passed again with that change; reports are in `build/reports/spatial-756-local/room-query/`. The additional Room dependency legitimately introduces other Stage records into the focused source closure. Detached Stage preparation and the private render worker previously rejected multiple Stage definitions even though there was only one exact requested mount. They now permit the admitted dependencies, retain exact mount identity, and select an explicit camera by the requested Stage's wire identity instead of the first Stage definition. The CLI driver reproduces the prior preparation failure and verifies repeated Neutral Stage/Room renders and explicit camera parity after the fix.
+
+Additional local evidence on top of `731c09b446a1307725749c9626e7479cb7ce5c02`:
+
+| Check | Result |
+| --- | --- |
+| Native domain closed SceneInstruction vocabulary | 65 assertions passed; fixed stale count (31 → 32) and asserted `RunStageActivityInstruction` |
+| Native Controller resource/Save Contract test | 14 assertions passed |
+| Native representative compiled Project golden | 47 assertions passed |
+| TypeScript compiled-project-wire suite | 25 cases passed |
+| Exact unchanged minimal golden Save Contract | C++ and TypeScript both produce `sc2:d10b8a2c1704d33e625412fc2e6cb69a`, unchanged from `c48bbc6de82b79304436c491df2d31c7e05ea5e4` |
+| Focused host Controller, Activity, SFX and FocusedPreviewPresenter tests | 10 cases, 1155 assertions passed; includes restoring a retained checkpoint while a live Activity owns a transient subtree, fresh Activity Session identity, reset/scrub Neutral behavior and disposal |
+| Debug CLI driver with staged worker | Passed, including explicit camera parity and Neutral renders; development identity `dev:phase4-focused-731c09b44` |
+| Pinned clang-format on touched C++ files | Passed |
+
+The first full native build failed on the stale SceneInstruction vocabulary assertion; the already-failed invocation was interrupted while draining the long schema-certifier translation unit. The corrected domain, content, tooling, host, CLI and worker targets built successfully, but the full native build/quick lane has not completed. A clean historical checkout at `c1c7a9667812106ca9ae496bea812ad50d6c01b7` is prepared for rebuilding the lost matched baseline. Full clean-revision verification, including the remaining native save-codec and finite-operation Skip witnesses and matched performance, remains pending. The unrelated roadmap edits have not been staged.
 
 ## Performance gate
 

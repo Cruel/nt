@@ -2,6 +2,7 @@ local needle
 local angle = 0
 local presses = 0
 local rejected = false
+local last_speed
 return {
     on_mount = function(ctx)
         needle = assert(ctx:node("needle"))
@@ -10,7 +11,12 @@ return {
     end,
     on_update = function(ctx, dt)
         local count = assert(Game.prop("compass-clicks"))
-        angle = (angle + dt * (60 + count * 10)) % 360
+        local speed = assert(assert(noveltea.project.room("hall")):prop("compass-speed"))
+        if last_speed ~= speed then
+            last_speed = speed
+            Debug.info("fixture compass Room speed " .. speed)
+        end
+        angle = (angle + dt * (speed + count * 10)) % 360
         assert(needle:set_rotation(0, 0, angle))
         if Game.prop("modal-active") then
             local ok = Game.set_prop("background-writes", 0)

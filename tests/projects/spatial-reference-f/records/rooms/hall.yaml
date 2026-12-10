@@ -1,5 +1,7 @@
 id: hall
 label: Compass hall
+localProperties:
+  - {id: compass-speed, type: integer, nullable: false, value: 60}
 data:
   displayName: Compass hall
   description: {source: {kind: inline, text: A corner compass above a Canvas room.}}

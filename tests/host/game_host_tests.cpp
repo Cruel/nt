@@ -2462,15 +2462,17 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
     CHECK(samples.at(unscaled_child).transform.position != unscaled_before);
     const auto paused_hit = [](core::StageOccurrenceId occurrence) {
         return core::SpatialHitResult{
-            occurrence, core::InputRegionId::create("transient-hit").value(),
-            {5, 5, 0}, {6, 5, 0}, std::nullopt, Vec2{0.25f, 0.25f}, std::nullopt};
+            occurrence,   core::InputRegionId::create("transient-hit").value(),
+            {5, 5, 0},    {6, 5, 0},
+            std::nullopt, Vec2{0.25f, 0.25f},
+            std::nullopt};
     };
     const WorldPointerEvent paused_pointer{.kind = WorldPointerEventKind::MouseDown,
                                            .reference_position = {10, 20},
                                            .primary = true,
                                            .admitted = true};
-    CHECK_FALSE(host.route_stage_controller_pointer(paused_pointer, paused_hit(target), true,
-                                                    nullptr));
+    CHECK_FALSE(
+        host.route_stage_controller_pointer(paused_pointer, paused_hit(target), true, nullptr));
     CHECK((!samples.contains(target) || !samples.at(target).transform.pivot));
     REQUIRE(host.route_stage_controller_pointer(paused_pointer, paused_hit(unscaled_target), true,
                                                 nullptr));
@@ -2734,6 +2736,17 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     }));
     const auto save_slot = core::TypedSaveSlotId::manual(71);
     REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
+    // Restore directly while the Activity still owns a transient subtree.
+    // The retained pre-entry checkpoint must recreate the Activity, not
+    // preserve its live Lua environment or pending completion authority.
+    const auto prior_activity = *host.runtime_publication()->stages->activity;
+    REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+    enter(0.016);
+    const auto restored_activity = *host.runtime_publication()->stages->activity;
+    CHECK(restored_activity.session != prior_activity.session);
+    CHECK(transient_count() == 1);
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
     REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
     CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
     REQUIRE(host.dispatch_pending_runtime_inputs());

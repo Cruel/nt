@@ -1695,6 +1695,9 @@ def verify(output, variant):
             presses = re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture compass local presses (\d+)", log)
             if presses != ["1", "2"]:
                 raise RuntimeError("f: compass Lua state did not survive Room transition")
+            speeds = re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture compass Room speed (\d+)", log)
+            if speeds != ["60", "90", "90"]:
+                raise RuntimeError(f"f: compass did not read the updated Room-owned Property: {speeds}")
             if len(re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture background write rejected", log)) != 2:
                 raise RuntimeError("f: missing live or restored modal write rejection")
             if log.count("message=fixture Activity disposable SFX admitted") != 2:

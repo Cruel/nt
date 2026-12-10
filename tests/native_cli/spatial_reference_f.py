@@ -150,6 +150,11 @@ def main():
                 invoke("render", kind, id_, "--output", path, "--time-ms", "500")
                 hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
             assert hashes[0] == hashes[1], (kind, hashes)
+            if kind == "stage":
+                path = directory / "compass-camera.png"
+                invoke("render", kind, id_, "--output", path, "--time-ms", "500",
+                       "--camera", "/camera")
+                assert hashlib.sha256(path.read_bytes()).hexdigest() == hashes[0]
         print("Fixture F: Neutral render parity passed.")
 
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import {
   compiledDiagnosticSchema,
   compiledMaterialApplicationParameterOverrideSchema,
@@ -7,6 +8,11 @@ import {
   parseCompiledProjectWire,
   serializeCompiledProjectWire,
 } from '../../shared/project-schema/compiled-project';
+
+it('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
+});
 
 it('admits compiled inline Stages only through their exact Room-owned slot', () => {
   const baseline = representativeWireFixture();

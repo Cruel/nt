@@ -410,7 +410,8 @@ int run_engine_worker_render(const Json& request, const fs::path& request_path,
                     !data.mounts.empty() || !data.definitions->stages.empty())
                     return 2;
             } else if (data.mounts.size() != 1 || data.mounts.front().stage.text() != *record ||
-                       data.definitions->stages.size() != 1)
+                       !data.definitions->stages.contains(data.mounts.front().stage) ||
+                       (subject != "stage" && data.definitions->stages.size() != 1))
                 return 2;
             if (!data.localization || data.localization->default_locale != *locale)
                 return 2;

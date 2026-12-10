@@ -90,6 +90,8 @@ TEST_CASE("Controller compilation closes literal imports against pinned sources"
         Json::parse(read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                          "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"));
     const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    // The unchanged Phase 3 golden retains its exact pre-Controller identity.
+    CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
     const auto unchanged = document;
     noveltea::cli::infer_stage_controller_resources(document,
                                                     document.at("resources").at("scripts"));

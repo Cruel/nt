@@ -381,8 +381,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                        : ((!animation && !composition && !standalone_layout && !room &&
                            options.subject != "stage") ||
                           !project.contains(collection) ||
-                          (!composition && !standalone_layout && !room &&
-                           project.at(collection).size() != 1) ||
+                          // A Controller's admitted script references can
+                          // bring other Stages into the pinned closure.
+                          // Mount only the exact requested Stage below.
+                          (animation && project.at(collection).size() != 1) ||
                           !project.at(collection).contains(local_id) ||
                           (options.subject != "stage" && options.camera) ||
                           (!animation && options.motion)))
@@ -1035,7 +1037,13 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             if (!selected ||
                 !std::holds_alternative<core::ViewportOutput>(stage.outputs[*selected].target))
                 throw Failure(4, "No unique authored viewport camera output: " + *options.camera);
-            auto& stage_wire = data["stages"][0];
+            auto& stage_wires = data.at("stages");
+            const auto wire = std::ranges::find_if(stage_wires, [&](const auto& candidate) {
+                return candidate.at("id") == stage.id.text();
+            });
+            if (wire == stage_wires.end())
+                throw Failure(4, "Focused Stage wire is not present in the prepared definitions.");
+            auto& stage_wire = *wire;
             if (stage_wire.contains("outputs")) {
                 const auto output = stage_wire.at("outputs").at(*selected);
                 stage_wire["outputs"] = Json::array({output});
