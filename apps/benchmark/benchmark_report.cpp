@@ -229,6 +229,9 @@ Json diagnostic_result(const DiagnosticSummary& value)
         {"spatial_merged_quads", counter_summary(value.spatial_merged_quads)},
         {"unchanged_structure_rebuilds", counter_summary(value.unchanged_structure_rebuilds)},
         {"unchanged_batch_rebuilds", counter_summary(value.unchanged_batch_rebuilds)},
+        {"controller_callbacks_invoked", counter_summary(value.controller_callbacks_invoked)},
+        {"controller_transient_nodes_allocated",
+         counter_summary(value.controller_transient_nodes_allocated)},
     };
 }
 

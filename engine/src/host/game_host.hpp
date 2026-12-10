@@ -157,6 +157,11 @@ public:
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
     [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
     stage_controller_samples() const noexcept;
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t>
+    stage_controller_work_counts() const noexcept
+    {
+        return m_stage_controller_work_counts;
+    }
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
@@ -421,6 +426,7 @@ private:
     bool m_defer_presentation_flush = false;
     bool m_backend_reset_active = false;
     bool m_shutdown = false;
+    std::pair<std::uint32_t, std::uint32_t> m_stage_controller_work_counts{};
     std::unique_ptr<StageControllerHost> m_stage_controllers;
     std::unique_ptr<script::ScriptRuntime> m_project_scripts;
     std::unique_ptr<RunningGamePresentationPort> m_running_game_presentation_port;

@@ -491,13 +491,17 @@ int main()
          .spatial_depth_allocations = 0,
          .spatial_merged_quads = 3,
          .unchanged_structure_rebuilds = 0,
-         .unchanged_batch_rebuilds = 7},
+         .unchanged_batch_rebuilds = 7,
+         .controller_callbacks_invoked = 0,
+         .controller_transient_nodes_allocated = 0},
         {.spatial_passes = 5,
          .spatial_color_allocations = 1,
          .spatial_depth_allocations = 0,
          .spatial_merged_quads = 3,
          .unchanged_structure_rebuilds = 0,
-         .unchanged_batch_rebuilds = 8},
+         .unchanged_batch_rebuilds = 8,
+         .controller_callbacks_invoked = 2,
+         .controller_transient_nodes_allocated = 1},
         {},
     };
     const auto spatial_summary = summarize_diagnostics(spatial);
@@ -509,7 +513,12 @@ int main()
                    spatial_summary.spatial_merged_quads.mean == 3.0 &&
                    spatial_summary.unchanged_structure_rebuilds.max == 0 &&
                    spatial_summary.unchanged_batch_rebuilds.min == 7 &&
-                   spatial_summary.unchanged_batch_rebuilds.max == 8,
+                   spatial_summary.unchanged_batch_rebuilds.max == 8 &&
+                   spatial_summary.controller_callbacks_invoked.count == 2 &&
+                   spatial_summary.controller_callbacks_invoked.min == 0 &&
+                   spatial_summary.controller_callbacks_invoked.max == 2 &&
+                   spatial_summary.controller_transient_nodes_allocated.count == 2 &&
+                   spatial_summary.controller_transient_nodes_allocated.max == 1,
                "spatial counters distinguish recorded zero from unavailable observations"))
         return 1;
 

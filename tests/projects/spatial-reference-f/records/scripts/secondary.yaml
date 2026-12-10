@@ -1,0 +1,4 @@
+id: secondary
+label: Secondary activity controller
+data:
+  source: {kind: project-file, path: scripts/secondary.lua}

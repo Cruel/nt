@@ -1,0 +1,12 @@
+id: inspect
+label: Inspect
+data:
+  slots:
+    - id: target
+      label: {source: {kind: inline, text: Target}, markup: plain}
+      prompt: {source: {kind: inline, text: Choose a target}, markup: plain}
+      selectors: [{kind: any-subject}]
+  bindingOrder: [target]
+  actionText: {source: {kind: inline, text: Inspect}, markup: plain}
+  completedCommandText: {source: {kind: inline, text: 'Inspect {target}'}, markup: plain}
+  defaultProgram: {outcome: unhandled}

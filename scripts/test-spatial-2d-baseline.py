@@ -120,6 +120,8 @@ class MatchedParity(unittest.TestCase):
                                                ("spatial_passes", 4),
                                                ("unchanged_structure_rebuilds", 0),
                                                ("unchanged_batch_rebuilds", 0),
+                                               ("controller_callbacks_invoked", 0),
+                                               ("controller_transient_nodes_allocated", 0),
                                                ("spatial_merged_quads", merge))}
                 trial = {"outcome": "complete", "measured_frames": 300, "raw_samples": [0] * 300,
                          "frame_wall_ms": {"p50_ms": p50, "p95_ms": 20}, "diagnostic": counters}
@@ -159,6 +161,34 @@ class MatchedParity(unittest.TestCase):
         manifest["host"] = "different"
         with self.assertRaisesRegex(RuntimeError, "Unmatched baseline provenance: host"):
             baseline.check_matched_baseline(new, manifest, old)
+
+    def test_phase4_matched_gate(self):
+        old, _ = self.reports("old", True)
+        new, manifest = self.reports("new", False, p50=10.5)
+        with contextlib.redirect_stdout(io.StringIO()):
+            baseline.check_matched_baseline(new, manifest, old, phase4=True)
+        evidence = json.loads((new / "phase4-gates.json").read_text())
+        self.assertTrue(evidence["passed"])
+        self.assertEqual(evidence["workloads"]["active"]["controller_callbacks_invoked"], 0)
+
+    def test_phase4_rejects_idle_work_and_missing_counters(self):
+        old, _ = self.reports("old", True)
+        new, manifest = self.reports("new", False, p50=10.6)
+        path = new / "active-diagnostic.json"
+        report = json.loads(path.read_text())
+        diagnostic = report["scenarios"][0]["trials"][0]["diagnostic"]
+        diagnostic["spatial_passes"]["max"] = 5
+        diagnostic["unchanged_batch_rebuilds"]["max"] = 1
+        diagnostic["controller_callbacks_invoked"]["max"] = 1
+        del diagnostic["controller_transient_nodes_allocated"]
+        path.write_text(json.dumps(report))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "gate failed"):
+            baseline.check_matched_baseline(new, manifest, old, phase4=True)
+        failures = json.loads((new / "phase4-gates.json").read_text())["failures"]
+        for counter in ("spatial_passes", "unchanged_batch_rebuilds",
+                        "controller_callbacks_invoked", "controller_transient_nodes_allocated"):
+            self.assertTrue(any(f"active: {counter}" in failure for failure in failures), failures)
+        self.assertIn("active: p50_ms outside tolerance", failures)
 
 
 if __name__ == "__main__":

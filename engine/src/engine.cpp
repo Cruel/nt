@@ -6284,6 +6284,12 @@ EngineTooling::spatial_world_rebuild_counts(const Engine& engine) noexcept
                                         : std::pair<std::uint32_t, std::uint32_t>{};
 }
 
+std::pair<std::uint32_t, std::uint32_t>
+EngineTooling::stage_controller_work_counts(const Engine& engine) noexcept
+{
+    return engine.m_impl->m_game_host.stage_controller_work_counts();
+}
+
 void EngineTooling::set_ui_benchmark_timing(Engine& engine, bool enabled)
 {
     ui::rmlui::RuntimeUiFacadeAccess::set_benchmark_timing(engine.m_impl->m_runtime_ui, enabled);

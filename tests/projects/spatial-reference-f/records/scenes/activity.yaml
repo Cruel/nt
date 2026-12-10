@@ -1,0 +1,85 @@
+id: activity
+label: Modal activity
+data:
+  displayName: Modal activity
+  stage: {kind: inherited}
+  events:
+    - id: enter
+      label: Mark modal entry
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: gameplay-effect-batch
+      operations:
+        - {id: modal, kind: set-global-property, variable: modal-active, value: true}
+    - id: activity
+      label: Run activity
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: run-stage-activity
+      stage: {$ref: {collection: stages, id: activity}}
+      bounds: {x: 0.2, "y": 0.2, width: 0.6, height: 0.6}
+      inputs:
+        score: {globalProperty: {$ref: {collection: variables, id: score}}}
+      outcomes:
+        won: {targetStepId: won, payloadProperty: {$ref: {collection: variables, id: score}}}
+      onCancel: cancelled
+      onFault: faulted
+    - id: won
+      label: Record win
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: gameplay-effect-batch
+      operations:
+        - {id: modal, kind: set-global-property, variable: modal-active, value: false}
+        - {id: branch, kind: set-global-property, variable: branch, value: won}
+    - id: won-text
+      label: Won
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text: {source: {kind: inline, text: Won}, markup: plain}
+      speaker: null
+      wait: input
+    - id: after-won
+      label: Exit won branch
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: conditional-branch
+      branches: []
+      fallbackStepId: end
+    - id: cancelled
+      label: Record cancellation
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: gameplay-effect-batch
+      operations:
+        - {id: modal, kind: set-global-property, variable: modal-active, value: false}
+        - {id: branch, kind: set-global-property, variable: branch, value: cancelled}
+    - id: cancelled-text
+      label: Cancelled
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text: {source: {kind: inline, text: Cancelled}, markup: plain}
+      speaker: null
+      wait: input
+    - id: after-cancelled
+      label: Exit cancelled branch
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: conditional-branch
+      branches: []
+      fallbackStepId: end
+    - id: faulted
+      label: Record fault
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: gameplay-effect-batch
+      operations:
+        - {id: modal, kind: set-global-property, variable: modal-active, value: false}
+        - {id: branch, kind: set-global-property, variable: branch, value: faulted}
+    - id: faulted-text
+      label: Faulted
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: show-text
+      text: {source: {kind: inline, text: Faulted}, markup: plain}
+      speaker: null
+      wait: input
+    - id: end
+      label: Activity complete
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: gameplay-effect-batch
+      operations:
+        - {id: modal, kind: set-global-property, variable: modal-active, value: false}
+  terminal: {kind: return, outcome: null}

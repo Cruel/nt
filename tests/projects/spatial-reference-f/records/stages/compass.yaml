@@ -1,0 +1,22 @@
+id: compass
+label: Session compass
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: compass
+      controller:
+        script: {$ref: {collection: scripts, id: compass}}
+      children:
+        - id: needle
+          mesh: {primitive: box, size: [0.25, 2.2, 0.2]}
+        - id: dial
+          transform: {position: [0, 0, -0.3]}
+          mesh: {primitive: box, size: [1.2, 1.2, 0.2]}
+          inputRegions:
+            - {id: dial, shape: box, minimum: [-0.6, -0.6, -0.1], maximum: [0.6, 0.6, 0.1]}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

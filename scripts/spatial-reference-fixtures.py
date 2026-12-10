@@ -22,6 +22,9 @@ COLORS = {
 }
 
 POINTERS = {
+    "f": [(30, "move", 1120, 90), (31, "down", 1120, 90), (32, "up", 1120, 90),
+          (40, "move", 970, 15), (41, "down", 970, 15), (42, "up", 970, 15),
+          (80, "move", 640, 360), (81, "down", 640, 360), (82, "up", 640, 360)],
     "e-leases": [(50, "down", 80, 500), (51, "up", 80, 500)],
     "e-click-replay": [(45, "move", 1270, 360), (81, "down", 931, 300),
                        (82, "up", 931, 300), (115, "move", 0, 360)],
@@ -118,6 +121,10 @@ E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", 
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
+    "f": [(20, "observe-stages"), (50, "save"), (55, "navigate:gallery"),
+          (60, "observe-stages"), (63, "navigate:hall"),
+          (68, "inspect-feature:hall:start-activity"), (75, "observe-stages"),
+          (95, "continue"), (105, "observe-stages"), (110, "save-slot:2")],
     "e-wipe-pixels": [(5, "navigate:kitchen"), (15, "continue"), (25, "navigate:wipe"),
                       (29, "observe-resources"), (47, "observe-resources"),
                       (64, "observe-resources"), (95, "continue"), (99, "observe")],
@@ -449,6 +456,14 @@ def readback(output, variant):
             raise RuntimeError(f"{variant}: unexpected feature requirements: {manifest}")
         if not game["saveContract"].startswith("sc2:"):
             raise RuntimeError(f"{variant}: unexpected Save Contract")
+        if family == "f":
+            mounts = game["sessionStages"]
+            if len(mounts) != 1 or mounts[0]["slotId"] != "compass" or mounts[0]["stage"]["id"] != "compass":
+                raise RuntimeError("f: Session compass lost during compilation")
+            if not {"canvas", "compass", "activity"} <= {stage["id"] for stage in game["stages"]}:
+                raise RuntimeError("f: missing authored stages")
+            print("f: archive hash, features, Save Contract and Session mount: pass")
+            return
         if family == "e":
             for room, expected_stages in (("kitchen", ["mansion-floor", "mansion-overlay"]),
                                           ("dining", ["mansion-overlay", "mansion-floor"])):
@@ -566,7 +581,7 @@ def capture_at(directory, player, variant, frame_limit, multiple, viewport=None)
     screenshot.unlink(missing_ok=True)
     data_root = directory / f"data{suffix}"
     # Save/replay witnesses must never accidentally load an earlier run.
-    if (variant.startswith("c-") or variant in D_VARIANTS + E_VARIANTS) and data_root.exists():
+    if (variant.startswith("c-") or variant in D_VARIANTS + E_VARIANTS or variant == "f") and data_root.exists():
         shutil.rmtree(data_root)
     env = {**os.environ, "XDG_DATA_HOME": str(data_root),
            "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
@@ -599,7 +614,7 @@ def capture_at(directory, player, variant, frame_limit, multiple, viewport=None)
         )
     if not screenshot.is_file():
         raise RuntimeError(f"{variant}: no player readback")
-    if variant in D_VARIANTS + E_VARIANTS:
+    if variant in D_VARIANTS + E_VARIANTS or variant == "f":
         # Capture identity is not a claim that an arbitrary binary was built
         # from HEAD. The clean-revision qualification driver supplies that proof.
         def digest(path):
@@ -1441,6 +1456,24 @@ def verify_e_click_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant == "f":
+        log = (directory / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
+            raise RuntimeError("f: incomplete runtime action schedule")
+        if "ERROR: [runtime:update-presentation]" in log:
+            raise RuntimeError("f: runtime presentation failed")
+        before = read_fixture_c_save(directory, "slot-1.ntsav")
+        after = read_fixture_c_save(directory, "slot-2.ntsav")
+        def properties(save):
+            return {row["property"]: row["value"] for row in save["propertyOverrides"]
+                    if row["target"] == {"kind": "global"}}
+        if properties(before).get("compass-clicks") != 1 or not properties(before).get("room-clicked"):
+            raise RuntimeError("f: compass hit or viewport miss did not reach the expected owner")
+        values = properties(after)
+        if values.get("score") != 9 or values.get("branch") != "won" or values.get("background-writes", 0) != 0:
+            raise RuntimeError("f: activity settlement or background authority mismatch")
+        print("f: compass hit and miss, Room transitions, live Activity win and save: pass")
+        return
     if variant == "e-wipe-pixels":
         verify_e_wipe_pixels(directory)
         return
@@ -1773,7 +1806,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)

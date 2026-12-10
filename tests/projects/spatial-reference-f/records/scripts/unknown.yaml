@@ -1,0 +1,4 @@
+id: unknown
+label: Controller-generated geometry
+data:
+  source: {kind: project-file, path: scripts/unknown.lua}

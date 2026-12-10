@@ -1323,6 +1323,8 @@ StageControllerTransientForest::spawn(const core::SpatialDefinitions& definition
     auto admitted = m_admit(candidate);
     if (!admitted)
         return Result::failure(std::move(admitted).error());
+    if (m_allocated_nodes)
+        *m_allocated_nodes += static_cast<std::uint32_t>(subtree.nodes.size());
     auto& tree = m_owned[owner];
     tree.nodes.insert(tree.nodes.end(), std::make_move_iterator(subtree.nodes.begin()),
                       std::make_move_iterator(subtree.nodes.end()));

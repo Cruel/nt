@@ -25,6 +25,10 @@ struct StageControllerFrameResult {
 // the RmlUi global environment. Lifetime follows committed occurrences.
 class StageControllerHost final {
 public:
+    explicit StageControllerHost(std::pair<std::uint32_t, std::uint32_t>* counters = nullptr)
+        : m_counters(counters)
+    {
+    }
     ~StageControllerHost() { reset(); }
     [[nodiscard]] core::Result<void, script::ScriptError>
     initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
@@ -130,6 +134,8 @@ private:
     script::StageControllerTransientForest::Admission m_transient_admission;
     script::ControllerSfx m_sfx;
     script::ControllerSfxRetire m_retire_sfx;
+    // Borrowed engine-lifetime totals survive disposable Controller host replacement.
+    std::pair<std::uint32_t, std::uint32_t>* m_counters;
 };
 
 } // namespace noveltea::host

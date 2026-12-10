@@ -1,0 +1,4 @@
+id: compass
+label: Compass controller
+data:
+  source: {kind: project-file, path: scripts/compass.lua}

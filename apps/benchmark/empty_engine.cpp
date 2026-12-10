@@ -295,6 +295,10 @@ void EmptyEngine::diagnostic_frame(DiagnosticObservation& observation)
         const auto [structures, batches] = EngineTooling::spatial_world_rebuild_counts(*engine_);
         observation.unchanged_structure_rebuilds = structures;
         observation.unchanged_batch_rebuilds = batches;
+        const auto [callbacks, transient_nodes] =
+            EngineTooling::stage_controller_work_counts(*engine_);
+        observation.controller_callbacks_invoked = callbacks;
+        observation.controller_transient_nodes_allocated = transient_nodes;
         if (workload_ == EngineWorkload::StaticMenu || workload_ == EngineWorkload::FeatureLab) {
             if (const auto stages = EngineTooling::ui_benchmark_frame_timing(*engine_)) {
                 observation.cpu_update_ms = stages->first * 1000.0;

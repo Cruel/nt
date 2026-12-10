@@ -1,0 +1,21 @@
+id: spatial-verified
+label: Neutral clickability witnesses
+data:
+  displayName: Neutral clickability witnesses
+  steps:
+    - id: start
+      label: Verify normal and tolerated-edge targets
+      input: tick
+      expectations:
+        - id: normal
+          type: spatial-clickable
+          operator: present
+          spatialClickable: {targetKind: room-feature, roomId: hall, targetId: start-activity}
+        - id: edge
+          type: spatial-clickable
+          operator: present
+          spatialClickable: {targetKind: room-feature, roomId: hall, targetId: edge}
+        - id: controller-dependent
+          type: spatial-clickable
+          operator: present
+          spatialClickable: {targetKind: room-feature, roomId: hall, targetId: unknown, allowInconclusive: true}

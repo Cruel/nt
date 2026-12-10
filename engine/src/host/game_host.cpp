@@ -1421,7 +1421,8 @@ bool GameHost::advance(GameHostAdvanceInput input)
             });
         });
         if (has_controllers && !m_stage_controllers) {
-            m_stage_controllers = std::make_unique<StageControllerHost>();
+            m_stage_controllers =
+                std::make_unique<StageControllerHost>(&m_stage_controller_work_counts);
             auto initialized = m_stage_controllers->initialize(
                 m_running_game->package().project(), m_dependencies.content_assets,
                 m_dependencies.script_debug_sink,

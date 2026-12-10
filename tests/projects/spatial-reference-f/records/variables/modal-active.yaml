@@ -1,0 +1,3 @@
+id: modal-active
+label: modal-active
+data: {type: boolean, value: false}

@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import platform
 import shutil
@@ -197,6 +198,8 @@ def main():
                         help="Enforce #653 timing/counter thresholds on the matched host")
     parser.add_argument("--check-phase3-gates", action="store_true",
                         help="Require Phase 3 spatial parity and text frame budget")
+    parser.add_argument("--check-phase4-gates", action="store_true",
+                        help="Require matched #653 timing and zero idle Controller work")
     parser.add_argument("--matched-baseline", type=Path,
                         help="Fresh historical #653 report directory for Room–Stage parity")
     parser.add_argument("--prepare-only", action="store_true")
@@ -213,6 +216,8 @@ def main():
                                    args.frames != 300 or args.repeats != 3 or
                                    not args.require_clean):
         parser.error("Phase 3 gates require --workload phase3 --frames 300 --repeats 3 --require-clean")
+    if args.check_phase4_gates and not args.matched_baseline:
+        parser.error("Phase 4 gates require --matched-baseline with a clean historical #653 report")
     if args.matched_baseline and (args.prepare_only or args.workload != "all" or
                                   args.frames != 300 or args.repeats != 3 or not args.require_clean):
         parser.error("Matched parity requires --workload all --frames 300 --repeats 3 --require-clean")
@@ -310,10 +315,11 @@ def main():
     if args.check_phase3_gates:
         check_phase3_gates(output, manifest)
     if args.matched_baseline:
-        check_matched_baseline(output, manifest, args.matched_baseline.resolve(strict=True))
+        check_matched_baseline(output, manifest, args.matched_baseline.resolve(strict=True),
+                               phase4=args.check_phase4_gates)
 
 
-def check_matched_baseline(output, candidate, baseline_dir):
+def check_matched_baseline(output, candidate, baseline_dir, *, phase4=False):
     """Compare fresh clean timings; require candidate counters and the merge workload."""
     historical = json.loads((baseline_dir / "manifest.json").read_text())
     if historical["revision"] != FIXTURE_REVISION or historical["schema_preparation"]["mode"] != "historical":
@@ -362,7 +368,8 @@ def check_matched_baseline(output, candidate, baseline_dir):
                         old = statistics.median(t["frame_wall_ms"][field] for t in old_trials)
                         new = statistics.median(t["frame_wall_ms"][field] for t in trials)
                         metrics[name][field] = {"baseline": old, "candidate": new, "limit": old * ratio}
-                        if old <= 0 or new > old * ratio:
+                        if (not all(math.isfinite(v) and v > 0 for v in (old, new)) or
+                                new > old * ratio):
                             failures.append(f"{name}: {field} outside tolerance")
             if profile == "diagnostic":
                 # Historical instrumented #653 limits (the original clean build
@@ -371,10 +378,23 @@ def check_matched_baseline(output, candidate, baseline_dir):
                           "spatial_passes": 14}
                 if name == "static":
                     limits.update(unchanged_structure_rebuilds=0, unchanged_batch_rebuilds=0)
+                if phase4:
+                    limits.update(spatial_passes=4, unchanged_structure_rebuilds=0,
+                                  controller_callbacks_invoked=0,
+                                  controller_transient_nodes_allocated=0)
+                    # The separate motion fixture intentionally rebuilds moving batches;
+                    # zero unchanged rebuilds applies to the pinned #653 workloads.
+                    if name != "motion":
+                        limits["unchanged_batch_rebuilds"] = 0
                 for key, limit in limits.items():
-                    values = [t["diagnostic"][key] for t in trials]
+                    values = [t["diagnostic"].get(key) for t in trials]
+                    if any(v is None or v.get("max") is None for v in values):
+                        failures.append(f"{name}: {key} missing")
+                        metrics[name][key] = None
+                        continue
                     metrics[name][key] = max(v["max"] for v in values)
-                    if any(v["snapshots"] != 300 or v["max"] > limit for v in values):
+                    if any(v.get("snapshots") != 300 or not 0 <= v["max"] <= limit
+                           for v in values):
                         failures.append(f"{name}: {key} exceeds {limit} or lacks samples")
                 if name == "motion":
                     merges = [t["diagnostic"]["spatial_merged_quads"] for t in trials]
@@ -384,10 +404,12 @@ def check_matched_baseline(output, candidate, baseline_dir):
     evidence = {"baseline_revision": historical["revision"], "candidate_revision": candidate["revision"],
                 "baseline_packages": historical["packages"], "candidate_packages": candidate["packages"],
                 "workloads": metrics, "failures": failures, "passed": not failures}
-    (output / "room-stage-gates.json").write_text(json.dumps(evidence, indent=2) + "\n")
+    filename = "phase4-gates.json" if phase4 else "room-stage-gates.json"
+    (output / filename).write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence, indent=2))
     if failures:
-        raise RuntimeError("Room–Stage performance gate failed")
+        raise RuntimeError("Phase 4 performance gate failed" if phase4
+                           else "Room–Stage performance gate failed")
 
 
 def check_phase2_gates(output, manifest):

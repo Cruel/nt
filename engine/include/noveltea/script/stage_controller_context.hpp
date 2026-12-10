@@ -25,7 +25,11 @@ class StageControllerTransientForest final {
 public:
     using Admission =
         std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>;
-    explicit StageControllerTransientForest(Admission admit) : m_admit(std::move(admit)) {}
+    explicit StageControllerTransientForest(Admission admit,
+                                            std::uint32_t* allocated_nodes = nullptr)
+        : m_admit(std::move(admit)), m_allocated_nodes(allocated_nodes)
+    {
+    }
     [[nodiscard]] bool empty() const noexcept { return m_owned.empty(); }
     [[nodiscard]] core::StageSnapshot compose(const core::StageSnapshot& base) const;
     [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId owner,
@@ -47,6 +51,7 @@ private:
                     const std::set<core::StageOccurrenceId>& excluded) const;
     std::map<core::StageOccurrenceId, core::StageTransientSubtree> m_owned;
     Admission m_admit;
+    std::uint32_t* m_allocated_nodes;
 };
 
 // A preview settlement carries no gameplay Flow identity and cannot be enqueued

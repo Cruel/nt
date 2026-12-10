@@ -370,6 +370,10 @@ DiagnosticSummary summarize_diagnostics(const std::vector<DiagnosticObservation>
         diagnostic_counts(observations, &DiagnosticObservation::unchanged_structure_rebuilds);
     result.unchanged_batch_rebuilds =
         diagnostic_counts(observations, &DiagnosticObservation::unchanged_batch_rebuilds);
+    result.controller_callbacks_invoked =
+        diagnostic_counts(observations, &DiagnosticObservation::controller_callbacks_invoked);
+    result.controller_transient_nodes_allocated =
+        diagnostic_counts(observations, &DiagnosticObservation::controller_transient_nodes_allocated);
     result.bgfx_stats_observations = result.draw_calls.count;
 
     // Accept only completed GPU frame IDs that match a measured submission,

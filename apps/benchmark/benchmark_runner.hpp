@@ -90,6 +90,8 @@ struct DiagnosticObservation {
     std::optional<uint32_t> spatial_merged_quads;
     std::optional<uint32_t> unchanged_structure_rebuilds;
     std::optional<uint32_t> unchanged_batch_rebuilds;
+    std::optional<uint32_t> controller_callbacks_invoked;
+    std::optional<uint32_t> controller_transient_nodes_allocated;
 };
 
 struct CounterSummary {
@@ -132,6 +134,8 @@ struct DiagnosticSummary {
     CounterSummary spatial_merged_quads;
     CounterSummary unchanged_structure_rebuilds;
     CounterSummary unchanged_batch_rebuilds;
+    CounterSummary controller_callbacks_invoked;
+    CounterSummary controller_transient_nodes_allocated;
 };
 
 struct InterruptedAttempt {

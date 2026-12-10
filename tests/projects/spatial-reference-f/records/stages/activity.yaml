@@ -1,0 +1,26 @@
+id: activity
+label: Modal activity
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 6]}
+      camera: {projection: perspective-3d, fovDeg: 50, near: 0.1, far: 100}
+    - id: primary
+      controller:
+        script: {$ref: {collection: scripts, id: activity}}
+        fixedStepMs: 16
+        escapeBehavior: cancel-activity
+        activityContract:
+          inputs:
+            score: {type: integer}
+          outcomes:
+            won: {payload: {type: integer}}
+          allowCancel: true
+    - id: secondary
+      controller:
+        script: {$ref: {collection: scripts, id: secondary}}
+        fixedStepMs: 16
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

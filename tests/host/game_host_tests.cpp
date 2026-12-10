@@ -2429,6 +2429,8 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
     };
     tick(false);
     REQUIRE(admitted);
+    CHECK(host.stage_controller_work_counts().first > 0);
+    CHECK(host.stage_controller_work_counts().second == 6);
     const auto& stage = admitted->stages.front();
     REQUIRE(stage.nodes.size() == base->stages.front().nodes.size() + 4);
     const auto find = [&](std::string_view name) {
@@ -2475,6 +2477,7 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
     REQUIRE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK_FALSE(samples.contains(target));
     REQUIRE(admitted->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    CHECK(host.stage_controller_work_counts().second == 6);
     const auto slot = core::TypedSaveSlotId::manual(37);
     REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{slot}).accepted());
     const auto retained = host.compose_controller_transients(host.runtime_publication()->stages);

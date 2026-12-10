@@ -144,8 +144,8 @@ core::Result<void, script::ScriptError> StageControllerHost::initialize_resource
         m_preview = preview;
         m_cursor_image_ready = std::move(cursor_image_ready);
         m_transient_admission = std::move(transient_admission);
-        m_transients =
-            std::make_shared<script::StageControllerTransientForest>(m_transient_admission);
+        m_transients = std::make_shared<script::StageControllerTransientForest>(
+            m_transient_admission, m_counters ? &m_counters->second : nullptr);
         m_sfx = std::move(sfx);
         m_retire_sfx = std::move(retire_sfx);
     }
@@ -234,6 +234,8 @@ std::optional<bool> StageControllerHost::invoke(
     }
     source += ") == true end)()";
     occurrence.context->set_motion_sample(m_motion_samples);
+    if (m_counters)
+        ++m_counters->first;
     auto invoked = m_scripts.invoke_controller_callback(
         occurrence.environment,
         {.source = std::move(source),
