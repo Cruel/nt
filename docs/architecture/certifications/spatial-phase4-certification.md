@@ -16,11 +16,26 @@ The initial certification slice was implemented on top of `7d6891d05699dc679d49b
 | Native CLI `validate` on Fixture F using the #755 development build | Passed, zero diagnostics |
 | Native CLI `test run` using that development build | Blocked: `CLI_NATIVE_RUNTIME_COMPILER_UNBOUND` |
 
+The compiler identity prerequisite was resolved by configuring and building the native CLI and staged worker from clean revisions `f2f6b1560d7cc08451d5656df542311bc5ea9107` and `566665a168ed3ffcb5f708f975feddf864121da0`. The latter fixes detached Room compilation: Session mounts are outside the detached Room resource closure and must not be copied into its synthetic compiled Project. The regression driver `tests/native_cli/spatial_reference_f.py` passed Activity mock, three-state verdicts, validation warning isolation and repeated Neutral Stage/Room PNG hashes using that CLI.
+
+The subsequent live-input implementation checks used the working tree on top of `566665a168ed3ffcb5f708f975feddf864121da0` (not final clean certification evidence):
+
+| Check | Result |
+| --- | --- |
+| `cmake --build --preset linux-debug --target noveltea-player noveltea_ui_backend_tests noveltea_host_tests` | Passed |
+| `xvfb-run -a build/linux-debug/tests/noveltea_ui_backend_tests 'private RuntimeUI is a view and input adapter without runtime authority,Layout admission rejection preserves the live RmlUi document and its cursor' --reporter compact` | 2 cases, 54 assertions passed; the root-focus regression failed before the fix |
+| `xvfb-run -a build/linux-debug/tests/noveltea_host_tests 'HostInputRouter*,*Stage Controller*,*Stage Activity*' --reporter compact` | 24 cases, 1200 assertions passed |
+| `scripts/spatial-reference-fixtures.py package/readback/capture/verify --fixture f`, Linux X11/OpenGL 4.3, staged native CLI at 566665a16, rebuilt Debug player | Passed; captures and logs in `build/reports/spatial-756-local/player-final/f` |
+
+RuntimeUI must not treat its internal context root or bare document focus as keyboard capture. Controller input arbitration now respects the relevant modality rather than letting unconsumed keyboard focus suppress pointer input (or pointer hover suppress keys). Actual RuntimeUI consumption and mounted Layout admission remain authoritative. The native player regression demonstrated both defects before the fix and confirmed delivery afterwards.
+
 ## Reference Fixture F
 
 The authored project is `tests/projects/spatial-reference-f`. The existing reference-fixture harness accepts `--fixture f` for `package`, `readback`, `capture` and `verify`. The first witness checks the Session compass, viewport hit and miss, Room changes and a live Activity win with saved property values. The project also contains an Activity mock and neutral clickability expectations. The primary Activity controller has an explicit cancellation path and a finish-then-fault path; these still require execution witnesses. The contract uses an integer payload, as required by the current scalar Activity outcome schema, rather than a Lua table payload.
 
-Remaining fixture coverage includes dynamic mounts and equal-order restoration, live controller identity and state continuity, ambient failure/dispatch rollback, disposable SFX, modal visible variant, different-cadence Replay and checkpoint parity, exhaustive three-state/provisional spatial verdict witnesses, and rendered runtime-ui verification. No player capture or fixture package has yet been certified.
+The passing local real-player witness now checks independent hit and miss saves, the same Session compass occurrence at the Hall, Gallery and modal visibility boundaries, Lua-local presses 1 then 2 across navigation, white mesh pixels in the compass and Activity viewports, an actual rejected background write at both live and restored modal entry, the pre-entry Save cursor, successful load and re-entry, and identical durable post-win presentation, flow, property and Room-visit state from live, deferred autosave and restored play. These are implementation results; the final clean-revision run remains required.
+
+Remaining fixture coverage includes dynamic mounts and equal-order restoration, ambient failure/dispatch rollback, disposable SFX, modal visible variant, different-cadence semantic Replay, cancellation and fault paths, exhaustive three-state/provisional spatial verdict witnesses, and rendered runtime-ui verification.
 
 ## Performance gate
 

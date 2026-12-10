@@ -655,6 +655,9 @@ TEST_CASE("private RuntimeUI is a view and input adapter without runtime authori
 
     noveltea::test::RuntimeUiLifecycleFixture fixture;
     REQUIRE(fixture.initialize());
+    // RmlUi initializes each context with its internal root focused.
+    // That sentinel is not a keyboard-capturing RuntimeUI element.
+    CHECK_FALSE(fixture.runtime_ui().wants_keyboard_input());
 }
 
 TEST_CASE("RuntimeUI noveltea data model binds seeded state across authored lifecycle contexts")
@@ -4409,6 +4412,7 @@ TEST_CASE("Layout admission rejection preserves the live RmlUi document and its 
     field->SetAttribute("value", Rml::String{"typed"});
     REQUIRE(field->Focus());
     CHECK(document->GetContext()->GetFocusElement() == field);
+    CHECK(runtime_ui.wants_keyboard_input());
     REQUIRE(runtime_ui.with_layout_invocation(
         *predecessor, [&] { return static_cast<bool>(runtime_ui.set_gameplay_cursor("wait")); }));
 

@@ -24,7 +24,9 @@ COLORS = {
 POINTERS = {
     "f": [(30, "move", 1132, 90), (31, "down", 1132, 90), (32, "up", 1132, 90),
           (40, "move", 970, 15), (41, "down", 970, 15), (42, "up", 970, 15),
-          (135, "move", 640, 360), (136, "down", 640, 360), (137, "up", 640, 360)],
+          (85, "move", 1132, 90), (86, "down", 1132, 90), (87, "up", 1132, 90),
+          (135, "move", 640, 360), (136, "down", 640, 360), (137, "up", 640, 360),
+          (215, "move", 640, 360), (216, "down", 640, 360), (217, "up", 640, 360)],
     "e-leases": [(50, "down", 80, 500), (51, "up", 80, 500)],
     "e-click-replay": [(45, "move", 1270, 360), (81, "down", 931, 300),
                        (82, "up", 931, 300), (115, "move", 0, 360)],
@@ -121,10 +123,13 @@ E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", 
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
-    "f": [(10, "continue"), (20, "observe-stages"), (50, "save"), (55, "navigate:gallery"),
-          (65, "continue"), (75, "observe-stages"), (80, "navigate:hall"),
-          (90, "continue"), (100, "inspect-feature:hall:start-activity"),
-          (130, "observe-stages"), (155, "observe-stages"), (170, "save-slot:2")],
+    "f": [(10, "continue"), (20, "observe-stages"), (36, "save-slot:3"),
+          (50, "save"), (55, "navigate:gallery"), (65, "continue"),
+          (75, "observe-stages"), (90, "navigate:hall"), (96, "continue"),
+          (110, "inspect-feature:hall:start-activity"), (130, "observe-stages"),
+          (132, "save-slot:4"), (133, "autosave"), (155, "observe-stages"),
+          (170, "save-slot:2"), (180, "load-slot:4"), (210, "observe-stages"),
+          (235, "observe-stages"), (245, "save-slot:5")],
     "e-wipe-pixels": [(5, "navigate:kitchen"), (15, "continue"), (25, "navigate:wipe"),
                       (29, "observe-resources"), (47, "observe-resources"),
                       (64, "observe-resources"), (95, "continue"), (99, "observe")],
@@ -238,7 +243,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
-    "f": (180,),
+    "f": (260,),
     "e-wipe-pixels": (22, 30, 48, 65, 100),
     "e-leases": (190,),
     "e-click-replay": (79, 160),
@@ -561,6 +566,10 @@ def readback(output, variant):
 def capture(output, player, variant):
     directory = output / variant
     frames = CAPTURE_FRAMES.get(variant, (120,))
+    if variant == "f":
+        # Fresh runs at the active overlay and active modal boundaries.
+        capture_at(directory, player, variant, 25, True)
+        capture_at(directory, player, variant, 130, True)
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
@@ -1461,19 +1470,69 @@ def verify(output, variant):
         log = (directory / "player-stderr.log").read_text()
         if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
             raise RuntimeError("f: incomplete runtime action schedule")
-        if "ERROR: [runtime:update-presentation]" in log:
-            raise RuntimeError("f: runtime presentation failed")
+        if "ERROR: [runtime:update-presentation]" in log or "stage.controller_fault" in log:
+            raise RuntimeError("f: runtime presentation or Controller failed")
         before = read_fixture_c_save(directory, "slot-1.ntsav")
         after = read_fixture_c_save(directory, "slot-2.ntsav")
+        hit = read_fixture_c_save(directory, "slot-3.ntsav")
+        retained = read_fixture_c_save(directory, "slot-4.ntsav")
+        restored = read_fixture_c_save(directory, "slot-5.ntsav")
+        deferred = read_fixture_c_save(directory, "autosave.ntsav")
         def properties(save):
             return {row["property"]: row["value"] for row in save["propertyOverrides"]
                     if row["target"] == {"kind": "global"}}
+        if properties(hit).get("compass-clicks") != 1 or properties(hit).get("room-clicked", False):
+            raise RuntimeError("f: dial hit leaked to the underlying Room")
         if properties(before).get("compass-clicks") != 1 or not properties(before).get("room-clicked"):
             raise RuntimeError("f: compass hit or viewport miss did not reach the expected owner")
-        values = properties(after)
-        if values.get("score") != 9 or values.get("branch") != "won" or values.get("background-writes", 0) != 0:
-            raise RuntimeError("f: activity settlement or background authority mismatch")
-        print("f: compass hit and miss, Room transitions, live Activity win and save: pass")
+        for state in (after, deferred, restored):
+            values = properties(state)
+            if (values.get("score") != 9 or values.get("branch") != "won" or
+                    values.get("background-writes", 0) != 0 or values.get("modal-active") or
+                    values.get("compass-clicks") != 2):
+                raise RuntimeError("f: activity settlement or background authority mismatch")
+        if (properties(retained).get("score", 7) != 7 or
+                properties(retained).get("branch", "") == "won" or
+                not properties(retained).get("modal-active") or
+                retained["flowStack"][-1]["position"]["nextStep"] != "activity"):
+            raise RuntimeError("f: active Activity was not saved at its pre-entry cursor")
+        for key in ("propertyOverrides", "presentation", "flowStack", "mode", "activeRoomVisit"):
+            if after[key] != restored[key] or after[key] != deferred[key]:
+                raise RuntimeError(f"f: post-entry restore or deferred checkpoint diverged in {key}")
+        compass = re.findall(r"NOVELTEA_SMOKE_SCOPE frame=(20|75|130|155) stage=compass "
+                             r"owner=other node=compass occurrence=(\d+)", log)
+        if len(compass) != 4 or len({occurrence for _, occurrence in compass}) != 1:
+            raise RuntimeError("f: Session compass occurrence replaced during Room or Activity transition")
+        for frame, visible in ((20, 1), (75, 1), (130, 0), (155, 1)):
+            if f"NOVELTEA_SMOKE_MOUNT frame={frame} stage=compass owner=other viewport={visible}\n" not in log:
+                raise RuntimeError("f: incorrect modal compass visibility")
+        if ("NOVELTEA_SMOKE_MOUNT frame=130 stage=activity owner=scene:activity viewport=1" not in log or
+                "NOVELTEA_SMOKE_MOUNT frame=210 stage=activity owner=scene:activity viewport=1" not in log):
+            raise RuntimeError("f: live or restored Activity failed to mount")
+        if "NOVELTEA_SMOKE_SAVE frame=180 status=1 autosave=0" not in log:
+            raise RuntimeError("f: pre-entry checkpoint load failed")
+        if "NOVELTEA_SMOKE_INPUT " in log:
+            # DevTools-enabled player: additionally witness Lua-local state
+            # and the actual rejected modal background write, not just zero
+            # durable writes.
+            presses = re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture compass local presses (\d+)", log)
+            if presses != ["1", "2"]:
+                raise RuntimeError("f: compass Lua state did not survive Room transition")
+            if len(re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture background write rejected", log)) != 2:
+                raise RuntimeError("f: missing live or restored modal write rejection")
+        # The neutral white primitive mesh appears only in the small compass
+        # viewport before entry, and in the central modal viewport while active.
+        def white_pixels(frame, rect):
+            width, pixels = read_ppm(directory / f"frame-{frame}.ppm")
+            x0, y0, x1, y1 = rect
+            return sum(min(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3]) > 240
+                       for y in range(y0, y1) for x in range(x0, x1))
+        corner = (960, 0, 1280, 180)
+        center = (256, 180, 960, 576)
+        if (white_pixels(25, corner) < 100 or white_pixels(130, corner) != 0 or
+                white_pixels(130, center) < 1000):
+            raise RuntimeError("f: compass or Activity pixel witness failed")
+        print("f: compass hit/miss, retained occurrence, modal pixels, live win, pre-entry load and deferred save: pass")
         return
     if variant == "e-wipe-pixels":
         verify_e_wipe_pixels(directory)

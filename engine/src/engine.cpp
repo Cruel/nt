@@ -3282,9 +3282,12 @@ void Engine::Impl::handle_events()
         bool controller_consumed = false;
         const bool focused_controller_playing =
             focused_stage_preview && m_preview_host.focused_controller_playing();
+        const bool controller_ui_capture =
+            controller_key_event ? routed.runtime_ui_result.wants_keyboard
+                                 : routed.runtime_ui_result.wants_pointer;
         if (focused_preview_active || presentation_pointer_consumed ||
             routed.debug_result.consumed || routed.runtime_ui_result.consumed ||
-            routed.runtime_ui_result.wants_keyboard || routed.runtime_ui_result.wants_pointer ||
+            controller_ui_capture ||
             (routed.route_diagnostics.gameplay_event &&
              !routed.route_diagnostics.controller_input_admitted) ||
             normalized.kind == host::NormalizedHostEventKind::FocusLost ||
@@ -3317,8 +3320,7 @@ void Engine::Impl::handle_events()
         if (focused_controller_playing) {
             const bool blocked =
                 presentation_pointer_consumed || routed.debug_result.consumed ||
-                routed.runtime_ui_result.consumed || routed.runtime_ui_result.wants_keyboard ||
-                routed.runtime_ui_result.wants_pointer ||
+                routed.runtime_ui_result.consumed || controller_ui_capture ||
                 normalized.kind == host::NormalizedHostEventKind::FocusLost ||
                 normalized.kind == host::NormalizedHostEventKind::WindowMinimized ||
                 normalized.kind == host::NormalizedHostEventKind::EnteredBackground ||

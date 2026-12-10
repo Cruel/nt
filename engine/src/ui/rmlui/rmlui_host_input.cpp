@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
 
 namespace noveltea::ui::rmlui {
 
@@ -386,8 +387,15 @@ bool RmlUiHost::wants_pointer_input() const
 bool RmlUiHost::wants_keyboard_input() const
 {
     return std::any_of(m_contexts.begin(), m_contexts.end(), [](const auto& record) {
-        return record.context && !is_layout_surface_context(record.key) &&
-               record.context->GetFocusElement();
+        if (!record.context || is_layout_surface_context(record.key))
+            return false;
+        // RmlUi keeps its internal root focused when no document element
+        // owns keyboard input. It must not capture gameplay Controller input.
+        const auto* focus = record.context->GetFocusElement();
+        if (!focus || focus == record.context->GetRootElement())
+            return false;
+        const auto* document = focus->GetOwnerDocument();
+        return document && focus != document && document->IsVisible();
     });
 }
 

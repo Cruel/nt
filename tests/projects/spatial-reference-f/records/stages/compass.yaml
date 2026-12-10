@@ -16,7 +16,7 @@ data:
           transform: {position: [0, 0, -0.3]}
           mesh: {primitive: box, size: [1.2, 1.2, 0.2]}
           inputRegions:
-            - {id: dial, shape: box, minimum: [-0.6, -0.6, -0.1], maximum: [0.6, 0.6, 0.1]}
+            - {id: dial, shape: box, minimum: [-0.62, -0.62, -0.12], maximum: [0.62, 0.62, 0.5]}
   outputs:
     - camera: {compositionInstances: [], terminal: [camera]}
       target: {kind: viewport}

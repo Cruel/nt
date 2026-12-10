@@ -7,6 +7,7 @@ return {
             -- at that cursor; once the barrier is active even it is rejected.
             local ok = Game.set_prop("background-writes", 0)
             if not ok and not saw_rejection then
+                assert(not Game.set_prop("background-writes", 99))
                 saw_rejection = true
                 Debug.info("fixture background write rejected")
             end

@@ -976,9 +976,38 @@ int main(int argc, char** argv)
                 }
             }
             engine->tick();
-            if (smoke_pointer_path && frame == player_tooling.frame_limit)
+            if (smoke_pointer_path && frame == player_tooling.frame_limit) {
                 std::fprintf(stderr, "NOVELTEA_SMOKE_CURSOR_VISIBLE=%d\n",
                              SDL_CursorVisible() ? 1 : 0);
+#if NOVELTEA_ENABLE_DEVTOOLS
+                if (const auto trace = noveltea::EngineTooling::devtools_trace_delta(*engine, 0)) {
+                    for (const auto& record : trace.value().records) {
+                        if (!record.input || !record.input->host_x || !record.input->host_y)
+                            continue;
+                        const auto& input = *record.input;
+                        const auto& hit = input.spatial.hit;
+                        std::fprintf(stderr,
+                                     "NOVELTEA_SMOKE_INPUT event=%s frame=%llu host=%.3f,%.3f "
+                                     "ui=%d wants_pointer=%d gameplay=%d block=%s evaluated=%d "
+                                     "node=%llu region=%s consumed=%d focus=%s\n",
+                                     input.event.c_str(),
+                                     static_cast<unsigned long long>(record.last_frame),
+                                     *input.host_x, *input.host_y, input.runtime_ui_consumed,
+                                     input.runtime_ui_wants_pointer, input.gameplay_admitted,
+                                     input.gameplay_block_reason.c_str(), input.spatial.evaluated,
+                                     static_cast<unsigned long long>(hit ? hit->node.number() : 0),
+                                     hit ? hit->region.text().c_str() : "-", input.world_consumed,
+                                     input.rmlui_focus ? input.rmlui_focus->id.c_str() : "-");
+                    }
+                }
+                if (const auto console = noveltea::EngineTooling::devtools_console_delta(*engine, 0))
+                    for (const auto& record : console.value().records)
+                        if (record.category == "lua")
+                            std::fprintf(stderr, "NOVELTEA_SMOKE_LUA frame=%llu message=%s\n",
+                                         static_cast<unsigned long long>(record.frame),
+                                         record.message.c_str());
+#endif
+            }
             if (smoke_stage_path && frame == player_tooling.frame_limit)
                 std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE_POSITIONS_QUEUED=%zu\n", next_position);
             if (smoke_action_path && frame == player_tooling.frame_limit) {

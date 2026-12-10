@@ -432,7 +432,8 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             (diagnostics.gameplay_admitted ||
              diagnostics.block_reason == HostGameplayInputBlockReason::EffectivePause) &&
             !(context.devtools_enabled && event.controller_key == core::StageControllerKey::F10) &&
-            !result.runtime_ui_result.wants_keyboard && !result.runtime_ui_result.wants_pointer;
+            !(is_pointer_event(event.kind) ? result.runtime_ui_result.wants_pointer
+                                           : result.runtime_ui_result.wants_keyboard);
 
         if (!diagnostics.gameplay_admitted) {
             result.disposition = HostInputDisposition::Consumed;

@@ -8,8 +8,8 @@ return {
         assert(ctx:spawn_mesh({primitive = "plane", position = {x = 1.5, y = 0, z = 0},
             size = {x = 1, y = 1, z = 1}}))
         assert(ctx:spawn_input_region({parent = box, id = "finish", shape = "box",
-            minimum = {x = -0.5, y = -0.5, z = -0.5},
-            maximum = {x = 0.5, y = 0.5, z = 0.5}}))
+            minimum = {x = -0.52, y = -0.52, z = -0.52},
+            maximum = {x = 0.52, y = 0.52, z = 0.52}}))
     end,
     on_fixed_update = function(ctx, dt)
         elapsed = elapsed + dt
