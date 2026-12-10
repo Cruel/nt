@@ -442,6 +442,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
 {
     const auto& source = project.at("settings");
     Json result;
+    if (source.contains("dialogueLineMetaShape"))
+        result["dialogueLineMetaShape"] = state_shape(source.at("dialogueLineMetaShape"));
     for (const auto* key : {"display", "accessibility", "audio"})
         result[key] = source.at(key);
     result["cursors"] = source.at("cursors");
@@ -468,7 +470,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     const auto& system_layouts = object(source.at("ui"), "systemLayouts");
     for (const auto* role :
          {"title", "game-hud", "pause-menu", "save-menu", "load-menu", "settings-menu", "text-log",
-          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "licenses"})
+          "modal", "debug-overlay", "command-builder", "scene-text", "scene-choice", "dialogue",
+          "licenses"})
         system.push_back(
             {{"role", role}, {"layout", reference(optional(system_layouts, role), "layout")}});
     result["systemLayouts"] = std::move(system);

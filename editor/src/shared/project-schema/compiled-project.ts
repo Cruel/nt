@@ -2226,8 +2226,20 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const dialogueWindowFields = {
+  presentationMode: z.string().min(1).optional(),
+  windowPolicy: z.enum(['replace', 'append']).optional(),
+  meta: z.record(z.string().min(1), z.lazy(() => compiledLayoutPersistableValueSchema)).optional(),
+};
+const dialogueSeenFields = {
+  seenTracking: z.enum(['normal', 'never']).optional(),
+  seenKey: z.string().min(1).optional(),
+};
 const dialogueSegmentSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
+    ...dialogueSeenFields,
+    clearWindow: z.boolean().optional(),
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     cues: z.array(dialogueSemanticCueSchema),
@@ -2260,20 +2272,27 @@ const dialogueSegmentSchema = z.discriminatedUnion('kind', [
     kind: z.literal('handoff'),
     payload: runtimeValueSchema.optional(),
   }),
+  strict({
+    condition: compiledConditionSchema.optional(),
+    id,
+    kind: z.literal('clear-window'),
+  }),
 ]);
 const dialogueBlockSchema = z.discriminatedUnion('kind', [
   strict({
+    ...dialogueWindowFields,
     defaultSpeaker: characterReferenceSchema.nullable(),
     id,
     kind: z.literal('sequence'),
     segments: z.array(dialogueSegmentSchema),
   }),
-  strict({ id, kind: z.literal('choice') }),
+  strict({ ...dialogueWindowFields, id, kind: z.literal('choice') }),
   strict({ id, kind: z.literal('redirect'), targetBlockId: id }),
 ]);
 const dialogueEdgeSchema = z.discriminatedUnion('kind', [
   strict({ fromBlockId: id, id, kind: z.literal('next'), toBlockId: id }),
   strict({
+    ...dialogueSeenFields,
     autosaveSafePoint: z.boolean(),
     condition: compiledConditionSchema.optional(),
     effects: z.array(compiledGameplayCommandSchema),
@@ -2291,6 +2310,10 @@ export const dialogueProgramSchema = strict({
   entryBlockId: id,
 });
 const dialogueDefinitionSchema = strict({
+  ...dialogueWindowFields,
+  layout: layoutReferenceSchema.nullable().optional(),
+  includeChoicesInWindow: z.boolean().optional(),
+  maxWindowEntries: z.number().int().min(1).max(100000).optional(),
   id,
   completion: compiledFlowTargetSchema,
   defaultSpeaker: characterReferenceSchema.nullable(),
@@ -2652,6 +2675,7 @@ const cursorHotspotTargetSchema = z.union([
 ]);
 
 const runtimeSettingsSchema = strict({
+  dialogueLineMetaShape: compiledLayoutStateShapeSchema.optional(),
   display: strict({
     referenceResolution: strict({
       height: z.number().int().positive().max(MAX_REFERENCE_RESOLUTION_DIMENSION),
@@ -2724,6 +2748,7 @@ const runtimeSettingsSchema = strict({
         'command-builder',
         'scene-text',
         'scene-choice',
+        'dialogue',
         'licenses',
       ]),
     }),

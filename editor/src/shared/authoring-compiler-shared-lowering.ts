@@ -2180,6 +2180,9 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         }
       : {}),
     settings: {
+      ...(settings.dialogueLineMetaShape
+        ? { dialogueLineMetaShape: lowerLayoutStateShapeForWire(settings.dialogueLineMetaShape) }
+        : {}),
       display: {
         referenceResolution: { ...settings.display.referenceResolution },
         worldRasterPolicy: settings.display.worldRasterPolicy,

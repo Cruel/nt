@@ -309,6 +309,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/settings\/ui\/systemLayouts\/command-builder\//, OWNER],
   [/^\/settings\/ui\/systemLayouts\/scene-text\//, OWNER],
   [/^\/settings\/ui\/systemLayouts\/scene-choice\//, OWNER],
+  [/^\/settings\/ui\/systemLayouts\/dialogue\//, OWNER],
+  [/^\/settings\/dialogueLineMetaShape(?:\/|$)/, OWNER],
   // #417 adds the Licenses shell Layout as a new authoring dependency at the same schema version.
   [/^\/settings\/ui\/systemLayouts\/licenses\//, OWNER],
   // Inventory presentation settings contribute to runtime dependency and preview invalidation.
@@ -464,6 +466,10 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // Every field changes the owning Dialogue's compiled/runtime projection; none creates an
   // independent dependency-graph identity.
   [/^\/dialogues\/\*\/data\/(?:stageSlots|mediaSlots)(?:\/|$)/, OWNER],
+  [/^\/dialogues\/\*\/data\/(?:layout|presentationMode|windowPolicy|meta|includeChoicesInWindow|maxWindowEntries)(?:\/|$)/, OWNER],
+  [/^\/dialogues\/\*\/data\/blocks\/\*\/(?:presentationMode|windowPolicy|meta)(?:\/|$)/, OWNER],
+  [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey)(?:\/|$)/, OWNER],
+  [/^\/dialogues\/\*\/data\/edges\/\*\/(?:seenTracking|seenKey)(?:\/|$)/, OWNER],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues(?:\/|$)/, OWNER],
   // #98 adds Dialogue child-Scene bindings/UI policy and Handoff payload at the preserved authoring
   // schema version. These leaves alter the owning Dialogue runtime program but do not introduce a
@@ -1870,7 +1876,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     bootstrapModule: 'd01eb484',
     characters: '1351f59a',
     compositions: '4f39132b',
-    dialogues: 'caf984b0',
+    dialogues: '41795470',
     entrypoint: 'a61673d4',
     export: 'b86d4c62',
     interactableInstances: '991618e4',
@@ -1891,7 +1897,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
-    settings: '2f074f5f',
+    settings: 'd0559dda',
     stages: 'fe58a06e',
     tests: '84724de4',
     traits: '371bbceb',

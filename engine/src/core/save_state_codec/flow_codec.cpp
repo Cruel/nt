@@ -991,6 +991,121 @@ decode_command_results(Decoder& d, const nlohmann::json& value, std::string_view
     return decoded_bindings;
 }
 
+nlohmann::json encode_dialogue_window(const DialogueWindow& window)
+{
+    auto entries = nlohmann::json::array();
+    for (const auto& entry : window.entries) {
+        entries.push_back({
+            {"sequence", entry.sequence},
+            {"kind", entry.kind == DialogueWindowEntryKind::Line ? "line" : "choice"},
+            {"origin", {{"recordId", entry.record_id.text()}, {"itemId", entry.item_id}}},
+            {"seenTracking", entry.seen_tracking ? "normal" : "never"},
+            {"seenKey", entry.seen_key ? nlohmann::json(*entry.seen_key) : nlohmann::json(nullptr)},
+            {"speaker", encode_optional_id(entry.speaker)},
+            {"markup", entry.markup == TextMarkup::Plain ? "plain" : "active-text"},
+            {"rawText", entry.raw_text},
+            {"localizedMessage", encode_captured_message(entry.localized_message)},
+            {"presentationMode", entry.presentation_mode},
+            {"meta", encode_persistable_value(PersistableValue{entry.meta})},
+        });
+    }
+    return {{"nextSequence", window.next_sequence}, {"entries", std::move(entries)}};
+}
+
+std::optional<DialogueWindow> decode_dialogue_window(Decoder& d, const nlohmann::json& value,
+                                                     std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"nextSequence", "entries"}))
+        return std::nullopt;
+    const auto* next_value = d.member(value, "nextSequence", pointer);
+    const auto* entries = d.member(value, "entries", pointer);
+    const auto next =
+        next_value
+            ? d.unsigned_integer<std::uint64_t>(*next_value, child(pointer, "nextSequence"), true)
+            : std::nullopt;
+    if (!next || !entries || !entries->is_array()) {
+        if (entries && !entries->is_array())
+            d.error(k_type, "Expected a Dialogue Window entry array.", child(pointer, "entries"));
+        return std::nullopt;
+    }
+    DialogueWindow window;
+    window.next_sequence = *next;
+    std::uint64_t last = 0;
+    for (std::size_t i = 0; i < entries->size(); ++i) {
+        const auto path = index(child(pointer, "entries"), i);
+        const auto& item = (*entries)[i];
+        if (!d.object(item, path,
+                      {"sequence", "kind", "origin", "seenTracking", "seenKey", "speaker", "markup",
+                       "rawText", "localizedMessage", "presentationMode", "meta"}))
+            return std::nullopt;
+        const auto* sequence_value = d.member(item, "sequence", path);
+        auto sequence =
+            sequence_value
+                ? d.unsigned_integer<std::uint64_t>(*sequence_value, child(path, "sequence"), true)
+                : std::nullopt;
+        const auto* kind_value = d.member(item, "kind", path);
+        auto kind = kind_value ? d.enumeration<DialogueWindowEntryKind>(
+                                     *kind_value, child(path, "kind"),
+                                     {{"line", DialogueWindowEntryKind::Line},
+                                      {"choice", DialogueWindowEntryKind::Choice}})
+                               : std::nullopt;
+        const auto* origin = d.member(item, "origin", path);
+        const auto origin_path = child(path, "origin");
+        if (!origin || !d.object(*origin, origin_path, {"recordId", "itemId"}))
+            return std::nullopt;
+        const auto* record_value = d.member(*origin, "recordId", origin_path);
+        const auto* item_value = d.member(*origin, "itemId", origin_path);
+        auto record = record_value ? d.id<DialogueId>(*record_value, child(origin_path, "recordId"))
+                                   : std::nullopt;
+        auto item_id =
+            item_value ? d.string(*item_value, child(origin_path, "itemId"), true) : std::nullopt;
+        const auto* tracking_value = d.member(item, "seenTracking", path);
+        auto tracking = tracking_value
+                            ? d.enumeration<bool>(*tracking_value, child(path, "seenTracking"),
+                                                  {{"normal", true}, {"never", false}})
+                            : std::nullopt;
+        const auto* key_value = d.member(item, "seenKey", path);
+        auto key = key_value && !key_value->is_null()
+                       ? d.string(*key_value, child(path, "seenKey"), true)
+                       : std::nullopt;
+        const auto* speaker_value = d.member(item, "speaker", path);
+        auto speaker = speaker_value
+                           ? d.optional_id<CharacterId>(*speaker_value, child(path, "speaker"))
+                           : Decoder::OptionalId<CharacterId>{};
+        const auto* markup_value = d.member(item, "markup", path);
+        auto markup = markup_value
+                          ? d.enumeration<TextMarkup>(*markup_value, child(path, "markup"),
+                                                      {{"plain", TextMarkup::Plain},
+                                                       {"active-text", TextMarkup::ActiveText}})
+                          : std::nullopt;
+        const auto* raw_value = d.member(item, "rawText", path);
+        auto raw = raw_value ? d.string(*raw_value, child(path, "rawText")) : std::nullopt;
+        const auto* captured_value = d.member(item, "localizedMessage", path);
+        auto captured = captured_value ? decode_captured_message(d, *captured_value,
+                                                                 child(path, "localizedMessage"))
+                                       : std::nullopt;
+        const auto* mode_value = d.member(item, "presentationMode", path);
+        auto mode = mode_value ? d.string(*mode_value, child(path, "presentationMode"), true)
+                               : std::nullopt;
+        const auto* meta_value = d.member(item, "meta", path);
+        auto meta = meta_value ? decode_persistable_value(d, *meta_value, child(path, "meta"))
+                               : std::nullopt;
+        if (!sequence || !kind || !record || !item_id || !tracking || !key_value ||
+            (!key_value->is_null() && !key) || !speaker || !markup || !raw || !captured || !mode ||
+            !meta || !std::holds_alternative<PersistableValue::Object>(meta->value) ||
+            *sequence <= last || *sequence >= *next) {
+            d.error(k_value, "Invalid Dialogue Window entry.", path);
+            return std::nullopt;
+        }
+        last = *sequence;
+        window.entries.push_back(DialogueWindowEntry{
+            *sequence, *kind, std::move(*record), std::move(*item_id), *tracking, std::move(key),
+            std::move(speaker.value), *markup, std::move(*raw), std::move(*captured),
+            std::move(*mode), std::get<PersistableValue::Object>(std::move(meta->value))});
+    }
+    return window;
+}
+
 nlohmann::json encode_frame(const SavedFlowFrame& frame)
 {
     return std::visit(
@@ -1033,6 +1148,7 @@ nlohmann::json encode_frame(const SavedFlowFrame& frame)
                         {"position", encode_dialogue_position(value.position)},
                         {"stageSlots", std::move(stage_slots)},
                         {"mediaSlots", std::move(media_slots)},
+                        {"window", encode_dialogue_window(value.window)},
                         {"destination", encode_destination(value.destination)},
                         {"commandResults", encode_command_results(value.command_results)}};
             } else if constexpr (std::is_same_v<T, SavedInteractionFrame>) {
@@ -1218,11 +1334,15 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
     if (*name == "dialogue") {
         d.object(value, pointer,
                  {"kind", "id", "dialogue", "position", "stageSlots", "mediaSlots", "destination",
-                  "commandResults"});
+                  "commandResults", "window"});
         const auto* dialogue = d.member(value, "dialogue", pointer);
         const auto* position = d.member(value, "position", pointer);
         const auto* stage_slots = d.member(value, "stageSlots", pointer);
         const auto* media_slots = d.member(value, "mediaSlots", pointer);
+        const auto* window_value = d.member(value, "window", pointer);
+        auto window = window_value
+                          ? decode_dialogue_window(d, *window_value, child(pointer, "window"))
+                          : std::nullopt;
         const auto* destination = d.member(value, "destination", pointer);
         const auto* command_results = d.member(value, "commandResults", pointer);
         auto dialogue_id =
@@ -1267,7 +1387,8 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
                 return std::nullopt;
             decoded_media_slots.push_back(std::move(*decoded));
         }
-        return dialogue_id && saved_position && saved_destination && decoded_command_results
+        return dialogue_id && saved_position && saved_destination && decoded_command_results &&
+                       window
                    ? std::optional<SavedFlowFrame>(
                          SavedDialogueFrame{{*snapshot},
                                             std::move(*dialogue_id),
@@ -1275,7 +1396,8 @@ std::optional<SavedFlowFrame> decode_frame(Decoder& d, const nlohmann::json& val
                                             std::move(decoded_stage_slots),
                                             std::move(decoded_media_slots),
                                             std::move(*saved_destination),
-                                            std::move(*decoded_command_results)})
+                                            std::move(*decoded_command_results),
+                                            std::move(*window)})
                    : std::nullopt;
     }
     if (*name == "interaction") {

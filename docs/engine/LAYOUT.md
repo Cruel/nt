@@ -464,7 +464,8 @@ Generic entity commands handle creation, rename, deletion, metadata, and duplica
 
 At runtime, `RuntimeSystemLayouts` resolves each requested system role from the compiled project.
 When no project Layout is assigned, the engine uses a built-in fallback for title, game HUD,
-Command Builder, pause, save, load, settings, text log, licenses, and modal/confirmation. Debug overlay has no
+Command Builder, Dialogue, Scene Text, Scene Choice, pause, save, load, settings, text log,
+licenses, and modal/confirmation. Debug overlay has no
 built-in fallback; projects that open it must assign a Layout.
 
 System roles use fixed engine contracts and cannot accept Layouts that declare custom inputs,
@@ -479,6 +480,8 @@ Authored and built-in system Layouts both mount through `RuntimeLayoutManager` w
 | title | `MenuOverlay` | unscaled | modal | while visible |
 | game HUD | `GameUi` | gameplay | normal | continue |
 | Command Builder | `GameUi` | gameplay | normal | continue |
+| Dialogue | `GameUi` | gameplay | normal | continue |
+| Scene Text / Scene Choice | `GameUi` | gameplay | normal | continue |
 | pause/settings/save/load | `MenuOverlay` | unscaled | modal | while visible |
 | licenses | `MenuOverlay` | unscaled | modal | while visible |
 | text log | `MenuOverlay` | unscaled | block gameplay | continue |
@@ -496,6 +499,11 @@ Copying a built-in RML/RCSS document into a project Layout preserves its declara
 the copied `data-model`, `data-*` bindings, and typed callbacks are retained. IDs may be changed or
 omitted unless the authored stylesheet, focus logic, or project code itself depends on them. Current
 projection state is reused after document reload or lifecycle-context recreation.
+
+The `dialogue` System Layout role is the host for Dialogue text and choices. The Game HUD
+hosts Exploration controls and Room descriptions instead. Dialogue and Scene text use the
+foreground ActiveText document selector for both reveal and Continue, so a retained Dialogue
+caller cannot advance while its child Scene owns foreground execution.
 
 The replaceable `licenses` role opens from default Title and Pause menus with
 `shell_open_licenses()`. It consumes `shell.licenses` and `shell_select_license(index)` to present

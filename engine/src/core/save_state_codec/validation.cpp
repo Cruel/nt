@@ -753,9 +753,55 @@ bool valid_dialogue_presentation_state(const CompiledProject& project, const Sav
                                        const compiled::DialogueDefinition& dialogue,
                                        const SavedDialogueFrame& frame) noexcept
 {
-    if (frame.stage_slots.size() != dialogue.stage_slots.size() ||
+    if (frame.window.next_sequence == 0 || frame.window.previous_line ||
+        frame.window.entries.size() > dialogue.max_window_entries ||
+        frame.stage_slots.size() != dialogue.stage_slots.size() ||
         frame.media_slots.size() != dialogue.media_slots.size())
         return false;
+
+    std::uint64_t last_sequence = 0;
+    for (const auto& entry : frame.window.entries) {
+        if (entry.sequence <= last_sequence || entry.sequence >= frame.window.next_sequence ||
+            entry.record_id != frame.dialogue || entry.presentation_mode.empty() ||
+            entry.markup > TextMarkup::ActiveText ||
+            (entry.speaker && !resolved_character(project, save, *entry.speaker)))
+            return false;
+        last_sequence = entry.sequence;
+        if (entry.kind == DialogueWindowEntryKind::Line) {
+            const auto id = DialogueSegmentId::create(entry.item_id);
+            const compiled::DialogueLineSegment* line = nullptr;
+            if (id)
+                for (const auto& block : dialogue.program.blocks) {
+                    const auto* segment = dialogue_segment(block, *id.value_if());
+                    if (segment)
+                        line = std::get_if<compiled::DialogueLineSegment>(segment);
+                    if (line)
+                        break;
+                }
+            if (!line || line->seen_tracking != entry.seen_tracking ||
+                line->seen_key != entry.seen_key)
+                return false;
+        } else if (entry.kind == DialogueWindowEntryKind::Choice) {
+            const auto id = DialogueEdgeId::create(entry.item_id);
+            const auto* edge = id ? dialogue_edge(dialogue, *id.value_if()) : nullptr;
+            const auto* choice = edge ? std::get_if<compiled::DialogueChoiceEdge>(edge) : nullptr;
+            if (!dialogue.include_choices_in_window || !choice || entry.speaker ||
+                choice->seen_tracking != entry.seen_tracking || choice->seen_key != entry.seen_key)
+                return false;
+        } else
+            return false;
+        if (project.settings().dialogue_line_meta_shape &&
+            !persistable_value_matches(*project.settings().dialogue_line_meta_shape,
+                                       PersistableValue{entry.meta}))
+            return false;
+        if (entry.localized_message) {
+            const MessageRealizer realizer(project.localization());
+            if (!realizer.realize({entry.localized_message->message_id,
+                                   project.localization().source_locale,
+                                   entry.localized_message->arguments, entry.markup}))
+                return false;
+        }
+    }
 
     std::unordered_set<DialogueStageSlotId> stage_ids;
     for (const auto& state : frame.stage_slots) {

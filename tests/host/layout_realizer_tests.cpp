@@ -5,6 +5,7 @@
 
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/session_state.hpp"
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/stage_input.hpp"
 #include "noveltea/stage_transition.hpp"
@@ -888,6 +889,58 @@ TEST_CASE("LayoutRealizer publishes active document identities for authored syst
 
     REQUIRE(realizer.reconcile_layouts({}));
     CHECK(backend.system_layout_documents.empty());
+}
+
+TEST_CASE("Dialogue Layout overrides shadow the fallback across recreation and concealment")
+{
+    assets::AssetManager assets;
+    FakeLayoutBackend backend;
+    LayoutRealizer realizer(assets, backend, LayoutRealizer::BorrowedBackendForTesting{});
+    auto project = load_project("dialogue-program.json");
+    const auto generation = *HostGeneration::from_number(8);
+    REQUIRE(realizer.bind_session(project, generation));
+    auto fallback = memory_layout(1, "default-dialogue", 25, "<rml><body>default</body></rml>");
+    fallback.system_role = core::compiled::SystemLayoutRole::Dialogue;
+    auto authored = memory_layout(2, "dialogue-override", 25, "<rml><body>override</body></rml>");
+    authored.system_role = core::compiled::SystemLayoutRole::Dialogue;
+    auto state = core::SessionState::create(project);
+    REQUIRE(state);
+    REQUIRE_FALSE(state.value().flow_stack().empty());
+    const auto& frame = std::get<core::DialogueFrame>(state.value().flow_stack().back());
+    authored.semantic_owner = core::DialoguePresentationOwner{frame.frame_id, frame.dialogue};
+    const auto check_active = [&](const auto& active, const auto& inactive) {
+        auto selected = realizer.document_id(active.mounted.instance);
+        auto hidden = realizer.document_id(inactive.mounted.instance);
+        REQUIRE(selected);
+        REQUIRE(hidden);
+        REQUIRE(backend.system_layout_documents.size() == 1);
+        CHECK(backend.system_layout_documents.front().role ==
+              core::compiled::SystemLayoutRole::Dialogue);
+        CHECK(backend.system_layout_documents.front().document_id == *selected);
+        CHECK(backend.visible_documents.contains(*selected));
+        CHECK_FALSE(backend.visible_documents.contains(*hidden));
+    };
+    REQUIRE(realizer.reconcile_layouts({fallback, authored}));
+    check_active(authored, fallback);
+    REQUIRE(realizer
+                .apply_layout_realization(RecreateLayoutRealizationsRequest{
+                    generation, *BackendGeneration::from_number(2)})
+                .disposition == LayoutRealizationDisposition::Recreated);
+    check_active(authored, fallback);
+    authored.mounted.policy.visibility = core::LayoutVisibility::Hidden;
+    authored.mounted.policy.input = core::LayoutInputMode::None;
+    REQUIRE(realizer.reconcile_layouts({fallback, authored}));
+    check_active(fallback, authored);
+    authored.mounted.policy.visibility = core::LayoutVisibility::Visible;
+    REQUIRE(realizer.reconcile_layouts({fallback, authored}));
+    check_active(authored, fallback);
+    REQUIRE(realizer
+                .apply_layout_realization(
+                    RemoveLayoutRealizationRequest{generation, authored.mounted.instance})
+                .disposition == LayoutRealizationDisposition::Removed);
+    REQUIRE(backend.system_layout_documents.size() == 1);
+    CHECK(backend.system_layout_documents.front().document_id ==
+          realizer.document_id(fallback.mounted.instance));
 }
 
 TEST_CASE("LayoutRealizer replacement validates and loads before retiring the old document")

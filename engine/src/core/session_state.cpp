@@ -14,6 +14,74 @@
 
 namespace noveltea::core {
 
+compiled::DialogueWindowPresentation
+resolve_dialogue_window_presentation(const compiled::DialogueWindowPresentation& dialogue,
+                                     const compiled::DialogueWindowPresentation& block,
+                                     const compiled::DialogueWindowPresentation& line)
+{
+    compiled::DialogueWindowPresentation result{
+        std::string{"adv"}, compiled::DialogueWindowPolicy::Replace, {}};
+    for (const auto* scope : {&dialogue, &block, &line}) {
+        if (scope->presentation_mode)
+            result.presentation_mode = scope->presentation_mode;
+        if (scope->window_policy)
+            result.window_policy = scope->window_policy;
+        for (const auto& member : scope->meta) {
+            auto found = std::ranges::find(result.meta, member.first,
+                                           &PersistableValue::Object::value_type::first);
+            if (found == result.meta.end())
+                result.meta.push_back(member);
+            else
+                found->second = member.second;
+        }
+    }
+    std::ranges::sort(result.meta, {}, &PersistableValue::Object::value_type::first);
+    return result;
+}
+
+void DialogueWindow::clear() noexcept
+{
+    entries.clear();
+    previous_line.reset();
+}
+
+void DialogueWindow::retain(DialogueWindowEntry entry, compiled::DialogueWindowPolicy policy,
+                            std::size_t max_entries, bool clear_first)
+{
+    if (clear_first)
+        clear();
+    previous_line.reset();
+    if (policy == compiled::DialogueWindowPolicy::Replace) {
+        if (!entries.empty())
+            previous_line = std::move(entries.back());
+        entries.clear();
+    }
+    entry.sequence = next_sequence++;
+    entries.push_back(std::move(entry));
+    if (entries.size() > max_entries)
+        entries.erase(entries.begin(), entries.begin() + (entries.size() - max_entries));
+}
+
+const DialogueFrame* presented_dialogue_frame(const FlowStack& stack) noexcept
+{
+    for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
+        if (const auto* dialogue = std::get_if<DialogueFrame>(&*it))
+            return it == stack.rbegin() ? dialogue : nullptr;
+        const auto* scene = std::get_if<SceneFrame>(&*it);
+        if (!scene)
+            return nullptr;
+        if (scene->preserved_dialogue_caller) {
+            for (auto caller = std::next(it); caller != stack.rend(); ++caller) {
+                if (const auto* dialogue = std::get_if<DialogueFrame>(&*caller))
+                    return dialogue->frame_id == *scene->preserved_dialogue_caller ? dialogue
+                                                                                   : nullptr;
+            }
+            return nullptr;
+        }
+    }
+    return nullptr;
+}
+
 const FlowFrameId& flow_frame_id(const FlowFrame& frame) noexcept
 {
     return std::visit([](const auto& value) -> const FlowFrameId& { return value.frame_id; },

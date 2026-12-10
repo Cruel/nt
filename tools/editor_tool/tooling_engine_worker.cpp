@@ -867,6 +867,73 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
                     diagnostics_json(command_builder.error()));
     const auto command_builder_instance = *command_builder.value_if();
 
+    const auto dialogue_setting =
+        std::find_if(runtime_project.settings().system_layouts.begin(),
+                     runtime_project.settings().system_layouts.end(), [](const auto& item) {
+                         return item.role == noveltea::core::compiled::SystemLayoutRole::Dialogue;
+                     });
+    auto dialogue = [&]() -> noveltea::presentation::RuntimeLayoutManager::MountResult {
+        noveltea::presentation::RuntimeLayoutMountRequest request;
+        if (dialogue_setting == runtime_project.settings().system_layouts.end() ||
+            !dialogue_setting->layout) {
+            request.source = noveltea::presentation::RuntimeLayoutBuiltinSource{
+                noveltea::presentation::RuntimeLayoutBuiltinDocument::Dialogue};
+        } else {
+            request.layout_id = dialogue_setting->layout->text();
+            request.source = noveltea::presentation::RuntimeLayoutProjectSource{};
+            request.system_role = noveltea::core::compiled::SystemLayoutRole::Dialogue;
+            request.policy = noveltea::presentation::runtime_system_layout_policy(
+                noveltea::core::compiled::SystemLayoutRole::Dialogue, true);
+            request.composition_group = noveltea::core::PresentationCompositionGroup::Interface;
+        }
+        return layout_manager.mount(std::move(request));
+    }();
+    if (!dialogue)
+        return fail("RuntimeUI Dialogue initialization failed.",
+                    diagnostics_json(dialogue.error()));
+    const auto dialogue_instance = *dialogue.value_if();
+    const auto mount_scene_role =
+        [&](noveltea::core::compiled::SystemLayoutRole role,
+            noveltea::presentation::RuntimeLayoutBuiltinDocument builtin) {
+            const auto setting =
+                std::ranges::find_if(runtime_project.settings().system_layouts,
+                                     [role](const auto& item) { return item.role == role; });
+            noveltea::presentation::RuntimeLayoutMountRequest request;
+            if (setting == runtime_project.settings().system_layouts.end() || !setting->layout) {
+                request.source = noveltea::presentation::RuntimeLayoutBuiltinSource{builtin};
+            } else {
+                request.layout_id = setting->layout->text();
+                request.source = noveltea::presentation::RuntimeLayoutProjectSource{};
+                request.system_role = role;
+                request.policy = noveltea::presentation::runtime_system_layout_policy(role, true);
+                request.composition_group = noveltea::core::PresentationCompositionGroup::Interface;
+            }
+            return layout_manager.mount(std::move(request));
+        };
+    auto scene_text =
+        mount_scene_role(noveltea::core::compiled::SystemLayoutRole::SceneText,
+                         noveltea::presentation::RuntimeLayoutBuiltinDocument::SceneText);
+    if (!scene_text)
+        return fail("RuntimeUI Scene Text initialization failed.",
+                    diagnostics_json(scene_text.error()));
+    auto scene_choice =
+        mount_scene_role(noveltea::core::compiled::SystemLayoutRole::SceneChoice,
+                         noveltea::presentation::RuntimeLayoutBuiltinDocument::SceneChoice);
+    if (!scene_choice)
+        return fail("RuntimeUI Scene Choice initialization failed.",
+                    diagnostics_json(scene_choice.error()));
+    const auto active_dialogue_document = [&]() {
+        for (const auto& mount : layout_manager.mounted_layouts()) {
+            if (mount.system_role == noveltea::core::compiled::SystemLayoutRole::Dialogue &&
+                mount.semantic_owner &&
+                std::holds_alternative<noveltea::core::DialoguePresentationOwner>(
+                    *mount.semantic_owner) &&
+                mount.mounted.policy.visibility == noveltea::core::LayoutVisibility::Visible)
+                return realizer.document_id(mount.mounted.instance);
+        }
+        return realizer.document_id(dialogue_instance);
+    };
+
     auto prepare_presentation = [&](const RuntimePresentationSnapshot& snapshot) {
         return prepare_layout_font_leases(snapshot, runtime_project, frontend_assets, executor);
     };
@@ -963,6 +1030,12 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
         std::string document_id = json_access::value_or(fields, "documentId", std::string{});
         if (document_id == "runtime_game") {
             document_id = realizer.document_id(game_hud_instance).value_or(document_id);
+        } else if (document_id == "runtime_dialogue") {
+            document_id = active_dialogue_document().value_or(document_id);
+        } else if (document_id == "runtime_scene_text") {
+            document_id = realizer.document_id(*scene_text.value_if()).value_or(document_id);
+        } else if (document_id == "runtime_scene_choice") {
+            document_id = realizer.document_id(*scene_choice.value_if()).value_or(document_id);
         } else if (document_id == "runtime_command_builder") {
             document_id = realizer.document_id(command_builder_instance).value_or(document_id);
         } else if (document_id.starts_with("mount:")) {
@@ -1045,6 +1118,12 @@ nlohmann::json run_ui_test(const nlohmann::json& request,
             std::string document_id = click.document_id;
             if (document_id == "runtime_game") {
                 document_id = realizer.document_id(game_hud_instance).value_or(document_id);
+            } else if (document_id == "runtime_dialogue") {
+                document_id = active_dialogue_document().value_or(document_id);
+            } else if (document_id == "runtime_scene_text") {
+                document_id = realizer.document_id(*scene_text.value_if()).value_or(document_id);
+            } else if (document_id == "runtime_scene_choice") {
+                document_id = realizer.document_id(*scene_choice.value_if()).value_or(document_id);
             } else if (document_id == "runtime_command_builder") {
                 document_id = realizer.document_id(command_builder_instance).value_or(document_id);
             } else if (document_id.starts_with("mount:")) {

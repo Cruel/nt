@@ -914,6 +914,7 @@ struct MandatoryAssetGate::Impl {
             context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::GameHud);
             context.required_system_layouts.push_back(
                 core::compiled::SystemLayoutRole::CommandBuilder);
+            context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::Dialogue);
             context.required_system_layouts.push_back(core::compiled::SystemLayoutRole::SceneText);
             context.required_system_layouts.push_back(
                 core::compiled::SystemLayoutRole::SceneChoice);

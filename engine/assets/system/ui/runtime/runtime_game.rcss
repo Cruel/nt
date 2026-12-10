@@ -114,6 +114,22 @@ body {
     pointer-events: auto;
 }
 
+#rt_text_panel.dialogue-nvl {
+    top: 6%;
+    left: 10%;
+    right: 10%;
+    bottom: 6%;
+    overflow-y: auto;
+}
+
+.dialogue-retained-entry {
+    margin-bottom: 10px;
+    font-size: 18px;
+    color: #fff4df;
+    line-height: 1.4;
+    pointer-events: none;
+}
+
 nt-active-text .nt-active-text__prompt {
     display: block;
     width: 100%;

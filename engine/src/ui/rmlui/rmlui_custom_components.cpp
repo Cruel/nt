@@ -104,9 +104,10 @@ ActiveTextComponentSnapshot make_active_text_snapshot(const core::TypedRuntimeUI
 {
     ActiveTextComponentSnapshot snapshot;
     const core::PresentedTextState* text = nullptr;
-    if (state.scene && state.scene->text)
-        text = &*state.scene->text;
-    else if (state.dialogue && state.dialogue->line)
+    if (state.scene) {
+        if (state.scene->text)
+            text = &*state.scene->text;
+    } else if (state.dialogue && state.dialogue->line)
         text = &*state.dialogue->line;
     if (text != nullptr) {
         snapshot.body = text->text;
@@ -115,7 +116,7 @@ ActiveTextComponentSnapshot make_active_text_snapshot(const core::TypedRuntimeUI
                                       ? text->text
                                       : core::escape_rich_text_literal(text->text));
         snapshot.awaiting_continue = state.can_continue;
-    } else if (state.room) {
+    } else if (!state.scene && !state.dialogue && state.room) {
         snapshot.body = state.room->description;
         snapshot.rich_text =
             core::parse_rich_text(state.room->description_markup == core::TextMarkup::ActiveText

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/message_realization.hpp"
 
 #include <chrono>
 #include <compare>
@@ -256,6 +257,42 @@ struct SceneFrame {
     std::optional<DialogueHandoffState> dialogue_handoff;
     std::optional<FlowFrameId> preserved_dialogue_caller;
 };
+enum class DialogueWindowEntryKind : std::uint8_t {
+    Line,
+    Choice,
+};
+
+struct DialogueWindowEntry {
+    std::uint64_t sequence;
+    DialogueWindowEntryKind kind;
+    DialogueId record_id;
+    std::string item_id;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key;
+    std::optional<CharacterId> speaker;
+    TextMarkup markup = TextMarkup::Plain;
+    std::string raw_text;
+    std::optional<CapturedMessageOccurrence> localized_message;
+    std::string presentation_mode = "adv";
+    PersistableValue::Object meta;
+};
+
+struct DialogueWindow {
+    std::uint64_t next_sequence = 1;
+    std::vector<DialogueWindowEntry> entries = {};
+    // Replaced entries are presentation-only and never part of a save.
+    std::optional<DialogueWindowEntry> previous_line = std::nullopt;
+
+    void clear() noexcept;
+    void retain(DialogueWindowEntry entry, compiled::DialogueWindowPolicy policy,
+                std::size_t max_entries, bool clear_first = false);
+};
+
+[[nodiscard]] compiled::DialogueWindowPresentation
+resolve_dialogue_window_presentation(const compiled::DialogueWindowPresentation& dialogue,
+                                     const compiled::DialogueWindowPresentation& block,
+                                     const compiled::DialogueWindowPresentation& line = {});
+
 struct DialogueFrame {
     FlowFrameId frame_id;
     DialogueId dialogue;
@@ -264,6 +301,7 @@ struct DialogueFrame {
     std::vector<DialogueMediaSlotRuntimeState> media_slots;
     ReturnDestination destination;
     std::vector<CommandResultBinding> command_results;
+    DialogueWindow window = {};
 };
 struct InteractionFrame {
     FlowFrameId frame_id;
@@ -289,6 +327,8 @@ struct RoomTransitionFrame {
 using FlowFrame = std::variant<SceneFrame, DialogueFrame, InteractionFrame, RoomTransitionFrame>;
 using FlowStack = std::vector<FlowFrame>;
 
+// The foreground Dialogue, or the Dialogue explicitly preserved by its child Scene.
+[[nodiscard]] const DialogueFrame* presented_dialogue_frame(const FlowStack& stack) noexcept;
 [[nodiscard]] const FlowFrameId& flow_frame_id(const FlowFrame& frame) noexcept;
 [[nodiscard]] const ReturnDestination& flow_return_destination(const FlowFrame& frame) noexcept;
 [[nodiscard]] FlowFramePosition flow_frame_position(const FlowFrame& frame);

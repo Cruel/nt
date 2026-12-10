@@ -105,6 +105,11 @@ foreach(_source IN LISTS _NOVELTEA_TOOLING_RUNTIME_SOURCES)
                 "-include${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp")
     endif()
 endforeach()
+if(MSVC)
+    # The protocol is also compiled here, outside the engine's source-property scope.
+    set_property(SOURCE "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
+        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
 set_target_properties(noveltea_tooling_native PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_content

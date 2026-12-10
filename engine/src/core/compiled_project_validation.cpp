@@ -1,6 +1,7 @@
 #include "compiled_project_validation.hpp"
 
 #include "noveltea/core/data_asset.hpp"
+#include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -5607,10 +5608,43 @@ private:
 
     void validate_dialogues()
     {
+        const auto& shape = m_input.settings.dialogue_line_meta_shape;
+        if (shape && (shape->type != LayoutStateShapeType::Object || shape->nullable ||
+                      !layout_state_shape_valid(*shape)))
+            error("compiled_project.invalid_dialogue_meta_shape",
+                  "Dialogue Line Meta Shape must be a valid non-nullable object shape.",
+                  "/settings/dialogueLineMetaShape");
         for (std::size_t dialogue_index = 0; dialogue_index < m_input.dialogues.size();
              ++dialogue_index) {
             const auto& value = m_input.dialogues[dialogue_index];
             const auto path = item("/definitions/dialogues", dialogue_index);
+            if (value.layout) {
+                require(m_layouts, *value.layout, "layout", path + "/layout");
+                const auto layout =
+                    std::ranges::find_if(m_input.layouts, [&](const auto& candidate) {
+                        return candidate.id == *value.layout;
+                    });
+                if (layout != m_input.layouts.end() &&
+                    (!layout->contract.inputs.empty() || !layout->contract.signals.empty() ||
+                     layout->contract.state))
+                    error("compiled_project.dialogue_layout_custom_contract",
+                          "Dialogue Layout overrides use the fixed Dialogue Layout contract.",
+                          path + "/layout");
+            }
+            if (value.max_window_entries == 0 || value.max_window_entries > 100000)
+                error("compiled_project.invalid_dialogue_window_limit",
+                      "Dialogue Window limit must be between 1 and 100000.",
+                      path + "/maxWindowEntries");
+            const auto validate_meta = [&](const DialogueWindowPresentation& block,
+                                           const DialogueWindowPresentation& line,
+                                           const std::string& meta_path) {
+                const auto merged = resolve_dialogue_window_presentation(value.window, block, line);
+                if (shape && !persistable_value_matches(*shape, PersistableValue{merged.meta}))
+                    error(
+                        "compiled_project.invalid_dialogue_meta",
+                        "Inherited Dialogue Window metadata does not match dialogueLineMetaShape.",
+                        meta_path);
+            };
             const auto validate_character_presentation =
                 [&](const CharacterId& character_id,
                     const CharacterPresentationProfileId& profile_id,
@@ -5780,6 +5814,8 @@ private:
                                                                segment_path + "/condition");
                                         using S = std::decay_t<decltype(typed)>;
                                         if constexpr (std::is_same_v<S, DialogueLineSegment>) {
+                                            validate_meta(block.window, typed.window,
+                                                          segment_path + "/meta");
                                             if (typed.speaker)
                                                 require(m_characters, *typed.speaker, "character",
                                                         segment_path + "/speaker");
@@ -5980,6 +6016,9 @@ private:
                                         }
                                     },
                                     block.segments[segment]);
+                        } else if constexpr (std::is_same_v<T, DialogueChoiceBlock>) {
+                            if (value.include_choices_in_window)
+                                validate_meta(block.window, {}, block_path + "/meta");
                         } else if constexpr (std::is_same_v<T, DialogueRedirectBlock>) {
                             if (!blocks.contains(block.target_block_id))
                                 error("compiled_project.unresolved_nested_reference",

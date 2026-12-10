@@ -10,7 +10,7 @@ settings:
   distributionNotices: []
   ui:
     systemLayouts:
-      game-hud: {$ref: {collection: layouts, id: nvl}}
+      dialogue: {$ref: {collection: layouts, id: nvl}}
   inventory:
     defaultLayout: null
   interaction:

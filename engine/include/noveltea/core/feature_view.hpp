@@ -60,6 +60,14 @@ struct DialogueView {
     std::vector<StageSlot> stage_slots;
     std::vector<MediaSlot> media_slots;
     std::size_t reveal_page = 0;
+    struct WindowEntry {
+        DialogueWindowEntry entry;
+        std::string text;
+        bool is_current = false;
+    };
+    std::vector<WindowEntry> window_entries = {};
+    std::optional<WindowEntry> previous_line = std::nullopt;
+    std::string presentation_mode = "adv";
 };
 
 struct RoomPlacementView {
