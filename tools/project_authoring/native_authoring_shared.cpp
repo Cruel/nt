@@ -1632,6 +1632,106 @@ Json focused_room_property_value(const Json& project, const std::string& collect
     return missing;
 }
 
+Json lower_focused_controller_queries(const Json& project)
+{
+    Json queries{{"variables", Json::array()},
+                 {"definitions", Json::array()},
+                 {"properties", Json::array()},
+                 {"interactableLocations", Json::array()},
+                 {"characterLocations", Json::array()}};
+    for (const auto& [id, record] : object(project, "variables").items()) {
+        const auto& data = record.at("data");
+        if (data.at("type") != "message")
+            queries["variables"].push_back(
+                {{"id", id}, {"type", data.at("type")}, {"value", data.at("value")}});
+    }
+    const auto append_properties = [&](const std::string& kind, const std::string& id,
+                                       const auto& values) {
+        for (const auto& [property, value] : values) {
+            Json result{{"kind", "missing"}};
+            if (value && (value->is_null() || value->is_boolean() || value->is_number() ||
+                          value->is_string()))
+                result = {{"kind", "value"}, {"value", *value}};
+            queries["properties"].push_back({{"ownerKind", kind},
+                                             {"ownerId", id},
+                                             {"propertyId", property},
+                                             {"result", std::move(result)}});
+        }
+    };
+    for (const auto* family : {"rooms", "characters", "interactables", "scenes", "dialogues",
+                               "verbs", "interactions", "maps"}) {
+        for (const auto& [id, record] : object(project, family).items()) {
+            const std::string collection(family);
+            Json name = optional(record.at("data"), "displayName");
+            if (collection == "rooms" || collection == "characters" ||
+                collection == "interactables") {
+                try {
+                    Json inherited;
+                    const auto kind = collection.substr(0, collection.size() - 1);
+                    const auto effective = effective_record(project, kind, record, &inherited);
+                    name = optional(effective.at("data"), "displayName");
+                    if (kind != "interactable") {
+                        std::map<std::string, std::optional<Json>> values;
+                        for (const auto& property :
+                             trait_properties(project, array(effective, "traits"), kind))
+                            values[property.id] = property.has_default
+                                                      ? std::optional{property.default_value}
+                                                      : std::nullopt;
+                        for (const auto& property : inherited)
+                            if (property.contains("defaultValue"))
+                                values[string(property, "id")] = property.at("defaultValue");
+                            else
+                                values.try_emplace(string(property, "id"), std::nullopt);
+                        for (const auto& property : array(record, "localProperties"))
+                            if (property.contains("value"))
+                                values[string(property, "id")] = property.at("value");
+                            else
+                                values.try_emplace(string(property, "id"), std::nullopt);
+                        append_properties(kind, id, values);
+                    }
+                    if (kind == "character")
+                        queries["characterLocations"].push_back(
+                            {{"characterId", id},
+                             {"location",
+                              location(
+                                  effective.at("data").at("initialWorldState").at("location"))}});
+                } catch (const std::exception&) {
+                    // Unresolvable query-only configuration does not admit
+                    // entity state or invalidate an unrelated focused Stage.
+                    continue;
+                }
+            }
+            queries["definitions"].push_back(
+                {{"collection", collection},
+                 {"id", id},
+                 {"displayName", name.is_string() ? name : Json(nullptr)}});
+        }
+    }
+    for (const auto& [id, instance] : object(project, "interactableInstances").items()) {
+        try {
+            const auto definition =
+                object(instance.at("definition"), "$ref").at("id").get<std::string>();
+            if (!object(project, "interactables").contains(definition))
+                continue;
+            const auto properties = effective_instance_properties(
+                project, instance, effective_definition_properties(project, definition));
+            std::map<std::string, std::optional<Json>> values;
+            for (const auto& property : properties)
+                values[property.id] =
+                    property.has_default ? std::optional{property.default_value} : std::nullopt;
+            for (const auto& property : array(instance, "localProperties"))
+                if (property.contains("value"))
+                    values[string(property, "id")] = property.at("value");
+            append_properties("interactable", id, values);
+            queries["interactableLocations"].push_back(
+                {{"interactableId", id}, {"location", location(instance.at("location"))}});
+        } catch (const std::exception&) {
+            continue;
+        }
+    }
+    return queries;
+}
+
 Json lower_focused_layout_resources(const Json& project, const NativeMessageProjection& messages)
 {
     return layouts(project, messages);

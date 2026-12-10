@@ -562,13 +562,18 @@ data:
         {
             Fixture controller_fixture(argv[1]);
             const auto controller_root = controller_fixture.directory / "project";
+            fs::create_directories(controller_root / "records/variables");
+            std::ofstream(controller_root / "records/variables/preview-count.yaml")
+                << "id: preview-count\nlabel: Preview Count\ndata:\n  type: integer\n  value: 7\n";
             const auto controller_session =
                 authoring::ProjectSession::open_editor(controller_root, error);
             require(controller_session != nullptr, error);
             const auto edit = controller_session->patch(
                 controller_session->working_revision(),
                 {{authoring::RoomPatch::Operation::Add, "/stages/layered/data/nodes/0/controller",
-                  R"({"script":{"$ref":{"collection":"scripts","id":"bootstrap"}},"fixedStepMs":10})"}});
+                  R"({"script":{"$ref":{"collection":"scripts","id":"bootstrap"}},"fixedStepMs":10})"},
+                 {authoring::RoomPatch::Operation::Replace, "/rooms/hall-pan/localProperties",
+                  R"([{"id":"locked","type":"boolean","nullable":false,"value":true}])"}});
             require(edit.accepted && edit.snapshot.valid,
                     "Working Stage Controller attachment was rejected: " + edit.error);
             const auto admitted = controller_session->prepare_focused_working(
@@ -589,6 +594,29 @@ data:
                         decoded.value().controllers->catalog.graph.has_value(),
                     "Controller catalog did not decode into a validated dependency graph.");
             const auto& catalog = decoded.value().controllers->catalog;
+            const auto& queries = decoded.value().controllers->queries;
+            require(std::ranges::any_of(queries.variables,
+                                        [](const auto& value) {
+                                            return value.id == "preview-count" &&
+                                                   value.value == core::editor::TypedFocusedScalar{
+                                                                      std::int64_t{7}};
+                                        }),
+                    "Detached Controller cannot query unreferenced Global Properties.");
+            require(std::ranges::any_of(queries.properties,
+                                        [](const auto& value) {
+                                            return value.identity.owner_kind == "room" &&
+                                                   value.identity.owner_id == "hall-pan" &&
+                                                   value.identity.property_id == "locked" &&
+                                                   !value.missing &&
+                                                   value.value ==
+                                                       core::editor::TypedFocusedScalar{true};
+                                        }),
+                    "Detached Controller omitted an unsaved Room Property.");
+            require(!admitted.owners.contains("rooms/hall-pan") &&
+                        !admitted.owners.contains("stages/layered-pan") &&
+                        admitted.source_revisions.contains("records/rooms/hall-pan.yaml") &&
+                        admitted.source_revisions.contains("records/variables/preview-count.yaml"),
+                    "Controller query state did not retain its independent source fence.");
             const auto script = std::ranges::find_if(catalog.scripts, [](const auto& script) {
                 return script.id.text() == "bootstrap";
             });
@@ -610,6 +638,16 @@ data:
             require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
                     "Controller preview admitted an unknown Global Property type.");
             malformed = data;
+            malformed["controllerResources"]["properties"].push_back(
+                malformed["controllerResources"]["properties"].front());
+            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                    "Controller preview admitted a duplicate Property identity.");
+            malformed = data;
+            malformed["controllerResources"]["characterLocations"].push_back(
+                {{"characterId", "guide"}, {"location", {{"kind", "unknown"}}}});
+            require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
+                    "Controller preview admitted a malformed Character location.");
+            malformed = data;
             malformed["controllerResources"]["bootstrap"] = "bootstrap";
             require(!core::editor::decode_editor_stage_preview_document_text(malformed.dump()),
                     "Controller preview admitted bootstrap execution authority.");
@@ -620,6 +658,29 @@ data:
             require(neutral.prepared &&
                         !neutral.prepared->request_wire.at("data").contains("controllerResources"),
                     "Static rendering received live Controller execution authority.");
+            const auto saved = controller_session->save_owners(
+                controller_session->working_revision(), {"stages/layered", "rooms/hall-pan"}, false,
+                authoring::TransactionDecision::KeepComments);
+            require(saved.accepted, "Native Controller Save failed: " + saved.error);
+            const auto reopened = authoring::ProjectSession::open_editor(controller_root, error);
+            require(reopened != nullptr, error);
+            const auto inspected = reopened->inspect_record("stages/layered");
+            require(inspected.accepted, inspected.error);
+            const auto reopened_stage = reopened->record_snapshot("stages/layered");
+            require(reopened_stage && reopened_stage->valid && !reopened_stage->dirty,
+                    "Saved Controller Stage could not be reopened cleanly.");
+            const auto reopened_admission = reopened->prepare_focused_working(
+                reopened->working_revision(), "stage", "layered", "", {}, true);
+            require(reopened_admission.accepted, reopened_admission.error);
+            const auto reopened_dir = controller_fixture.directory / "reopened";
+            fs::create_directory(reopened_dir);
+            const auto reopened_candidate =
+                cli::prepare_focused_stage(reopened_admission, controller_root, reopened_dir, live);
+            require(reopened_candidate.prepared.has_value(),
+                    "Saved Controller Stage did not prepare after reopening.");
+            require(reopened_candidate.prepared->request_wire.at("data").at(
+                        "controllerResources") == data.at("controllerResources"),
+                    "Saved and working Controller query/resource projections diverged.");
         }
         {
             const auto interactive_dir = fixture.directory / "interactive";

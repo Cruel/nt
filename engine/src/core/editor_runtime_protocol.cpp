@@ -3033,7 +3033,8 @@ std::optional<TypedFocusedControllerResources> decode_focused_controller_resourc
     const std::string path = "/controllerResources";
     if (!decoder.object(value, path,
                         {"assets", "scripts", "layouts", "materialInterfaces", "variables",
-                         "definitions", "namedCursors"}))
+                         "definitions", "properties", "interactableLocations", "characterLocations",
+                         "namedCursors"}))
         return std::nullopt;
     TypedFocusedControllerResources result;
     auto& catalog = result.catalog;
@@ -3163,6 +3164,114 @@ std::optional<TypedFocusedControllerResources> decode_focused_controller_resourc
     } else
         decoder.error(wire::k_code_type, "Expected preview definition array.",
                       path + "/definitions");
+    const auto read_queries = [&](std::string_view field, const auto& read_entry) {
+        const auto* entries = decoder.member(value, field, path);
+        const auto p = wire::pointer_child(path, field);
+        if (!entries || !entries->is_array() || entries->size() > limits.max_items_per_array) {
+            decoder.error(wire::k_code_type, "Expected bounded preview query array.", p);
+            return;
+        }
+        for (std::size_t i = 0; i < entries->size(); ++i)
+            read_entry((*entries)[i], wire::pointer_index(p, i));
+    };
+    std::set<std::tuple<std::string, std::string, std::string>> property_ids;
+    read_queries("properties", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"ownerKind", "ownerId", "propertyId", "result"}))
+            return;
+        const auto* kind = decoder.member(item, "ownerKind", p);
+        const auto* owner = decoder.member(item, "ownerId", p);
+        const auto* property = decoder.member(item, "propertyId", p);
+        const auto* raw = decoder.member(item, "result", p);
+        auto owner_kind = kind ? decoder.string(*kind, p + "/ownerKind") : std::nullopt;
+        auto owner_id = owner ? decoder.string(*owner, p + "/ownerId") : std::nullopt;
+        auto property_id =
+            property ? decoder.id<PropertyId>(*property, p + "/propertyId") : std::nullopt;
+        if (!owner_kind || !owner_id || !property_id || !raw)
+            return;
+        if (!raw->is_object()) {
+            decoder.error(wire::k_code_type, "Expected preview Property result object.",
+                          p + "/result");
+            return;
+        }
+        const bool valid_owner =
+            (*owner_kind == "room" && RoomId::create(*owner_id)) ||
+            (*owner_kind == "character" && CharacterId::create(*owner_id)) ||
+            (*owner_kind == "interactable" && InteractableInstanceId::create(*owner_id));
+        if (!valid_owner ||
+            !property_ids.emplace(*owner_kind, *owner_id, property_id->text()).second) {
+            decoder.error(wire::k_code_type, "Invalid or duplicate preview Property owner.", p);
+            return;
+        }
+        TypedFocusedRoomQueryState::Property entry{
+            .identity = {*owner_kind, *owner_id, property_id->text()},
+            .missing = false,
+            .value = {}};
+        const auto* result_kind = decoder.member(*raw, "kind", p + "/result");
+        if (result_kind && *result_kind == "missing") {
+            decoder.object(*raw, p + "/result", {"kind"});
+            entry.missing = true;
+        } else if (result_kind && *result_kind == "value") {
+            decoder.object(*raw, p + "/result", {"kind", "value"});
+            const auto* raw_value = decoder.member(*raw, "value", p + "/result");
+            auto scalar = raw_value
+                              ? wire::decode_runtime_value(decoder, *raw_value, p + "/result/value")
+                              : std::nullopt;
+            if (!scalar || std::holds_alternative<MessageRef>(*scalar)) {
+                decoder.error(wire::k_code_type, "Expected scalar preview Property.", p);
+                return;
+            }
+            entry.value = std::visit(
+                [](const auto& v) -> TypedFocusedScalar {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, MessageRef>)
+                        return std::monostate{};
+                    else
+                        return v;
+                },
+                *scalar);
+        } else {
+            decoder.error(wire::k_code_type, "Unknown preview Property result.", p);
+            return;
+        }
+        result.queries.properties.push_back(std::move(entry));
+    });
+    std::set<InteractableInstanceId> interactable_ids;
+    read_queries("interactableLocations", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"interactableId", "location"}))
+            return;
+        const auto* id = decoder.member(item, "interactableId", p);
+        const auto* raw = decoder.member(item, "location", p);
+        auto identity =
+            id ? decoder.id<InteractableInstanceId>(*id, p + "/interactableId") : std::nullopt;
+        auto location = raw ? wire::decode_location(decoder, *raw, p + "/location") : std::nullopt;
+        if (!identity || !location)
+            return;
+        if (!interactable_ids.insert(*identity).second) {
+            decoder.error(wire::k_code_duplicate, "Duplicate preview Interactable location.", p);
+            return;
+        }
+        result.queries.interactable_locations.push_back({identity->text(), std::move(*location)});
+    });
+    std::set<CharacterId> character_ids;
+    read_queries("characterLocations", [&](const auto& item, const auto& p) {
+        if (!decoder.object(item, p, {"characterId", "location"}))
+            return;
+        const auto* id = decoder.member(item, "characterId", p);
+        const auto* raw = decoder.member(item, "location", p);
+        auto identity = id ? decoder.id<CharacterId>(*id, p + "/characterId") : std::nullopt;
+        auto location = raw ? wire::decode_location(decoder, *raw, p + "/location") : std::nullopt;
+        if (!identity || !location)
+            return;
+        if (!character_ids.insert(*identity).second ||
+            std::holds_alternative<compiled::InventoryLocation>(*location)) {
+            decoder.error(wire::k_code_type, "Invalid or duplicate preview Character location.", p);
+            return;
+        }
+        compiled::CharacterInitialWorldLocation decoded = compiled::UnplacedLocation{};
+        if (const auto* room = std::get_if<compiled::RoomLocation>(&*location))
+            decoded = *room;
+        result.queries.character_locations.push_back({identity->text(), std::move(decoded)});
+    });
     if (!catalog.definitions) {
         decoder.error(wire::k_code_missing, "Controller preview requires spatial definitions.",
                       path);

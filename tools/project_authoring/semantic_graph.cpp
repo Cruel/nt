@@ -3651,6 +3651,69 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 project.insert_or_assign(family, Json::object());
             project[family].insert_or_assign(record_id, std::move(record));
         }
+        // Detached Controllers can compute query IDs at runtime. Admit the
+        // initial authored query world separately from the render closure:
+        // no query-only entity contributes its scripts, Stages or assets.
+        std::set<std::string> controller_query_paths;
+        if (interactive_editor && (subject == "stage" || subject == "composition")) {
+            const auto has_controller = [](const auto& self, const Json& value) -> bool {
+                if (value.is_object()) {
+                    if (value.contains("controller") && !value.at("controller").is_null())
+                        return true;
+                    for (const auto& field : value.object_range())
+                        if (self(self, field.value()))
+                            return true;
+                } else if (value.is_array()) {
+                    for (const auto& child : value.array_range())
+                        if (self(self, child))
+                            return true;
+                }
+                return false;
+            };
+            if ((project.contains("stages") &&
+                 has_controller(has_controller, project.at("stages"))) ||
+                (project.contains("compositions") &&
+                 has_controller(has_controller, project.at("compositions")))) {
+                Json queries = Json::object();
+                if (project.contains("interactableInstances"))
+                    queries.insert_or_assign("interactableInstances",
+                                             project.at("interactableInstances"));
+                std::string query_error;
+                if (const auto traits = normalized_record("traits", query_error)) {
+                    queries.insert_or_assign("traits", *traits);
+                    if (paths.insert("traits.yaml").second)
+                        controller_query_paths.insert("traits.yaml");
+                }
+                const auto add_query = [&](const std::string& owner) {
+                    const auto slash = owner.find('/');
+                    if (slash == owner.npos || deleted_records_.contains(owner))
+                        return;
+                    const auto family = owner.substr(0, slash);
+                    if (family != "rooms" && family != "characters" && family != "interactables" &&
+                        family != "archetypes" && family != "variables" && family != "scenes" &&
+                        family != "dialogues" && family != "verbs" && family != "interactions" &&
+                        family != "maps")
+                        return;
+                    std::string ignored;
+                    const auto record = normalized_record(owner, ignored);
+                    if (!record)
+                        return; // An invalid unrelated record is not query authority.
+                    if (!queries.contains(family))
+                        queries.insert_or_assign(family, Json::object());
+                    const auto record_id = owner.substr(slash + 1);
+                    queries[family].insert_or_assign(record_id, *record);
+                    const auto path = "records/" + owner + ".yaml";
+                    if (paths.insert(path).second)
+                        controller_query_paths.insert(path);
+                };
+                for (const auto& [owner, _] : validation_records_)
+                    add_query(owner);
+                for (const auto& [owner, _] : records_)
+                    if (!validation_records_.contains(owner))
+                        add_query(owner);
+                project.insert_or_assign("focusedControllerQueryProject", std::move(queries));
+            }
+        }
         // Physical dependencies are already attributed by the graph's source
         // ownership table. Include localization inputs and the shader include
         // inventory when Materials are admitted (the shader compiler owns
@@ -3685,7 +3748,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
         for (const auto& incomplete : proof.incomplete_owners) {
             if (incomplete == "project" ||
                 (result.owners.contains(incomplete) && !query_records.contains(incomplete)) ||
-                identity_owners.contains(incomplete) || paths.contains(incomplete))
+                identity_owners.contains(incomplete) ||
+                (paths.contains(incomplete) && !controller_query_paths.contains(incomplete)))
                 return reject("Incomplete focused dependency: " + incomplete);
             if (const auto found = text_source_owners_.find(incomplete);
                 found != text_source_owners_.end())
@@ -3700,7 +3764,10 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     return focused_query_diagnostic(
                         std::string_view(diagnostic.path).substr(prefix.size()));
             }
-            if (paths.contains(diagnostic.source_path) || paths.contains(diagnostic.path) ||
+            if ((paths.contains(diagnostic.source_path) &&
+                 !controller_query_paths.contains(diagnostic.source_path)) ||
+                (paths.contains(diagnostic.path) &&
+                 !controller_query_paths.contains(diagnostic.path)) ||
                 within(diagnostic.path, "/typography") ||
                 within(diagnostic.path, "/settings/display") ||
                 within(diagnostic.path, "/settings/accessibility"))

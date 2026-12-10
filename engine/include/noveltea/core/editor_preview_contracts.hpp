@@ -248,10 +248,15 @@ struct TypedFocusedRoomQueryState {
         std::string interactable_id;
         compiled::InteractableLocation location = compiled::UnplacedLocation{};
     };
+    struct CharacterLocation {
+        std::string character_id;
+        compiled::CharacterInitialWorldLocation location = compiled::UnplacedLocation{};
+    };
     std::vector<Variable> variables;
     std::vector<Property> properties;
     std::vector<Definition> definitions;
     std::vector<InteractableLocation> interactable_locations;
+    std::vector<CharacterLocation> character_locations{};
 };
 
 struct TypedFocusedCondition {

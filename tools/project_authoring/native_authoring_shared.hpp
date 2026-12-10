@@ -28,6 +28,9 @@ lower_shared_authoring_project(const nlohmann::json& admitted_project,
                                                          const std::string& collection,
                                                          const std::string& id,
                                                          const std::string& property_id);
+// Initial scalar gameplay query evidence only. Never lower Flow programs or
+// presentation resources belonging to the queried entities.
+[[nodiscard]] nlohmann::json lower_focused_controller_queries(const nlohmann::json& project);
 [[nodiscard]] nlohmann::json lower_subject_selector(const nlohmann::json& selector);
 [[nodiscard]] nlohmann::json
 lower_spatial_authoring_project(const nlohmann::json& project,

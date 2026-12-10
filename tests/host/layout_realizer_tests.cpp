@@ -2223,7 +2223,17 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                     "digits":["0","1","2","3","4","5","6","7","8","9"]}}],"catalogs":[]},
             "controllerResources":{"assets":[],"scripts":[],"layouts":[],"materialInterfaces":[],
                 "variables":[{"id":"count","type":"integer","value":7}],
-                "definitions":[],"namedCursors":[]}
+                "definitions":[{"collection":"rooms","id":"hall","displayName":"Hall"},
+                               {"collection":"characters","id":"guide","displayName":"Guide"}],
+                "properties":[{"ownerKind":"room","ownerId":"hall","propertyId":"locked",
+                               "result":{"kind":"value","value":true}},
+                              {"ownerKind":"interactable","ownerId":"key","propertyId":"weight",
+                               "result":{"kind":"value","value":3}}],
+                "interactableLocations":[{"interactableId":"key","location":{"kind":"room",
+                    "room":{"kind":"room","id":"hall"}}}],
+                "characterLocations":[{"characterId":"guide","location":{"kind":"room",
+                    "room":{"kind":"room","id":"hall"}}}],
+                "namedCursors":[]}
         })json");
         canvas["environment"] = environment;
         canvas["shaderMaterials"] = nlohmann::json{{"schema", "noveltea.shader-materials"},
@@ -2237,6 +2247,13 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                         assert(inputs.count == 7 and ctx.inputs.count == 7)
                         assert(Game.prop('count') == 7)
                         assert(not Game.set_prop('count', 99))
+                        local room = assert(noveltea.project.room('hall'))
+                        assert(room:prop('locked') == true)
+                        assert(not room:set_prop('locked', false))
+                        assert(room:prop('locked') == true)
+                        assert(noveltea.properties.get('interactable', 'key', 'weight') == 3)
+                        assert(noveltea.interactables.location('key').kind == 'room')
+                        assert(noveltea.characters.location('guide').kind == 'room')
                         assert(ctx:root():set_position(3, 0, 0))
                         assert(not ctx:root():commit_transform())
                         local child = assert(ctx:spawn_node())

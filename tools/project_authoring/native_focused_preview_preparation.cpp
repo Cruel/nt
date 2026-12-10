@@ -489,6 +489,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         if (snapshot.inline_stage_origin)
             source_identity["inlineStageIdentity"] = options.id;
         const auto source_revision = digest(source_identity.dump());
+        // The private query world is source evidence, not part of the
+        // authored presentation/resource compilation closure.
+        auto controller_query_project =
+            project.value("focusedControllerQueryProject", Json::object());
+        project.erase("focusedControllerQueryProject");
         const auto& settings = project.at("settings");
         const auto& display = settings.at("display");
         const auto& reference =
@@ -928,25 +933,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                         !text_style && options.hotspot_focus.is_null() &&
                                         contains_controller(contains_controller, spatial);
         if (controller_preview) {
-            Json variables = Json::array();
-            const auto variable_records = project.value("variables", Json::object());
-            for (const auto& [id, record] : variable_records.items()) {
-                const auto& variable = record.at("data");
-                if (variable.at("type") != "message")
-                    variables.push_back({{"id", id},
-                                         {"type", variable.at("type")},
-                                         {"value", variable.at("value")}});
-            }
-            Json definitions = Json::array();
-            for (const auto* collection : {"rooms", "scenes", "dialogues", "characters",
-                                           "interactables", "verbs", "interactions", "maps"}) {
-                const auto records = project.value(collection, Json::object());
-                for (const auto& [id, record] : records.items())
-                    definitions.push_back(
-                        {{"collection", collection},
-                         {"id", id},
-                         {"displayName", record.at("data").value("displayName", Json(nullptr))}});
-            }
+            const auto queries = lower_focused_controller_queries(
+                controller_query_project.empty() ? project : controller_query_project);
             Json cursor_names = Json::array();
             for (const auto& cursor : settings.at("cursors").at("named"))
                 cursor_names.push_back(cursor.at("id"));
@@ -955,8 +943,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 {"scripts", resources.at("scripts")},
                 {"layouts", layouts},
                 {"materialInterfaces", lower_focused_material_interfaces(presentation_project)},
-                {"variables", std::move(variables)},
-                {"definitions", std::move(definitions)},
+                {"variables", queries.at("variables")},
+                {"definitions", queries.at("definitions")},
+                {"properties", queries.at("properties")},
+                {"interactableLocations", queries.at("interactableLocations")},
+                {"characterLocations", queries.at("characterLocations")},
                 {"namedCursors", std::move(cursor_names)}};
         }
         if (interactive) {

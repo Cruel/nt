@@ -620,8 +620,14 @@ public:
     }
 
     core::Result<core::CharacterWorldLocation, core::Diagnostics>
-    character_location(const core::CharacterId&) const override
+    character_location(const core::CharacterId& character) const override
     {
+        const auto found = std::ranges::find(
+            m_state.character_locations, character.text(),
+            &core::editor::TypedFocusedRoomQueryState::CharacterLocation::character_id);
+        if (found != m_state.character_locations.end())
+            return core::Result<core::CharacterWorldLocation, core::Diagnostics>::success(
+                found->location);
         return core::Result<core::CharacterWorldLocation, core::Diagnostics>::failure(
             unadmitted("Character location query"));
     }
@@ -3210,6 +3216,10 @@ bool FocusedPreviewPresenter::set_controller_mode(
             admission.variable_ids.push_back(variable.id);
         for (const auto& definition : queries.definitions)
             admission.definitions.push_back({definition.collection, definition.id});
+        for (const auto& property : queries.properties)
+            admission.properties.push_back(property.identity);
+        for (const auto& location : queries.interactable_locations)
+            admission.interactable_location_ids.push_back(location.interactable_id);
         m_controller_queries =
             std::make_shared<FocusedRoomQueryProvider>(admission, queries, *generation);
         m_controller_host = std::move(host);
