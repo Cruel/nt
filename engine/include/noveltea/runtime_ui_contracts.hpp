@@ -62,6 +62,7 @@ struct RuntimeUiEventResult {
     bool consumed = false;
     bool wants_pointer = false;
     bool wants_keyboard = false;
+    bool scrollable_pointer_target = false;
     std::vector<core::RuntimeInputMessage> runtime_inputs;
     std::vector<core::RuntimeShellCommand> shell_commands;
     std::vector<std::string> routed_layout_surface_documents = {};

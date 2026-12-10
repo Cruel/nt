@@ -147,6 +147,10 @@ public:
     [[nodiscard]] bool process_event(const SDL_Event& event,
                                      const VisibleDocumentPredicate& has_visible_document,
                                      const LayoutEventDispatch& dispatch_layout_event);
+    [[nodiscard]] bool last_event_scrollable_pointer_target() const noexcept
+    {
+        return m_last_event_scrollable_pointer_target;
+    }
     void resize(const PresentationMetrics& presentation);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_environment(const PresentationMetrics& presentation,
@@ -291,6 +295,7 @@ private:
     std::optional<Vec2> m_reference_pointer;
     std::uint64_t m_next_cursor_source_id = 1;
     bool m_pointer_inside = false;
+    bool m_last_event_scrollable_pointer_target = false;
     bool m_headless_render = false;
     bool m_perf_logging = false;
     bool m_benchmark_timing = false;

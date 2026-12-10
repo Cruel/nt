@@ -33,6 +33,25 @@ focus/window/touch cancellation, presentation replacement, reset, preview pause,
 world hover/press/capture state before any runtime work is submitted. Focused authoring previews keep
 this controller disabled.
 
+The semantic action routing seam accepts an explicit host action context (Hide UI, Shell, modal
+Stage Activity, VN, or Exploration), current player settings, action catalog, and context
+generation. Devtools retains first refusal, followed by unhide, Shell, modal cancel/Back,
+RuntimeUI and scroll ownership, VN actions, then Controller actions. System Back is a separate
+normalized event rather than a remappable Escape token. A semantic key claim owns its physical
+press/release sequence across context changes; held actions are released once when the context,
+binding overrides, or generation changes, and cancellation does not create a fresh press in the
+new context. Synchronize at publication/frame boundaries even when no new input arrives.
+Touch actions are decided only on release after the entire single-finger sequence remains
+unclaimed; scroll ownership is determined at the initial RmlUi hit, and multi-touch Devtools
+capture cancels the pending gesture. Touch-generated compatibility mouse events cannot emit a
+second gameplay action. Gesture classification uses logical host pixels (12-pixel tap radius,
+48-pixel minimum swipe, dominant axis at least 1.25 times the other axis).
+
+This seam is independently testable through `HostInputRouteResult::input_actions`; live
+consumers must provide the committed action context and apply its typed output, including
+release events. The inactive context retains existing focused-preview and runtime behavior
+until the remaining Input Action integration is installed.
+
 ## Layout realization
 
 `layout_realization_contracts.hpp` keeps logical mounted Layout state in the existing presentation

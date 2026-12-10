@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace noveltea::host {
@@ -162,6 +163,70 @@ void append_invalid_presentation_diagnostic(HostInputRouteResult& result)
              "Pointer input could not be projected because presentation metrics are unavailable"});
 }
 
+core::InputActionContext action_context(HostActionMode mode)
+{
+    using C = core::InputActionContext;
+    switch (mode) {
+    case HostActionMode::Shell:
+        return C::Shell;
+    case HostActionMode::ModalActivity:
+        return C::Modal;
+    case HostActionMode::VN:
+        return C::VN;
+    case HostActionMode::Exploration:
+        return C::Controller;
+    default:
+        return C::None;
+    }
+}
+
+const core::InputActionDefinition* matching_action(const HostActionRoutingContext& context,
+                                                   core::DesktopInputBinding token,
+                                                   core::InputActionContext tier)
+{
+    if (!context.settings)
+        return nullptr;
+    const auto* key = std::get_if<ControllerKey>(&token);
+    for (const auto& action : context.catalog) {
+        if (!core::input_action_contexts_overlap(action.contexts, tier))
+            continue;
+        const auto binding =
+            core::effective_input_binding(*context.settings, context.catalog, action.id);
+        if (key && *key >= ControllerKey::GamepadSouth) {
+            if (std::ranges::find(*binding.gamepad, *key) != binding.gamepad->end())
+                return &action;
+        } else if (std::ranges::find(*binding.keyboard, token) != binding.keyboard->end()) {
+            return &action;
+        }
+    }
+    return nullptr;
+}
+
+const core::InputActionDefinition* matching_action(const HostActionRoutingContext& context,
+                                                   core::DesktopInputBinding token)
+{
+    if (const auto* action = matching_action(context, token, action_context(context.mode)))
+        return action;
+    if (context.mode == HostActionMode::VN)
+        return matching_action(context, token, core::InputActionContext::Controller);
+    return nullptr;
+}
+
+bool has_touch_actions(const HostActionRoutingContext& context)
+{
+    return context.mode == HostActionMode::HiddenUi ||
+           (context.mode == HostActionMode::VN && context.settings &&
+            context.settings->preferences().touch_gestures_enabled);
+}
+
+void consume_semantic_action(HostInputRouteResult& result)
+{
+    result.disposition = HostInputDisposition::Consumed;
+    result.route_diagnostics.gameplay_admitted = false;
+    result.route_diagnostics.controller_input_admitted = false;
+    result.route_diagnostics.block_reason = HostGameplayInputBlockReason::SemanticAction;
+}
+
 } // namespace
 
 NormalizedHostEvent normalize_host_event(const SDL_Event& event,
@@ -231,7 +296,10 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
             normalized.key = NormalizedHostKey::Escape;
         else if (event.key.key == SDLK_F10)
             normalized.key = NormalizedHostKey::F10;
+        else if (event.key.key == SDLK_AC_BACK)
+            normalized.key = NormalizedHostKey::SystemBack;
         normalized.scancode = static_cast<std::int32_t>(event.key.scancode);
+        normalized.input_device = event.key.which;
         normalized.repeat = event.key.repeat;
         normalized.shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
         break;
@@ -239,6 +307,7 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
     case SDL_EVENT_GAMEPAD_BUTTON_UP:
         // The standard East/Back gamepad action shares Escape's shell-stack routing.
         normalized.controller_key = gamepad_controller_key(event.gbutton.button);
+        normalized.input_device = event.gbutton.which;
         if (normalized.controller_key != ControllerKey::Unknown) {
             normalized.kind = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
                                   ? NormalizedHostEventKind::KeyDown
@@ -252,6 +321,7 @@ NormalizedHostEvent normalize_host_event(const SDL_Event& event,
         // state at the midpoint; the controller router handles edge deduplication.
         if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ||
             event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+            normalized.input_device = event.gaxis.which;
             normalized.controller_key = event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER
                                             ? ControllerKey::GamepadL2
                                             : ControllerKey::GamepadR2;
@@ -293,6 +363,29 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                             const HostInputConsumers& consumers)
 {
     HostInputRouteResult result;
+    const bool hidden_preview = context.mode == HostInputMode::Preview && !context.preview_visible;
+    const auto actions = hidden_preview ? HostActionRoutingContext{} : context.actions;
+    const bool semantic_active = actions.mode != HostActionMode::Inactive;
+    result.input_actions = synchronize_actions(actions);
+    result.route_diagnostics.gameplay_event = is_gameplay_event(event.kind);
+    result.route_diagnostics.governing_layout = context.layout_admission.governing_instance;
+    result.route_diagnostics.governing_layout_mode = context.layout_admission.governing_mode;
+    const bool lost_input = event.kind == NormalizedHostEventKind::FocusLost ||
+                            event.kind == NormalizedHostEventKind::WindowMinimized ||
+                            event.kind == NormalizedHostEventKind::EnteredBackground ||
+                            event.kind == NormalizedHostEventKind::QuitRequested;
+    if (lost_input) {
+        release_actions(result.input_actions);
+        m_action_keys.clear();
+        m_action_touch.reset();
+        m_action_touches.clear();
+        m_action_touch_owned = false;
+        m_unhide_mouse_buttons.clear();
+    }
+    const PhysicalActionKey physical_key{event.controller_key, event.scancode, event.input_device};
+    bool new_press = false;
+    if (semantic_active && event.kind == NormalizedHostEventKind::KeyDown)
+        new_press = m_action_keys.try_emplace(physical_key).second && !event.repeat;
 
     switch (event.kind) {
     case NormalizedHostEventKind::QuitRequested:
@@ -322,7 +415,6 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         break;
     }
 
-    const bool hidden_preview = context.mode == HostInputMode::Preview && !context.preview_visible;
     const bool suppress_hidden_interaction = hidden_preview && is_interactive_event(event.kind);
     if (!context.devtools_enabled || !context.devtools_touch_gestures || hidden_preview ||
         event.kind == NormalizedHostEventKind::FocusLost ||
@@ -336,6 +428,8 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     }
     if (context.devtools_enabled && context.devtools_touch_gestures && !hidden_preview &&
         route_devtools_touch(event, result)) {
+        release_actions(result.input_actions);
+        (void)route_action_touch(event, actions, true, result);
         result.disposition = HostInputDisposition::Consumed;
         result.route_diagnostics.gameplay_event = is_gameplay_event(event.kind);
         result.route_diagnostics.block_reason = HostGameplayInputBlockReason::DevtoolsShortcut;
@@ -350,17 +444,79 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                        event.key == NormalizedHostKey::F10 && !event.repeat;
 
     if (native_debug_shortcut) {
+        release_actions(result.input_actions);
+        m_action_touch.reset();
         if (event.shift)
             result.tooling_actions.emplace_back(ResetNativeDebugUiRectToolingAction{});
         else
             result.tooling_actions.emplace_back(ToggleNativeDebugUiToolingAction{});
         result.disposition = HostInputDisposition::Consumed;
     }
+    if (semantic_active &&
+        (event.kind == NormalizedHostEventKind::KeyDown ||
+         event.kind == NormalizedHostEventKind::KeyUp) &&
+        (event.key == NormalizedHostKey::F10 || event.controller_key == ControllerKey::F10)) {
+        if (event.kind == NormalizedHostEventKind::KeyUp)
+            m_action_keys.erase(physical_key);
+        result.disposition = HostInputDisposition::Consumed;
+        result.route_diagnostics.block_reason = HostGameplayInputBlockReason::DevtoolsShortcut;
+        return result;
+    }
 
     if (!native_debug_shortcut && !suppress_hidden_interaction && context.devtools_enabled &&
         consumers.debug) {
         result.route_diagnostics.debug_processed = true;
         result.debug_result = consumers.debug();
+    }
+
+    if (result.debug_result.consumed) {
+        release_actions(result.input_actions);
+        m_action_touch.reset();
+    }
+    if (event.kind == NormalizedHostEventKind::KeyUp) {
+        if (const auto it = m_action_keys.find(physical_key); it != m_action_keys.end()) {
+            auto state = std::move(it->second);
+            m_action_keys.erase(it);
+            if (state.held && !std::ranges::any_of(m_action_keys, [&](const auto& entry) {
+                    return entry.second.held == state.held;
+                })) {
+                state.held->pressed = false;
+                result.input_actions.push_back(std::move(*state.held));
+            }
+            if (state.claimed) {
+                consume_semantic_action(result);
+                return result;
+            }
+        }
+    }
+    if (event.kind == NormalizedHostEventKind::KeyDown) {
+        const auto it = m_action_keys.find(physical_key);
+        if (it != m_action_keys.end() && it->second.claimed) {
+            consume_semantic_action(result);
+            return result;
+        }
+    }
+    if (event.kind == NormalizedHostEventKind::MouseButtonUp &&
+        m_unhide_mouse_buttons.erase(event.mouse_button) != 0) {
+        consume_semantic_action(result);
+        return result;
+    }
+    if (semantic_active && !native_debug_shortcut && !result.debug_result.consumed) {
+        if (event.touch_generated_mouse ||
+            route_action_key(event, actions, new_press, true, result)) {
+            consume_semantic_action(result);
+            return result;
+        }
+        if (actions.mode == HostActionMode::HiddenUi) {
+            if (event.kind == NormalizedHostEventKind::MouseButtonDown &&
+                m_unhide_mouse_buttons.insert(event.mouse_button).second)
+                result.input_actions.push_back({"hide_ui", true, actions.mode});
+            (void)route_action_touch(event, actions, false, result);
+            if (is_interactive_event(event.kind)) {
+                consume_semantic_action(result);
+                return result;
+            }
+        }
     }
     if (!native_debug_shortcut && !suppress_hidden_interaction && !result.debug_result.consumed &&
         consumers.runtime_ui) {
@@ -371,10 +527,6 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                 RuntimeShellCommandToolingAction{.command = command});
         }
     }
-
-    result.route_diagnostics.gameplay_event = is_gameplay_event(event.kind);
-    result.route_diagnostics.governing_layout = context.layout_admission.governing_instance;
-    result.route_diagnostics.governing_layout_mode = context.layout_admission.governing_mode;
 
     std::optional<Vec2> projected_pointer;
     if (event.has_host_position && !suppress_hidden_interaction)
@@ -408,7 +560,41 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                                        .valid = m_pointer_valid};
     }
 
-    if (result.route_diagnostics.gameplay_event) {
+    const bool ui_claimed = result.runtime_ui_result.consumed ||
+                            result.runtime_ui_result.scrollable_pointer_target ||
+                            !result.runtime_ui_result.runtime_inputs.empty() ||
+                            !result.runtime_ui_result.shell_commands.empty();
+    const bool action_blocked = hidden_preview || native_debug_shortcut ||
+                                result.debug_result.consumed || ui_claimed ||
+                                (event.has_host_position && !projected_pointer) ||
+                                context.layout_admission.gameplay ==
+                                    presentation::GameplayInputDisposition::BlockedByLayout;
+    const bool touch_owned = route_action_touch(
+        event, actions,
+        action_blocked || result.runtime_ui_result.wants_pointer || context.effective_pause.paused,
+        result);
+    bool semantic_claimed = touch_owned;
+    if (semantic_active && !action_blocked) {
+        const bool controller_context = actions.mode == HostActionMode::ModalActivity ||
+                                        actions.mode == HostActionMode::Exploration;
+        if ((!context.effective_pause.paused || controller_context) &&
+            !result.runtime_ui_result.wants_keyboard &&
+            route_action_key(event, actions, new_press, false, result))
+            semantic_claimed = true;
+        if (!context.effective_pause.paused && event.kind == NormalizedHostEventKind::MouseWheel &&
+            event.wheel_y != 0.0f) {
+            const auto token = event.wheel_y > 0.0f ? core::DesktopWheelBinding::Up
+                                                    : core::DesktopWheelBinding::Down;
+            if (const auto* action = matching_action(actions, token)) {
+                result.input_actions.push_back({action->id, true, actions.mode});
+                semantic_claimed = true;
+            }
+        }
+    }
+
+    if (semantic_claimed) {
+        consume_semantic_action(result);
+    } else if (result.route_diagnostics.gameplay_event) {
         auto& diagnostics = result.route_diagnostics;
         if (hidden_preview) {
             diagnostics.block_reason = HostGameplayInputBlockReason::HiddenPreview;
@@ -416,12 +602,13 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             diagnostics.block_reason = HostGameplayInputBlockReason::DevtoolsShortcut;
         } else if (result.debug_result.consumed) {
             diagnostics.block_reason = HostGameplayInputBlockReason::DebugOverlay;
-        } else if (result.runtime_ui_result.consumed) {
+        } else if (result.runtime_ui_result.consumed || (semantic_active && ui_claimed)) {
             diagnostics.block_reason = HostGameplayInputBlockReason::RuntimeUi;
         } else if (is_pointer_event(event.kind) && event.has_host_position && !projected_pointer) {
             diagnostics.block_reason = HostGameplayInputBlockReason::OutsidePresentation;
-        } else if (context.layout_admission.gameplay ==
-                   presentation::GameplayInputDisposition::BlockedByLayout) {
+        } else if (actions.mode == HostActionMode::Shell ||
+                   context.layout_admission.gameplay ==
+                       presentation::GameplayInputDisposition::BlockedByLayout) {
             diagnostics.block_reason = HostGameplayInputBlockReason::MountedLayout;
         } else if (context.effective_pause.paused) {
             diagnostics.block_reason = HostGameplayInputBlockReason::EffectivePause;
@@ -442,7 +629,8 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
             result.disposition = HostInputDisposition::Consumed;
         } else if ((event.kind == NormalizedHostEventKind::MouseButtonDown &&
                     event.mouse_button == SDL_BUTTON_LEFT) ||
-                   event.kind == NormalizedHostEventKind::TouchDown) {
+                   (event.kind == NormalizedHostEventKind::TouchDown &&
+                    actions.mode != HostActionMode::VN)) {
             // A primary gameplay press first gets a chance to complete the current skippable
             // presentation. The engine only consumes it when an operation is actually active.
             result.tooling_actions.emplace_back(FastForwardPresentationToolingAction{});
@@ -468,8 +656,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         result.disposition = HostInputDisposition::Consumed;
     }
 
-    if (!hidden_preview && event.kind == NormalizedHostEventKind::KeyDown &&
-        event.key == NormalizedHostKey::Escape && !event.repeat && !result.debug_result.consumed) {
+    if (!semantic_active && !hidden_preview && event.kind == NormalizedHostEventKind::KeyDown &&
+        (event.key == NormalizedHostKey::Escape || event.key == NormalizedHostKey::SystemBack) &&
+        !event.repeat && !result.debug_result.consumed) {
         result.tooling_actions.emplace_back(RouteSystemEscapeAction{});
         if (context.escape_dismissal)
             result.tooling_actions.emplace_back(
@@ -485,6 +674,140 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
     }
 
     return result;
+}
+
+void HostInputRouter::release_actions(std::vector<HostInputActionEvent>& events)
+{
+    for (auto& [key, state] : m_action_keys) {
+        if (!state.held)
+            continue;
+        auto released = std::move(*state.held);
+        state.held.reset();
+        released.pressed = false;
+        if (std::ranges::find(events, released) == events.end())
+            events.push_back(std::move(released));
+    }
+}
+
+std::vector<HostInputActionEvent>
+HostInputRouter::synchronize_actions(const HostActionRoutingContext& context)
+{
+    std::vector<HostInputActionEvent> events;
+    static const core::InputBindingOverrides no_bindings;
+    const auto& bindings =
+        context.settings ? context.settings->preferences().input_bindings : no_bindings;
+    const bool touch_enabled = has_touch_actions(context);
+    if (context.mode != m_action_mode || context.generation != m_action_generation ||
+        bindings != m_action_bindings || touch_enabled != m_touch_actions_enabled) {
+        release_actions(events);
+        m_action_touch.reset();
+        m_action_mode = context.mode;
+        m_action_generation = context.generation;
+        m_action_bindings = bindings;
+        m_touch_actions_enabled = touch_enabled;
+    }
+    return events;
+}
+
+bool HostInputRouter::route_action_key(const NormalizedHostEvent& event,
+                                       const HostActionRoutingContext& context, bool new_press,
+                                       bool priority, HostInputRouteResult& result)
+{
+    if (event.kind != NormalizedHostEventKind::KeyDown)
+        return false;
+    std::string_view id;
+    if (context.mode == HostActionMode::HiddenUi)
+        id = "hide_ui";
+    else if (event.key == NormalizedHostKey::SystemBack)
+        id = context.mode == HostActionMode::Shell || context.mode == HostActionMode::ModalActivity
+                 ? "cancel"
+                 : "pause_menu";
+    else if (event.controller_key != ControllerKey::Unknown) {
+        if (const auto* action = matching_action(context, event.controller_key))
+            id = action->id;
+    }
+    const bool priority_action = context.mode == HostActionMode::HiddenUi ||
+                                 event.key == NormalizedHostKey::SystemBack ||
+                                 context.mode == HostActionMode::Shell ||
+                                 (context.mode == HostActionMode::ModalActivity && id == "cancel");
+    if (id.empty() || priority != priority_action)
+        return false;
+    const PhysicalActionKey physical_key{event.controller_key, event.scancode, event.input_device};
+    auto& state = m_action_keys.at(physical_key);
+    // An unclaimed key from the previous context cannot become a new press.
+    if (!new_press)
+        return false;
+    const HostInputActionEvent pressed{std::string(id), true, context.mode};
+    if (!std::ranges::any_of(m_action_keys,
+                             [&](const auto& entry) { return entry.second.held == pressed; }))
+        result.input_actions.push_back(pressed);
+    state.claimed = true;
+    state.held = pressed;
+    return true;
+}
+
+bool HostInputRouter::route_action_touch(const NormalizedHostEvent& event,
+                                         const HostActionRoutingContext& context, bool blocked,
+                                         HostInputRouteResult& result)
+{
+    using Kind = NormalizedHostEventKind;
+    if (event.kind == Kind::TouchDown) {
+        if (context.mode == HostActionMode::Inactive && !m_action_touch_owned)
+            return false;
+        if (!m_action_touches.insert(event.touch_id).second)
+            return m_action_touch_owned;
+        if (m_action_touches.size() == 1) {
+            m_action_touch_owned = has_touch_actions(context);
+            if (m_action_touch_owned && !blocked && event.has_host_position)
+                m_action_touch = ActionTouch{event.host_position};
+        } else {
+            m_action_touch.reset();
+        }
+        return m_action_touch_owned;
+    }
+    if (event.kind != Kind::TouchUp && event.kind != Kind::TouchCanceled &&
+        event.kind != Kind::TouchMotion)
+        return false;
+    if (!m_action_touches.contains(event.touch_id))
+        return false;
+    const bool owned = m_action_touch_owned;
+    if (blocked || !event.has_host_position || event.kind == Kind::TouchCanceled)
+        m_action_touch.reset();
+    if (m_action_touch) {
+        const float dx = event.host_position.x - m_action_touch->start.x;
+        const float dy = event.host_position.y - m_action_touch->start.y;
+        const float distance_squared = dx * dx + dy * dy;
+        m_action_touch->maximum_distance_squared =
+            std::max(distance_squared, m_action_touch->maximum_distance_squared);
+        if (event.kind == Kind::TouchUp) {
+            constexpr float tap_radius = 12.0f;
+            constexpr float swipe_distance = 48.0f;
+            constexpr float dominance = 1.25f;
+            const bool tap = m_action_touch->maximum_distance_squared <= tap_radius * tap_radius;
+            std::string_view id;
+            if (context.mode == HostActionMode::HiddenUi && tap)
+                id = "hide_ui";
+            else if (context.mode == HostActionMode::VN && tap)
+                id = "continue";
+            else if (context.mode == HostActionMode::VN && std::abs(dx) >= swipe_distance &&
+                     std::abs(dx) >= dominance * std::abs(dy))
+                id = dx < 0 ? "rollback" : "rollforward";
+            else if (context.mode == HostActionMode::VN && std::abs(dy) >= swipe_distance &&
+                     std::abs(dy) >= dominance * std::abs(dx))
+                id = dy < 0 ? "hide_ui" : "text_log";
+            if (!id.empty())
+                result.input_actions.push_back({std::string(id), true, context.mode});
+            m_action_touch.reset();
+        }
+    }
+    if (event.kind == Kind::TouchUp || event.kind == Kind::TouchCanceled) {
+        m_action_touches.erase(event.touch_id);
+        if (m_action_touches.empty()) {
+            m_action_touch_owned = false;
+            m_action_touch.reset();
+        }
+    }
+    return owned;
 }
 
 bool HostInputRouter::advance_devtools_touch_hold(std::uint64_t now_ms) noexcept
@@ -566,6 +889,15 @@ bool HostInputRouter::route_devtools_touch(const NormalizedHostEvent& event,
 
 void HostInputRouter::reset() noexcept
 {
+    m_action_mode = HostActionMode::Inactive;
+    m_action_generation = 0;
+    m_action_bindings.clear();
+    m_touch_actions_enabled = false;
+    m_action_keys.clear();
+    m_unhide_mouse_buttons.clear();
+    m_action_touches.clear();
+    m_action_touch.reset();
+    m_action_touch_owned = false;
     m_gesture_touches.clear();
     m_gesture_captured = false;
     m_gesture_eligible = false;

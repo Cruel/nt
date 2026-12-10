@@ -239,6 +239,8 @@ const char* input_block_reason_name(host::HostGameplayInputBlockReason reason) n
         return "mounted-layout";
     case Reason::EffectivePause:
         return "effective-pause";
+    case Reason::SemanticAction:
+        return "semantic-action";
     }
     return "none";
 }
@@ -3354,6 +3356,7 @@ void Engine::Impl::handle_events()
                          .consumed = processed.consumed,
                          .wants_pointer = processed.wants_pointer,
                          .wants_keyboard = processed.wants_keyboard,
+                         .scrollable_pointer_target = processed.scrollable_pointer_target,
                          .runtime_inputs = std::move(processed.runtime_inputs),
                          .shell_commands = std::move(processed.shell_commands)};
                  }});
@@ -4686,6 +4689,7 @@ void Engine::Impl::settle_layout_surface_pointer()
                      .consumed = result.consumed,
                      .wants_pointer = result.wants_pointer,
                      .wants_keyboard = result.wants_keyboard,
+                     .scrollable_pointer_target = result.scrollable_pointer_target,
                      .runtime_inputs = std::move(result.runtime_inputs),
                      .shell_commands = std::move(result.shell_commands)};
              }});

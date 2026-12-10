@@ -118,6 +118,20 @@ bool RmlUiHost::dispatch_transformed_event(const SDL_Event& event,
                 transformed = project_pointer_event_to_context(event, *reference_pointer, transform,
                                                                it->metrics);
             }
+            // RmlUi retains the scroll container selected at touch-down, even if
+            // a subsequent move or release reports an unconsumed event.
+            if (transformed.type == SDL_EVENT_FINGER_DOWN ||
+                transformed.type == SDL_EVENT_MOUSE_WHEEL) {
+                const auto dimensions = it->context->GetDimensions();
+                const Rml::Vector2f position =
+                    transformed.type == SDL_EVENT_FINGER_DOWN
+                        ? Rml::Vector2f{transformed.tfinger.x * float(dimensions.x),
+                                        transformed.tfinger.y * float(dimensions.y)}
+                        : Rml::Vector2f{transformed.wheel.mouse_x, transformed.wheel.mouse_y};
+                auto* target = it->context->GetElementAtPoint(position);
+                if (target && target->GetClosestScrollableContainer())
+                    m_last_event_scrollable_pointer_target = true;
+            }
             Rml::Context* previous_cursor_context = m_active_cursor_context;
             m_active_cursor_context = it->context;
             const bool result = process_sdl_event(*it->context, m_window, transformed);
@@ -164,6 +178,7 @@ bool RmlUiHost::process_event(const SDL_Event& event,
                               const VisibleDocumentPredicate& has_visible_document,
                               const LayoutEventDispatch& dispatch_layout_event)
 {
+    m_last_event_scrollable_pointer_target = false;
     if (m_contexts.empty())
         return false;
 

@@ -2934,6 +2934,7 @@ RuntimeUiEventResult RuntimeUI::process_event(const SDL_Event& event)
     result.consumed = m_last_event_consumed;
     result.wants_pointer = wants_pointer_input();
     result.wants_keyboard = wants_keyboard_input();
+    result.scrollable_pointer_target = m_state->host->last_event_scrollable_pointer_target();
     return result;
 }
 
