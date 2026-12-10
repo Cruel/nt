@@ -35,6 +35,8 @@ std::optional<StageInputController::Selection> StageInputController::pick(Vec2 p
             std::ranges::find(stage.nodes, hit->node, &core::MountedStageNode::occurrence);
         if (node == stage.nodes.end())
             continue;
+        if (node->transient)
+            return std::nullopt; // Controller-local hit, never a gameplay target.
         if (stage.space == core::StageSpace::Canvas2D) {
             const auto* owner = std::get_if<core::CurrentRoomPresentationOwner>(&stage.key.owner);
             if (!snapshot || snapshot->mode != core::PresentationRuntimeMode::Room ||

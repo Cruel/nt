@@ -340,6 +340,51 @@ TEST_CASE("runtime audio adapter executes typed playback and completes exact pen
     CHECK(failed.error().code == "runtime_audio.asset_unavailable");
 }
 
+TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks and bounded voices")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-voice").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    const auto a = core::StageOccurrenceId::from_number(1);
+    const auto b = core::StageOccurrenceId::from_number(2);
+    using Clock = core::LayoutClockDomain;
+
+    for (std::size_t i = 0; i < RuntimeAudioAdapter::max_controller_voices; ++i)
+        REQUIRE(adapter.play_controller_sfx(a, asset, Clock::Gameplay, 0.5, -0.25));
+    const auto over = adapter.play_controller_sfx(a, asset, Clock::Gameplay, 1, 0);
+    REQUIRE_FALSE(over);
+    CHECK(over.error().code == "stage.sfx_voice_limit");
+    REQUIRE(adapter.play_controller_sfx(b, asset, Clock::UnscaledPresentation, 1, 0));
+    REQUIRE(fake->active_voice_count() == RuntimeAudioAdapter::max_controller_voices + 1);
+    const auto unscaled_voice = fake->next_voice - 1;
+    adapter.set_gameplay_paused(true);
+    CHECK(fake->paused_voices.at(1));
+    CHECK_FALSE(fake->paused_voices.at(unscaled_voice));
+    CHECK(adapter.take_completions().empty());
+    CHECK(adapter.take_terminations().empty());
+    adapter.retire_controller(a);
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(unscaled_voice));
+    resolver.bind(asset, "project:/assets/audio/not-resident.ogg");
+    auto missing = adapter.play_controller_sfx(b, asset, Clock::UnscaledPresentation, 1, 0);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().code == "stage.sfx_asset_unavailable");
+    CHECK_FALSE(adapter.causal_preparation_pending());
+    adapter.reset();
+    CHECK(fake->active_voice_count() == 0);
+    CHECK(adapter.take_completions().empty());
+    CHECK(adapter.take_terminations().empty());
+}
+
 TEST_CASE("runtime audio play operations overlap by default and channel stop ends all instances")
 {
     const auto project = load_project();

@@ -13,6 +13,7 @@
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/stage_transition.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -1176,6 +1177,111 @@ TEST_CASE("World Stage admission retains the projected output, picking and textu
     CHECK(std::get<WorldMeshBatch>(resized.pass.content).commands.front().texture.handle == 17);
     const auto& predecessor = *backend.frame(first)->outputs.front().world;
     CHECK(std::get<WorldMeshBatch>(predecessor.pass.content).commands.front().texture.handle == 7);
+}
+
+TEST_CASE("Stage Controller transient admission publishes render and picking together",
+          "[spatial][stage-backend][controller-transients]")
+{
+    const bool world = GENERATE(false, true);
+    FakeWorldResources resources;
+    resources.add_texture("spawn-image", 7, 16, 16);
+    std::uint64_t generation = 0;
+    auto allocate = [&](Rect viewport) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(++generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend backend(resources, allocate, allocate);
+    const auto stage_id = id<StageId>("spawn-stage");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    if (world)
+        camera.attachments.emplace_back(Camera{Perspective3D{60, 1, 20}});
+    else
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode owner{.id = id<StageNodeId>("owner")};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               world ? StageSpace::World3D : StageSpace::Canvas2D,
+                                               {camera, owner},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& base = occurrences.snapshot();
+    const auto owner_id = base.stages.front().nodes[1].occurrence;
+    const auto revision = PresentationSnapshotRevision::from_number(1);
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(base), revision, {100, 100}));
+    bool reject = false;
+    script::StageControllerTransientForest forest([&](const StageSnapshot& candidate) {
+        const auto admitted = backend.reconcile(
+            std::make_shared<const StageSnapshot>(candidate), revision, {100, 100},
+            [&](const RealizedStageFrame&) {
+                return reject
+                           ? Result<void, Diagnostics>::failure({{.code = "test.transient_rejected",
+                                                                  .message = "Rejected geometry"}})
+                           : Result<void, Diagnostics>::success();
+            });
+        return admitted ? Result<void, Diagnostics>::success()
+                        : Result<void, Diagnostics>::failure(admitted.error());
+    });
+    StageNode root{.id = id<StageNodeId>("spawn")};
+    if (world) {
+        root.transform.position = {0, 0, -4};
+        root.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane,
+                                           .texture = id<AssetId>("spawn-image"),
+                                           .size = {2, 2, 1}});
+        root.attachments.emplace_back(
+            InputRegion{.id = id<InputRegionId>("hit"), .shape = Rect{-1, -1, 2, 2}});
+    } else {
+        root.attachments.emplace_back(core::Visual{
+            .source = compiled::ImageVisual{id<AssetId>("spawn-image")}, .bounds = {0, 0, 40, 40}});
+        root.attachments.emplace_back(
+            InputRegion{.id = id<InputRegionId>("hit"), .shape = Rect{0, 0, 40, 40}});
+    }
+    REQUIRE_FALSE(backend.pick(world ? Vec2{50, 50} : Vec2{20, 20}));
+    auto spawned = forest.spawn(definitions, base, owner_id, owner_id, root, 2);
+    REQUIRE(spawned);
+    StageControllerSample sample;
+    sample.transform.position = world ? Vec3{0.25f, 0, 0} : Vec3{5, 0, 0};
+    backend.set_controller_samples({{owner_id, sample}});
+    backend.realize({});
+    const auto target = world ? Vec2{50, 50} : Vec2{20, 20};
+    const auto hit = backend.pick(target);
+    REQUIRE(hit);
+    CHECK(hit->node == spawned.value());
+    const auto committed_generation = backend.generation();
+    const auto committed = backend.frame();
+    REQUIRE(committed);
+    REQUIRE(committed->sprites.size() == 1);
+    const auto lease = committed->sprites.begin()->second.displayed_lease;
+    REQUIRE(lease);
+    CHECK((*lease)->handle == 7);
+    reject = true;
+    auto rejected = forest.spawn(definitions, base, owner_id, owner_id, root, 2);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "test.transient_rejected");
+    CHECK(backend.frame() == committed);
+    CHECK(backend.generation() == committed_generation);
+    CHECK(backend.pick(target)->node == spawned.value());
+    CHECK(&**backend.frame()->sprites.begin()->second.displayed_lease == &**lease);
+    CHECK_FALSE(forest.destroy(base, owner_id, spawned.value()));
+    CHECK(backend.frame() == committed);
+    reject = false;
+    REQUIRE(forest.destroy(base, owner_id, spawned.value()));
+    CHECK(forest.empty());
+    CHECK_FALSE(backend.pick(target));
+    CHECK(backend.frame()->sprites.empty());
+    CHECK(occurrences.snapshot().stages.front().nodes.size() == 2);
+    CHECK(backend.frame()->ambient_samples.eval.controllers.contains(owner_id));
+    // A rollback may restore an identical canonical snapshot. The old
+    // disposable transform must not be retained by the unchanged-frame fast path.
+    backend.set_controller_samples({});
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(base), revision, {100, 100}));
+    CHECK(backend.frame()->ambient_samples.eval.controllers.empty());
 }
 
 TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",

@@ -1132,6 +1132,7 @@ void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) no
          (!m_state.flow_stack().empty() &&
           std::holds_alternative<core::RoomTransitionFrame>(m_state.flow_stack().back())));
     if (m_pending_presentation_source_state) {
+        ++m_presentation_rollback_serial;
         auto preserved_flow =
             preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
         m_state = std::move(*m_pending_presentation_source_state);
@@ -1155,6 +1156,7 @@ void RuntimeExecutor::rollback_room_precommit() noexcept
 {
     if (!m_room_precommit_state)
         return;
+    ++m_presentation_rollback_serial;
     m_state = std::move(*m_room_precommit_state);
     m_room_precommit_state.reset();
     m_controller_room_precommit = false;

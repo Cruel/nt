@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_messages.hpp"
@@ -9,10 +10,44 @@
 #include <memory>
 #include <functional>
 #include <string_view>
+#include <utility>
 
 namespace noveltea::script {
 
 using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControllerSample>;
+using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
+    core::StageOccurrenceId, const core::AssetId&, core::LayoutClockDomain, double, double)>;
+using ControllerSfxRetire = std::function<void(core::StageOccurrenceId)>;
+
+// One forest per presentation-side controller host. A successful admission is the
+// only operation allowed to change the live forest or its aggregate accounting.
+class StageControllerTransientForest final {
+public:
+    using Admission =
+        std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>;
+    explicit StageControllerTransientForest(Admission admit) : m_admit(std::move(admit)) {}
+    [[nodiscard]] bool empty() const noexcept { return m_owned.empty(); }
+    [[nodiscard]] core::StageSnapshot compose(const core::StageSnapshot& base) const;
+    [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId owner,
+                                                        core::StageOccurrenceId id) const;
+    [[nodiscard]] core::Result<core::StageOccurrenceId, core::Diagnostics>
+    spawn(const core::SpatialDefinitions& definitions, const core::StageSnapshot& base,
+          core::StageOccurrenceId owner, core::StageOccurrenceId parent, core::StageNode root,
+          std::size_t owner_limit);
+    [[nodiscard]] core::Result<void, core::Diagnostics> destroy(const core::StageSnapshot& base,
+                                                                core::StageOccurrenceId owner,
+                                                                core::StageOccurrenceId id);
+    void retire(core::StageOccurrenceId owner) noexcept { m_owned.erase(owner); }
+    // Only committed base publications may retire orphaned parent subtrees.
+    void prune(const core::StageSnapshot& base);
+
+private:
+    [[nodiscard]] core::StageSnapshot
+    compose_without(const core::StageSnapshot& base,
+                    const std::set<core::StageOccurrenceId>& excluded) const;
+    std::map<core::StageOccurrenceId, core::StageTransientSubtree> m_owned;
+    Admission m_admit;
+};
 
 // Owned by the mounted controller; Lua handles retain this state rather than
 // borrowing StageSnapshot node addresses. All borrowed data is callback-scoped.
@@ -20,8 +55,12 @@ class StageControllerContext final {
 public:
     explicit StageControllerContext(
         core::StageOccurrenceId owner, const core::CompiledProject* project = nullptr,
-        std::function<bool(const core::AssetId&)> cursor_image_ready = {})
-        : m_owner(owner), m_project(project), m_cursor_image_ready(std::move(cursor_image_ready))
+        std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+        std::shared_ptr<StageControllerTransientForest> transients = {}, ControllerSfx sfx = {},
+        ControllerSfxRetire retire_sfx = {})
+        : m_owner(owner), m_project(project), m_cursor_image_ready(std::move(cursor_image_ready)),
+          m_transients(std::move(transients)), m_sfx(std::move(sfx)),
+          m_retire_sfx(std::move(retire_sfx))
     {
     }
 
@@ -47,6 +86,17 @@ public:
     [[nodiscard]] const ControllerSamples& samples() const noexcept { return m_writes; }
     [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId id) const;
     [[nodiscard]] const core::MountedStageNode* node(std::string_view path) const;
+    [[nodiscard]] const core::MountedStageNode* node(core::StageOccurrenceId root,
+                                                     std::string_view path) const;
+    [[nodiscard]] core::Result<core::StageOccurrenceId, core::Diagnostics>
+    spawn(core::StageNode root, std::span<const core::FeatureDependency> resources,
+          std::optional<core::StageOccurrenceId> parent = std::nullopt);
+    [[nodiscard]] core::Result<void, core::Diagnostics> destroy(core::StageOccurrenceId id);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    play_sfx(const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,
+             double pan);
+    void report_rejection(core::Diagnostics diagnostics);
+    [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
     [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
     [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;
     [[nodiscard]] bool write(core::StageOccurrenceId id, const core::TransformOverride& value);
@@ -87,6 +137,14 @@ public:
     void clear_input() noexcept;
     [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
     void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }
+    void set_pointer_target(std::optional<core::StageOccurrenceId> target) noexcept
+    {
+        m_pointer_target = target;
+    }
+    [[nodiscard]] const core::MountedStageNode* pointer_target() const
+    {
+        return m_pointer_target ? resolve(*m_pointer_target) : nullptr;
+    }
     [[nodiscard]] bool is_down(core::StageControllerKey key) const noexcept;
     [[nodiscard]] std::optional<Vec2> pointer() const noexcept;
 
@@ -104,6 +162,7 @@ private:
         return std::nullopt;
     }
     core::StageOccurrenceId m_owner;
+    bool m_retired = false;
     const core::CompiledProject* m_project;
     const core::StageSnapshot* m_snapshot = nullptr;
     const core::StageEvaluationSamples* m_base_samples = nullptr;
@@ -114,8 +173,13 @@ private:
     ControllerSamples m_writes;
     std::set<core::StageControllerKey> m_held;
     std::optional<Vec2> m_pointer;
+    std::optional<core::StageOccurrenceId> m_pointer_target;
     std::optional<core::StageControllerCursor> m_cursor;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;
+    std::shared_ptr<StageControllerTransientForest> m_transients;
+    ControllerSfx m_sfx;
+    ControllerSfxRetire m_retire_sfx;
+    core::Diagnostics m_diagnostics;
 };
 
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);

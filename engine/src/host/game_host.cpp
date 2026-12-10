@@ -1189,7 +1189,13 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
         }
     }
 #endif
-    auto runtime_result = m_running_game->session().dispatch(input);
+    auto& session = m_running_game->session();
+    const auto before_rollback = session.presentation_rollback_serial();
+    auto runtime_result = session.dispatch(input);
+    const bool discard_controllers =
+        session.presentation_rollback_serial() != before_rollback && bool(m_stage_controllers);
+    if (discard_controllers)
+        m_stage_controllers.reset();
     if (runtime_result.session_replacement_request && runtime_result.diagnostics.empty()) {
         auto replacement_input = std::move(*runtime_result.session_replacement_request);
         std::vector<script::ScriptDebugMessage> replacement_debug_messages;
@@ -1204,6 +1210,17 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
     }
 
     finalize_runtime_dispatch(runtime_result, input, stopping, false, nullptr, {});
+    if (discard_controllers && m_runtime_publication && m_runtime_publication->stages &&
+        !m_runtime_presentation.mandatory_assets_pending() &&
+        m_dependencies.controller_transient_admission) {
+        auto restored =
+            m_dependencies.controller_transient_admission(*m_runtime_publication->stages);
+        if (!restored) {
+            retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, restored.error());
+            core::append_diagnostics(runtime_result.diagnostics, std::move(restored).error());
+            runtime_result.disposition = runtime::RuntimeInputDisposition::Failed;
+        }
+    }
 #if !defined(NDEBUG)
     if (captured && runtime_result.disposition == runtime::RuntimeInputDisposition::Handled &&
         m_runtime_publication) {
@@ -1407,8 +1424,18 @@ bool GameHost::advance(GameHostAdvanceInput input)
             m_stage_controllers = std::make_unique<StageControllerHost>();
             auto initialized = m_stage_controllers->initialize(
                 m_running_game->package().project(), m_dependencies.content_assets,
-                m_dependencies.script_debug_sink, [this](const core::AssetId& asset) {
+                m_dependencies.script_debug_sink,
+                [this](const core::AssetId& asset) {
                     return m_dependencies.runtime_ui.controller_cursor_image_ready(asset);
+                },
+                m_dependencies.controller_transient_admission,
+                [this](core::StageOccurrenceId owner, const core::AssetId& asset,
+                       core::LayoutClockDomain clock, double gain, double pan) {
+                    return m_runtime_audio_adapter.play_controller_sfx(owner, asset, clock, gain,
+                                                                       pan);
+                },
+                [this](core::StageOccurrenceId owner) {
+                    m_runtime_audio_adapter.retire_controller(owner);
                 });
             if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
@@ -1460,6 +1487,12 @@ GameHost::stage_controller_samples() const noexcept
 {
     static const std::map<core::StageOccurrenceId, core::StageControllerSample> empty;
     return m_stage_controllers ? m_stage_controllers->samples() : empty;
+}
+
+std::shared_ptr<const core::StageSnapshot>
+GameHost::compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const
+{
+    return m_stage_controllers ? m_stage_controllers->compose_transients(std::move(base)) : base;
 }
 
 bool GameHost::has_stage_controller_cursor_requests() const noexcept
@@ -1621,6 +1654,11 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
         const bool settled = m_running_game->session().settle_presentation_publication(
             publication.operation, publication.admitted);
         if (!publication.admitted) {
+            // Rollback invalidates disposable state even when the restored
+            // canonical Stage retains the very same occurrence identities.
+            const bool discard_controllers = settled && bool(m_stage_controllers);
+            if (discard_controllers)
+                m_stage_controllers.reset();
             if (!settled) {
                 for (auto& fallback : publication.fallback_cancel_inputs)
                     enqueue_runtime_input(std::move(fallback));
@@ -1628,6 +1666,13 @@ bool GameHost::flush_runtime_presentation(core::Diagnostics* diagnostics)
             if (m_running_game_presentation_port && m_runtime_publication)
                 m_running_game_presentation_port->restore_snapshot(
                     m_runtime_publication->presentation);
+            if (discard_controllers && m_runtime_publication && m_runtime_publication->stages &&
+                m_dependencies.controller_transient_admission) {
+                auto restored =
+                    m_dependencies.controller_transient_admission(*m_runtime_publication->stages);
+                if (!restored)
+                    core::append_diagnostics(flushed.diagnostics, std::move(restored).error());
+            }
         }
     }
     if (!flushed.diagnostics.empty()) {
@@ -1706,7 +1751,8 @@ bool GameHost::begin_backend_reset() noexcept
     advance_backend_generation();
     m_pending_runtime_inputs.clear();
     if (m_running_game) {
-        (void)m_running_game->session().cancel_pending_presentation_publication();
+        if (m_running_game->session().cancel_pending_presentation_publication())
+            m_stage_controllers.reset();
         if (m_running_game_presentation_port && m_runtime_publication)
             m_running_game_presentation_port->restore_snapshot(m_runtime_publication->presentation);
     }
@@ -1904,6 +1950,12 @@ bool GameHost::publish_runtime_publication(const runtime::RuntimePublication& pu
     bool accepted = true;
 
     m_runtime_publication = publication;
+    if (m_stage_controllers) {
+        if (publication.stages)
+            m_stage_controllers->retire_unmounted(*publication.stages);
+        else
+            m_stage_controllers.reset();
+    }
     m_runtime_events.assign(events.begin(), events.end());
     m_runtime_observations = publication.observations;
     auto prediction_diagnostics =

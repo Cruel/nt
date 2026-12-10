@@ -3,6 +3,7 @@
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -53,6 +54,12 @@ public:
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
+    // Presentation-only playback: never requests assets or creates runtime operations.
+    static constexpr std::size_t max_controller_voices = 16;
+    [[nodiscard]] core::Result<void, core::Diagnostic>
+    play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
+                        core::LayoutClockDomain clock, double gain, double pan);
+    void retire_controller(core::StageOccurrenceId owner) noexcept;
     void cancel_owner(const core::PresentationOwner& owner) noexcept;
     void cancel_inactive_owners(std::span<const core::PresentationOwner> owners) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -65,6 +72,14 @@ public:
                    core::PresentationCancellationReason::OwnerEnded) noexcept;
 
 private:
+    struct ControllerVoice {
+        core::StageOccurrenceId owner;
+        AudioTrackId track;
+        core::LayoutClockDomain clock;
+        double gain;
+    };
+    std::vector<ControllerVoice> m_controller_voices;
+    std::uint64_t m_next_controller_voice = 1;
     struct ActiveTrack {
         core::AudioOperationId operation;
         core::compiled::AudioPurpose purpose;

@@ -998,6 +998,57 @@ TEST_CASE("Controller declarations and exact mount allowlists are validated", "[
     CHECK_FALSE(FeatureContractGraph::compile(source, resources));
 }
 
+TEST_CASE("Stage Controller transient expansion is bounded and preserves the mounted tree",
+          "[stage][controller]")
+{
+    auto source = definitions();
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const auto before = occurrences.snapshot();
+    const auto& stage = occurrences.snapshot().stages.front();
+    const auto parent = stage.nodes.front().occurrence;
+    auto composition = node("spawn");
+    composition.composition = id<CompositionId>("outer");
+
+    // Instance + nested instance + two expanded leaves, not just one authored root.
+    const auto rejected = prepare_stage_transient_subtree(source, stage, parent, composition, 3);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().front().code == "spatial.node_limit");
+    CHECK(occurrences.snapshot() == before);
+
+    const auto accepted = prepare_stage_transient_subtree(source, stage, parent, composition, 4);
+    REQUIRE(accepted);
+    const auto& nodes = accepted.value().nodes;
+    REQUIRE(nodes.size() == 4);
+    CHECK(nodes[0].parent == parent);
+    CHECK(nodes[1].parent == nodes[0].occurrence);
+    CHECK(nodes[2].parent == nodes[1].occurrence);
+    CHECK(nodes[3].parent == nodes[1].occurrence);
+    for (const auto& transient : nodes) {
+        CHECK(transient.transient);
+        CHECK_FALSE(occurrences.resolve(transient.occurrence));
+        CHECK_FALSE(occurrences.resolve(transient.key));
+    }
+    const auto again = prepare_stage_transient_subtree(source, stage, parent, composition, 4);
+    REQUIRE(again);
+    CHECK(again.value().nodes.front().occurrence != nodes.front().occurrence);
+    CHECK(again.value().nodes.front().key != nodes.front().key);
+
+    source.compositions.at(id<CompositionId>("inner"))
+        .nodes.front()
+        .attachments.emplace_back(StageControllerAttachment{id<ScriptId>("nested-controller")});
+    const auto nested = prepare_stage_transient_subtree(source, stage, parent, composition, 4);
+    REQUIRE_FALSE(nested);
+    CHECK(nested.error().front().code == "spatial.transient_controller");
+    CHECK(occurrences.snapshot() == before);
+
+    const auto stale =
+        prepare_stage_transient_subtree(source, stage, nodes.front().occurrence, node("spawn"), 1);
+    REQUIRE_FALSE(stale);
+    CHECK(stale.error().front().code == "spatial.stale_node");
+}
+
 TEST_CASE("Controller allowlists resolve resource inputs per Composition occurrence",
           "[stage][controller]")
 {

@@ -2327,6 +2327,190 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK_FALSE(host.has_stage_controller_cursor_requests());
 }
 
+TEST_CASE("Stage Controller transient input follows the live owner and pause clock")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = {{"script", {{"kind", "script"}, {"id", "gameplay"}}}};
+    nodes.push_back(
+        {{"id", "unscaled"},
+         {"controller",
+          {{"script", {{"kind", "script"}, {"id", "unscaled"}}}, {"clock", "unscaled"}}}});
+    project["stages"].push_back(nlohmann::json::parse(R"({
+      "id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"shared-camera","camera":{"projection":"canvas-2d"}},
+        {"id":"continuous-owner","controller":{
+          "script":{"kind":"script","id":"unscaled"},"clock":"unscaled"}}
+      ]})"));
+    const auto shared_mount =
+        nlohmann::json::parse(R"({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})");
+    project["roomStageMounts"]["start"].push_back(shared_mount);
+    project["roomStageMounts"]["hall"].push_back(shared_mount);
+    const auto module = R"(
+        local child, region, elapsed
+        return {
+          on_mount=function(ctx)
+            child=assert(ctx:spawn_node())
+            region=assert(ctx:spawn_input_region({parent=child,id="transient-hit",
+              bounds={x=0,y=0,width=20,height=20}}))
+            elapsed=0
+          end,
+          on_update=function(ctx,dt)
+            elapsed=elapsed+dt
+            assert(child:set_position(elapsed,0,0))
+          end,
+          on_pointer_down=function(ctx,event)
+            assert(event.region=="transient-hit" and event.node)
+            assert(event.local_position.x==5 and event.world_position.x==6)
+            assert(event.uv.x==0.25 and not event.ray_distance and not event.surface_normal)
+            assert(event.node:set_pivot(9,0,0))
+            return true
+          end,
+          on_pointer_up=function(ctx,event)
+            assert(event.node and event.region=="transient-hit")
+            assert(event.node:destroy())
+            assert(not region:position())
+            return true
+          end,
+        }
+    )";
+    for (const auto* id : {"gameplay", "unscaled"})
+        project["resources"]["scripts"].push_back(
+            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", module}}}});
+    const auto encoded = project.dump();
+    project_assets->add("transients.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    std::optional<core::StageSnapshot> admitted;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier,
+                   .controller_transient_admission = [&](const core::StageSnapshot& candidate) {
+                       admitted = candidate;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/transients.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    const auto base = host.runtime_publication()->stages;
+    REQUIRE(base);
+    const auto tick = [&](bool paused) {
+        auto frame = runtime_clock.advance(0.02, paused, false);
+        REQUIRE(frame);
+        REQUIRE(host.advance(
+            {.frame_clock = frame.value(), .effective_gameplay_pause = {.paused = paused}}));
+    };
+    tick(false);
+    REQUIRE(admitted);
+    const auto& stage = admitted->stages.front();
+    REQUIRE(stage.nodes.size() == base->stages.front().nodes.size() + 4);
+    const auto find = [&](std::string_view name) {
+        const auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return !item.transient && item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return node->occurrence;
+    };
+    const auto gameplay_owner = find("camera");
+    const auto unscaled_owner = find("unscaled");
+    const auto child_of = [&](core::StageOccurrenceId parent) {
+        const auto child = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.transient && node.parent == parent; });
+        REQUIRE(child != stage.nodes.end());
+        return child->occurrence;
+    };
+    const auto gameplay_child = child_of(gameplay_owner);
+    const auto unscaled_child = child_of(unscaled_owner);
+    const auto target = child_of(gameplay_child);
+    const auto& samples = host.stage_controller_samples();
+    REQUIRE(samples.contains(gameplay_child));
+    REQUIRE(samples.contains(unscaled_child));
+    const auto before = samples.at(gameplay_child).transform.position;
+    const auto unscaled_before = samples.at(unscaled_child).transform.position;
+    tick(true);
+    CHECK(samples.at(gameplay_child).transform.position == before);
+    CHECK(samples.at(unscaled_child).transform.position != unscaled_before);
+    tick(false);
+    CHECK(samples.at(gameplay_child).transform.position != before);
+    const core::SpatialHitResult hit{
+        target,       core::InputRegionId::create("transient-hit").value(),
+        {5, 5, 0},    {6, 5, 0},
+        std::nullopt, Vec2{0.25f, 0.25f},
+        std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10, 20},
+                              .primary = true,
+                              .admitted = true};
+    REQUIRE(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(target).transform.pivot == Vec3{9, 0, 0});
+    tick(false); // A transient target remains a valid capture across frame ticks.
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    REQUIRE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK_FALSE(samples.contains(target));
+    REQUIRE(admitted->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{slot}).accepted());
+    const auto retained = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(retained->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto shared = std::ranges::find(
+        retained->stages, core::continuous_stage_mount_key(core::StageId::create("shared").value()),
+        &core::MountedStage::key);
+    REQUIRE(shared != retained->stages.end());
+    const auto shared_child =
+        std::ranges::find_if(shared->nodes, [](const auto& node) { return node.transient; });
+    REQUIRE(shared_child != shared->nodes.end());
+    const auto shared_id = shared_child->occurrence;
+    REQUIRE(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("north-exit").value()})
+                .accepted());
+    const auto hall = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(hall->stages.size() == 1);
+    CHECK(std::ranges::any_of(hall->stages.front().nodes,
+                              [&](const auto& node) { return node.occurrence == shared_id; }));
+    CHECK(samples.contains(shared_id));
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK_FALSE(samples.contains(unscaled_child));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("south-exit").value()})
+                .accepted());
+    tick(false);
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    const auto reset = host.compose_controller_transients(host.runtime_publication()->stages);
+    CHECK(std::ranges::none_of(reset->stages.front().nodes,
+                               [](const auto& node) { return node.transient; }));
+    CHECK(host.stage_controller_samples().empty());
+}
+
 TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
           "[stage-activity]")
 {
@@ -2363,6 +2547,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
             assert(not ctx:finish('done', 99))
             assert(not ctx:cancel())
             assert(not Game.set_prop('count', 99))
+            assert(ctx:spawn_node())
             error('isolated secondary activity fault')
         end }
     )");
@@ -2372,6 +2557,8 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
                 assert(inputs.count == 7 and ctx.inputs.count == 7)
                 assert(not Game.set_prop('count', 99))
                 assert(ctx:root():set_position(3, 0, 0))
+                local child = assert(ctx:spawn_node())
+                assert(child:set_position(4, 0, 0))
             end,
             on_key_down = function(ctx, key)
                 if key == 'a' then
@@ -2463,7 +2650,10 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
                    .runtime_clock = clock,
                    .host_values = values,
                    .system_layout_host = layouts,
-                   .script_certifier = certifier});
+                   .script_certifier = certifier,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
     GameHostLoadHooks hooks;
     hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
                                  const assets::AssetManager&) {
@@ -2480,6 +2670,15 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         (void)host.advance({.frame_clock = frame.value()});
     };
     const auto count = core::PropertyId::create("count").value();
+    const auto transient_count = [&] {
+        const auto composed =
+            host.compose_controller_transients(host.runtime_publication()->stages);
+        std::size_t total = 0;
+        for (const auto& stage : composed->stages)
+            total +=
+                std::ranges::count_if(stage.nodes, [](const auto& node) { return node.transient; });
+        return total;
+    };
     const auto enter = [&](double delta) {
         for (int i = 0; i < 4; ++i) {
             tick(delta);
@@ -2488,6 +2687,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         }
         REQUIRE(host.runtime_publication()->stages->activity);
         tick(delta);
+        CHECK(transient_count() == 1);
     };
     enter(0.010);
     auto snapshot = host.runtime_publication()->stages;
@@ -2517,6 +2717,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
@@ -2529,18 +2730,21 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
     REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     restore(0.016);
     CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false, nullptr));
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{7}});
     restore(0.016);
     (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{7}});
 }
@@ -3051,10 +3255,11 @@ TEST_CASE("GameHost suspend backend reset and shutdown ordering is idempotent")
     CHECK(host.project_script_runtime() == nullptr);
 }
 
-TEST_CASE("GameHost preserves committed UI when deferred publication is canceled or fails")
+TEST_CASE("Stage Controller rollback discards disposable state while preserving committed UI")
 {
     bool reject_texture = false;
     bool cut = false;
+    bool reject_hook = false;
     SECTION("backend reset cancels a pending publication") {}
     SECTION("late destination texture failure rejects the timed candidate")
     {
@@ -3065,6 +3270,7 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         reject_texture = true;
         cut = true;
     }
+    SECTION("synchronous precommit hook failure rolls back") { reject_hook = true; }
     jobs::InlineJobExecutor executor;
     struct ExecutorShutdown {
         jobs::InlineJobExecutor& exec;
@@ -3138,6 +3344,10 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
             "assert(Game.set_prop('hook-count', 1)); "
             "assert(noveltea.presentation.set_background({owner='session', color='#123456'})) "
             "end, after_enter = function() assert(Game.set_prop('hook-count', 2)) end }"}}}});
+    if (reject_hook)
+        project["resources"]["scripts"].back()["source"]["source"] =
+            "return { before_enter = function() error('injected rollback') end, "
+            "after_enter = function() end }";
     project["definitions"]["rooms"][1]["scriptHooks"] =
         nlohmann::json::array({{{"hook", "before-enter"},
                                 {"handler",
@@ -3149,8 +3359,15 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
                                   {"export", "after_enter"}}}}});
     project["stages"] = nlohmann::json::parse(R"([
       {"id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
-        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node"}]}
+        {"id":"camera","camera":{"projection":"canvas-2d"}},{"id":"node",
+          "controller":{"script":{"kind":"script","id":"rollback-controller"}}}]}
     ])");
+    project["resources"]["scripts"].push_back(
+        {{"id", "rollback-controller"},
+         {"source",
+          {{"kind", "inline-lua"},
+           {"source", "return {on_mount=function(ctx) local child=assert(ctx:spawn_node()); "
+                      "assert(child:set_position(42,0,0)) end}"}}}});
     project["roomStageMounts"] = nlohmann::json::parse(R"({
       "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}]
@@ -3230,6 +3447,7 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         std::optional<WorldTransitionRenderState> m_render_state;
     } world_transitions;
 
+    std::optional<core::StageSnapshot> admitted_transients;
     GameHost host({.content_assets = assets,
                    .script_invocations = scripts,
                    .save_slots = saves,
@@ -3241,7 +3459,11 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
                    .system_layout_host = system_layout_host,
                    .world_transitions = &world_transitions,
                    .script_certifier = script_certifier,
-                   .diagnostic_sink = {}});
+                   .diagnostic_sink = {},
+                   .controller_transient_admission = [&](const core::StageSnapshot& snapshot) {
+                       admitted_transients = snapshot;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
 
     assets::MandatoryAssetGate gate(assets);
     GameHostLoadHooks hooks;
@@ -3272,6 +3494,17 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     }
     (void)executor.dispatch_owner_completions(1024);
     REQUIRE(host.flush_runtime_presentation());
+    const auto mount_frame = runtime_clock.advance(0.016, false, false);
+    REQUIRE(mount_frame);
+    REQUIRE(host.advance({.frame_clock = mount_frame.value(),
+                          .effective_gameplay_pause = {},
+                          .runtime_input_admitted = true}));
+    REQUIRE(admitted_transients);
+    const auto transient = std::ranges::find_if(admitted_transients->stages.front().nodes,
+                                                [](const auto& node) { return node.transient; });
+    REQUIRE(transient != admitted_transients->stages.front().nodes.end());
+    const auto transient_id = transient->occurrence;
+    REQUIRE(host.stage_controller_samples().contains(transient_id));
     REQUIRE(host.runtime_publication());
     REQUIRE(host.runtime_publication()->gameplay_ui.room);
     CHECK(host.runtime_publication()->gameplay_ui.room->room.text() == "start");
@@ -3295,6 +3528,21 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
     // The trailing AdvanceTimeInput is blocked by the pending mandatory publication.
     const auto exit_id = core::RoomExitId::create("north-exit");
     REQUIRE(exit_id);
+    if (reject_hook) {
+        const auto serial = session.presentation_rollback_serial();
+        const auto rejected = host.submit_runtime_input(core::NavigateRoomInput{exit_id.value()});
+        CHECK_FALSE(rejected.diagnostics.empty());
+        CHECK(session.presentation_rollback_serial() != serial);
+        CHECK(host.stage_controller_samples().empty());
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
+        CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
+        CHECK(session.gateway().global_property(hook_count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+        gate.clear_package_on_owner();
+        return;
+    }
     host.enqueue_runtime_input(core::RuntimeInputMessage{core::NavigateRoomInput{exit_id.value()}});
     const auto frame = runtime_clock.advance(0.016, false, false);
     REQUIRE(frame);
@@ -3325,6 +3573,11 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
         REQUIRE(host.runtime_publication());
         CHECK(host.runtime_publication()->revision == initial_revision);
         CHECK(host.runtime_publication()->presentation.stages == source_stages);
+        CHECK(host.stage_controller_samples().empty());
+        const auto restored = host.compose_controller_transients(source_stages);
+        CHECK(*restored == *source_stages);
+        REQUIRE(admitted_transients);
+        CHECK(*admitted_transients == *source_stages);
         CHECK(session.gateway().global_property(hook_count).value() ==
               core::RuntimeValue{std::int64_t{0}});
         CHECK(session.presentation_state().background_overrides().empty());
@@ -3347,6 +3600,8 @@ TEST_CASE("GameHost preserves committed UI when deferred publication is canceled
 
     REQUIRE(host.begin_backend_reset());
     REQUIRE(host.finish_backend_reset());
+    CHECK(host.stage_controller_samples().empty());
+    CHECK(*host.compose_controller_transients(source_stages) == *source_stages);
 
     REQUIRE(host.runtime_publication());
     CHECK(host.runtime_publication()->revision == initial_revision);

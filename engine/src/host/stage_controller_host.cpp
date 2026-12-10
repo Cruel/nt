@@ -89,13 +89,20 @@ std::string lua_number(float value)
 #endif
 }
 
+std::string lua_vector(Vec3 value)
+{
+    return "{x=" + lua_number(value.x) + ",y=" + lua_number(value.y) + ",z=" + lua_number(value.z) +
+           "}";
+}
+
 } // namespace
 
-core::Result<void, script::ScriptError>
-StageControllerHost::initialize(const core::CompiledProject& project,
-                                const runtime::ScriptSourcePort& sources,
-                                std::function<void(const script::ScriptDebugMessage&)> sink,
-                                std::function<bool(const core::AssetId&)> cursor_image_ready)
+core::Result<void, script::ScriptError> StageControllerHost::initialize(
+    const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
+    std::function<void(const script::ScriptDebugMessage&)> sink,
+    std::function<bool(const core::AssetId&)> cursor_image_ready,
+    script::StageControllerTransientForest::Admission transient_admission,
+    script::ControllerSfx sfx, script::ControllerSfxRetire retire_sfx)
 {
     reset();
     m_scripts.set_debug_sink(std::move(sink));
@@ -108,6 +115,11 @@ StageControllerHost::initialize(const core::CompiledProject& project,
     else {
         m_project = &project;
         m_cursor_image_ready = std::move(cursor_image_ready);
+        m_transient_admission = std::move(transient_admission);
+        m_transients =
+            std::make_shared<script::StageControllerTransientForest>(m_transient_admission);
+        m_sfx = std::move(sfx);
+        m_retire_sfx = std::move(retire_sfx);
     }
     return prepared;
 }
@@ -122,12 +134,47 @@ void StageControllerHost::reset() noexcept
     m_samples.clear();
     m_project = nullptr;
     m_cursor_image_ready = {};
+    m_transients.reset();
+    m_transient_admission = {};
+    m_sfx = {};
+    m_retire_sfx = {};
     m_scripts.shutdown();
 }
 
 void StageControllerHost::set_locale(std::string_view locale)
 {
     m_scripts.set_runtime_locale(locale);
+}
+
+std::shared_ptr<const core::StageSnapshot>
+StageControllerHost::compose_transients(std::shared_ptr<const core::StageSnapshot> base) const
+{
+    if (!base || !m_transients || m_transients->empty())
+        return base;
+    return std::make_shared<const core::StageSnapshot>(m_transients->compose(*base));
+}
+
+void StageControllerHost::retire_unmounted(const core::StageSnapshot& snapshot)
+{
+    std::set<core::StageOccurrenceId> live;
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (std::ranges::any_of(node.attachments, [](const auto& item) {
+                    return std::holds_alternative<core::StageControllerAttachment>(item);
+                }))
+                live.insert(node.occurrence);
+    std::erase_if(m_occurrences, [&](auto& item) {
+        if (live.contains(item.first))
+            return false;
+        item.second.context->retire();
+        if (m_capture && m_capture->owner == item.first)
+            m_capture.reset();
+        m_scripts.destroy_environment(item.second.environment);
+        return true;
+    });
+    if (m_transients)
+        m_transients->prune(snapshot);
+    rebuild_samples(snapshot);
 }
 
 std::optional<bool> StageControllerHost::invoke(
@@ -169,11 +216,22 @@ std::optional<bool> StageControllerHost::invoke(
             ? std::nullopt
             : std::optional{core::ControllerCommandBatchInput{node.occurrence, node.key, {}}},
         occurrence.context, &snapshot, &samples);
+    for (auto& diagnostic : occurrence.context->take_diagnostics())
+        result.diagnostics.push_back(
+            controller_diagnostic(node, attachment, std::move(diagnostic.code),
+                                  std::move(diagnostic.message), diagnostic.severity));
     if (!invoked) {
         occurrence.faulted = true;
         if (m_capture && m_capture->owner == node.occurrence)
             m_capture.reset();
         occurrence.context->retire();
+        if (m_transients && m_transient_admission) {
+            rebuild_samples(snapshot);
+            auto cleaned = m_transient_admission(m_transients->compose(snapshot));
+            if (!cleaned)
+                for (auto& diagnostic : cleaned.error())
+                    result.diagnostics.push_back(std::move(diagnostic));
+        }
         if (primary) {
             result.activity_completion =
                 core::CompleteStageActivityInput{snapshot.activity->session,
@@ -218,7 +276,6 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
         clear_input();
         m_activity_mount = activity_mount;
     }
-    std::set<core::StageOccurrenceId> live;
     struct Entry {
         const core::MountedStageNode* node;
         const core::StageControllerAttachment* attachment;
@@ -234,25 +291,18 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
             for (const auto& attachment : node.attachments)
                 if (const auto* controller =
                         std::get_if<core::StageControllerAttachment>(&attachment)) {
-                    live.insert(node.occurrence);
                     entries.push_back({&node, controller, depth});
                 }
         }
     }
-    std::erase_if(m_occurrences, [&](auto& item) {
-        if (live.contains(item.first))
-            return false;
-        item.second.context->retire();
-        if (m_capture && m_capture->owner == item.first)
-            m_capture.reset();
-        m_scripts.destroy_environment(item.second.environment);
-        return true;
-    });
+    retire_unmounted(snapshot);
     std::stable_sort(entries.begin(), entries.end(),
                      [](const Entry& a, const Entry& b) { return a.depth < b.depth; });
     if (m_capture) {
         const auto owner = m_occurrences.find(m_capture->owner);
-        const bool target_live = std::ranges::any_of(snapshot.stages, [&](const auto& stage) {
+        const auto augmented =
+            compose_transients(std::make_shared<const core::StageSnapshot>(snapshot));
+        const bool target_live = std::ranges::any_of(augmented->stages, [&](const auto& stage) {
             return admits_input(snapshot, stage) &&
                    std::ranges::any_of(stage.nodes, [&](const auto& node) {
                        return node.occurrence == m_capture->target;
@@ -277,7 +327,8 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             environment ? environment.value()
                                                         : script::ScriptEnvironmentHandle{},
                                             std::make_shared<script::StageControllerContext>(
-                                                node.occurrence, m_project, m_cursor_image_ready),
+                                                node.occurrence, m_project, m_cursor_image_ready,
+                                                m_transients, m_sfx, m_retire_sfx),
                                             {},
                                             !environment})
                         .first;
@@ -364,9 +415,13 @@ bool StageControllerHost::has_cursor_requests() const noexcept
 }
 
 std::optional<core::StageControllerCursorSelection>
-StageControllerHost::cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
+StageControllerHost::cursor(const core::StageSnapshot& base_snapshot, Vec2 normalized_pointer,
                             const std::optional<core::SpatialHitResult>& hit) const
 {
+    const auto augmented = m_transients && !m_transients->empty()
+                               ? std::optional{m_transients->compose(base_snapshot)}
+                               : std::nullopt;
+    const auto& snapshot = augmented ? *augmented : base_snapshot;
     const auto request =
         [&](core::StageOccurrenceId id) -> std::optional<core::StageControllerCursorSelection> {
         const auto found = m_occurrences.find(id);
@@ -543,11 +598,15 @@ StageControllerHost::route_key(const core::StageSnapshot& snapshot, core::StageC
 }
 
 StageControllerFrameResult StageControllerHost::route_pointer(
-    const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+    const core::StageSnapshot& base_snapshot, const WorldPointerEvent& event,
     const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
     const runtime::RuntimeCapabilityIssuer& issuer, const core::StageEvaluationSamples& base,
     bool read_only)
 {
+    const auto augmented = m_transients && !m_transients->empty()
+                               ? std::optional{m_transients->compose(base_snapshot)}
+                               : std::nullopt;
+    const auto& snapshot = augmented ? *augmented : base_snapshot;
     StageControllerFrameResult result;
     result.consumed = snapshot.activity.has_value() && event.admitted;
     if (!event.admitted || event.kind == WorldPointerEventKind::Cancel) {
@@ -571,13 +630,25 @@ StageControllerFrameResult StageControllerHost::route_pointer(
                (!gameplay_paused ||
                 occurrence.attachment.clock != core::LayoutClockDomain::Gameplay);
     };
-    const auto args = [&](const core::InputRegionId& region) {
-        return "{x=" + lua_number(event.reference_position.x) +
-               ",y=" + lua_number(event.reference_position.y) +
-               ",region=" + lua_literal(region.text()) +
-               ",primary=" + (event.primary ? "true" : "false") +
-               ",secondary=" + (event.secondary ? "true" : "false") +
-               ",touch=" + (touch ? "true" : "false") + "}";
+    const auto args = [&](const core::InputRegionId& region, core::StageOccurrenceId target) {
+        auto result = "{x=" + lua_number(event.reference_position.x) +
+                      ",y=" + lua_number(event.reference_position.y) +
+                      ",region=" + lua_literal(region.text()) +
+                      ",primary=" + (event.primary ? "true" : "false") +
+                      ",secondary=" + (event.secondary ? "true" : "false") +
+                      ",touch=" + (touch ? "true" : "false") +
+                      ",node=__nt_controller_ctx:pointer_target()";
+        if (hit && hit->node == target && hit->region == region) {
+            result += ",local_position=" + lua_vector(hit->local_position);
+            result += ",world_position=" + lua_vector(hit->world_position);
+            if (hit->uv)
+                result += ",uv={x=" + lua_number(hit->uv->x) + ",y=" + lua_number(hit->uv->y) + "}";
+            if (hit->ray_distance)
+                result += ",ray_distance=" + lua_number(*hit->ray_distance);
+            if (hit->surface_normal)
+                result += ",surface_normal=" + lua_vector(*hit->surface_normal);
+        }
+        return result + "}";
     };
     auto samples = base;
     samples.controllers = m_samples;
@@ -602,9 +673,11 @@ StageControllerFrameResult StageControllerHost::route_pointer(
             if (target == stage.nodes.end() || node == stage.nodes.end() ||
                 found == m_occurrences.end() || !eligible(found->second))
                 continue;
-            if (!down)
-                (void)invoke(found->second, *node, snapshot, samples, issuer, read_only, callback,
-                             args(capture.region), result);
+            if (!down) {
+                found->second.context->set_pointer_target(capture.target);
+                (void)invoke(found->second, *node, base_snapshot, samples, issuer, read_only,
+                             callback, args(capture.region, capture.target), result);
+            }
             if (up)
                 m_capture.reset();
             result.consumed = true;
@@ -638,8 +711,9 @@ StageControllerFrameResult StageControllerHost::route_pointer(
         while (node) {
             const auto found = m_occurrences.find(node->occurrence);
             if (found != m_occurrences.end() && eligible(found->second)) {
-                auto consumed = invoke(found->second, *node, snapshot, samples, issuer, read_only,
-                                       callback, args(hit->region), result);
+                found->second.context->set_pointer_target(hit->node);
+                auto consumed = invoke(found->second, *node, base_snapshot, samples, issuer,
+                                       read_only, callback, args(hit->region, hit->node), result);
                 rebuild_samples(snapshot);
                 samples.controllers = m_samples;
                 if (result.activity_completion || consumed.value_or(false)) {

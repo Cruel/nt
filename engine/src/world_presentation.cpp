@@ -448,10 +448,12 @@ AssetWorldPresentationResourceResolver::resolve_stage_text(const core::StageText
     } else {
         return fail("stage.text_source_invalid", "Stage Text cannot execute Lua");
     }
-    auto document = core::parse_rich_text(text.content.markup == core::TextMarkup::Plain
-                                              ? core::escape_rich_text_literal(value)
-                                              : value,
-                                          {.static_text = !m_text_style_playback});
+    auto markup = text.content.markup == core::TextMarkup::Plain
+                      ? core::escape_rich_text_literal(value)
+                      : value;
+    if (text.transient_material)
+        markup = "[fx=" + text.transient_material->text() + "]" + markup + "[/fx]";
+    auto document = core::parse_rich_text(markup, {.static_text = !m_text_style_playback});
     if (!document.diagnostics.empty())
         return Result::failure(std::move(document.diagnostics));
     if (m_text_materials) {

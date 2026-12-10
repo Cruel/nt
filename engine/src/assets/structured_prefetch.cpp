@@ -745,8 +745,14 @@ struct StructuredAssetDependencyIndex::Impl {
                 [&](const auto& id) {
                     using T = std::decay_t<decltype(id)>;
                     if constexpr (std::is_same_v<T, core::AssetId>) {
-                        if (const auto* asset = find_asset(id))
-                            append_asset(output, id, asset->kind, diagnostics, "Stage dependency");
+                        if (const auto* asset = find_asset(id)) {
+                            if (asset->kind == core::compiled::AssetKind::Audio)
+                                append_audio(output, id, core::compiled::AudioPurpose::SoundEffect,
+                                             diagnostics, "Stage dependency");
+                            else
+                                append_asset(output, id, asset->kind, diagnostics,
+                                             "Stage dependency");
+                        }
                     } else if constexpr (std::is_same_v<T, core::AnimationId>) {
                         if (const auto* animation = package->project().find_animation(id))
                             for (const auto& motion : animation->motions)

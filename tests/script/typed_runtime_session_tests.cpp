@@ -10,7 +10,6 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "fake_script_source.hpp"
 #include "runtime_test_services.hpp"
-#include "stage_lua_probe.hpp"
 
 #include <fstream>
 #include <algorithm>
@@ -1383,21 +1382,8 @@ TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "
     CHECK(desired_state.find(key)->second == target);
 }
 
-void probe_run(StageLuaProbe& probe, const char* script)
-{
-    auto* lua = probe.state();
-    const auto status = luaL_dostring(lua, script);
-    INFO((status == LUA_OK ? "" : lua_tostring(lua, -1)));
-    REQUIRE(status == LUA_OK);
-}
-
-void probe_handle(StageLuaProbe& probe, const char* name, core::StageOccurrenceId occurrence)
-{
-    lua_pushinteger(probe.state(), static_cast<lua_Integer>(occurrence.number()));
-    lua_setglobal(probe.state(), name);
-}
-
-const core::MountedStageNode& probe_node(const core::StageSnapshot& snapshot, std::string_view id)
+const core::MountedStageNode& stage_node_named(const core::StageSnapshot& snapshot,
+                                               std::string_view id)
 {
     for (const auto& stage : snapshot.stages)
         for (const auto& node : stage.nodes)
@@ -1407,92 +1393,364 @@ const core::MountedStageNode& probe_node(const core::StageSnapshot& snapshot, st
     std::abort();
 }
 
-TEST_CASE("Lua Stage probe: disposable evaluation, children, hits and pause clocks",
-          "[spatial][stage-lua-probe]")
+TEST_CASE("Stage Controller public transient handles admit whole trees and isolate durable state",
+          "[spatial][controller-transients]")
 {
-    Fixture fixture("interaction-program.json");
+    Fixture fixture("comprehensive.json", {}, [](nlohmann::json& document) {
+        document["compositions"] = nlohmann::json::parse(R"json([
+          {"id":"badge","nodes":[{"id":"face","children":[{"id":"detail"}]}]}
+        ])json");
+        for (auto& stage : document["stages"])
+            for (auto& node : stage["nodes"])
+                if (node["id"] == "camera")
+                    node["controller"] = nlohmann::json::parse(R"json({
+                      "script":{"kind":"script","id":"controller"},
+                      "maxTransientNodes":5,
+                      "dependencies":{"assets":[{"kind":"asset","id":"image-main"}],
+                                      "audio":[{"kind":"asset","id":"audio-voice"}],
+                                      "compositions":[{"kind":"composition","id":"badge"}]}
+                    })json");
+        document["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+    });
     const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
-    const auto& snapshot = *started.publication->stages;
-    REQUIRE(snapshot.stages.size() == 1);
-    const auto& stage = snapshot.stages.front();
-    const auto& node = probe_node(snapshot, "background");
-    const auto initial = node.authored_transform;
-    StageLuaProbe probe;
-    probe.publish(snapshot, fixture.session->gateway());
-    probe_handle(probe, "parent", node.occurrence);
-    const auto original = fixture.session->presentation_state().stage_desired_state();
-
-    probe_run(probe, R"(
-        child = assert(probe.spawn(parent))
-        assert(probe.write(parent, 50, false))
-        assert(probe.write(child, 3, true))
-        assert(probe.read(parent).position.x == 50)
-        assert(probe.read(child).position.x == 3)
-        assert(probe.read(child).world_position.x == 53)
-        hits = 0
-        assert(probe.listen(parent, function(event)
-            assert(event.node == parent and event.region == "north-door")
-            assert(event.local_position.x ~= nil and event.world_position.x ~= nil)
-            assert(event.uv.x ~= nil and event.uv.y ~= nil)
-            assert(event.ray_distance == nil and event.surface_normal == nil)
-            hits = hits + 1
-        end))
-    )");
-    core::StageTransformSamples finite;
-    core::TransformOverride finite_sample{};
-    finite_sample.position = Vec3{20, 0, 0};
-    finite.emplace(node.occurrence, finite_sample);
-    probe.finite_samples(finite);
-    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
-    CHECK(fixture.session->presentation_state().stage_desired_state() == original);
-    CHECK(node.authored_transform == initial);
-    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size() + 1);
-
-    const auto region = std::ranges::find_if(node.attachments, [](const auto& attachment) {
-        const auto* input = std::get_if<core::InputRegion>(&attachment);
-        return input && input->id.text() == "north-door";
-    });
-    REQUIRE(region != node.attachments.end());
-    const auto& input = std::get<core::InputRegion>(*region);
-    const auto bounds = std::get<Rect>(input.shape);
-    const auto evaluated =
-        core::evaluate_stage(probe.frame(stage), snapshot.desired, finite, probe.samples());
+    const auto base = started.publication->stages;
+    const auto& camera = stage_node_named(*base, "camera");
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto published = *base;
+    bool reject_admission = false;
+    std::size_t admissions = 0;
+    auto forest =
+        std::make_shared<StageControllerTransientForest>([&](const core::StageSnapshot& candidate) {
+            if (reject_admission)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.reject_transient", .message = "Candidate rejected"}});
+            ++admissions;
+            published = candidate;
+            return core::Result<void, core::Diagnostics>::success();
+        });
+    std::size_t sfx_calls = 0;
+    auto context = std::make_shared<StageControllerContext>(
+        camera.occurrence, &fixture.project, nullptr, forest,
+        [&](core::StageOccurrenceId owner, const core::AssetId& asset,
+            core::LayoutClockDomain clock, double gain, double pan) {
+            CHECK(owner == camera.occurrence);
+            CHECK(asset.text() == "audio-voice");
+            CHECK(clock == core::LayoutClockDomain::UnscaledPresentation);
+            CHECK(gain == 0.5);
+            CHECK(pan == -0.25);
+            ++sfx_calls;
+            return core::Result<void, core::Diagnostic>::success();
+        });
+    core::StageEvaluationSamples samples;
+    samples.finite[camera.occurrence].position = Vec3{20, 0, 0};
+    const auto invoke = [&](std::string source, const core::StageSnapshot& snapshot) {
+        auto result = controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "controller-spawn"},
+            issuer, core::ControllerCommandBatchInput{camera.occurrence, camera.key, {}}, context,
+            &snapshot, &samples);
+        if (!result)
+            UNSCOPED_INFO(result.error().message);
+        REQUIRE(result);
+        return std::move(result).value();
+    };
+    const auto before = fixture.session->presentation_state().stage_desired_state();
+    auto initial = invoke(R"(
+        local ctx = __nt_controller_ctx
+        root = assert(ctx:root())
+        child = assert(ctx:spawn_node())
+        assert(root:set_position(50, 0, 0))
+        assert(child:set_position(3, 0, 0))
+        assert(root:position().x == 50 and child:position().x == 3)
+        assert(not child:commit_transform())
+        badge = assert(ctx:spawn_composition({composition="badge", parent=child}))
+        detail = assert(badge:node("face/detail"))
+        assert(detail:set_position(7, 0, 0))
+        region = assert(ctx:spawn_input_region({parent=child, id="hit",
+            bounds={x=0,y=0,width=10,height=10}}))
+        local extra, err = ctx:spawn_node()
+        assert(extra == nil and err == "spatial.node_limit")
+        local invalid, why = ctx:spawn_sprite({asset="binary-blob"})
+        assert(invalid == nil and why == "spatial.resource_not_admitted")
+        local wrong_kind, kind_error = ctx:spawn_sprite({asset="audio-voice"})
+        assert(wrong_kind == nil and kind_error == "spatial.resource_kind")
+        assert(ctx:play_sfx("audio-voice", {clock="unscaled",gain=0.5,pan=-0.25}))
+        assert(not ctx:play_sfx("image-main"))
+        assert(not ctx:play_sfx("binary-blob"))
+    )",
+                          *base);
+    CHECK_FALSE((initial.batch && !initial.batch->commands.empty()));
+    CHECK(admissions == 3);
+    CHECK(sfx_calls == 1);
+    REQUIRE(published.stages.size() == base->stages.size());
+    const auto& stage = published.stages.front();
+    CHECK(stage.nodes.size() == base->stages.front().nodes.size() + 5);
+    CHECK(fixture.session->presentation_state().stage_desired_state() == before);
+    samples.controllers = context->samples();
+    const auto evaluated = core::evaluate_stage(stage, published.desired, samples);
     REQUIRE(evaluated);
-    const auto evaluated_node = std::ranges::find_if(
-        evaluated.value(), [&](const auto& value) { return value.occurrence == node.occurrence; });
-    REQUIRE(evaluated_node != evaluated.value().end());
-    const auto world =
-        core::transform_point(evaluated_node->transform.world,
-                              {bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, 0});
-    const auto hit = core::pick_canvas_region(node.occurrence, input, {world.x, world.y},
-                                              evaluated_node->transform.world);
-    REQUIRE(hit);
-    REQUIRE(probe.deliver(*hit));
-    probe_run(probe, "assert(hits == 1)");
+    const auto transient_region = std::ranges::find_if(stage.nodes, [](const auto& node) {
+        return node.transient && std::ranges::any_of(node.attachments, [](const auto& item) {
+                   const auto* input = std::get_if<core::InputRegion>(&item);
+                   return input && input->id.text() == "hit";
+               });
+    });
+    REQUIRE(transient_region != stage.nodes.end());
+    const auto transform = std::ranges::find(evaluated.value(), transient_region->occurrence,
+                                             &core::EvaluatedStageNode::occurrence);
+    REQUIRE(transform != evaluated.value().end());
+    const auto& region = std::get<core::InputRegion>(transient_region->attachments.front());
+    const auto center = core::transform_point(transform->transform.world, {5, 5, 0});
+    CHECK(core::pick_canvas_region(transient_region->occurrence, region, {center.x, center.y},
+                                   transform->transform.world));
+    const auto previous = published;
+    reject_admission = true;
+    (void)invoke(R"(
+        local ok, err = child:destroy()
+        assert(ok == nil and err == "test.reject_transient")
+        assert(child:position().x == 3 and detail:position().x == 7)
+    )",
+                 *base);
+    CHECK(published == previous);
+    reject_admission = false;
+    (void)invoke(R"(
+        assert(child:destroy())
+        assert(not child:position() and not detail:position() and not region:position())
+        assert(not child:destroy() and not child:commit_transform())
+        sprite = assert(__nt_controller_ctx:spawn_sprite({asset="image-main"}))
+        assert(sprite:set_visible(false))
+        local text = assert(__nt_controller_ctx:spawn_text({text="literal [b]",
+            bounds={x=0,y=0,width=100,height=30}}))
+        assert(text:set_text_content("updated"))
+        assert(not text:commit_transform())
+        assert(text:destroy())
+        assert(not text:position())
+    )",
+                 *base);
+    CHECK(published.stages.front().nodes.size() == base->stages.front().nodes.size() + 1);
+    auto committed = invoke(R"(
+        assert(root:set_position(12,0,0))
+        assert(root:commit_transform())
+        assert(root:set_position(50,0,0))
+    )",
+                            *base);
+    REQUIRE(committed.batch);
+    REQUIRE(committed.batch->commands.size() == 1);
+    CHECK(fixture.session->presentation_state().stage_desired_state() == before);
+    const auto settled = fixture.session->dispatch(*committed.batch);
+    REQUIRE(settled.diagnostics.empty());
+    const auto& desired = fixture.session->presentation_state().stage_desired_state();
+    REQUIRE(desired.contains(camera.key));
+    CHECK(desired.at(camera.key).position == Vec3{12, 0, 0});
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    const auto encoded = fixture.saves.read_slot(slot);
+    REQUIRE(encoded);
+    CHECK(encoded.value().find("nt-transient-") == std::string::npos);
+    const auto decoded =
+        core::decode_save_state_text(fixture.project, encoded.value(), "controller");
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().stage_desired.size() == 1);
+    CHECK(decoded.value().stage_desired.begin()->second.position == Vec3{12, 0, 0});
+    (void)invoke("assert(sprite:visible() == false and root:position().x == 50)", *base);
+    context->retire();
+    CHECK(forest->empty());
+    CHECK(context->samples().empty());
+    CHECK_FALSE(context->resolve(camera.occurrence));
+    // Rollback can restore the same canonical occurrence, unlike Load.
+    // Retirement must not allow any old handle to acquire authority again.
+    context->begin(*base, samples, nullptr);
+    CHECK_FALSE(context->resolve(camera.occurrence));
+    context->end();
+    commit_load_candidate(fixture, slot);
+    REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+    const auto restored = fixture.presentation.reconciled_snapshots.back().stages;
+    REQUIRE(restored);
+    const auto& restored_camera = stage_node_named(*restored, "camera");
+    CHECK(restored_camera.occurrence != camera.occurrence);
+    context->begin(*restored, samples, nullptr);
+    CHECK_FALSE(context->resolve(camera.occurrence));
+    CHECK_FALSE(context->resolve(restored_camera.occurrence));
+    context->end();
+    const auto new_context =
+        std::make_shared<StageControllerContext>(restored_camera.occurrence, &fixture.project);
+    core::StageEvaluationSamples restored_samples;
+    new_context->begin(*restored, restored_samples, nullptr);
+    REQUIRE(new_context->transform(restored_camera.occurrence));
+    CHECK(new_context->transform(restored_camera.occurrence)->position == Vec3{12, 0, 0});
+    new_context->end();
+}
 
-    core::RuntimeClock clock;
-    const auto paused = clock.advance(0.1, true, false);
-    REQUIRE(paused);
-    probe.advance(paused.value());
-    probe_run(probe, R"(
-        assert(probe.read(parent).position.x == 50)
-        assert(math.abs(probe.read(child).position.x - 3.1) < 0.0001)
-    )");
-    const auto resumed = clock.advance(0.1, false, false);
-    REQUIRE(resumed);
-    probe.advance(resumed.value());
-    probe_run(probe, R"(
-        assert(math.abs(probe.read(parent).position.x - 50.1) < 0.0001)
-        assert(math.abs(probe.read(child).position.x - 3.2) < 0.0001)
-        assert(probe.remove(child))
-        local value, err = probe.read(child)
-        assert(value == nil and err.code == "spatial.stale_node")
-    )");
-    CHECK(probe.child_count() == 0);
-    CHECK(probe.frame(stage).nodes.size() == stage.nodes.size());
+TEST_CASE("Stage Controller transient budget is shared by all mounted owners",
+          "[spatial][controller-transients]")
+{
+    core::SpatialDefinitions definitions;
+    const auto stage_id = core::StageId::create("stage").value();
+    const auto composition_id = core::CompositionId::create("large").value();
+    const auto a = core::StageNodeId::create("owner-a").value();
+    const auto b = core::StageNodeId::create("owner-b").value();
+    core::StageNode root{.id = core::StageNodeId::create("root").value()};
+    root.composition = composition_id;
+    core::Composition composition{composition_id, {}};
+    for (std::size_t i = 0; i < 1023; ++i)
+        composition.nodes.push_back(
+            {.id = core::StageNodeId::create("leaf-" + std::to_string(i)).value()});
+    definitions.compositions.emplace(composition_id, std::move(composition));
+    definitions.stages.emplace(
+        stage_id, core::Stage{stage_id, core::StageSpace::Canvas2D, {{.id = a}, {.id = b}}, {}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         core::StageMountSlotId::create("main").value()},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& base = occurrences.snapshot();
+    const auto owner_a = base.stages.front().nodes[0].occurrence;
+    const auto owner_b = base.stages.front().nodes[1].occurrence;
+    std::size_t admissions = 0;
+    StageControllerTransientForest forest([&](const core::StageSnapshot&) {
+        ++admissions;
+        return core::Result<void, core::Diagnostics>::success();
+    });
+    const auto first = forest.spawn(definitions, base, owner_a, owner_a, root, 2048);
+    REQUIRE(first);
+    const auto second = forest.spawn(definitions, base, owner_b, owner_b, root, 2048);
+    REQUIRE(second);
+    CHECK(forest.compose(base).stages.front().nodes.size() == 2050);
+    CHECK_FALSE(forest.resolve(owner_b, first.value()));
+    const auto exhausted = forest.spawn(definitions, base, owner_a, owner_a, root, 2048);
+    REQUIRE_FALSE(exhausted);
+    CHECK(exhausted.error().front().code == "spatial.node_limit");
+    CHECK(admissions == 2);
+    REQUIRE(forest.destroy(base, owner_a, first.value()));
+    REQUIRE(forest.spawn(definitions, base, owner_a, owner_a, root, 2048));
+    CHECK_FALSE(forest.resolve(owner_a, first.value()));
+    forest.retire(owner_a);
+    CHECK(forest.compose(base).stages.front().nodes.size() == 1026);
+    forest.retire(owner_b);
+    CHECK(forest.empty());
+}
+
+TEST_CASE("Stage Controller public world spawn methods construct mesh and input geometry",
+          "[spatial][controller-transients]")
+{
+    Fixture fixture("minimal.json", {}, [](auto& project) {
+        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
+                                                        {"source", "return {}"}};
+        project["resources"]["scripts"].push_back(
+            {{"id", "controller"}, {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        project["stages"] = nlohmann::json::parse(R"JSON([
+          {"id":"world","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20},
+             "controller":{"script":{"kind":"script","id":"controller"}}}
+          ]}
+        ])JSON");
+        project["roomStageMounts"] = nlohmann::json::parse(
+            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto base = started.publication->stages;
+    const auto& owner = stage_node_named(*base, "camera");
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    const auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto published = *base;
+    auto forest =
+        std::make_shared<StageControllerTransientForest>([&](const core::StageSnapshot& candidate) {
+            published = candidate;
+            return core::Result<void, core::Diagnostics>::success();
+        });
+    auto context = std::make_shared<StageControllerContext>(owner.occurrence, &fixture.project,
+                                                            nullptr, forest);
+    core::StageEvaluationSamples samples;
+    auto result = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+        local ctx=__nt_controller_ctx
+        local box=assert(ctx:spawn_mesh({primitive="box",position={x=0,y=0,z=-4},
+            size={x=2,y=3,z=4}}))
+        local plane=assert(ctx:spawn_mesh({primitive="plane",parent=box}))
+        local region=assert(ctx:spawn_input_region({parent=box,shape="box",id="hit",
+            minimum={x=-1,y=-1,z=-1},maximum={x=1,y=1,z=1}}))
+        assert(box:position().z==-4)
+        assert(not box:commit_transform())
+        assert(not plane:commit_transform())
+        assert(not region:commit_transform())
+        assert(not ctx:spawn_mesh({primitive="unknown"}))
+        )",
+         .chunk_name = "controller-world-spawn"},
+        issuer, core::ControllerCommandBatchInput{owner.occurrence, owner.key, {}}, context,
+        base.get(), &samples);
+    if (!result)
+        UNSCOPED_INFO(result.error().message);
+    REQUIRE(result);
+    CHECK_FALSE((result.value().batch && !result.value().batch->commands.empty()));
+    const auto& nodes = published.stages.front().nodes;
+    REQUIRE(nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto& box = nodes[nodes.size() - 3];
+    const auto& plane = nodes[nodes.size() - 2];
+    const auto& region = nodes.back();
+    CHECK(std::get<core::Mesh>(box.attachments.front()).primitive == core::MeshPrimitive::Box);
+    CHECK(std::get<core::Mesh>(box.attachments.front()).size == Vec3{2, 3, 4});
+    CHECK(std::get<core::Mesh>(plane.attachments.front()).primitive == core::MeshPrimitive::Plane);
+    CHECK(plane.parent == box.occurrence);
+    CHECK(region.parent == box.occurrence);
+    CHECK(std::holds_alternative<core::InputBox>(
+        std::get<core::InputRegion>(region.attachments.front()).shape));
+}
+
+TEST_CASE("Stage Controller transient budgets release orphaned authored-parent subtrees",
+          "[spatial][controller-transients]")
+{
+    core::SpatialDefinitions definitions;
+    const auto stage_id = core::StageId::create("stage").value();
+    core::StageNode owner{.id = core::StageNodeId::create("owner").value()};
+    owner.children.push_back({.id = core::StageNodeId::create("parent").value()});
+    definitions.stages.emplace(stage_id,
+                               core::Stage{stage_id, core::StageSpace::Canvas2D, {owner}, {}});
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         core::StageMountSlotId::create("main").value()},
+        stage_id};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto base = occurrences.snapshot();
+    const auto owner_id = base.stages.front().nodes[0].occurrence;
+    const auto parent_id = base.stages.front().nodes[1].occurrence;
+    StageControllerTransientForest forest([](const core::StageSnapshot&) {
+        return core::Result<void, core::Diagnostics>::success();
+    });
+    const core::StageNode root{.id = core::StageNodeId::create("spawn").value()};
+    const auto child = forest.spawn(definitions, base, owner_id, parent_id, root, 2);
+    REQUIRE(child);
+    const auto grandchild = forest.spawn(definitions, base, owner_id, child.value(), root, 2);
+    REQUIRE(grandchild);
+    auto removed = base;
+    removed.stages.front().nodes.pop_back();
+    CHECK(forest.compose(removed).stages.front().nodes.size() == 1);
+    CHECK(forest.resolve(owner_id, child.value())); // Uncommitted candidates do not retire.
+    forest.prune(removed);
+    CHECK_FALSE(forest.resolve(owner_id, child.value()));
+    CHECK_FALSE(forest.resolve(owner_id, grandchild.value()));
+    CHECK(forest.empty());
+    CHECK(forest.compose(base) == base);
+    REQUIRE(forest.spawn(definitions, removed, owner_id, owner_id, root, 2));
 }
 
 TEST_CASE("Stage Controller callback property and transform batches commit atomically")
@@ -1510,7 +1768,7 @@ TEST_CASE("Stage Controller callback property and transform batches commit atomi
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
-    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto& camera = stage_node_named(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     auto& gateway = fixture.session->gateway();
     const auto before = gateway.global_property(count);
@@ -1599,7 +1857,7 @@ TEST_CASE("Stage Controller state commands validate atomically and roll back on 
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
-    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto& camera = stage_node_named(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     auto& gateway = fixture.session->gateway();
     const auto before = gateway.global_property(count);
@@ -1753,7 +2011,7 @@ TEST_CASE("Stage Controller world mutations predict identities and defer audio u
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
-    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto& camera = stage_node_named(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     auto& gateway = fixture.session->gateway();
     const auto before = gateway.global_property(count).value();
@@ -1870,7 +2128,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
-    const auto& camera = probe_node(*started.publication->stages, "camera");
+    const auto& camera = stage_node_named(*started.publication->stages, "camera");
     const auto count = make_id<core::PropertyIdTag>("count");
     const auto flag = make_id<core::PropertyIdTag>("flag");
     const auto ratio = make_id<core::PropertyIdTag>("ratio");
@@ -2196,7 +2454,7 @@ TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are tr
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     const auto& snapshot = *started.publication->stages;
-    const auto& node = probe_node(snapshot, "button");
+    const auto& node = stage_node_named(snapshot, "button");
     auto context = std::make_shared<StageControllerContext>(node.occurrence, &fixture.project);
     core::StageEvaluationSamples samples;
     auto& gateway = fixture.session->gateway();
@@ -2346,7 +2604,7 @@ TEST_CASE("Stage Controller cursor images require an occurrence allowlist and li
     REQUIRE(started.publication);
     REQUIRE(started.publication->stages);
     const auto& snapshot = *started.publication->stages;
-    const auto& camera = probe_node(snapshot, "camera");
+    const auto& camera = stage_node_named(snapshot, "camera");
     auto context = std::make_shared<StageControllerContext>(camera.occurrence, &fixture.project);
     core::StageEvaluationSamples samples;
     auto& gateway = fixture.session->gateway();
@@ -2456,202 +2714,6 @@ TEST_CASE("Stage Controller Material samples validate declared types and remain 
     CHECK_FALSE(context->material_parameter(node.occurrence, "u_runtime"));
     context->retire();
     CHECK(context->samples().empty());
-}
-
-TEST_CASE("Lua Stage probe: owner unmount invalidates handles and callbacks",
-          "[spatial][stage-lua-probe]")
-{
-    Fixture fixture("interaction-program.json");
-    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
-    REQUIRE(started.diagnostics.empty());
-    REQUIRE(started.publication);
-    REQUIRE(started.publication->stages);
-    const auto& node = probe_node(*started.publication->stages, "background");
-    StageLuaProbe probe;
-    probe.publish(*started.publication->stages, fixture.session->gateway());
-    probe_handle(probe, "old", node.occurrence);
-    probe_run(probe, R"(
-        child = assert(probe.spawn(old))
-        assert(probe.write(old, 50, false))
-        assert(probe.write(child, 2, true))
-        weak = setmetatable({}, {__mode = "v"})
-        do
-            local a = function() error("stale callback") end
-            local b = function() error("stale child callback") end
-            weak[1], weak[2] = a, b
-            assert(probe.listen(old, a))
-            assert(probe.listen(child, b))
-        end
-        collectgarbage()
-        assert(weak[1] and weak[2])
-    )");
-    const auto away = dispatch_settled(
-        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")});
-    REQUIRE(away.diagnostics.empty());
-    REQUIRE(away.publication);
-    REQUIRE(away.publication->stages);
-    probe.publish(*away.publication->stages, fixture.session->gateway());
-    CHECK(probe.child_count() == 0);
-    CHECK(probe.sample_count() == 0);
-    CHECK(probe.callback_count() == 0);
-    probe_run(probe, "collectgarbage(); assert(not weak[1] and not weak[2])");
-
-    const auto back = dispatch_settled(
-        *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>("south-exit")});
-    REQUIRE(back.diagnostics.empty());
-    REQUIRE(back.publication);
-    REQUIRE(back.publication->stages);
-    const auto& remounted = probe_node(*back.publication->stages, "background");
-    CHECK(remounted.occurrence != node.occurrence);
-    probe.publish(*back.publication->stages, fixture.session->gateway());
-    probe_handle(probe, "current", remounted.occurrence);
-    probe_run(probe, R"(
-        local before = assert(probe.read(current)).position.x
-        for _, h in ipairs({old, child}) do
-            local v, err = probe.read(h)
-            assert(v == nil and err.code == "spatial.stale_node")
-            v, err = probe.write(h, 100, false)
-            assert(v == nil and err.code == "spatial.stale_node")
-            v, err = probe.permanent(h, 100)
-            assert(v == nil and err.code == "spatial.stale_node")
-        end
-        assert(probe.read(current).position.x == before)
-    )");
-    CHECK(fixture.session->pending_command_count() == 0);
-    const auto stale =
-        fixture.session->gateway().request_stage_node_transform(node.occurrence, remounted.key, {});
-    REQUIRE(stale);
-    const auto drained = fixture.session->dispatch(core::AdvanceTimeInput{});
-    REQUIRE_FALSE(drained.diagnostics.empty());
-    CHECK(drained.diagnostics.front().code == "runtime.stale_stage_node");
-    CHECK_FALSE(
-        fixture.session->presentation_state().stage_desired_state().contains(remounted.key));
-}
-
-TEST_CASE("Lua Stage probe: queued desired mutation persists but disposable state does not",
-          "[spatial][stage-lua-probe]")
-{
-    Fixture fixture("interaction-program.json");
-    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
-    REQUIRE(started.diagnostics.empty());
-    REQUIRE(started.publication);
-    REQUIRE(started.publication->stages);
-    const auto& node = probe_node(*started.publication->stages, "background");
-    StageLuaProbe probe;
-    probe.publish(*started.publication->stages, fixture.session->gateway());
-    probe_handle(probe, "parent", node.occurrence);
-    probe_run(probe, R"(
-        child = assert(probe.spawn(parent))
-        assert(probe.write(parent, 50, false))
-        assert(probe.write(child, 3, true))
-        assert(probe.listen(parent, function() end))
-        assert(probe.permanent(parent, 12))
-        local v, err = probe.permanent(child, 99)
-        assert(v == nil and err.code == "spatial.stale_node")
-    )");
-    CHECK(fixture.session->pending_command_count() == 1);
-    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(node.key));
-    const auto settled = fixture.session->dispatch(core::AdvanceTimeInput{});
-    REQUIRE(settled.diagnostics.empty());
-    REQUIRE(settled.publication);
-    REQUIRE(settled.publication->stages);
-    CHECK(fixture.session->pending_command_count() == 0);
-    const auto& desired = fixture.session->presentation_state().stage_desired_state();
-    REQUIRE(desired.size() == 1);
-    REQUIRE(desired.at(node.key).position);
-    CHECK(desired.at(node.key).position->x == 12);
-    probe.publish(*settled.publication->stages, fixture.session->gateway());
-    probe_run(probe, "assert(probe.read(parent).position.x == 50)");
-    const auto slot = core::TypedSaveSlotId::manual(37);
-    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
-    const auto encoded = fixture.saves.read_slot(slot);
-    REQUIRE(encoded);
-    const auto decoded = core::decode_save_state_text(fixture.project, encoded.value(), "probe");
-    REQUIRE(decoded);
-    REQUIRE(decoded.value().stage_desired.size() == 1);
-    REQUIRE(decoded.value().stage_desired.begin()->second.position);
-    CHECK(decoded.value().stage_desired.begin()->second.position->x == 12);
-    CHECK(encoded.value().find("probe-child-") == std::string::npos);
-
-    // Replacing the host session destroys the disposable frame before the new publication.
-    probe.discard();
-    commit_load_candidate(fixture, slot);
-    REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
-    const auto restored = fixture.presentation.reconciled_snapshots.back().stages;
-    REQUIRE(restored);
-    const auto& restored_node = probe_node(*restored, "background");
-    CHECK(restored_node.occurrence != node.occurrence);
-    probe.publish(*restored, fixture.session->gateway());
-    probe_handle(probe, "restored", restored_node.occurrence);
-    probe_run(probe, R"(
-        assert(probe.read(restored).position.x == 12)
-        local v, err = probe.read(parent)
-        assert(v == nil and err.code == "spatial.stale_node")
-        v, err = probe.read(child)
-        assert(v == nil and err.code == "spatial.stale_node")
-    )");
-    CHECK(probe.child_count() == 0);
-    CHECK(probe.callback_count() == 0);
-    CHECK(probe.sample_count() == 0);
-}
-
-TEST_CASE("Lua Stage probe: rejected finite publication discards disposable frame",
-          "[spatial][stage-lua-probe]")
-{
-    Fixture fixture("minimal.json", {}, [](auto& project) {
-        project["resources"]["scripts"][0]["source"] = {{"kind", "inline-lua"},
-                                                        {"source", "return {}"}};
-        project["stages"] = nlohmann::json::parse(R"JSON([
-          {"id":"world","space":"world-3d","nodes":[
-            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
-            {"id":"box","transform":{"position":[0,0,-4]},
-             "mesh":{"primitive":"box","size":[2,2,2]}}
-          ]}
-        ])JSON");
-        project["roomStageMounts"] = nlohmann::json::parse(
-            R"({"start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]})");
-    });
-    const auto started = fixture.session->dispatch(core::StartRuntimeInput{});
-    REQUIRE(started.diagnostics.empty());
-    REQUIRE(started.publication);
-    REQUIRE(started.publication->stages);
-    const auto& source = *started.publication->stages;
-    const auto& camera = probe_node(source, "camera");
-    StageLuaProbe probe;
-    probe.publish(source, fixture.session->gateway());
-    probe_handle(probe, "camera", camera.occurrence);
-    fixture.presentation.defer_operation_publication = true;
-    core::TransformOverride target{};
-    target.position = Vec3{4, 0, 0};
-    const auto pending = fixture.session->dispatch(
-        core::BlendWorldCameraInput{camera.key, target, std::chrono::milliseconds{100}});
-    REQUIRE(pending.diagnostics.empty());
-    REQUIRE(pending.publication);
-    REQUIRE(pending.publication->stages);
-    probe.publish(*pending.publication->stages, fixture.session->gateway());
-    probe_run(probe, R"(
-        assert(probe.read(camera).position.x == 4)
-        child = assert(probe.spawn(camera))
-        assert(probe.write(camera, 50, false))
-        assert(probe.write(child, 3, true))
-        assert(probe.listen(camera, function() end))
-    )");
-    REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
-    const auto& operation = std::get<core::WorldCameraPoseOperation>(
-        fixture.presentation.presentation_operations.back());
-    REQUIRE(fixture.session->settle_presentation_publication(operation.common.id, false));
-    CHECK_FALSE(fixture.session->presentation_state().stage_desired_state().contains(camera.key));
-    // The test-only presentation owner discards its disposable candidate on rollback.
-    probe.discard();
-    probe.publish(source, fixture.session->gateway());
-    probe_run(probe, R"(
-        assert(probe.read(camera).position.x == 0)
-        local v, err = probe.read(child)
-        assert(v == nil and err.code == "spatial.stale_node")
-    )");
-    CHECK(probe.child_count() == 0);
-    CHECK(probe.callback_count() == 0);
-    CHECK(probe.sample_count() == 0);
 }
 
 TEST_CASE("Continue does not consume an active Scene choice blocker")

@@ -19,11 +19,17 @@ struct StageControllerFrameResult {
 // the RmlUi global environment. Lifetime follows committed occurrences.
 class StageControllerHost final {
 public:
+    ~StageControllerHost() { reset(); }
     [[nodiscard]] core::Result<void, script::ScriptError>
     initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
                std::function<void(const script::ScriptDebugMessage&)> sink = {},
-               std::function<bool(const core::AssetId&)> cursor_image_ready = {});
+               std::function<bool(const core::AssetId&)> cursor_image_ready = {},
+               script::StageControllerTransientForest::Admission transient_admission = {},
+               script::ControllerSfx sfx = {}, script::ControllerSfxRetire retire_sfx = {});
+    [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
+    compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     void reset() noexcept;
+    void retire_unmounted(const core::StageSnapshot& snapshot);
     [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
                                                      const core::RuntimeClockUpdate& clock,
                                                      const runtime::RuntimeCapabilityIssuer& issuer,
@@ -87,6 +93,10 @@ private:
     std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
     script::ControllerSamples m_samples;
     std::function<bool(const core::AssetId&)> m_cursor_image_ready;
+    std::shared_ptr<script::StageControllerTransientForest> m_transients;
+    script::StageControllerTransientForest::Admission m_transient_admission;
+    script::ControllerSfx m_sfx;
+    script::ControllerSfxRetire m_retire_sfx;
 };
 
 } // namespace noveltea::host
