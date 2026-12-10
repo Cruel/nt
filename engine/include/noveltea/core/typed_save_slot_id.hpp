@@ -10,7 +10,8 @@ class TypedSaveSlotId {
 public:
     enum class Kind : std::uint8_t {
         Manual,
-        Autosave
+        Autosave,
+        Quicksave
     };
 
     [[nodiscard]] static TypedSaveSlotId manual(std::uint32_t number) noexcept
@@ -21,9 +22,14 @@ public:
     {
         return TypedSaveSlotId(Kind::Autosave, 0);
     }
+    [[nodiscard]] static TypedSaveSlotId quicksave() noexcept
+    {
+        return TypedSaveSlotId(Kind::Quicksave, 0);
+    }
     [[nodiscard]] Kind kind() const noexcept { return m_kind; }
     [[nodiscard]] std::uint32_t number() const noexcept { return m_number; }
     [[nodiscard]] bool is_autosave() const noexcept { return m_kind == Kind::Autosave; }
+    [[nodiscard]] bool is_quicksave() const noexcept { return m_kind == Kind::Quicksave; }
     auto operator<=>(const TypedSaveSlotId&) const = default;
 
 private:

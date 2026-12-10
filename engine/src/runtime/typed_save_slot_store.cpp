@@ -22,8 +22,11 @@ Diagnostics slot_error(std::string code, std::string message)
 
 std::string slot_filename(TypedSaveSlotId slot)
 {
-    return slot.is_autosave() ? "autosave.ntsav"
-                              : "slot-" + std::to_string(slot.number()) + ".ntsav";
+    if (slot.is_autosave())
+        return "autosave.ntsav";
+    if (slot.is_quicksave())
+        return "quicksave.ntsav";
+    return "slot-" + std::to_string(slot.number()) + ".ntsav";
 }
 
 template<class Integer> void append_integer(std::string& output, Integer value)
@@ -220,7 +223,7 @@ Result<void, Diagnostics> write_file_atomically(const std::filesystem::path& roo
 std::size_t TypedSaveSlotIdHash::operator()(const TypedSaveSlotId& slot) const noexcept
 {
     const auto kind = static_cast<std::size_t>(slot.kind());
-    return (static_cast<std::size_t>(slot.number()) << 1U) ^ kind;
+    return (static_cast<std::size_t>(slot.number()) << 2U) ^ kind;
 }
 
 Result<TypedSaveSlotCheckpoint, Diagnostics>

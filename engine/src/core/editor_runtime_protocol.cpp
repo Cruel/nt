@@ -211,10 +211,12 @@ std::optional<TypedSaveSlotId> save_slot_field(const nlohmann::json& object, std
         return std::nullopt;
     if (*value == "autosave")
         return TypedSaveSlotId::autosave();
+    if (*value == "quicksave")
+        return TypedSaveSlotId::quicksave();
     constexpr std::string_view prefix = "manual-";
     if (!value->starts_with(prefix) || value->size() == prefix.size()) {
         diagnostics.push_back(error("editor_protocol.invalid_save_slot",
-                                    "Save slot must be 'autosave' or 'manual-N'.",
+                                    "Save slot must be 'autosave', 'quicksave' or 'manual-N'.",
                                     std::string(path) + "/" + std::string(key)));
         return std::nullopt;
     }
@@ -1706,8 +1708,10 @@ nlohmann::json encode_save_outcome(const SaveOutcome& value)
         status = "failed";
         break;
     }
-    const std::string slot =
-        value.slot.is_autosave() ? "autosave" : "manual-" + std::to_string(value.slot.number());
+    const std::string slot = value.slot.is_autosave() ? "autosave"
+                             : value.slot.is_quicksave()
+                                 ? "quicksave"
+                                 : "manual-" + std::to_string(value.slot.number());
     return {{"type", "save-outcome"},
             {"slot", slot},
             {"status", std::move(status)},

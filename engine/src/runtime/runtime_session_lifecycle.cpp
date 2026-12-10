@@ -89,6 +89,47 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(decoded).error());
 
+    return restore_candidate(project, scripts, presentation_model, presentation, saves,
+                             std::move(decoded).value(), std::move(stored.value_if()->encoded_save),
+                             std::move(stored.value_if()->metadata),
+                             std::move(stored.value_if()->thumbnail), std::move(runtime_locale),
+                             runtime_budget, std::move(motion_duration_lookup), std::move(profile));
+}
+
+core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession::restore_structured(
+    const core::CompiledProject& project, ScriptInvocationPort& scripts,
+    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
+    core::TypedSaveSlotStore& saves, core::SaveState save, std::string runtime_locale,
+    RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
+    RuntimeProfileContext profile)
+{
+    if (runtime_budget.instruction_limit == 0 || runtime_budget.command_limit == 0) {
+        return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
+            {core::Diagnostic{.code = "runtime.invalid_budget",
+                              .message =
+                                  "Runtime instruction and command budgets must be positive"}});
+    }
+    // Only the existing retained disk-save baseline needs encoded bytes. The
+    // candidate itself is restored directly from its structured payload.
+    auto encoded = core::encode_save_state_text(project, save);
+    if (!encoded)
+        return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
+            std::move(encoded).error());
+    return restore_candidate(project, scripts, presentation_model, presentation, saves,
+                             std::move(save), std::move(encoded).value(), std::nullopt,
+                             std::nullopt, std::move(runtime_locale), runtime_budget,
+                             std::move(motion_duration_lookup), std::move(profile));
+}
+
+core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession::restore_candidate(
+    const core::CompiledProject& project, ScriptInvocationPort& scripts,
+    PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
+    core::TypedSaveSlotStore& saves, core::SaveState save, std::string encoded_save,
+    std::optional<core::SaveCheckpointMetadata> metadata,
+    std::optional<core::SaveCheckpointThumbnail> thumbnail, std::string runtime_locale,
+    RuntimeBudgetConfiguration runtime_budget, MotionDurationLookup motion_duration_lookup,
+    RuntimeProfileContext profile)
+{
     if (runtime_locale.empty())
         runtime_locale = project.localization().default_locale;
     const core::MessageRealizer restore_realizer(project.localization());
@@ -106,14 +147,13 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
                 .message =
                     "Restored localized presentation cannot be realized in the current locale"}});
     };
-    if (auto& presented = decoded.value_if()->presented_text;
-        presented && presented->localized_message) {
+    if (auto& presented = save.presented_text; presented && presented->localized_message) {
         auto text = realize_restored(*presented->localized_message, presented->markup);
         if (!text)
             return unavailable();
         presented->text = std::move(*text);
     }
-    if (auto& choice = decoded.value_if()->active_choice; choice) {
+    if (auto& choice = save.active_choice; choice) {
         bool valid = true;
         std::visit(
             [&](auto& value) {
@@ -146,7 +186,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         if (!valid)
             return unavailable();
     }
-    for (auto& entry : decoded.value_if()->text_log) {
+    for (auto& entry : save.text_log) {
         if (!entry.localized_message)
             continue;
         auto text = realize_restored(*entry.localized_message, entry.markup);
@@ -156,8 +196,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     }
 
     scripts.set_runtime_locale(runtime_locale);
-    auto kernel =
-        RuntimeExecutor::restore(project, scripts, presentation_model, *decoded.value_if());
+    auto kernel = RuntimeExecutor::restore(project, scripts, presentation_model, save);
     if (!kernel)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(kernel).error());
@@ -174,8 +213,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
                            std::move(motion_duration_lookup), std::move(profile)));
 
     auto checkpoint = session->m_checkpoint_service.prepare_loaded_checkpoint(
-        std::move(stored.value_if()->encoded_save), *decoded.value_if(),
-        std::move(stored.value_if()->metadata), std::move(stored.value_if()->thumbnail));
+        std::move(encoded_save), save, std::move(metadata), std::move(thumbnail));
     if (!checkpoint)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(checkpoint).error());

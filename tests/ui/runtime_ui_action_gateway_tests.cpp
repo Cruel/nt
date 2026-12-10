@@ -258,6 +258,7 @@ TEST_CASE("RuntimeUiActionGateway validates save and load actions against curren
 
     const std::vector<noveltea::core::RuntimeShellSaveSlotView> slots{
         {.slot = noveltea::core::TypedSaveSlotId::autosave(), .occupied = true},
+        {.slot = noveltea::core::TypedSaveSlotId::quicksave(), .occupied = true},
         {.slot = noveltea::core::TypedSaveSlotId::manual(1), .occupied = false},
         {.slot = noveltea::core::TypedSaveSlotId::manual(2), .occupied = true},
     };
@@ -278,19 +279,25 @@ TEST_CASE("RuntimeUiActionGateway validates save and load actions against curren
 
     CHECK(gateway.action_load_slot("autosave", 0));
     CHECK(gateway.action_load_slot("manual", 2));
-    CHECK(sink.shell_commands == 3);
+    CHECK(gateway.action_load_slot("quicksave", 0));
+    CHECK(sink.shell_commands == 4);
+    REQUIRE(sink.last_shell_command);
+    CHECK(*sink.last_shell_command ==
+          noveltea::core::RuntimeShellCommand{noveltea::core::RequestLoadShellSlotCommand{
+              noveltea::core::TypedSaveSlotId::quicksave()}});
 
     CHECK_FALSE(gateway.action_load_slot("manual", 1));
     CHECK_FALSE(gateway.action_load_slot("manual", 9));
     CHECK_FALSE(gateway.action_load_slot("autosave", 1));
-    CHECK(sink.shell_commands == 3);
+    CHECK_FALSE(gateway.action_load_slot("quicksave", 1));
+    CHECK(sink.shell_commands == 4);
     REQUIRE_FALSE(diagnostics.empty());
     CHECK(diagnostics.back().code == "runtime_ui.invalid_load_slot");
 
     gateway.clear_shell_slots();
     CHECK_FALSE(gateway.action_save_slot(1));
     CHECK_FALSE(gateway.action_load_slot("manual", 2));
-    CHECK(sink.shell_commands == 3);
+    CHECK(sink.shell_commands == 4);
 }
 
 TEST_CASE("RuntimeUiActionGateway does not expose Hotspot geometry as a Lua gameplay action")

@@ -107,6 +107,16 @@ restore resumes the rejection program instead of re-evaluating the failed guard.
 
 ## Saves
 
+Slot Load and structured candidate restoration share the
+`RuntimeSession::restore_candidate` hydration path. The public graphics-free
+`RuntimeSession::restore_structured` entrypoint accepts a native `SaveState`, so
+callers do not need to create a temporary save slot or decode a serialized
+checkpoint to restore one. Both entrypoints restore through `FlowExecutor` and
+run On Game Ready with the supplied candidate Project Lua VM. The caller owns
+that fresh VM and candidate presentation ports until admission; profile context
+is supplied independently of the saved gameplay state. Encoded bytes are
+retained for the existing disk-save baseline, not written during hydration.
+
 `SaveState` is a typed native snapshot. Its codec is an explicit serialization boundary and
 validates Project identity plus the compiler-produced Save Contract, strong IDs, runtime values,
 flow state, blockers, feature state, and safe-point rules. Normal load is strict and atomic: a missing
@@ -152,6 +162,13 @@ completed operation or replaying an acknowledged one-shot.
 `TypedSaveSlotStore` persists encoded save bytes without owning a JSON DOM. The memory
 implementation supports preview/tests; the filesystem implementation supports players and keeps
 slots below its configured root.
+
+The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
+is distinct from autosave and every numbered manual slot. Typed save/load inputs
+can target it directly. Like manual saves, quicksave writes the latest retained
+checkpoint immediately; it does not request deferred autosave capture. The
+shell load menu exposes it separately, while the numbered save menu remains
+manual-only.
 
 `RuntimeSession` owns the runtime checkpoint service and one private, non-reentrant outer
 dispatch transaction. Nested Flow, Lua, and deferred-command work appends to that transaction rather

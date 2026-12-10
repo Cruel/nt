@@ -2042,6 +2042,7 @@ core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
         view.slots.push_back(std::move(slot_view));
     };
     append_slot(core::TypedSaveSlotId::autosave());
+    append_slot(core::TypedSaveSlotId::quicksave());
     for (std::uint32_t slot = 1; slot <= 8; ++slot)
         append_slot(core::TypedSaveSlotId::manual(slot));
     return view;

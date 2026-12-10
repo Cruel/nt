@@ -874,6 +874,10 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
     if (kind == "autosave") {
         if (number != 0)
             return invalid("runtime_ui.invalid_load_slot", "Autosave slot number must be zero");
+    } else if (kind == "quicksave") {
+        if (number != 0)
+            return invalid("runtime_ui.invalid_load_slot", "Quicksave slot number must be zero");
+        slot = core::TypedSaveSlotId::quicksave();
     } else if (kind == "manual") {
         if (number > std::numeric_limits<std::uint32_t>::max())
             return invalid("runtime_ui.invalid_load_slot",
@@ -881,7 +885,7 @@ bool RuntimeUiActionGateway::action_load_slot(std::string kind, std::uint64_t nu
         slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number));
     } else {
         return invalid("runtime_ui.invalid_load_slot_kind",
-                       "Load slot kind must be autosave or manual");
+                       "Load slot kind must be autosave, quicksave or manual");
     }
 
     const auto* state = shell_slot(slot);

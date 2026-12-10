@@ -3606,6 +3606,78 @@ TEST_CASE("On Game Ready observes the requested runtime locale before candidate 
     CHECK(fixture.script_port.ready_locales.back() == "en");
 }
 
+TEST_CASE("quicksave writes a retained checkpoint and loads it independently", "[rollback]")
+{
+    Fixture fixture;
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto quicksave = core::TypedSaveSlotId::quicksave();
+    const auto autosave = core::TypedSaveSlotId::autosave();
+    REQUIRE(fixture.saves.write_slot(autosave, "untouched"));
+    REQUIRE(dispatch_settled(*fixture.session, core::SetVariableDebugInput{count, std::int64_t{7}})
+                .diagnostics.empty());
+    REQUIRE(
+        dispatch_settled(*fixture.session, core::SaveRuntimeInput{quicksave}).diagnostics.empty());
+    CHECK(fixture.saves.read_slot(quicksave).value() ==
+          fixture.session->checkpoint_service().latest_checkpoint()->encoded_save);
+    REQUIRE(dispatch_settled(*fixture.session, core::SetVariableDebugInput{count, std::int64_t{9}})
+                .diagnostics.empty());
+    auto requested = fixture.session->dispatch(core::LoadRuntimeInput{quicksave});
+    REQUIRE(requested.diagnostics.empty());
+    REQUIRE(requested.session_replacement_request);
+    commit_load_candidate(fixture, quicksave);
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(fixture.saves.read_slot(autosave).value() == "untouched");
+}
+
+TEST_CASE("structured restore hydrates a candidate without reading or writing a save slot",
+          "[rollback]")
+{
+    Fixture fixture;
+    const auto count = make_id<core::PropertyIdTag>("count");
+    REQUIRE(dispatch_settled(*fixture.session, core::SetVariableDebugInput{count, std::int64_t{7}})
+                .diagnostics.empty());
+    auto saved = core::make_save_state(fixture.project, fixture.session->presentation_state());
+    REQUIRE(saved);
+    REQUIRE(dispatch_settled(*fixture.session, core::SetVariableDebugInput{count, std::int64_t{9}})
+                .diagnostics.empty());
+    const auto retained = *fixture.session->checkpoint_service().latest_checkpoint();
+    const auto slot = core::TypedSaveSlotId::manual(4);
+    REQUIRE(fixture.saves.write_slot(slot, "untouched"));
+
+    ScriptRuntime candidate_runtime;
+    REQUIRE(candidate_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(candidate_runtime, fixture.project);
+    RecordingScriptPort candidate_scripts{candidate_runtime};
+    FakePresentationRuntime candidate_presentation;
+    candidate_scripts.fail_next_ready = true;
+    auto rejected = runtime::RuntimeSession::restore_structured(
+        fixture.project, candidate_scripts, test_support::presentation_model(),
+        candidate_presentation, fixture.saves, saved.value(), "en", fixture.runtime_budget);
+    REQUIRE_FALSE(rejected);
+    CHECK(diagnostics_have_code(rejected.error(), "runtime.on_game_ready_failed"));
+    CHECK(*fixture.session->checkpoint_service().latest_checkpoint() == retained);
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK(fixture.saves.read_slot(slot).value() == "untouched");
+
+    ScriptRuntime admitted_runtime;
+    REQUIRE(admitted_runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(admitted_runtime, fixture.project);
+    RecordingScriptPort admitted_scripts{admitted_runtime};
+    auto restored = runtime::RuntimeSession::restore_structured(
+        fixture.project, admitted_scripts, test_support::presentation_model(),
+        candidate_presentation, fixture.saves, std::move(saved).value(), "en",
+        fixture.runtime_budget);
+    REQUIRE(restored);
+    CHECK(admitted_scripts.ready_calls == 1);
+    CHECK(restored.value()->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK(fixture.saves.read_slot(slot).value() == "untouched");
+}
+
 TEST_CASE("On Game Ready runs during candidate construction before replacement commit")
 {
     Fixture fixture("minimal.json");

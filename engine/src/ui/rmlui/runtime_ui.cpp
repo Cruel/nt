@@ -974,8 +974,9 @@ void RuntimeUI::State::refresh_data_model_shell()
             thumbnail_urls.emplace_back();
             continue;
         }
-        const std::string suffix =
-            slot.slot.is_autosave() ? "autosave" : std::to_string(slot.slot.number());
+        const std::string suffix = slot.slot.is_autosave()    ? "autosave"
+                                   : slot.slot.is_quicksave() ? "quicksave"
+                                                              : std::to_string(slot.slot.number());
         const std::string filename =
             "slot-" + suffix + "-thumbnail-" +
             std::to_string(runtime_shell_thumbnail_fingerprint(slot.thumbnail->bytes)) + ".png";
@@ -1607,6 +1608,9 @@ void RuntimeUI::State::install_shell_lua_api()
         for (const auto& slot : runtime_shell_view->slots) {
             sol::table item = lua.create_table();
             item["autosave"] = slot.slot.is_autosave();
+            item["kind"] = slot.slot.is_autosave()    ? "autosave"
+                           : slot.slot.is_quicksave() ? "quicksave"
+                                                      : "manual";
             item["number"] = slot.slot.number();
             item["occupied"] = slot.occupied;
             item["thumbnail_available"] = slot.thumbnail.has_value();

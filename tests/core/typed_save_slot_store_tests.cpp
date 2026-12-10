@@ -87,6 +87,33 @@ TEST_CASE("typed filesystem slots contain paths and replace files atomically")
     std::filesystem::remove_all(root, error);
 }
 
+TEST_CASE("quicksave is independent of manual slot zero and autosave", "[rollback]")
+{
+    const auto root = temporary_root("typed-quicksave");
+    TypedMemorySaveSlotStore memory;
+    TypedFilesystemSaveSlotStore filesystem(root);
+    const auto manual = TypedSaveSlotId::manual(0);
+    const auto autosave = TypedSaveSlotId::autosave();
+    const auto quicksave = TypedSaveSlotId::quicksave();
+    for (TypedSaveSlotStore* store : {static_cast<TypedSaveSlotStore*>(&memory),
+                                      static_cast<TypedSaveSlotStore*>(&filesystem)}) {
+        REQUIRE(store->write_slot(manual, "manual"));
+        REQUIRE(store->write_slot(autosave, "auto"));
+        REQUIRE(store->write_slot(quicksave, "quick"));
+        CHECK(store->read_slot(quicksave).value() == "quick");
+        REQUIRE(store->write_slot(quicksave, "replacement"));
+        CHECK(store->read_slot(quicksave).value() == "replacement");
+        if (store == &filesystem)
+            CHECK(std::filesystem::is_regular_file(root / "quicksave.ntsav"));
+        REQUIRE(store->delete_slot(quicksave));
+        CHECK_FALSE(store->has_slot(quicksave).value());
+        CHECK(store->read_slot(manual).value() == "manual");
+        CHECK(store->read_slot(autosave).value() == "auto");
+    }
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+}
+
 TEST_CASE("typed filesystem slot failures do not replace the prior save")
 {
     const auto root = temporary_root("typed-save-interruption");

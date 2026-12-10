@@ -726,6 +726,24 @@ TEST_CASE("editor runtime input protocol decodes owner-qualified Feature selecti
            {"hotspot", {{"kind", "room-hotspot"}, {"room", "start"}, {"hotspotId", "door"}}}}}}));
 }
 
+TEST_CASE("editor runtime input protocol accepts the reserved quicksave slot", "[rollback]")
+{
+    const auto input = [](std::string_view type, std::string_view slot) {
+        return decode_editor_runtime_input({{"schema", runtime_input_schema},
+                                            {"version", 1},
+                                            {"input", {{"type", type}, {"slot", slot}}}});
+    };
+    auto save = input("save", "quicksave");
+    REQUIRE(save);
+    REQUIRE(std::holds_alternative<SaveRuntimeInput>(save.value()));
+    CHECK(std::get<SaveRuntimeInput>(save.value()).slot == TypedSaveSlotId::quicksave());
+    auto load = input("load", "quicksave");
+    REQUIRE(load);
+    REQUIRE(std::holds_alternative<LoadRuntimeInput>(load.value()));
+    CHECK(std::get<LoadRuntimeInput>(load.value()).slot == TypedSaveSlotId::quicksave());
+    CHECK_FALSE(input("save", "quicksave-0"));
+}
+
 TEST_CASE("editor runtime input protocol rejects malformed and open payloads")
 {
     CHECK_FALSE(decode_editor_runtime_input_text("{"));

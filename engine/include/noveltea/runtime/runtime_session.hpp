@@ -42,6 +42,15 @@ public:
             core::TypedSaveSlotStore& saves, core::TypedSaveSlotId slot,
             std::string runtime_locale = {}, RuntimeBudgetConfiguration runtime_budget = {},
             MotionDurationLookup motion_duration_lookup = {}, RuntimeProfileContext profile = {});
+    // The caller owns a fresh Project script VM and candidate presentation ports.
+    [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    restore_structured(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+                       PresentationModelPort& presentation_model,
+                       PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                       core::SaveState save, std::string runtime_locale = {},
+                       RuntimeBudgetConfiguration runtime_budget = {},
+                       MotionDurationLookup motion_duration_lookup = {},
+                       RuntimeProfileContext profile = {});
     ~RuntimeSession() override;
 
     [[nodiscard]] RuntimeDispatchResult dispatch(const core::RuntimeInputMessage& input);
@@ -142,6 +151,15 @@ public:
     void set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept;
 
 private:
+    [[nodiscard]] static core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+    restore_candidate(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+                      PresentationModelPort& presentation_model,
+                      PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                      core::SaveState save, std::string encoded_save,
+                      std::optional<core::SaveCheckpointMetadata> metadata,
+                      std::optional<core::SaveCheckpointThumbnail> thumbnail,
+                      std::string runtime_locale, RuntimeBudgetConfiguration runtime_budget,
+                      MotionDurationLookup motion_duration_lookup, RuntimeProfileContext profile);
     [[nodiscard]] bool logical_stage_sample_settled() const;
     struct PredictionRequirementsCache {
         FlowPredictionContext discovery_context;

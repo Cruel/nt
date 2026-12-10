@@ -2145,10 +2145,13 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     for (std::size_t i = 0; i < view.slots.size(); ++i) {
         const auto& slot = view.slots[i];
         SaveSlotProjection target;
-        target.kind = slot.slot.is_autosave() ? "autosave" : "manual";
+        target.kind = slot.slot.is_autosave()    ? "autosave"
+                      : slot.slot.is_quicksave() ? "quicksave"
+                                                 : "manual";
         target.number = slot.slot.number();
-        target.label =
-            slot.slot.is_autosave() ? "Autosave" : "Slot " + std::to_string(slot.slot.number());
+        target.label = slot.slot.is_autosave()    ? "Autosave"
+                       : slot.slot.is_quicksave() ? "Quicksave"
+                                                  : "Slot " + std::to_string(slot.slot.number());
         target.occupied = slot.occupied;
         target.has_metadata = slot.metadata.has_value();
         target.detail = slot.occupied ? "Occupied" : "Empty";
