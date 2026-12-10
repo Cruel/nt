@@ -602,6 +602,29 @@ Custom profile controls remain editor-owned inputs to the authored environment. 
 fills its current preview placeholder without React-side aspect fitting or transforms. The widget
 reports its actual surface, coalesces resize observations to the latest complete tuple, suppresses
 duplicate engine resizes, and leaves viewport fitting and presentation bars to the engine.
+Stage and Composition Edit mode instead uses the entire widget as a native workspace viewport.
+Its presentation extent is derived from the actual host size without changing Project reference
+resolution or persisted Camera settings. Canvas editing preserves uniform scale, draws the
+camera's reference rectangle as a guide, and permits drawing and picking beyond that guide.
+World editing uses the actual workspace aspect ratio with the existing vertical lens. Returning
+to Preview restores the authored presentation fit, input boundary, and Camera; workspace
+navigation remains disposable. Render-surface outputs continue to use their own authored lenses.
+The optional Stage camera inset is editor-only: it samples the same native Stage resources and
+disposable authored transforms/bounds, without applying the workspace lens or editor overlays.
+Screen camera/flatten targets are separately leased and released when the inset is disabled;
+authored offscreen producers remain shared. The inset image and its border are submitted in the
+same native bgfx view using the same framebuffer rectangle; there is no inset-specific DOM visual.
+The editor sends only visibility and persisted size/edge/offset settings and forwards ordinary
+viewport input. The native editor viewport controller derives geometry from the engine's admitted
+logical extent and authored reference resolution, owns hit-testing, drag capture, edge snapping,
+wheel scaling and interruptible Twink smoothing, and returns only durable preference edits.
+Native hit-testing uses the animated rectangle; there is no geometry feedback channel or
+duplicate TypeScript placement model. Camera surfaces use the target raster extent during
+interpolation to avoid per-frame allocation.
+A shared user preference
+stores independent Canvas2D and World3D visibility flags and shared percentage of the largest
+fitted authored-aspect rectangle, shortcut, edge and normalized offset; no Project data or absolute pixel position is persisted. The viewport settings
+demo uses the same native inset and drag control. Preview mode has no inset.
 CSS-size-stable DPR changes are genuine resize transactions: the widget keeps the same iframe,
 document, and runtime state, updates the backing buffer and host framebuffer metrics, and lets RmlUi
 and ActiveText rerasterize against the newly committed context environment.
@@ -883,7 +906,17 @@ maximum speed of 12 log units/s, absolute settling tolerances of 0.0001
 position and 0.001 velocity).
 The controller advances before each engine tick, retains velocity across
 retargets, and uses the existing camera navigation solver. Canvas zoom stays
-pointer-anchored; World zoom retains its burst orbit target. Gesture starts,
+pointer-anchored; World zoom retains its per-camera dolly reference across settled
+wheel bursts, including with no selection. A selected pivot can replace the
+reference on a new burst; explicit pan/orbit/look/fly, framing, and reset
+invalidate it. The reference follows the same focused-root and camera lifetime
+as the workspace view, rather than the lifetime of the smoothing controller.
+Perspective dolly uses
+signed forward depth rather than the Euclidean orbit radius, with a continuous
+logarithmic-to-linear response near and beyond the target (minimum travel scale
+of ten near-clip distances, at least 0.1 world units). Sustained wheel bursts
+can pass the target without stalling, and reversing input reverses the dolly.
+Gesture starts,
 camera resets/framing, deconfiguration, generation changes, and output
 viewport changes discard pending zoom while keeping the already applied
 camera pose. This does not publish authored camera edits.

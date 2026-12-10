@@ -2186,7 +2186,7 @@ Result<CanvasStageOutputFrame, Diagnostics>
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
                        Rect target_viewport, const StageDesiredState& desired,
                        const StageEvaluationSamples& samples,
-                       const StageViewOverride* workspace_view)
+                       const StageViewOverride* workspace_view, bool workspace_viewport)
 {
     if (stage.space != StageSpace::Canvas2D || stage.key != output.stage ||
         !valid_rectangle(target_viewport))
@@ -2233,12 +2233,15 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         if (const auto controller = samples.controllers.find(camera->occurrence);
             controller != samples.controllers.end() && controller->second.camera_zoom)
             sampled_projection.zoom = *controller->second.camera_zoom;
+    sampled_projection.workspace_uniform_scale =
+        workspace_viewport && std::holds_alternative<ViewportOutput>(output.target);
     projection = &sampled_projection;
     frame.camera_zoom = projection->zoom;
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
     auto camera_world =
         workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
-    if (!workspace_view && authored_lens && authored_lens->canvas_containment) {
+    if (!workspace_view && !evaluated_projection.workspace_uniform_scale && authored_lens &&
+        authored_lens->canvas_containment) {
         // Clamp the evaluated camera, not the authored transform. Runtime
         // motion and desired poses use the same framing policy; editor
         // workspace cameras remain deliberately unconstrained.

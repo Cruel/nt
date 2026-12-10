@@ -313,6 +313,99 @@ async function certifyHostHover() {
     );
     assert.equal(observed.length, before, 'zero Electron main IPC during sustained hover');
     assert.deepEqual(await run('hostWitness.errors'), []);
+    // Exercise real Chromium focus and mouse events, not a key dispatched
+    // directly at the viewport regardless of its current focus.
+    const waitFor = async (predicate, label) => {
+      for (let i = 0; i < 100; i++) {
+        if (await run(predicate)) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('Timed out: ' + label);
+    };
+    const surface = "document.querySelector('[data-stage-viewport-input]')";
+    const preferences = 'hostWitness.cameraPreferences.at(-1)';
+    const hit = (x, y) =>
+      `document.querySelector('iframe').contentWindow.Module.ccall('noveltea_viewport_camera_preview_input','number',['string','number','number','number'],['hit',${x},${y},0])===1`;
+    const pressP = () => {
+      host.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'P' });
+      host.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'P' });
+    };
+    host.focus();
+    await run(surface + '.focus()');
+    pressP();
+    await waitFor('!!' + preferences + ' && ' + hit(0.83, 0.83), 'camera inset enabled');
+    await run('hostWitness.inputs.length = 0');
+    host.webContents.sendInputEvent({
+      type: 'mouseDown',
+      x: 800,
+      y: 450,
+      button: 'left',
+      clickCount: 1,
+    });
+    host.webContents.sendInputEvent({
+      type: 'mouseMove',
+      x: 400,
+      y: 250,
+      movementX: -400,
+      movementY: -200,
+      modifiers: ['leftbuttondown'],
+    });
+    await waitFor(
+      hit(0.416, 0.463) + ' && !(' + hit(0.83, 0.83) + ')',
+      'native inset moves while mouse held',
+    );
+    host.webContents.sendInputEvent({
+      type: 'mouseUp',
+      x: 400,
+      y: 250,
+      button: 'left',
+      clickCount: 1,
+    });
+    await waitFor('document.activeElement === ' + surface, 'viewport retains focus');
+    await waitFor(
+      hit(0.416, 0.1) + " && hostWitness.savedCameraPreferences().edge === 'top'",
+      'native inset snaps to top edge and persists placement',
+    );
+    assert.ok(
+      await run(
+        "hostWitness.inputs.some(m=>m.kind==='down') && hostWitness.inputs.some(m=>m.kind==='move') && hostWitness.inputs.some(m=>m.kind==='up')",
+      ),
+      'ordinary input reaches native gesture routing',
+    );
+    assert.ok(
+      !(await run(
+        "hostWitness.messages.some(m=>m.type==='stage-viewport-drag' || m.type==='stage-viewport-selection')",
+      )),
+      'inset never changes scene selection',
+    );
+
+    // A real wheel event over the inset changes saved size without an
+    // editor-generated placement command or Stage camera navigation.
+    const beforeWheelCommands = await run('hostWitness.cameraPreferences.length');
+    // Electron's injected wheel delta has the opposite sign to the DOM event.
+    host.webContents.sendInputEvent({ type: 'mouseWheel', x: 400, y: 70, deltaX: 0, deltaY: 100 });
+    await waitFor(
+      'hostWitness.savedCameraPreferences().size===35',
+      'native wheel preference report',
+    );
+    assert.equal(
+      await run('hostWitness.cameraPreferences.length'),
+      beforeWheelCommands,
+      'no preference echo',
+    );
+    pressP();
+    await waitFor(
+      preferences + ' === null && !(' + hit(0.416, 0.1) + ')',
+      'P hides inset after mouse release',
+    );
+    console.log(
+      JSON.stringify({
+        phase: 'production-host-camera-inset',
+        liveDrag: true,
+        focusRetained: true,
+        toggleAfterDrag: true,
+      }),
+    );
     console.log(
       JSON.stringify({
         phase: 'production-host-hover',
@@ -421,6 +514,294 @@ async function main() {
     return result;
   };
   await wait((m) => m.type === 'ready', 'ready');
+  const verifyCameraPreview = async () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
+    const read = async () => {
+      await settle();
+      const image = await win.webContents.capturePage();
+      return { ...image.getSize(), bytes: image.toBitmap() };
+    };
+    const pixel = (image, x, y) =>
+      Array.from(image.bytes.subarray(4 * (y * image.width + x), 4 * (y * image.width + x) + 3));
+    const verifyNativeBorder = (image, rect, label) => {
+      const left = Math.round(rect.x * image.width);
+      const top = Math.round(rect.y * image.height);
+      const right = Math.round((rect.x + rect.width) * image.width);
+      const bottom = Math.round((rect.y + rect.height) * image.height);
+      // Probe the middle quarter of each edge away from the authored geometry.
+      const qx = Math.round(left + (right - left) * 0.25);
+      const qy = Math.round(top + (bottom - top) * 0.25);
+      const pairs = [
+        [
+          [qx, top],
+          [qx, top + 3],
+        ],
+        [
+          [qx, bottom - 1],
+          [qx, bottom - 4],
+        ],
+        [
+          [left, qy],
+          [left + 3, qy],
+        ],
+        [
+          [right - 1, qy],
+          [right - 4, qy],
+        ],
+      ];
+      for (const [edge, inside] of pairs) {
+        const a = pixel(image, ...edge),
+          b = pixel(image, ...inside);
+        assert.ok(
+          a.every((v, i) => v > b[i] + 40),
+          label + ' native border aligns with inset edge: ' + JSON.stringify({ edge, a, b }),
+        );
+      }
+    };
+    const inset = { x: 0.65, y: 0.7, width: 0.3, height: 0.3 };
+    for (const space of ['canvas-2d', 'world-3d']) {
+      const document = makeDocument(space);
+      if (space === 'canvas-2d') {
+        document.data.stages[0].nodes[1].visualColor = '#f02030';
+        document.data.stages[0].nodes[1].bounds = { x: -300, y: -200, width: 600, height: 400 };
+      }
+      document.revision = sha(JSON.stringify(document.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document });
+      const configuration = {
+        configurationId: 'camera-preview-' + space,
+        routeId: 'camera-preview',
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        revision: ack.revision,
+        space,
+        nodePath: [],
+        selectionPath: [],
+        tool: 'select',
+        hostInput: true,
+        showGrid: false,
+      };
+      await send({ type: 'set-stage-viewport-edit', configuration });
+      await send({ type: 'reset-stage-workspace-camera' });
+      const before = await read();
+      await send({
+        type: 'set-stage-camera-preview',
+        preferences: { size: 30, edge: 'bottom', offset: inset.x / 0.7 },
+      });
+      const enabled = await read();
+      verifyNativeBorder(enabled, inset, space + ' initial');
+      const x = Math.round(enabled.width * 0.8),
+        y = Math.round(enabled.height * 0.85);
+      const baseline = pixel(before, x, y),
+        center = pixel(enabled, x, y);
+      console.log(JSON.stringify({ phase: 'camera-preview', space, baseline, center }));
+      assert.notDeepEqual(center, baseline, space + ' authored output appears inside inset');
+      if (space === 'canvas-2d')
+        assert.ok(
+          center[2] > 180 && center[2] > center[1] * 2,
+          'Canvas authored red sprite visible',
+        );
+      else assert.ok(Math.min(...center) > 150, 'World authored white mesh visible');
+      const moved = await evaluate(`(() => {
+        const m = document.querySelector('iframe').contentWindow.Module;
+        return m.ccall('noveltea_viewport_camera','number',['string','number','number','number','number','number'],['pan',.5,.5,.2,0,0]);
+      })()`);
+      assert.equal(moved, 1);
+      assert.deepEqual(
+        pixel(await read(), x, y),
+        center,
+        'Workspace navigation does not change authored inset',
+      );
+      await send({ type: 'set-stage-camera-preview', preferences: null });
+      const withoutInset = await read();
+      await send({
+        type: 'set-stage-camera-preview',
+        preferences: { size: 30, edge: 'top', offset: 0.05 / 0.7 },
+      });
+      const repositioned = await read();
+      verifyNativeBorder(repositioned, { ...inset, x: 0.05, y: 0 }, space + ' repositioned');
+      const oldEdgeX = Math.round(repositioned.width * 0.725);
+      const oldEdgeY = Math.round(repositioned.height * 0.7);
+      assert.deepEqual(
+        pixel(repositioned, oldEdgeX, oldEdgeY),
+        pixel(withoutInset, oldEdgeX, oldEdgeY),
+        'Old inset border leaves no residue',
+      );
+
+      assert.deepEqual(
+        pixel(
+          repositioned,
+          Math.round(repositioned.width * 0.2),
+          Math.round(repositioned.height * 0.15),
+        ),
+        center,
+        'Inset moves with normalized rectangle',
+      );
+      // Native hit-testing witnesses intermediate geometry without reporting
+      // any per-frame rectangle to the editor. Wheel uses the ordinary input port.
+      await send({
+        type: 'set-stage-camera-preview',
+        preferences: { size: 30, edge: 'bottom', offset: 1 },
+      });
+      await read();
+      const hit = (x, y) =>
+        evaluate(
+          `document.querySelector('iframe').contentWindow.Module.ccall('noveltea_viewport_camera_preview_input','number',['string','number','number','number'],['hit',${x},${y},0])`,
+        );
+      const wheel = (delta) =>
+        evaluate(
+          `port.postMessage(${JSON.stringify({ version: 1, type: 'stage-viewport-input', configurationId: configuration.configurationId, routeId: configuration.routeId, kind: 'wheel', point: [0.9, 0.9], delta })})`,
+        );
+      const samplesStart = await evaluate('messages.length');
+      await wheel(-400);
+      await wait(
+        (m) =>
+          m.type === 'stage-camera-preview-preferences' &&
+          m.configurationId === configuration.configurationId &&
+          m.preferences.size === 50,
+        'native wheel target',
+      );
+      assert.equal(await hit(0.51, 0.9), 0, 'native size does not jump directly to target');
+      for (let i = 0; i < 100; i++) {
+        if (await hit(0.67, 0.9)) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(await hit(0.67, 0.9), 1, 'native hit area grows during animation');
+      await wheel(600);
+      await wait(
+        (m) =>
+          m.type === 'stage-camera-preview-preferences' &&
+          m.configurationId === configuration.configurationId &&
+          m.preferences.size === 20,
+        'native wheel reversal',
+      );
+      const finalScale = await read();
+      verifyNativeBorder(
+        finalScale,
+        { x: 0.8, y: 0.8, width: 0.2, height: 0.2 },
+        space + ' animated final',
+      );
+      assert.equal(await hit(0.79, 0.9), 0);
+      assert.equal(await hit(0.81, 0.9), 1);
+      const reports = await evaluate(
+        `messages.slice(${samplesStart}).filter(m=>m.type==='stage-camera-preview-preferences')`,
+      );
+      assert.deepEqual(
+        reports.map((m) => m.preferences.size),
+        [50, 20],
+        'only persistent targets cross the port',
+      );
+      console.log(
+        JSON.stringify({
+          phase: 'camera-preview-native-wheel',
+          space,
+          reports: reports.length,
+          final: 20,
+        }),
+      );
+      await send({ type: 'set-stage-camera-preview', preferences: null });
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+      const cleared = await read();
+      assert.notDeepEqual(
+        pixel(cleared, Math.round(cleared.width * 0.2), Math.round(cleared.height * 0.2)),
+        center,
+        'Inset disappears in Preview',
+      );
+    }
+  };
+  if (process.argv.includes('--workspace-wheel-pause-only')) {
+    const document = makeDocument('world-3d');
+    // Keep the object visible even after a large dolly away from it.
+    document.data.stages[0].nodes[0].camera.near = 0.1;
+    document.data.stages[0].nodes[0].camera.far = 1000;
+    document.revision = sha(JSON.stringify(document.data));
+    const ack = await send({ type: 'apply-focused-editor-document', document });
+    const configuration = {
+      configurationId: 'workspace-wheel-pause',
+      routeId: 'workspace-wheel-pause',
+      projectInstanceId: document.projectInstanceId,
+      recordId: document.recordId,
+      revision: ack.revision,
+      space: 'world-3d',
+      nodePath: [],
+      selectionPath: [],
+      tool: 'select',
+      hostInput: true,
+      showGrid: false,
+    };
+    await send({ type: 'set-stage-viewport-edit', configuration });
+    await send({ type: 'reset-stage-workspace-camera' });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 1300));
+    const measure = async () => {
+      await settle();
+      const image = await win.webContents.capturePage();
+      const { width, height } = image.getSize();
+      const bytes = image.toBitmap();
+      let count = 0;
+      // Count the central white mesh, excluding other geometry.
+      for (let y = Math.round(height * 0.15); y < height * 0.85; y++)
+        for (let x = Math.round(width * 0.25); x < width * 0.75; x++) {
+          const i = 4 * (y * width + x);
+          if (Math.min(bytes[i], bytes[i + 1], bytes[i + 2]) > 200) count++;
+        }
+      return count;
+    };
+    const burst = async (delta, count) => {
+      const input = {
+        version: 1,
+        type: 'stage-viewport-input',
+        configurationId: configuration.configurationId,
+        routeId: configuration.routeId,
+        kind: 'wheel',
+        point: [0.5, 0.5],
+        delta,
+      };
+      await evaluate(`for(let i=0;i<${count};i++)port.postMessage(${JSON.stringify(input)})`);
+    };
+    const initial = await measure();
+    assert.ok(initial > 1000, 'initial mesh visible');
+    await burst(100, 12);
+    const distant = await measure();
+    assert.ok(distant > 0 && distant < initial / 10, 'large scroll-out changes camera distance');
+    // The animation has fully settled before the reverse burst, forcing
+    // creation of a new Twink controller with the same native dolly reference.
+    await burst(-100, 12);
+    const returned = await measure();
+    console.log(JSON.stringify({ phase: 'workspace-wheel-pause', initial, distant, returned }));
+    assert.ok(
+      Math.abs(returned - initial) / initial < 0.02,
+      'opposite wheel burst restores original magnification after pause',
+    );
+    await burst(100, 6);
+    const halfway = await measure();
+    await burst(100, 6);
+    const distantAgain = await measure();
+    assert.ok(
+      Math.abs(distantAgain - distant) <= Math.max(2, distant * 0.05),
+      'splitting a wheel burst does not change its final zoom',
+    );
+    await burst(-100, 12);
+    const returnedAgain = await measure();
+    assert.ok(
+      Math.abs(returnedAgain - initial) / initial < 0.02,
+      'second paused reversal restores original magnification',
+    );
+    console.log(
+      JSON.stringify({
+        phase: 'workspace-wheel-split',
+        initial,
+        halfway,
+        distantAgain,
+        returnedAgain,
+      }),
+    );
+    win.destroy();
+    return;
+  }
+  if (process.argv.includes('--camera-preview-only')) {
+    await verifyCameraPreview();
+    win.destroy();
+    return;
+  }
   const verifyOverlayResize = async () => {
     const style = {
       gizmoSize: 36,
@@ -433,6 +814,16 @@ async function main() {
       readOnlyColor: '#b38aff',
       occludedBounds: true,
     };
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 700));
+    const read = async () => {
+      await settle();
+      const image = await win.webContents.capturePage();
+      return { ...image.getSize(), bytes: image.toBitmap() };
+    };
+    const corner = (image) =>
+      Array.from(
+        image.bytes.subarray((20 * image.width + 20) * 4, (20 * image.width + 20) * 4 + 3),
+      );
     const failures = [];
     for (const space of ['canvas-2d', 'world-3d']) {
       win.setContentSize(960, 540);
@@ -440,6 +831,7 @@ async function main() {
       const nodes = document.data.stages[0].nodes;
       if (space === 'canvas-2d') {
         nodes[1].bounds = { x: -800, y: -400, width: 1600, height: 800 };
+        nodes[2].transform.position = [2100, 540, 0];
       } else {
         nodes[0].camera = { projection: 'orthographic-3d', verticalSize: 5.4, near: 0.1, far: 20 };
         nodes[1] = {
@@ -447,6 +839,7 @@ async function main() {
           transform: { position: [0, 0, -4] },
           camera: { projection: 'orthographic-3d', verticalSize: 4.5, near: 0.1, far: 2 },
         };
+        nodes[2].transform.position = [5.5, 0, -4];
       }
       document.revision = sha(JSON.stringify(document.data));
       const ack = await send({ type: 'apply-focused-editor-document', document });
@@ -456,23 +849,21 @@ async function main() {
         canvasStyle: style,
         showHitRegions: false,
       });
-      await send({
-        type: 'set-stage-viewport-edit',
-        configuration: {
-          configurationId: 'overlay-resize-' + space,
-          routeId: 'overlay-resize',
-          projectInstanceId: document.projectInstanceId,
-          recordId: document.recordId,
-          revision: ack.revision,
-          space,
-          nodePath: ['sprite'],
-          selectionPath: ['sprite'],
-          tool: 'move',
-          axis: 'free',
-          hostInput: true,
-          showGrid: false,
-        },
-      });
+      const configuration = {
+        configurationId: 'overlay-resize-' + space,
+        routeId: 'overlay-resize',
+        projectInstanceId: document.projectInstanceId,
+        recordId: document.recordId,
+        revision: ack.revision,
+        space,
+        nodePath: ['sprite'],
+        selectionPath: ['sprite'],
+        tool: 'move',
+        axis: 'free',
+        hostInput: true,
+        showGrid: false,
+      };
+      await send({ type: 'set-stage-viewport-edit', configuration });
       await send({ type: 'reset-stage-workspace-camera' });
       let baseline;
       for (const [w, h] of [
@@ -482,10 +873,8 @@ async function main() {
         [960, 540],
       ]) {
         win.setContentSize(w, h);
-        await new Promise((resolve) => setTimeout(resolve, 700));
-        const image = await win.webContents.capturePage();
-        const { width, height } = image.getSize();
-        const bytes = image.toBitmap();
+        const image = await read();
+        const { width, height, bytes } = image;
         const dpr = width / w;
         let right = -1,
           bottom = -1;
@@ -499,33 +888,79 @@ async function main() {
             }
           }
         }
-        // All hosts retain a 960x540 fitted viewport; only its origin moves.
-        const localRight = right / dpr - (w - 960) / 2;
-        const localBottom = bottom / dpr - (h - 540) / 2;
+        // Canvas uses the contain scale without clipping at the reference guide.
+        // World keeps its vertical lens, expanding the horizontal FOV with width.
+        const x = right / dpr - w / 2;
+        const y = bottom / dpr - h / 2;
         if (!baseline) {
-          assert.ok(localRight > 820 && localBottom > 450, space + ' fixture reaches far edges');
-          baseline = [localRight, localBottom];
+          assert.ok(x > 340 && y > 180, space + ' fixture reaches far edges');
+          baseline = [x, y];
         }
+        const scale = space === 'world-3d' ? h / 540 : Math.min(w / 960, h / 540);
+        // The selected orthographic Camera helper itself visualizes the output
+        // aspect, so its width scales with host width, independent of vertical FOV.
+        const expectedX = Math.min(
+          w / 2 - 1,
+          baseline[0] * (space === 'world-3d' ? w / 960 : scale),
+        );
+        const expectedY = Math.min(h / 2 - 1, baseline[1] * scale);
+        const background = corner(image);
         console.log(
           JSON.stringify({
             phase: 'overlay-resize',
             space,
             w,
             h,
-            localRight,
-            localBottom,
-            baseline,
+            x,
+            y,
+            expectedX,
+            expectedY,
+            background,
           }),
         );
-        if (Math.abs(localRight - baseline[0]) > 3 || Math.abs(localBottom - baseline[1]) > 3)
-          failures.push({ space, w, h, localRight, localBottom, baseline });
+        if (
+          Math.abs(x - expectedX) > 4 ||
+          Math.abs(y - expectedY) > 4 ||
+          Math.max(...background) < 15
+        )
+          failures.push({ space, w, h, x, y, expectedX, expectedY, background });
+        if (w === 1280) {
+          // This node lies in the former right presentation bar.
+          const u = (space === 'canvas-2d' ? 1210 : 1190) / w;
+          const picked = await evaluate(`(() => {
+            const m = document.querySelector('iframe').contentWindow.Module;
+            return m.ccall('noveltea_viewport_edit_pick', 'string', ['number','number'], [${u},0.5]);
+          })()`);
+          if (picked !== '["other"]') failures.push({ space, outsideFramePick: picked });
+          await send({ type: 'set-stage-viewport-edit', configuration: null });
+          const preview = await read();
+          if (Math.max(...corner(preview)) > 5)
+            failures.push({ space, previewBar: corner(preview) });
+          await send({ type: 'set-stage-viewport-edit', configuration });
+          const restored = await read();
+          if (Math.max(...corner(restored)) < 15)
+            failures.push({ space, restoredEditBar: corner(restored) });
+          // A structural publication must not silently restore the fitted
+          // Preview viewport while the same Edit lease remains active.
+          const replacement = structuredClone(document);
+          replacement.data.stages[0].nodes[2].transform.scale = [1.1, 1.1, 1];
+          replacement.revision = sha(JSON.stringify(replacement.data));
+          const replaced = await send({
+            type: 'apply-focused-editor-document',
+            document: replacement,
+          });
+          configuration.revision = replaced.revision;
+          const republished = await read();
+          if (Math.max(...corner(republished)) < 15)
+            failures.push({ space, republishedEditBar: corner(republished) });
+        }
       }
       await send({ type: 'set-stage-viewport-edit', configuration: null });
     }
     assert.deepEqual(
       failures,
       [],
-      'overlay far edges survive horizontal and vertical presentation bars',
+      'Edit fills the host, preserves projection and picks beyond the reference; Preview restores bars',
     );
   };
   if (process.argv.includes('--overlay-resize-only')) {

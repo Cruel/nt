@@ -111,6 +111,18 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     render_stage_layout_surface(const StageSurfacePass& pass, const std::string& document,
                                 bool preflight);
     void resize_stage_presentation();
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool sync_focused_workspace_presentation(bool edit);
+    void draw_focused_camera_preview();
+    std::optional<Rect> m_camera_preview;
+    std::optional<Size> m_camera_preview_raster_extent;
+    struct CameraPreviewSurface {
+        Size size;
+        bool depth;
+        RenderSurfaceLease lease;
+    };
+    std::vector<CameraPreviewSurface> m_camera_preview_surfaces;
+#endif
     void configure_assets(const EngineConfig& engine_config);
     bool load_project_shader_materials();
     bool load_compiled_project(const std::string& logical_path, bool load_title_screen = true,

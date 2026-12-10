@@ -484,8 +484,10 @@ std::optional<Mat4> canvas_view_matrix(const Canvas2D& p, const Mat4& camera_wor
     const auto pan = scaled(column(*pose, 3), parallax);
     const Vec3 center{p.reference_size.width / 2 + pan.x, p.reference_size.height / 2 + pan.y, 0};
     const auto x = column(*pose, 0), y = column(*pose, 1);
-    const float sx = zoom * viewport.width / p.reference_size.width;
-    const float sy = zoom * viewport.height / p.reference_size.height;
+    float sx = zoom * viewport.width / p.reference_size.width;
+    float sy = zoom * viewport.height / p.reference_size.height;
+    if (p.workspace_uniform_scale)
+        sx = sy = std::min(sx, sy);
     auto view = basis({sx * x.x, sy * y.x, 0}, {sx * x.y, sy * y.y, 0}, {0, 0, 1}, {});
     const auto offset =
         subtract({viewport.x + viewport.width / 2, viewport.y + viewport.height / 2, 0},

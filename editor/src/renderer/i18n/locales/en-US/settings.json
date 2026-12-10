@@ -237,6 +237,10 @@
     "desktopNotificationsDescription": "Allow terminal attention events to use native notifications when supported."
   },
   "viewport": {
+    "cameraPreview": "Camera preview",
+    "showCameraPreview": "Show camera preview",
+    "cameraPreviewSize": "Preview size",
+    "cameraPreviewShortcut": "Toggle preview shortcut",
     "title": "Viewport",
     "description": "Customize gizmos, selection outlines and picking in Canvas2D and World3D editing viewports.",
     "gizmoSize": "Gizmo size",

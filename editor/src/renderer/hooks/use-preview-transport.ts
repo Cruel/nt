@@ -79,6 +79,18 @@ export function usePreviewTransport({
   const portRef = useRef<MessagePort | null>(null);
   const pendingRef = useRef(new Map<string, PendingRequest>());
   const stageConfigRef = useRef<StageViewportEditConfig | null>(null);
+  type CameraPreviewPlacement =
+    import('../../shared/camera-preview-preferences').CameraPreviewPlacement;
+  const cameraPreferenceListeners = useRef(new Set<(prefs: CameraPreviewPlacement) => void>());
+  const subscribeStageCameraPreviewPreferences = useCallback(
+    (listener: (prefs: CameraPreviewPlacement) => void) => {
+      cameraPreferenceListeners.current.add(listener);
+      return () => {
+        cameraPreferenceListeners.current.delete(listener);
+      };
+    },
+    [],
+  );
   const admittedStageConfig = useRef<{
     sequence: number;
     configuration: StageViewportEditConfig | null;
@@ -199,6 +211,15 @@ export function usePreviewTransport({
         }
         if (!isPreviewToEditorMessage(message)) {
           onErrorRef.current('Preview sent an unsupported protocol message.');
+          return;
+        }
+        if (message.type === 'stage-camera-preview-preferences') {
+          const config = stageConfigRef.current;
+          if (
+            message.configurationId === config?.configurationId &&
+            message.routeId === config.routeId
+          )
+            for (const listener of cameraPreferenceListeners.current) listener(message.preferences);
           return;
         }
         if (message.type === 'runtime-asset-profiler') {
@@ -610,6 +631,9 @@ export function usePreviewTransport({
           publishStageConfiguration(next);
         }
       },
+      subscribeStageCameraPreviewPreferences,
+      setStageCameraPreview: (preferences: CameraPreviewPlacement | null) =>
+        send({ type: 'set-stage-camera-preview', preferences }),
       resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
       setStageViewportStyle: (
         style: WorldViewportStyle,
@@ -647,6 +671,7 @@ export function usePreviewTransport({
       stageInputConfiguration,
       subscribeStageInputConfiguration,
       sendStageInput,
+      subscribeStageCameraPreviewPreferences,
       measureProjectViewport,
     ],
   );

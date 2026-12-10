@@ -21,7 +21,7 @@ inline constexpr bgfx::ViewId stage_producer_capacity = 24;
 inline constexpr bgfx::ViewId stage_producer_begin =
     presentation_view_base - 2 * stage_producer_capacity;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-inline constexpr bgfx::ViewId editor_gizmo_view_count = 2;
+inline constexpr bgfx::ViewId editor_gizmo_view_count = 3;
 #else
 inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
 #endif
@@ -73,6 +73,7 @@ enum ViewId : bgfx::ViewId {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     ViewEditorGizmoBegin = presentation_view_base + 242,
     ViewEditorGizmoForemost = ViewEditorGizmoBegin + 1,
+    ViewEditorCameraPreview = ViewEditorGizmoBegin + 2,
 #endif
     ViewRmlDebugBegin = presentation_view_base + 242 + editor_gizmo_view_count,
     ViewRmlDebugEnd = presentation_view_base + 247 + editor_gizmo_view_count,

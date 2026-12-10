@@ -33,11 +33,13 @@ function initialNodes(
         id: 'box',
         transform: { position: [960, 540, 0] },
         bounds: { x: -360, y: -240, width: 720, height: 480 },
+        visualColor: '#707c8d',
       },
       {
         id: 'other',
         transform: { position: [360, 300, 0], rotationDeg: [0, 0, -18] },
         bounds: { x: -140, y: -90, width: 280, height: 180 },
+        visualColor: '#556475',
       },
     ];
   }

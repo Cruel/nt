@@ -888,8 +888,13 @@ bool frame_workspace(core::StageViewOverride& view, Rect viewport, std::span<con
         const auto [lo, hi] = bounds(core::identity_matrix);
         const auto center = mul(add(lo, hi), .5f);
         const auto extent = sub(hi, lo);
-        lens->zoom = std::min(interior * lens->reference_size.width / std::max(extent.x, .001f),
-                              interior * lens->reference_size.height / std::max(extent.y, .001f));
+        const float fit = std::min(viewport.width / lens->reference_size.width,
+                                   viewport.height / lens->reference_size.height);
+        const Size visible = lens->workspace_uniform_scale
+                                 ? Size{viewport.width / fit, viewport.height / fit}
+                                 : lens->reference_size;
+        lens->zoom = std::min(interior * visible.width / std::max(extent.x, .001f),
+                              interior * visible.height / std::max(extent.y, .001f));
         candidate.world = core::identity_matrix;
         candidate.world[12] = center.x - lens->reference_size.width / 2;
         candidate.world[13] = center.y - lens->reference_size.height / 2;
@@ -1012,6 +1017,11 @@ frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageO
     };
     std::vector<Point> points;
     const auto& lens = output.projection;
+    const float fit = std::min(output.viewport.width / lens.reference_size.width,
+                               output.viewport.height / lens.reference_size.height);
+    const Size visible = lens.workspace_uniform_scale
+                             ? Size{output.viewport.width / fit, output.viewport.height / fit}
+                             : lens.reference_size;
     for (const auto& node : stage.nodes) {
         if (!frame_node(stage, node, selection, visibility))
             continue;
@@ -1054,10 +1064,10 @@ frame_canvas_selection(const core::MountedStage& stage, const core::CanvasStageO
             const float x = (p.world.x - lens.reference_size.width / 2) / p.parallax;
             const float y = (p.world.y - lens.reference_size.height / 2) / p.parallax;
             const float factor = .35f / (zoom * p.zoom_factor * p.parallax);
-            min_x = std::max(min_x, x - lens.reference_size.width * factor);
-            max_x = std::min(max_x, x + lens.reference_size.width * factor);
-            min_y = std::max(min_y, y - lens.reference_size.height * factor);
-            max_y = std::min(max_y, y + lens.reference_size.height * factor);
+            min_x = std::max(min_x, x - visible.width * factor);
+            max_x = std::min(max_x, x + visible.width * factor);
+            min_y = std::max(min_y, y - visible.height * factor);
+            max_y = std::min(max_y, y + visible.height * factor);
         }
         if (min_x > max_x || min_y > max_y)
             return std::nullopt;
@@ -1177,9 +1187,21 @@ bool navigate_workspace(core::StageViewOverride& view, Rect viewport, WorkspaceC
             if (auto* ortho = std::get_if<core::Orthographic3D>(&candidate.projection))
                 ortho->vertical_size =
                     std::clamp(ortho->vertical_size * std::exp(-delta.z), .01f, 100000.0f);
-            else
-                translate(
-                    mul(forward, distance * (1 - std::exp(-std::clamp(delta.z, -2.0f, 2.0f)))));
+            else {
+                // Dolly along the view axis, not toward the Euclidean orbit
+                // radius. Exponential motion alone stalls near the pivot and
+                // becomes unstable after crossing it. Use a continuous,
+                // invertible depth coordinate: logarithmic far from the target,
+                // linear at and behind it with a useful minimum travel rate.
+                const auto& perspective = std::get<core::Perspective3D>(candidate.projection);
+                const double minimum = std::max(.1, 10.0 * perspective.near_clip);
+                const double depth = -static_cast<double>(dot(offset, forward));
+                const double coordinate =
+                    depth > minimum ? std::log(depth / minimum) : depth / minimum - 1.;
+                const double next = coordinate - std::clamp(double(delta.z), -2., 2.);
+                const double next_depth = minimum * (next > 0. ? std::exp(next) : 1. + next);
+                translate(mul(forward, static_cast<float>(depth - next_depth)));
+            }
         } else if (action == WorkspaceCameraAction::Fly) {
             translate(core::transform_vector(world, mul(delta, std::max(1.0f, extent) * .04f)));
         } else {

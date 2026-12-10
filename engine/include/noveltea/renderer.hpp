@@ -154,6 +154,9 @@ public:
     void draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, float opacity = 1.0f);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     void draw_editor_gizmos(std::span<const EditorGizmoDraw> draws);
+    void draw_editor_camera_preview(const QuadBatch& batch, Rect clip, Rect normalized_inset,
+                                    Size authored_size);
+    void draw_editor_camera_preview_border(Rect normalized_inset, Size authored_size);
 #endif
     // All commands for an ordered Stage output share the same view. Scissor
     // is evaluated in the world raster rather than the native UI raster.

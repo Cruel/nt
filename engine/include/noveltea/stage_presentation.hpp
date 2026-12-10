@@ -148,6 +148,7 @@ using StageMotionNodeSamples = core::StageMotionNodeSamples;
 struct RealizedStageFrame {
     std::shared_ptr<const core::StageSnapshot> snapshot;
     Size viewport;
+    bool workspace_viewport = false;
     std::vector<RealizedStageOutput> outputs;
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surfaces;
     std::map<core::StageOccurrenceId, StageSurfacePass> layout_surface_materials;
@@ -288,10 +289,9 @@ public:
     [[nodiscard]] const core::RuntimePresentationSnapshot*
     snapshot(core::PresentationSnapshotRevision revision) const noexcept;
     void invalidate_resources() noexcept { m_resources_dirty = true; }
-    [[nodiscard]] core::Result<bool, core::Diagnostics> resize(Size viewport,
-                                                               bool raster_changed = false,
-                                                               const Admission& admit = {},
-                                                               bool current_only = false);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
+           bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
     void realize(const core::RuntimeClockUpdate& clock);
     void set_controller_samples(
         const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
@@ -317,7 +317,9 @@ public:
     // lens before its first GPU surface submission.
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics> sample_disposable(
         const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
-        const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {});
+        const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {},
+        std::optional<Size> camera_preview_viewport = std::nullopt,
+        const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept
@@ -381,7 +383,8 @@ private:
     [[nodiscard]] core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>
     prepare(std::shared_ptr<const core::StageSnapshot> snapshot, Size viewport,
             core::PresentationSnapshotRevision revision, const RealizedStageFrame* previous,
-            bool refresh_resources, const core::RuntimePresentationSnapshot* metadata);
+            bool refresh_resources, const core::RuntimePresentationSnapshot* metadata,
+            bool workspace_viewport = false);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
                        const core::RuntimePresentationSnapshot& metadata);

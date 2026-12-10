@@ -110,6 +110,84 @@ void Renderer::draw_editor_gizmos(std::span<const EditorGizmoDraw> draws)
         }
     }
 }
+namespace {
+IntegerRect camera_preview_framebuffer_rect(const IntegerRect& fb, Rect inset)
+{
+    if (fb.width <= 0 || fb.height <= 0)
+        return {0, 0, 0, 0};
+    const int left = std::clamp(static_cast<int>(std::round(inset.x * fb.width)), 0, fb.width - 1);
+    const int top = std::clamp(static_cast<int>(std::round(inset.y * fb.height)), 0, fb.height - 1);
+    const int right = std::clamp(static_cast<int>(std::round((inset.x + inset.width) * fb.width)),
+                                 left + 1, fb.width);
+    const int bottom = std::clamp(
+        static_cast<int>(std::round((inset.y + inset.height) * fb.height)), top + 1, fb.height);
+    return {fb.x + left, fb.y + top, right - left, bottom - top};
+}
+} // namespace
+
+void Renderer::draw_editor_camera_preview(const QuadBatch& batch, Rect clip, Rect inset,
+                                          Size authored)
+{
+    if (!m_initialized || !m_geometry->ready() || m_render_host->screenshot_capture_frame_active())
+        return;
+    const auto rect =
+        camera_preview_framebuffer_rect(m_presentation.viewport.host_framebuffer_rect, inset);
+    const auto [x, y, w, h] = rect;
+    if (w <= 0 || h <= 0)
+        return;
+    const auto view = ViewEditorCameraPreview;
+    if (!m_render_host->pass(view).set_target(std::nullopt))
+        return;
+    bgfx::setViewRect(view, x, y, w, h);
+    bgfx::setViewClear(view, BGFX_CLEAR_NONE);
+    bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+    auto ortho = core::identity_matrix;
+    ortho[0] = 2 / authored.width;
+    ortho[5] = -2 / authored.height;
+    ortho[12] = -1;
+    ortho[13] = 1;
+    bgfx::setViewTransform(view, nullptr, ortho.data());
+    auto scissor = RasterizationPolicy::clip_scissor(
+        RasterizationPolicy::contain_transformed_scissor(
+            {clip.x * w / authored.width, clip.y * h / authored.height,
+             clip.width * w / authored.width, clip.height * h / authored.height}),
+        w, h);
+    if (scissor.empty())
+        return;
+    scissor.x += x;
+    scissor.y += y;
+    m_geometry->submit_batch(batch, view, 1.f, scissor);
+}
+
+void Renderer::draw_editor_camera_preview_border(Rect inset, Size authored)
+{
+    const auto rect =
+        camera_preview_framebuffer_rect(m_presentation.viewport.host_framebuffer_rect, inset);
+    if (rect.width <= 0 || rect.height <= 0 || authored.width <= 0 || authored.height <= 0)
+        return;
+    // A one-logical-pixel stroke, drawn entirely inside the same snapped
+    // framebuffer rectangle as the image. No independently composited DOM.
+    const auto& logical = m_presentation.viewport.host_logical_rect;
+    const auto& framebuffer = m_presentation.viewport.host_framebuffer_rect;
+    const float tx = authored.width / rect.width *
+                     std::clamp(std::round(float(framebuffer.width) / std::max(1, logical.width)),
+                                1.f, float(rect.width));
+    const float ty = authored.height / rect.height *
+                     std::clamp(std::round(float(framebuffer.height) / std::max(1, logical.height)),
+                                1.f, float(rect.height));
+    const Color color{1.f, 1.f, 1.f, .4f};
+    QuadBatch border;
+    border.draw_colored_quad({0, 0, authored.width, ty}, color);
+    if (authored.height > ty)
+        border.draw_colored_quad({0, authored.height - ty, authored.width, ty}, color);
+    if (authored.height > 2 * ty) {
+        border.draw_colored_quad({0, ty, tx, authored.height - 2 * ty}, color);
+        if (authored.width > tx)
+            border.draw_colored_quad({authored.width - tx, ty, tx, authored.height - 2 * ty},
+                                     color);
+    }
+    draw_editor_camera_preview(border, {0, 0, authored.width, authored.height}, inset, authored);
+}
 #endif
 
 void Renderer::draw_2d(const QuadBatch& batch)

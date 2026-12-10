@@ -1,6 +1,7 @@
 // Browser entrypoint for the Electron viewport certification. It uses the
 // actual editor input surface, event routing and preview transport hook.
 import { useEffect, useRef } from 'react';
+import { usePreferencesStore } from '../src/renderer/stores/preferences-store';
 import { createRoot } from 'react-dom/client';
 import { usePreviewTransport } from '../src/renderer/hooks/use-preview-transport';
 import type { EnginePreviewController } from '../src/renderer/hooks/use-engine-preview';
@@ -16,8 +17,13 @@ const session = {
 const routeId = 'cert-host-route';
 const witness = {
   ready: false,
+  savedCameraPreferences: () => usePreferencesStore.getState().cameraPreview,
   messages: [] as PreviewToEditorMessage[],
   inputs: [] as StageViewportInput[],
+  cameraPreferences: [] as (
+    | import('../src/shared/camera-preview-preferences').CameraPreviewPlacement
+    | null
+  )[],
   errors: [] as string[],
   transport: null as ReturnType<typeof usePreviewTransport> | null,
 };
@@ -27,6 +33,8 @@ const postMessage = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'post
   .value as typeof MessagePort.prototype.postMessage;
 MessagePort.prototype.postMessage = function (message, ...args: unknown[]) {
   if (message?.type === 'stage-viewport-input') witness.inputs.push(message);
+  if (message?.type === 'set-stage-camera-preview')
+    witness.cameraPreferences.push(message.preferences);
   Reflect.apply(postMessage, this, [message, ...args]);
 };
 

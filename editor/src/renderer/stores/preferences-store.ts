@@ -20,6 +20,11 @@ import {
   normalizeRmlUiRasterSnapMode,
   type RmlUiRasterSnapMode,
 } from '../../shared/preview-protocol';
+import {
+  DEFAULT_CAMERA_PREVIEW,
+  normalizeCameraPreview,
+  type CameraPreviewPreferences,
+} from '../../shared/camera-preview-preferences';
 import type { NovelTeaUserPreferences } from '../../shared/user-config';
 import {
   DEFAULT_TERMINAL_PREFERENCES,
@@ -140,6 +145,7 @@ function sharedPreferencesSnapshot(state: ResettableEditorPreferences): NovelTea
     previewRmlUiRasterSnap: state.previewRmlUiRasterSnap,
     worldViewportStyle: state.worldViewportStyle,
     canvasViewportStyle: state.canvasViewportStyle,
+    cameraPreview: state.cameraPreview,
     defaultProjectDirectory: state.defaultProjectDirectory,
     comfyUi: editorLocalComfyUiPreferences(state.comfyUiConfig),
     previewDisplay: state.previewDisplay,
@@ -185,6 +191,7 @@ function sharedPreferencesState(
     previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(
       candidate.previewRmlUiRasterSnap ?? current.previewRmlUiRasterSnap,
     ),
+    cameraPreview: normalizeCameraPreview(candidate.cameraPreview),
     worldViewportStyle: normalizeWorldViewportStyle(candidate.worldViewportStyle),
     canvasViewportStyle: normalizeWorldViewportStyle(
       candidate.canvasViewportStyle ?? candidate.worldViewportStyle,
@@ -232,6 +239,7 @@ export interface ResettableEditorPreferences {
   previewRmlUiRasterSnap: RmlUiRasterSnapMode;
   worldViewportStyle: WorldViewportStyle;
   canvasViewportStyle: WorldViewportStyle;
+  cameraPreview: CameraPreviewPreferences;
   defaultProjectDirectory: string | null;
   comfyUiConfig: ComfyUiConfig;
   previewDisplay: PreviewDisplayPreference;
@@ -248,6 +256,7 @@ export interface ResettableEditorPreferences {
 interface PreferencesState extends ResettableEditorPreferences {
   lastProjectPath: string | null;
   categorizedEditorSidebarCollapsed: boolean;
+  setCameraPreview: (patch: Partial<CameraPreviewPreferences>) => void;
   setTheme: (theme: Theme) => void;
   toggleProblemsSeverity: (severity: keyof ProblemsSeverityFilters) => void;
   setLanguage: (language: EditorLanguage) => void;
@@ -294,6 +303,7 @@ export function createDefaultEditorPreferences(): ResettableEditorPreferences {
     previewRmlUiRasterSnap: 'all',
     worldViewportStyle: defaultWorldViewportStyle(),
     canvasViewportStyle: defaultWorldViewportStyle(),
+    cameraPreview: { ...DEFAULT_CAMERA_PREVIEW },
     defaultProjectDirectory: null,
     comfyUiConfig: defaultComfyUiConfig(),
     previewDisplay: { ...DEFAULT_PREVIEW_DISPLAY_PREFERENCE },
@@ -322,6 +332,7 @@ export function selectEditorPreferencesAreDefaults(state: ResettableEditorPrefer
     state.previewRmlUiRasterSnap === defaults.previewRmlUiRasterSnap &&
     JSON.stringify(state.worldViewportStyle) === JSON.stringify(defaults.worldViewportStyle) &&
     JSON.stringify(state.canvasViewportStyle) === JSON.stringify(defaults.canvasViewportStyle) &&
+    JSON.stringify(state.cameraPreview) === JSON.stringify(defaults.cameraPreview) &&
     state.defaultProjectDirectory === defaults.defaultProjectDirectory &&
     state.editorPreviewLayout === defaults.editorPreviewLayout &&
     state.showCategorizedEditorHeaders === defaults.showCategorizedEditorHeaders &&
@@ -362,6 +373,10 @@ export const usePreferencesStore = create<PreferencesState>()(
         set({ previewFpsCap: normalizePreviewFpsCap(previewFpsCap) }),
       setPreviewRmlUiRasterSnap: (previewRmlUiRasterSnap) =>
         set({ previewRmlUiRasterSnap: normalizeRmlUiRasterSnapMode(previewRmlUiRasterSnap) }),
+      setCameraPreview: (patch) =>
+        set((state) => ({
+          cameraPreview: normalizeCameraPreview({ ...state.cameraPreview, ...patch }),
+        })),
       setWorldViewportStyle: (patch) =>
         set((state) => ({
           worldViewportStyle: normalizeWorldViewportStyle({

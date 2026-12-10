@@ -218,6 +218,16 @@ public:
 #endif
     );
     static void clear_focused_stage_overlay(Engine& engine) noexcept;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    static bool set_focused_camera_preview(Engine& engine, std::optional<Rect> inset,
+                                           std::optional<Size> raster_extent = std::nullopt);
+    static std::optional<Rect> focused_camera_preview(const Engine& engine);
+    struct CameraPreviewMetrics {
+        Size viewport;
+        Size authored;
+    };
+    static std::optional<CameraPreviewMetrics> focused_camera_preview_metrics(const Engine& engine);
+#endif
     [[nodiscard]] static const RealizedStageFrame*
     focused_stage_sampled_frame(const Engine& engine);
     static void clear_focused_stage_samples(Engine& engine) noexcept;
