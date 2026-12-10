@@ -1,6 +1,6 @@
 # Single-File Typography, Hybrid R8 SDF/Grayscale Atlas, Per-Glyph Text Shaders, and Modernized BBCode
 
-Status: proposed (Phase 3 spatial presentation).
+Status: accepted (2026-12-10; Phase 3 spatial presentation; specification: #718; qualification: #725, #741; [Phase 3 certification ledger](../architecture/certifications/spatial-phase3-certification.md)).
 
 ## Decision
 

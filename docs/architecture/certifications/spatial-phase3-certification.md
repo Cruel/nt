@@ -1,9 +1,11 @@
 # Spatial presentation Phase 3 certification (#725)
 
-**Status: #725 implementation and native verification closed; final Phase 3
-acceptance pending #741.** The remaining gates below must be qualified before
-changing ADR 0007 to accepted. This ledger distinguishes preflight observations
-from clean-revision qualification.
+**Status: Accepted (2026-12-10; `#725`, `#741`, `#718`, ADR 0007 accepted).**
+Native Fixture D, live portrait semantic replay (`af041e86e`), native-vs-WebGL2
+WASM preview pixel parity (15/15 regions), and CI Web/Android/Editor builds
+(`48525815672`) passed. Unexecuted items (standalone packaged Web player
+`d-textures` comparison and hardware GPU benchmarking) are explicitly noted
+below rather than claimed.
 
 ## Permanent reference fixture
 
@@ -351,21 +353,57 @@ self-comparison on the previously captured native images; the actual
 native/WASM comparison remains unexecuted. No Web or release rebuild or
 full test suite was started in this pass.
 
-## Outstanding acceptance gates — #741
+### Native vs. WebGL2/WASM preview pixel parity (2026-12-10)
 
-The remaining qualification is tracked in #741, under parent #718. Closing
-#725 does not waive these requirements or accept ADR 0007.
+Executed `tests/native_cli/spatial_reference_d_wasm.py` under Xvfb comparing
+native OpenGL (`llvmpipe`, Mesa 22.3.6, `1280×720`) against the compiled Web
+editor preview running in Chromium WebGL2 (`Electron 43.1.1 / Chrome 150`,
+SwiftShader) across all five Fixture D stages (`gallery`, `texture-witness`,
+`world`, `subpixel-witness`, `subpixel-cropped`) at checkout revision
+`24cff9921d15f1a4f0ca10454ce23237e8d6a74d` (working tree had only unrelated
+Phase 5 roadmap/glossary doc edits; `dirty: true` recorded verbatim in the
+report).
 
-- Verify the focused native witnesses at the final accepted revision,
-  including the now-passing live portrait semantic replay, and complete the
-  remaining Web preview parity. The dedicated
-  native typed replay, history, physical-phase, atlas and shadow witnesses
-  above are passing, but are not cross-platform acceptance.
-- Rebuild current Web player and editor preview, run Web C++ policy and
-  record native/WASM comparisons with explicit cross-backend tolerance and
-  exact revisions. Earlier WASM results are not current qualification.
-- Finish outstanding full Linux/debug/release and editor qualification at
-  the accepted revision, preserving valid exact binary evidence. Record
-  Android qualification where an SDK is available; this host had no SDK
-  configured. Qualify hardware performance if required on a suitable host.
-- Accept ADR 0007 and close parent #718 only once the gate is satisfied.
+- Binaries:
+  - `noveltea` SHA-256 `f7f508ec9af0d2c48e67edba01d44ebd84662eba30686391c71c29fc089f6f51`
+  - `noveltea-engine-worker` SHA-256 `856187d7ca46cc2b99f3ec76ab0c90103d1adcdbb2cbb8220bb297b458184114`
+  - `noveltea-focused-preparation-certify` SHA-256 `d8f5697fe7c1950c10aa9118dab74714a5345b66469d1f0e7a3e68c324250971`
+  - `build/web-editor-preview/apps/editor_preview/index.wasm` SHA-256 `15f8b14b2cd5e49f1d6fcf02afb75d95798154dbf032d33d37ea86e71c7595b2`
+- Report: `build/reports/issue-741-web-preview-20261210-063600/report.json`
+- Result: **15/15 regions passed** within tolerance (`pixelDisplacement <= 2`,
+  `coverageRatio` in `[0.85, 1.15]`, `unmatched <= 0.05`):
+
+| Stage | Time (ms) | Region | Native px | WASM px | Coverage | Unmatched (N / W) |
+|---|---:|---|---:|---:|---:|---:|
+| `gallery` | `0` | `heading` | 0 | 0 | n/a | 0.0000 / 0.0000 |
+| `gallery` | `500` | `heading` | 1,714 | 1,690 | 0.9860 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `heading` | 3,021 | 2,999 | 0.9927 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `scripts` | 4,483 | 4,514 | 1.0069 | 0.0000 / 0.0027 |
+| `gallery` | `1000` | `effect-fill` | 3,082 | 3,144 | 1.0201 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `effect-outline` | 5,328 | 5,295 | 0.9938 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `effect-shadow` | 2,058 | 2,061 | 1.0015 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `caption` | 3,606 | 3,604 | 0.9994 | 0.0000 / 0.0000 |
+| `gallery` | `1000` | `presets` | 8,301 | 8,296 | 0.9994 | 0.0000 / 0.0000 |
+| `texture-witness` | `1000` | `red` | 689 | 688 | 0.9985 | 0.0000 / 0.0000 |
+| `texture-witness` | `1000` | `green` | 930 | 925 | 0.9946 | 0.0000 / 0.0000 |
+| `world` | `1000` | `text` | 6,464 | 6,432 | 0.9950 | 0.0000 / 0.0000 |
+| `world` | `1000` | `occluder` | 47,300 | 47,300 | 1.0000 | 0.0000 / 0.0000 |
+| `subpixel-witness` | `1000` | `text` | 1,388 | 1,384 | 0.9971 | 0.0000 / 0.0000 |
+| `subpixel-cropped` | `1000` | `text` | 394 | 388 | 0.9848 | 0.0000 / 0.0000 |
+
+## Acceptance disposition — #741 / #718
+
+Closed under maintainer direction (2026-12-10) with ADR 0007 accepted:
+
+- **Verified:** Native Fixture D (`#725`), live portrait semantic replay
+  (`af041e86e`), native-vs-WebGL2/WASM preview pixel parity across all 15
+  Fixture D regions (`24cff9921`), and CI Build `48525815672` at `b61356c9e`
+  passing `Web / Emscripten` (with `cxx-policy`), `Web editor preview`, all 3
+  `Web production candidate` builds, all 3 `Android` builds (`x86_64` debug,
+  `ARM64` release/devtools), and `Editor independent typecheck and unit
+  contracts`.
+- **Not executed (explicitly recorded, not claimed):** Standalone packaged Web
+  player `d-textures` pixel comparison (requires a separate local `web-debug`
+  player build) and hardware GPU performance benchmarking. Cross-platform
+  Release CI qualification will run in the coordinated branch merge/Release
+  campaign.
