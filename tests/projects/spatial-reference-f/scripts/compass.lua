@@ -27,6 +27,11 @@ return {
         if event.region ~= "dial" then return false end
         local count = assert(Game.prop("compass-clicks"))
         assert(Game.set_prop("compass-clicks", count + 1))
+        -- A deterministic durable sample shares the Property transaction;
+        -- elapsed-time needle animation itself remains disposable.
+        assert(needle:set_position(0.1, 0, 0))
+        assert(needle:set_rotation(0, 0, 0))
+        assert(needle:commit_transform())
         presses = presses + 1
         Debug.info("fixture compass local presses " .. presses)
         return true

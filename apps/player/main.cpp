@@ -92,6 +92,10 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
             action.action != "observe-stages" && action.action != "observe-resources" &&
             action.action != "capture-signal" && action.action != "replay-signal" &&
             action.action != "capture-dialogue-advance" &&
+            action.action != "record-begin" && action.action != "record-capture" &&
+            action.action != "replay-begin" && action.action != "replay-batches" &&
+            action.action != "replay-activity" && action.action != "rate-30" &&
+            action.action != "rate-120" &&
             action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
             !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
@@ -201,6 +205,18 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         ok = dispatch(core::FastForwardInput{});
     else if (action.action == "skip-blocked")
         ok = !dispatch(core::FastForwardInput{});
+    else if (action.action == "record-begin")
+        ok = dispatch(core::BeginPlaybackInput{});
+    else if (action.action == "record-capture")
+        ok = EngineTooling::capture_smoke_controller_recording(engine);
+    else if (action.action == "replay-begin")
+        ok = dispatch(core::ReplayPlaybackInput{});
+    else if (action.action == "replay-batches")
+        ok = EngineTooling::replay_smoke_controller_batches(engine);
+    else if (action.action == "replay-activity")
+        ok = EngineTooling::replay_smoke_activity_outcomes(engine);
+    else if (action.action == "rate-30" || action.action == "rate-120")
+        ok = EngineTooling::set_smoke_fixed_rate(engine, action.action == "rate-30" ? 30 : 120);
     else if (action.action.starts_with("navigate:")) {
         const auto exit = core::RoomExitId::create(action.action.substr(9));
         ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});

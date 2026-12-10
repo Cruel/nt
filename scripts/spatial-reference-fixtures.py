@@ -22,6 +22,9 @@ COLORS = {
 }
 
 POINTERS = {
+    "f-replay": [(30, "move", 1132, 90), (31, "down", 1132, 90), (32, "up", 1132, 90),
+                 (47, "move", 640, 648), (48, "down", 640, 648), (49, "up", 640, 648),
+                 (75, "move", 640, 360), (76, "down", 640, 360), (77, "up", 640, 360)],
     "f-extended": [(30, "down", 1132, 90), (31, "up", 1132, 90),
                    (85, "down", 160, 90), (86, "up", 160, 90),
                    (102, "down", 1132, 90), (103, "up", 1132, 90),
@@ -129,6 +132,15 @@ E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", 
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
+    "f-replay": [(1, "rate-30"), (10, "continue"), (20, "save"),
+                 (22, "record-begin"), (40, "key:r"), (46, "capture-signal"),
+                 (55, "inspect-feature:hall:start-activity"),
+                 (70, "observe-stages"), (90, "record-capture"), (95, "save-slot:2"),
+                 (100, "load"), (101, "rate-120"), (180, "continue"),
+                 (240, "replay-begin"), (245, "replay-batches"), (250, "replay-signal"),
+                 (260, "inspect-feature:hall:start-activity"),
+                 (320, "observe-stages"), (330, "replay-activity"),
+                 (360, "save-slot:3"), (370, "observe-stages")],
     "f-extended": [(10, "continue"), (20, "observe-stages"),
                    (40, "key:m"), (55, "observe-stages"), (60, "save"),
                    (65, "load"), (75, "continue"), (80, "observe-stages"), (82, "save-slot:5"),
@@ -260,6 +272,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "f-replay": (385,),
     "f-extended": (260,),
     "f": (260,),
     "e-wipe-pixels": (22, 30, 48, 65, 100),
@@ -1497,6 +1510,31 @@ def verify_e_click_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant == "f-replay":
+        log = (directory / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
+            raise RuntimeError("f-replay: incomplete schedule")
+        if "NOVELTEA_SMOKE_RECORDING batches=1 activities=1" not in log:
+            raise RuntimeError("f-replay: accepted recording count differs (rejected batch must not record)")
+        errors = re.findall(r"^ERROR: \[runtime:[^\]]+\] (\S+)", log, re.MULTILINE)
+        if errors != ["runtime.controller_navigation_rejected"]:
+            raise RuntimeError(f"f-replay: unexpected runtime errors: {errors}")
+        live, replay = [read_fixture_c_save(directory, f"slot-{i}.ntsav") for i in (2, 3)]
+        values = {row["property"]: row["value"] for row in live["propertyOverrides"]}
+        if (values.get("compass-clicks") != 1 or values.get("signal-clicks") != 1 or
+                values.get("activity-entries") != 1 or
+                values.get("score") != 9 or values.get("branch") != "won" or values.get("modal-active")):
+            raise RuntimeError(f"f-replay: unexpected live settlement: {values}")
+        needle = next((node for node in live["presentation"]["stageNodes"]
+                       if node["slot"] == "compass" and
+                       node["address"]["terminal"] == ["compass", "needle"]), None)
+        if not needle or abs(needle["transform"]["position"][0] - 0.1) > 1e-6:
+            raise RuntimeError("f-replay: committed needle transform missing")
+        for key in live:
+            if key != "playTimeMs" and live[key] != replay[key]:
+                raise RuntimeError(f"f-replay: durable replay state diverged in {key}")
+        print("f-replay: 30 Hz live / 120 Hz semantic batch/signal/Activity replay, rejected batch exclusion, durable checkpoint parity: pass")
+        return
     if variant == "f-extended":
         log = (directory / "player-stderr.log").read_text()
         if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
@@ -1537,6 +1575,7 @@ def verify(output, variant):
         for state, branch in zip(states[2:], ("cancelled", "faulted")):
             values = props(state)
             if (values.get("branch") != branch or values.get("score", 7) != 7 or
+                    values.get("activity-entries") != 1 or
                     values.get("compass-clicks") != 4 or values.get("modal-active") or
                     values.get("background-writes", 0) != 0):
                 raise RuntimeError(f"f-extended: {branch} settlement mismatch: {values}")
@@ -1958,7 +1997,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "f-extended", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "f-extended", "f-replay", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)

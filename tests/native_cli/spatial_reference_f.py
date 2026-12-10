@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 
@@ -19,7 +20,12 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--semantic-only", action="store_true",
                         help="Run the graphics-free checks only; not a full certification run.")
+    parser.add_argument("--compiler-identity",
+                        help="Configured native CLI identity for CTest discovery.")
     args = parser.parse_args()
+    if args.compiler_identity == "":
+        print("SKIP: native compiler identity is not sealed for this build.")
+        sys.exit(77)
     cli, source = args.cli.resolve(), args.source.resolve()
     with TemporaryDirectory(prefix="nt-reference-f-") as temp:
         directory = Path(temp)

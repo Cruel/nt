@@ -199,6 +199,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 #if !defined(NDEBUG)
     bool m_smoke_capture_composition_signal = false;
     std::optional<core::MountedCompositionSignal> m_smoke_composition_signal;
+    std::vector<core::RecordedControllerBatch> m_smoke_controller_batches;
+    std::vector<core::RecordedStageActivityOutcome> m_smoke_activity_outcomes;
 #endif
     StagePresentationBackend m_focused_stage;
     StageInputController m_focused_stage_input;

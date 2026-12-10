@@ -255,6 +255,12 @@ public:
     [[nodiscard]] static bool replay_smoke_composition_signal(Engine& engine);
     static void arm_smoke_dialogue_advance_capture(Engine& engine);
     [[nodiscard]] static bool replay_smoke_dialogue_advance(Engine& engine);
+    // Copy committed semantic records before replacing the Session. Replay
+    // through the ordinary runtime input gateway, never through raw events.
+    [[nodiscard]] static bool capture_smoke_controller_recording(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_controller_batches(Engine& engine);
+    [[nodiscard]] static bool replay_smoke_activity_outcomes(Engine& engine);
+    [[nodiscard]] static bool set_smoke_fixed_rate(Engine& engine, unsigned hz);
 #endif
 #if NOVELTEA_ENABLE_DEVTOOLS
     [[nodiscard]] static std::span<const std::string_view> devtools_capabilities() noexcept;

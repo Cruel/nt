@@ -1,0 +1,12 @@
+id: replay-switch
+label: Replay signal switch
+data:
+  signals:
+    selected: {}
+  nodes:
+    - id: button
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+      visualColor: "#405671"
+      inputRegion:
+        shape: bounds
+        signal: {name: selected, payload: {}}

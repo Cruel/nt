@@ -5390,6 +5390,57 @@ bool EngineTooling::set_smoke_gameplay_paused(Engine& engine, bool paused)
     return running && static_cast<bool>(running->session().gateway().set_gameplay_paused(paused));
 }
 
+bool EngineTooling::set_smoke_fixed_rate(Engine& engine, unsigned hz)
+{
+    if (hz != 30 && hz != 60 && hz != 120)
+        return false;
+    engine.m_impl->m_fixed_delta_seconds = 1.0 / static_cast<double>(hz);
+    return true;
+}
+
+bool EngineTooling::capture_smoke_controller_recording(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    const auto* running = impl.m_game_host.running_game();
+    if (!running || !running->session().controller_snapshot_settled())
+        return false;
+    impl.m_smoke_controller_batches = running->session().recorded_controller_batches();
+    impl.m_smoke_activity_outcomes = running->session().recorded_stage_activity_outcomes();
+    std::fprintf(stderr, "NOVELTEA_SMOKE_RECORDING batches=%zu activities=%zu\n",
+                 impl.m_smoke_controller_batches.size(), impl.m_smoke_activity_outcomes.size());
+    return true;
+}
+
+bool EngineTooling::replay_smoke_controller_batches(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    auto* running = impl.m_game_host.running_game();
+    if (!running || !running->session().controller_replay_active() ||
+        impl.m_smoke_controller_batches.empty())
+        return false;
+    for (const auto& batch : impl.m_smoke_controller_batches) {
+        const auto result = impl.m_game_host.submit_runtime_input(batch.replay_input());
+        if (result.disposition != runtime::RuntimeInputDisposition::Handled ||
+            running->session().controller_replay_position() != batch.ordinal + 1)
+            return false;
+    }
+    return true;
+}
+
+bool EngineTooling::replay_smoke_activity_outcomes(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    auto* running = impl.m_game_host.running_game();
+    if (!running || !running->session().controller_replay_active() ||
+        impl.m_smoke_activity_outcomes.empty())
+        return false;
+    for (const auto& outcome : impl.m_smoke_activity_outcomes)
+        if (impl.m_game_host.submit_runtime_input(outcome.input).disposition !=
+            runtime::RuntimeInputDisposition::Handled)
+            return false;
+    return true;
+}
+
 bool EngineTooling::observe_smoke_stage_resources(
     const Engine& engine, std::uint32_t tick,
     std::vector<core::PresentationSnapshotRevision>& observed)
