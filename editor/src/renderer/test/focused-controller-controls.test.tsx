@@ -4,8 +4,36 @@ import { FocusedControllerControls } from '@/editors/stages/FocusedControllerCon
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { FocusedControllerState } from '../../shared/preview-protocol';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { devtoolsDebugReportFixture } from './fixtures/devtools-debug-report';
 
 afterEach(cleanup);
+
+it('inspects and refreshes native Controller DevTools reports', async () => {
+  const report = devtoolsDebugReportFixture();
+  report.snapshot.stage.controllerMode = 'neutral';
+  const controller = {
+    subscribeFocusedControllerState: vi.fn(() => () => undefined),
+    setFocusedControllerMode: vi.fn().mockResolvedValue(undefined),
+    requestDevtoolsDebugReport: vi.fn().mockResolvedValue(report),
+  };
+  const lease = {
+    send: (command: (host: typeof controller) => Promise<unknown>) => command(controller),
+  } as unknown as PreviewHostLease;
+  render(
+    <FocusedControllerControls
+      lease={lease}
+      generation={7}
+      project={createAuthoringProject()}
+      timelinePlaying={false}
+      onError={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect' }));
+  await screen.findByText('Host Console');
+  expect(screen.getByText('Controller Trace')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await waitFor(() => expect(controller.requestDevtoolsDebugReport).toHaveBeenCalledTimes(2));
+});
 
 it('starts with typed inputs, resumes without restarting, and displays the native settlement', async () => {
   let listener: ((state: FocusedControllerState | null) => void) | undefined;

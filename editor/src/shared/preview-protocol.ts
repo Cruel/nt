@@ -1074,6 +1074,9 @@ export interface DevtoolsStageNodeSnapshot {
   occurrence: string;
   parent: string | null;
   visible: boolean;
+  transient: boolean;
+  controllerState: 'neutral' | 'unmounted' | 'mounted' | 'settled' | 'faulted' | null;
+  controllerFault: string | null;
   attachments: (
     | 'visual'
     | 'mesh'
@@ -1116,6 +1119,7 @@ export interface DevtoolsStageSnapshot {
   nodes: DevtoolsStageNodeSnapshot[];
   outputs: DevtoolsStageOutputSnapshot[];
   hit: DevtoolsSpatialHit | null;
+  controllerMode: FocusedControllerState['mode'] | null;
 }
 
 export interface DevtoolsToolingSnapshot {
@@ -1159,7 +1163,11 @@ export interface DevtoolsConsoleDelta {
   records: DevtoolsConsoleRecord[];
 }
 
-export type DevtoolsTraceRecordKind = 'input-routing' | 'debugger-mutation' | 'generation';
+export type DevtoolsTraceRecordKind =
+  | 'input-routing'
+  | 'debugger-mutation'
+  | 'generation'
+  | 'controller-preview';
 
 export interface DevtoolsTraceElementRef {
   context: string;
@@ -2427,7 +2435,9 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
       'nodes',
       'outputs',
       'hit',
-    ])
+      'controllerMode',
+    ]) ||
+    ![null, 'neutral', 'live-play', 'live-paused'].includes(stage.controllerMode as string | null)
   )
     return false;
   const occurrences = new Set<string>();
@@ -2435,12 +2445,35 @@ export function isDevtoolsSnapshot(value: unknown): value is DevtoolsSnapshot {
   for (const node of stage.nodes) {
     if (
       !isRecord(node) ||
-      !exact(node, ['key', 'authored', 'occurrence', 'parent', 'visible', 'attachments']) ||
+      !exact(node, [
+        'key',
+        'authored',
+        'occurrence',
+        'parent',
+        'visible',
+        'attachments',
+        'transient',
+        'controllerState',
+        'controllerFault',
+      ]) ||
       !sequence(node.occurrence) ||
       occurrences.has(node.occurrence) ||
       !(node.parent === null || (sequence(node.parent) && occurrences.has(node.parent))) ||
       typeof node.visible !== 'boolean' ||
+      typeof node.transient !== 'boolean' ||
+      ![null, 'neutral', 'unmounted', 'mounted', 'settled', 'faulted'].includes(
+        node.controllerState as string | null,
+      ) ||
+      !nullableString(node.controllerFault) ||
+      (node.controllerState === 'faulted'
+        ? !nonempty(node.controllerFault)
+        : node.controllerFault !== null) ||
+      (node.controllerState !== null && stage.controllerMode === null) ||
+      (stage.controllerMode === 'neutral' &&
+        (node.transient ||
+          (node.controllerState !== null && node.controllerState !== 'neutral'))) ||
       !Array.isArray(node.attachments) ||
+      (node.controllerState !== null && !node.attachments.includes('controller')) ||
       !node.attachments.every((attachment) =>
         [
           'visual',
@@ -2696,6 +2729,7 @@ export function isDevtoolsTraceDelta(value: unknown): value is DevtoolsTraceDelt
       (record.runtimeGeneration === null || isCanonicalUnsignedDecimal(record.runtimeGeneration)) &&
       (record.kind === 'input-routing' ||
         record.kind === 'debugger-mutation' ||
+        record.kind === 'controller-preview' ||
         record.kind === 'generation') &&
       typeof record.category === 'string' &&
       typeof record.repeatCount === 'number' &&

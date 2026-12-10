@@ -2224,7 +2224,20 @@ ScriptRuntime::invoke_controller_callback(
         bind_stage_controller_context(state, lua_gettop(state), context);
         lua_pop(state, 1);
     }
+    if (m_impl && context && context->is_preview()) {
+        m_impl->runtime_binding.preview_rejection =
+            [context](const core::Diagnostics& diagnostics) {
+                for (const auto& diagnostic : diagnostics)
+                    if (diagnostic.code == "runtime.capability_denied")
+                        context->report_rejection(
+                            {core::Diagnostic{.code = "editor_preview.controller_mutation_rejected",
+                                              .message = "Read-only preview: " + diagnostic.message,
+                                              .severity = core::ErrorSeverity::Warning}});
+            };
+    }
     auto invoked = invoke_in_environment(environment, request, capabilities);
+    if (m_impl)
+        m_impl->runtime_binding.preview_rejection = {};
     if (context)
         context->end();
     if (!invoked) {

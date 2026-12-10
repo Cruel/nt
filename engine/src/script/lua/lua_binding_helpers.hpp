@@ -79,6 +79,8 @@ template<class Fn>
         return Result::failure(capabilities_unavailable());
     }
     auto result = fn(*binding->capabilities);
+    if (!result && binding->preview_rejection)
+        binding->preview_rejection(result.error());
     if (!result && binding->static_initialization && binding->static_failure.empty())
         binding->static_failure =
             "Static Layout initialization: " + diagnostic_message(result.error());

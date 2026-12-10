@@ -26,6 +26,7 @@ struct LuaRuntimeBindingState {
     bool static_sealed = false;
     std::uint32_t static_instructions_remaining = 0;
     mutable std::string static_failure;
+    std::function<void(const core::Diagnostics&)> preview_rejection;
 };
 
 namespace detail {

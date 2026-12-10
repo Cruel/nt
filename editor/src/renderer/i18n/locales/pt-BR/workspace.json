@@ -11,7 +11,13 @@
       "finished": "Concluído: {{outcome}}",
       "cancelled": "Cancelado",
       "faulted": "Falhou",
-      "noValue": "Nenhum valor compatível"
+      "noValue": "Nenhum valor compatível",
+      "inspect": "Inspecionar",
+      "refresh": "Atualizar",
+      "nodes": "Nós do palco ({{count}})",
+      "transient": "Transitório",
+      "console": "Console do host",
+      "trace": "Rastreamento do controlador"
     },
     "selectScript": "Selecionar script",
     "title": "Controlador",

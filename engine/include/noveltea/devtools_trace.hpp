@@ -70,6 +70,7 @@ enum class TraceRecordKind : std::uint8_t {
     InputRouting,
     DebuggerMutation,
     Generation,
+    ControllerPreview,
 };
 
 struct TraceDebuggerMutation {
@@ -115,6 +116,7 @@ public:
     void append_input(TraceInputRouting input, std::uint64_t frame);
     void append_debugger_mutation(std::string source_frontend, std::string operation,
                                   std::uint64_t frame);
+    void append_controller_preview(std::string detail, std::uint64_t frame);
     [[nodiscard]] TraceDelta delta_after(std::uint64_t after_sequence) const;
     [[nodiscard]] std::span<const TraceRecord> records() const noexcept { return m_records; }
     [[nodiscard]] std::uint64_t latest_sequence() const noexcept { return m_next_sequence - 1; }

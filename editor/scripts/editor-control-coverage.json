@@ -488,7 +488,7 @@
       "onKeyDown": 1
     },
     "stages/FocusedControllerControls.tsx": {
-      "onClick": 3,
+      "onClick": 5,
       "onValue": 1
     },
     "stages/FocusedPreviewPlayhead.tsx": {

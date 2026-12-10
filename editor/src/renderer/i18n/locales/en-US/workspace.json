@@ -11,7 +11,13 @@
       "finished": "Finished: {{outcome}}",
       "cancelled": "Cancelled",
       "faulted": "Faulted",
-      "noValue": "No compatible value"
+      "noValue": "No compatible value",
+      "inspect": "Inspect",
+      "refresh": "Refresh",
+      "nodes": "Stage nodes ({{count}})",
+      "transient": "Transient",
+      "console": "Host Console",
+      "trace": "Controller Trace"
     },
     "selectScript": "Select script",
     "title": "Controller",

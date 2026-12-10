@@ -254,6 +254,7 @@ std::optional<bool> StageControllerHost::invoke(
                                   std::move(diagnostic.message), diagnostic.severity));
     if (!invoked) {
         occurrence.faulted = true;
+        occurrence.fault_message = invoked.error().message;
         if (m_capture && m_capture->owner == node.occurrence)
             m_capture.reset();
         occurrence.context->retire();
@@ -382,9 +383,11 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                         .first;
             if (m_preview_activity == node.occurrence)
                 found->second.context->set_preview_activity_inputs(m_preview_inputs);
-            if (!environment)
+            if (!environment) {
+                found->second.fault_message = environment.error().message;
                 result.diagnostics.push_back(controller_diagnostic(
                     node, attachment, "stage.controller_fault", environment.error().message));
+            }
         }
         auto& occurrence = found->second;
         if (occurrence.faulted) {
@@ -444,6 +447,20 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
     }
     m_samples = std::move(samples.controllers);
     return result;
+}
+
+std::optional<StageControllerHost::Inspection>
+StageControllerHost::inspect(core::StageOccurrenceId owner) const noexcept
+{
+    const auto found = m_occurrences.find(owner);
+    if (found == m_occurrences.end())
+        return std::nullopt;
+    const auto& occurrence = found->second;
+    return Inspection{occurrence.faulted            ? "faulted"
+                      : occurrence.activity_settled ? "settled"
+                      : occurrence.mounted          ? "mounted"
+                                                    : "unmounted",
+                      occurrence.fault_message};
 }
 
 void StageControllerHost::clear_input(bool gameplay_only) noexcept

@@ -1606,6 +1606,7 @@ describe('preview protocol validation', () => {
         },
       ],
       stage: {
+        controllerMode: null,
         nodes: [],
         outputs: [],
         hit: null,
@@ -1664,6 +1665,9 @@ describe('preview protocol validation', () => {
       parent: null,
       visible: true,
       attachments: ['camera'],
+      transient: false,
+      controllerState: null,
+      controllerFault: null,
     };
     const panelNode = {
       ...cameraNode,
@@ -1703,6 +1707,31 @@ describe('preview protocol validation', () => {
       hit: spatialHit,
     };
     expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage })).toBe(true);
+    const controllerNode = {
+      ...cameraNode,
+      attachments: ['controller'],
+      controllerState: 'faulted',
+      controllerFault: 'controller callback failed',
+    };
+    const spawnedNode = { ...panelNode, transient: true };
+    const liveStage = {
+      ...stage,
+      controllerMode: 'live-paused',
+      nodes: [controllerNode, spawnedNode],
+    };
+    expect(isDevtoolsSnapshot({ ...devtoolsSnapshot, stage: liveStage })).toBe(true);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...liveStage, controllerMode: 'neutral' },
+      }),
+    ).toBe(false);
+    expect(
+      isDevtoolsSnapshot({
+        ...devtoolsSnapshot,
+        stage: { ...liveStage, nodes: [{ ...controllerNode, controllerFault: null }, spawnedNode] },
+      }),
+    ).toBe(false);
     const continuousText = {
       ...panelNode,
       key: {

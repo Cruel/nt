@@ -1668,6 +1668,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
     REQUIRE(scripts.initialize({&script_sources}));
     std::vector<std::pair<std::string, std::string>> completions;
     std::string last_diagnostic;
+    std::vector<std::string> controller_trace;
     std::size_t environment_commits = 0;
     std::size_t material_applies = 0;
     std::size_t input_bindings = 0;
@@ -1761,6 +1762,8 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 if (!diagnostics.empty())
                     last_diagnostic = diagnostics.front().code + ": " + diagnostics.front().message;
             },
+        .controller_trace_sink =
+            [&](std::string detail) { controller_trace.push_back(std::move(detail)); },
     });
 
     const nlohmann::json environment = {
@@ -2244,6 +2247,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                         assert(root:set_position(root:position().x + 1, 0, 0))
                     end,
                     on_key_down = function(ctx, key)
+                        if key == 'b' then error('preview quarantine') end
                         if key == 'a' then
                             assert(ctx:finish('done', 9))
                             assert(not ctx:cancel())
@@ -2278,6 +2282,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(presenter.controller_mode() == Mode::LivePlay);
         REQUIRE(node_count() == 3);
         CHECK(world_backend.frame()->snapshot->stages.front().nodes.back().transient);
+        CHECK(std::ranges::any_of(controller_trace, [](const auto& detail) {
+            return detail.find("Read-only preview:") != std::string::npos;
+        }));
         const auto samples = [&] {
             return world_backend.frame()->ambient_samples.eval.controllers;
         };
@@ -2307,6 +2314,20 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(node_count() == 2);
         CHECK(samples().empty());
         REQUIRE(presenter.set_controller_mode({6, 5, Action::Play, inputs}));
+        REQUIRE(presenter.realize_controller_preview(clock));
+        (void)presenter.route_controller_key(core::StageControllerKey::B, true);
+        CHECK(presenter.controller_mode() == Mode::LivePaused);
+        CHECK(node_count() == 2);
+        bool quarantined = false;
+        for (const auto& node : world_backend.frame()->snapshot->stages.front().nodes) {
+            if (auto inspection = presenter.inspect_controller(node.occurrence);
+                inspection && inspection->state == "faulted") {
+                CHECK(inspection->fault.find("preview quarantine") != std::string::npos);
+                quarantined = true;
+            }
+        }
+        CHECK(quarantined);
+        REQUIRE(presenter.set_controller_mode({6, 6, Action::Play, inputs}));
         REQUIRE(presenter.realize_controller_preview(clock));
         REQUIRE(presenter.set_sample_time({6, 1, 250}));
         CHECK(presenter.controller_mode() == Mode::Neutral);

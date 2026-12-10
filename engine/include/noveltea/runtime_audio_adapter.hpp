@@ -6,6 +6,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -32,9 +33,15 @@ public:
 
 class RuntimeAudioAdapter final {
 public:
+    using ControllerLeaseLookup = std::function<const assets::AssetLease<assets::AudioAsset>*(
+        const assets::AudioAssetRequest&)>;
     RuntimeAudioAdapter(AudioSystem& audio, const RuntimeAudioAssetResolver& assets,
-                        assets::AssetManager& typed_assets) noexcept
-        : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets)
+                        assets::AssetManager& typed_assets,
+                        std::string controller_track_prefix = "noveltea.controller.sfx.",
+                        ControllerLeaseLookup controller_leases = {}) noexcept
+        : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets),
+          m_controller_track_prefix(std::move(controller_track_prefix)),
+          m_controller_leases(std::move(controller_leases))
     {
     }
     ~RuntimeAudioAdapter();
@@ -54,6 +61,8 @@ public:
     [[nodiscard]] core::Diagnostics take_async_diagnostics();
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
+    // A detached preview pause freezes even unscaled Controller voices.
+    void set_controller_paused(bool paused) noexcept;
     // Presentation-only playback: never requests assets or creates runtime operations.
     static constexpr std::size_t max_controller_voices = 16;
     [[nodiscard]] core::Result<void, core::Diagnostic>
@@ -147,6 +156,9 @@ private:
     AudioSystem& m_audio;
     const RuntimeAudioAssetResolver& m_assets;
     assets::AssetManager& m_typed_assets;
+    std::string m_controller_track_prefix;
+    ControllerLeaseLookup m_controller_leases;
+    bool m_controller_paused = false;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;
     std::vector<PendingCompletion> m_pending;

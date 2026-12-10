@@ -1,4 +1,5 @@
 #include "host/focused_preview_presenter.hpp"
+#include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -1497,6 +1498,63 @@ focused_visual_catalog(const core::editor::TypedEditorRoomPreviewDocument& docum
 
 } // namespace
 
+// The live Controller owner retains its own exact-generation audio leases.
+// Neither the gameplay publication nor the Neutral focused publication owns
+// these voices or their preparation interest.
+class FocusedPreviewPresenter::ControllerAudio final : public RuntimeAudioAssetResolver {
+public:
+    ControllerAudio(AudioSystem& audio, assets::AssetManager& assets,
+                    const std::map<core::AssetId, std::string>& paths)
+        : m_assets(assets), m_paths(paths),
+          m_voices(audio, *this, assets, "noveltea.focused.controller.sfx.",
+                   [this](const assets::AudioAssetRequest& request) {
+                       return m_leases.find_audio(assets::make_audio_cache_key(
+                           request, m_assets.source_generation_on_owner()));
+                   })
+    {
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (const auto& [_, path] : m_paths) {
+            const assets::AudioAssetRequest request{
+                .path = path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
+            requests.push_back({.request = request,
+                                .cache_key = assets::make_audio_cache_key(
+                                    request, m_assets.source_generation_on_owner())});
+        }
+        m_pending =
+            std::make_unique<assets::MandatoryAssetRequestGroup>(m_assets, std::move(requests));
+    }
+
+    std::optional<std::string> resolve(const core::AssetId& asset) const override
+    {
+        const auto found = m_paths.find(asset);
+        return found == m_paths.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    bool ready(core::Diagnostics& diagnostics)
+    {
+        if (!m_pending)
+            return true;
+        m_pending->poll_on_owner();
+        if (m_pending->state_on_owner() == assets::MandatoryAssetGroupState::Pending)
+            return false;
+        if (auto leases = m_pending->take_ready_leases_on_owner())
+            m_leases = std::move(*leases);
+        else
+            diagnostics = m_pending->progress_on_owner().diagnostics;
+        m_pending.reset();
+        return true;
+    }
+
+    RuntimeAudioAdapter& voices() noexcept { return m_voices; }
+
+private:
+    assets::AssetManager& m_assets;
+    std::map<core::AssetId, std::string> m_paths;
+    std::unique_ptr<assets::MandatoryAssetRequestGroup> m_pending;
+    assets::StructuredAssetLeaseSet m_leases;
+    RuntimeAudioAdapter m_voices;
+};
+
 FocusedPreviewPresenter::FocusedPreviewPresenter(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_publication_scope(m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview),
@@ -2657,6 +2715,22 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.static_only = request.static_only;
     if (!request.static_only && !room && document.controllers)
         state.controllers = document.controllers;
+    if (state.controllers) {
+        for (const auto& asset : state.controllers->catalog.assets) {
+            if (asset.kind != core::compiled::AssetKind::Audio)
+                continue;
+            const auto resource = std::ranges::find_if(request.resources, [&](const auto& entry) {
+                return entry.source_kind == "authoring-asset" && entry.kind == "audio" &&
+                       entry.asset_id == asset.id.text() &&
+                       entry.logical_path == "project:/" + asset.path;
+            });
+            if (resource == request.resources.end())
+                return Result::failure({error(
+                    "editor_preview.controller_audio_unadmitted",
+                    "Controller Audio Asset is outside the focused manifest: " + asset.id.text())});
+            state.controller_audio_paths.emplace(asset.id, resource->logical_path);
+        }
+    }
     state.world_catalog.text_style_playback = document.text_style_playback;
     if (document.localization)
         state.world_catalog.localization =
@@ -3006,6 +3080,7 @@ void FocusedPreviewPresenter::reset_controller_preview()
     if (!m_controller_host)
         return;
     m_controller_host.reset();
+    m_controller_audio.reset();
     if (m_controller_queries)
         m_controller_queries->close();
     m_controller_queries.reset();
@@ -3090,13 +3165,36 @@ bool FocusedPreviewPresenter::set_controller_mode(
             }
         }
         reset_controller_preview();
+        if (!state.controller_audio_paths.empty() && m_dependencies.controller_audio &&
+            m_dependencies.enable_controller_audio) {
+            auto enabled = m_dependencies.enable_controller_audio();
+            if (enabled)
+                m_controller_audio = std::make_unique<ControllerAudio>(
+                    *m_dependencies.controller_audio, m_dependencies.assets,
+                    state.controller_audio_paths);
+            else
+                m_dependencies.report({std::move(enabled).error()});
+        }
         auto host = std::make_unique<StageControllerHost>();
         auto initialized = host->initialize_preview(
             catalog, m_dependencies.assets, m_dependencies.controller_debug_sink, {},
             [this](const core::StageSnapshot& snapshot) {
                 return publish_controller_snapshot(snapshot);
+            },
+            [this](core::StageOccurrenceId owner, const core::AssetId& asset,
+                   core::LayoutClockDomain clock, double gain, double pan) {
+                if (!m_controller_audio)
+                    return core::Result<void, core::Diagnostic>::failure(
+                        error("stage.sfx_asset_unavailable", "Preview SFX is unavailable."));
+                return m_controller_audio->voices().play_controller_sfx(owner, asset, clock, gain,
+                                                                        pan);
+            },
+            [this](core::StageOccurrenceId owner) {
+                if (m_controller_audio)
+                    m_controller_audio->voices().retire_controller(owner);
             });
         if (!initialized) {
+            m_controller_audio.reset();
             m_dependencies.report(script_error(initialized.error()));
             return false;
         }
@@ -3122,6 +3220,8 @@ bool FocusedPreviewPresenter::set_controller_mode(
         m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
     }
     state.controller_request_seq = request.request_seq;
+    if (m_controller_audio)
+        m_controller_audio->voices().set_controller_paused(!controller_playing());
     notify_controller_state();
     return true;
 }
@@ -3133,26 +3233,37 @@ void FocusedPreviewPresenter::accept_controller_frame(StageControllerFrameResult
         m_controller_settlement = std::move(result.preview_settlement);
         m_controller_mode = Mode::LivePaused;
         m_controller_host->clear_input();
+        if (m_controller_audio)
+            m_controller_audio->voices().set_controller_paused(true);
         notify_controller_state();
     }
-    if (m_dependencies.controller_debug_sink) {
-        for (const auto& diagnostic : result.diagnostics)
-            m_dependencies.controller_debug_sink({script::ScriptDebugSeverity::Warning,
-                                                  diagnostic.message,
-                                                  "Controller preview",
-                                                  {}});
-        for (const auto& signal : result.preview_signals)
-            m_dependencies.controller_debug_sink({script::ScriptDebugSeverity::Info,
-                                                  "Composition signal: " + signal.signal,
-                                                  signal.composition.text(),
-                                                  {}});
-        if (m_controller_settlement)
-            m_dependencies.controller_debug_sink(
-                {script::ScriptDebugSeverity::Info,
-                 "Activity settlement: " + m_controller_settlement->outcome,
-                 "Controller preview",
-                 {}});
-    }
+    const auto event = [&](script::ScriptDebugSeverity severity, std::string detail) {
+        if (m_dependencies.controller_debug_sink)
+            m_dependencies.controller_debug_sink({severity, detail, "Controller preview", {}});
+        if (m_dependencies.controller_trace_sink)
+            m_dependencies.controller_trace_sink(std::move(detail));
+    };
+    for (const auto& diagnostic : result.diagnostics)
+        event(diagnostic.severity >= core::ErrorSeverity::Error
+                  ? script::ScriptDebugSeverity::Error
+                  : script::ScriptDebugSeverity::Warning,
+              "Generation " + std::to_string(m_committed.sample_generation) + ": " +
+                  diagnostic.code + ": " + diagnostic.message);
+    for (const auto& signal : result.preview_signals)
+        event(script::ScriptDebugSeverity::Info,
+              core::editor::encode_focused_controller_signal_text(m_committed.sample_generation,
+                                                                  signal));
+    // The state-change notification records the terminal settlement in Trace.
+    if (result.preview_settlement && m_controller_settlement &&
+        m_dependencies.controller_debug_sink)
+        m_dependencies.controller_debug_sink(
+            {script::ScriptDebugSeverity::Info,
+             core::editor::encode_focused_controller_state_text(
+                 m_committed.sample_generation, m_controller_mode,
+                 m_controller_settlement->settlement, m_controller_settlement->outcome,
+                 m_controller_settlement->payload),
+             "Controller preview",
+             {}});
     // No gameplay command or terminal input from this host is dispatched.
     m_dependencies.report(std::move(result.diagnostics));
     m_dependencies.stage.set_controller_samples(m_controller_host->samples());
@@ -3171,6 +3282,13 @@ bool FocusedPreviewPresenter::realize_controller_preview(const core::RuntimeCloc
 {
     if (!m_controller_host)
         return false;
+    if (m_controller_audio) {
+        core::Diagnostics diagnostics;
+        if (!m_controller_audio->ready(diagnostics))
+            return true; // Do not mount or advance until the admitted SFX leases are ready.
+        if (!diagnostics.empty())
+            m_dependencies.report(std::move(diagnostics));
+    }
     if (controller_playing()) {
         const auto delta =
             std::chrono::duration<double>(host_clock.unscaled_presentation_delta).count();

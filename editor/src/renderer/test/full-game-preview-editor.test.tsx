@@ -373,6 +373,7 @@ function devtoolsSnapshotFixture(): DevtoolsSnapshot {
     ],
     rmluiDebugger: { available: true, visible: false, context: 'game-ui' },
     stage: {
+      controllerMode: null,
       nodes: [],
       outputs: [],
       hit: null,

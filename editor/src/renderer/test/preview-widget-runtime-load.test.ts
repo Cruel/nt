@@ -189,6 +189,7 @@ function createDevtoolsHarness() {
     rmlui: [],
     rmluiDebugger: { available: true, visible: false, context: 'runtime-ui' },
     stage: {
+      controllerMode: null,
       nodes: [],
       outputs: [],
       hit: null,

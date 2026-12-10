@@ -129,6 +129,7 @@ public:
     play_sfx(const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,
              double pan);
     void report_rejection(core::Diagnostics diagnostics);
+    [[nodiscard]] bool is_preview() const noexcept { return m_preview; }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }
     [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
     [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;

@@ -92,6 +92,8 @@ public:
         bool& preview_running;
         StagePresentationBackend::Admission admit_live_stage;
         std::function<void(const script::ScriptDebugMessage&)> controller_debug_sink;
+        std::function<core::DiagnosticResult<void>()> enable_controller_audio;
+        std::function<void(std::string)> controller_trace_sink;
     };
 
     explicit PreviewHost(Dependencies dependencies) noexcept;
@@ -176,6 +178,10 @@ public:
     [[nodiscard]] bool focused_controller_playing() const noexcept
     {
         return m_focused_presenter->controller_playing();
+    }
+    [[nodiscard]] auto inspect_focused_controller(core::StageOccurrenceId occurrence) const noexcept
+    {
+        return m_focused_presenter->inspect_controller(occurrence);
     }
     [[nodiscard]] bool route_focused_controller_key(core::StageControllerKey key, bool down)
     {

@@ -54,6 +54,11 @@ public:
                                                      const core::StageEvaluationSamples& base,
                                                      bool read_only = false);
     [[nodiscard]] const script::ControllerSamples& samples() const noexcept { return m_samples; }
+    struct Inspection {
+        std::string_view state;
+        std::string_view fault;
+    };
+    [[nodiscard]] std::optional<Inspection> inspect(core::StageOccurrenceId owner) const noexcept;
     [[nodiscard]] bool has_cursor_requests() const noexcept;
     [[nodiscard]] std::optional<core::StageControllerCursorSelection>
     cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
@@ -94,6 +99,7 @@ private:
         bool mutated_last_frame = false;
         bool mutation_warning = false;
         bool activity_settled = false;
+        std::string fault_message{};
     };
     [[nodiscard]] std::optional<bool>
     invoke(Occurrence& occurrence, const core::MountedStageNode& node,

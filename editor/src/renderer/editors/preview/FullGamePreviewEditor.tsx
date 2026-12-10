@@ -1010,9 +1010,14 @@ function DevtoolsStagePanel({ snapshot }: { snapshot: DevtoolsSnapshot | null })
               <details key={node.occurrence} className="rounded-md border p-2">
                 <summary className="cursor-pointer break-all">
                   {node.authored.record}/{node.authored.path.join('/')} · #{node.occurrence}
+                  {node.transient ? ' · transient' : ''}
+                  {node.controllerState ? ` · ${node.controllerState}` : ''}
                   {node.parent ? ` ← #${node.parent}` : ''}
                 </summary>
                 <div className="mt-1 space-y-1 break-all">
+                  {node.controllerFault && (
+                    <p className="text-destructive">{node.controllerFault}</p>
+                  )}
                   <InfoRow
                     label={t('devtoolsInspector.world.identity')}
                     value={JSON.stringify(node.key)}

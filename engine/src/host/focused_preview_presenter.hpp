@@ -20,6 +20,7 @@
 
 namespace noveltea {
 class RuntimeUI;
+class AudioSystem;
 namespace host {
 
 enum class FocusedContentKind : std::uint8_t {
@@ -88,6 +89,9 @@ public:
         std::function<void(std::uint64_t, core::editor::FocusedControllerMode,
                            const std::optional<script::PreviewActivitySettlement>&)>
             controller_state_changed;
+        AudioSystem* controller_audio = nullptr;
+        std::function<core::DiagnosticResult<void>()> enable_controller_audio;
+        std::function<void(std::string)> controller_trace_sink;
     };
 
     explicit FocusedPreviewPresenter(Dependencies dependencies) noexcept;
@@ -115,6 +119,11 @@ public:
     [[nodiscard]] const auto& controller_settlement() const noexcept
     {
         return m_controller_settlement;
+    }
+    [[nodiscard]] std::optional<StageControllerHost::Inspection>
+    inspect_controller(core::StageOccurrenceId occurrence) const noexcept
+    {
+        return m_controller_host ? m_controller_host->inspect(occurrence) : std::nullopt;
     }
     [[nodiscard]] bool route_controller_key(core::StageControllerKey key, bool down);
     [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
@@ -161,6 +170,7 @@ private:
         std::optional<core::editor::TypedEditorStagePreviewDocument::HotspotFocus> hotspot_focus;
         bool static_only = false;
         std::optional<core::editor::TypedFocusedControllerResources> controllers;
+        std::map<core::AssetId, std::string> controller_audio_paths;
         std::uint64_t controller_request_seq = 0;
         std::uint64_t sample_generation = 0;
         std::uint64_t sample_request_seq = 0;
@@ -266,6 +276,8 @@ private:
     std::uint64_t m_latest_apply_sequence = 0;
     std::uint64_t m_resource_generation = 0;
     PassiveInputSink m_passive_input;
+    class ControllerAudio;
+    std::unique_ptr<ControllerAudio> m_controller_audio;
     std::unique_ptr<StageControllerHost> m_controller_host;
     std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
     core::RuntimeClock m_controller_clock;

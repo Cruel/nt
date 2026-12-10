@@ -126,6 +126,9 @@ struct DevtoolsStageNodeSnapshot {
     std::optional<core::StageOccurrenceId> parent;
     bool visible;
     std::vector<std::string> attachments;
+    bool transient = false;
+    std::optional<std::string> controller_state{};
+    std::optional<std::string> controller_fault{};
 };
 
 struct DevtoolsStageOutputSnapshot {
@@ -148,6 +151,7 @@ struct DevtoolsStageSnapshot {
     std::vector<DevtoolsStageNodeSnapshot> nodes;
     std::vector<DevtoolsStageOutputSnapshot> outputs;
     std::optional<core::SpatialHitResult> hit;
+    std::optional<std::string> controller_mode{};
 };
 
 struct DevtoolsToolingSnapshot {

@@ -123,6 +123,9 @@ decode_focused_controller_request_text(std::string_view request_text,
     std::uint64_t generation, FocusedControllerMode mode,
     std::optional<StageActivitySettlement> settlement = std::nullopt, std::string_view outcome = {},
     const std::optional<CompositionValue>& payload = std::nullopt);
+[[nodiscard]] std::string
+encode_focused_controller_signal_text(std::uint64_t generation,
+                                      const MountedCompositionSignal& signal);
 
 [[nodiscard]] Result<FocusedPreviewSampleTimeRequest, Diagnostics>
 decode_focused_preview_sample_time_request_text(std::string_view request_text,

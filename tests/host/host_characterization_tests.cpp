@@ -22,43 +22,57 @@ namespace noveltea::host {
 namespace {
 
 template<typename T>
-concept HasDemoModeConfig = requires(T value) { value.demo_mode; };
+concept HasDemoModeConfig = requires(T value)
+{
+    value.demo_mode;
+};
 
 template<typename T>
-concept HasFixtureAudioConfig = requires(T value) {
+concept HasFixtureAudioConfig = requires(T value)
+{
     value.audio_sfx_paths;
     value.audio_track_specs;
 };
 
 template<typename T>
-concept HasDemoCoordinates = requires(T value) {
+concept HasDemoCoordinates = requires(T value)
+{
     value.demo_position();
     value.set_demo_position(0.5f, 0.5f);
     value.reset_demo_position();
 };
 
 template<typename T>
-concept HasDirectAudioControls = requires(T value) {
+concept HasDirectAudioControls = requires(T value)
+{
     value.play_audio_sfx("project:/preview.ogg");
     value.play_audio_track("preview", "project:/preview.ogg");
     value.stop_audio_track("preview");
 };
 
 template<typename T>
-concept HasScreenshotConfig = requires(T value) { value.screenshot_path; };
+concept HasScreenshotConfig = requires(T value)
+{
+    value.screenshot_path;
+};
 
 template<typename T>
-concept HasScreenshotCommand = requires(T value) { value.request_screenshot("capture.png"); };
+concept HasScreenshotCommand = requires(T value)
+{
+    value.request_screenshot("capture.png");
+};
 
 template<typename T>
-concept HasPreviewAccess = requires(T value) {
+concept HasPreviewAccess = requires(T value)
+{
     value.runtime_preview();
     value.preview_running();
     value.set_preview_running(true);
 };
 
 template<typename T>
-concept HasFpsTooling = requires(T value) {
+concept HasFpsTooling = requires(T value)
+{
     value.set_show_fps_counter(true);
     value.set_fps_cap(60);
     value.show_fps_counter();
@@ -66,7 +80,8 @@ concept HasFpsTooling = requires(T value) {
 };
 
 template<typename Adapter>
-concept HasEngineToolingAccess = requires(Engine& engine, const Engine& const_engine) {
+concept HasEngineToolingAccess = requires(Engine& engine, const Engine& const_engine)
+{
     Adapter::request_screenshot(engine, "capture.png");
     Adapter::set_preview_running(engine, true);
     Adapter::set_show_fps_counter(engine, true);
@@ -77,14 +92,16 @@ concept HasEngineToolingAccess = requires(Engine& engine, const Engine& const_en
 };
 
 template<typename Adapter>
-concept HasDevtoolsToolingAccess = requires(Engine& engine, const Engine& const_engine) {
+concept HasDevtoolsToolingAccess = requires(Engine& engine, const Engine& const_engine)
+{
     Adapter::devtools_capabilities();
     Adapter::devtools_snapshot(const_engine);
     Adapter::devtools_debug_report(engine);
 };
 
 template<typename T>
-concept HasRuntimeDebugMutationAccess = requires(T value) {
+concept HasRuntimeDebugMutationAccess = requires(T value)
+{
     value.set_variable("flag", core::RuntimeValue{true});
     value.reset_variable("flag");
     value.teleport_room("room");
@@ -97,22 +114,30 @@ concept HasRuntimeDebugMutationAccess = requires(T value) {
 };
 
 template<typename T>
-concept HasSandboxTimingConfig = requires(T value) {
+concept HasSandboxTimingConfig = requires(T value)
+{
     value.frame_limit;
     value.fixed_delta_seconds;
 };
 
 template<typename T>
-concept HasPreviewDocumentConfig = requires(T value) { value.runtime_ui_document; };
+concept HasPreviewDocumentConfig = requires(T value)
+{
+    value.runtime_ui_document;
+};
 
 template<typename T>
-concept HasPreviewModeConfig = requires(T value) {
+concept HasPreviewModeConfig = requires(T value)
+{
     value.keep_runtime_running;
     value.preview_widget;
 };
 
 template<typename T>
-concept HasReadbackCompatibilityConfig = requires(T value) { value.rmlui_base_direct_compat; };
+concept HasReadbackCompatibilityConfig = requires(T value)
+{
+    value.rmlui_base_direct_compat;
+};
 
 TEST_CASE("host input routing preserves devtools RuntimeUI Layout and gameplay order")
 {
@@ -373,6 +398,22 @@ TEST_CASE("Devtools generation markers include host-only replacement")
     CHECK(console.records().back().message.find("Host generation 2 replaced 1") !=
           std::string::npos);
     CHECK(trace.records().back().detail.find("Host generation 2 replaced 1") != std::string::npos);
+}
+
+TEST_CASE("Controller preview traces belong to the host, not the gameplay generation")
+{
+    devtools::TraceBuffer trace;
+    trace.set_generations(2, 5, 10);
+    trace.append_controller_preview("local settlement", 11);
+    const auto& record = trace.records().back();
+    CHECK(record.kind == devtools::TraceRecordKind::ControllerPreview);
+    CHECK(record.host_generation == 2);
+    CHECK_FALSE(record.runtime_generation.has_value());
+    CHECK(record.category == "controller-preview");
+    CHECK(record.detail == "local settlement");
+    CHECK(record.first_frame == 11);
+    CHECK_FALSE(record.input.has_value());
+    CHECK_FALSE(record.debugger_mutation.has_value());
 }
 
 TEST_CASE("Devtools Trace coalesces equivalent routing outcomes without hiding transitions")

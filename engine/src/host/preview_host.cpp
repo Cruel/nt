@@ -407,7 +407,7 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
           .admit_live_stage = m_dependencies.admit_live_stage,
           .controller_debug_sink = m_dependencies.controller_debug_sink,
           .controller_state_changed =
-              [](std::uint64_t generation, auto mode, const auto& settlement) {
+              [this](std::uint64_t generation, auto mode, const auto& settlement) {
                   auto text =
                       settlement
                           ? core::editor::encode_focused_controller_state_text(
@@ -415,7 +415,12 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
                                 settlement->payload)
                           : core::editor::encode_focused_controller_state_text(generation, mode);
                   preview_bridge::emit_focused_controller_state(text.c_str());
+                  if (m_dependencies.controller_trace_sink)
+                      m_dependencies.controller_trace_sink(std::move(text));
               },
+          .controller_audio = &m_dependencies.audio_backend,
+          .enable_controller_audio = m_dependencies.enable_controller_audio,
+          .controller_trace_sink = m_dependencies.controller_trace_sink,
       }))
 {
 }

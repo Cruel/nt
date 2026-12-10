@@ -534,6 +534,32 @@ Engine::Impl::Impl()
 #else
               {},
 #endif
+          .enable_controller_audio = [this]() -> core::DiagnosticResult<void> {
+              if (m_audio_enabled)
+                  return core::DiagnosticResult<void>::success();
+              // Derived hosts start visual-only. An explicit Controller
+              // Play with admitted SFX is the sole lazy audio opt-in.
+              if (!m_preview_widget || !m_initialized)
+                  return core::DiagnosticResult<void>::failure(
+                      {.code = "stage.sfx_backend_unavailable",
+                       .message =
+                           "Controller preview audio requires an interactive preview host."});
+              auto initialized = m_audio.initialize(m_assets, m_job_execution.config);
+              if (!initialized)
+                  return initialized;
+              m_assets.bind_audio_loader(&m_audio);
+              m_audio_enabled = true;
+              return core::DiagnosticResult<void>::success();
+          },
+          .controller_trace_sink =
+#if NOVELTEA_ENABLE_DEVTOOLS
+              [this](std::string detail) {
+                  sync_devtools_generations();
+                  m_devtools_trace.append_controller_preview(std::move(detail), m_frame_count);
+              },
+#else
+              {},
+#endif
       }),
       m_runtime_preview(m_preview_host)
 {
@@ -3696,6 +3722,14 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
         .outputs = {},
         .hit = std::nullopt,
     };
+    const auto& focused_owner = m_preview_host.focused_content_owner();
+    if (focused_owner.kind == host::FocusedContentKind::Stage && !focused_owner.room_adapter) {
+        using Mode = core::editor::FocusedControllerMode;
+        const auto mode = m_preview_host.focused_controller_mode();
+        world.controller_mode = mode == Mode::LivePlay     ? "live-play"
+                                : mode == Mode::LivePaused ? "live-paused"
+                                                           : "neutral";
+    }
     if (using_stage()) {
         const auto* frame = active_stage().frame();
         const auto* presentation = active_stage().snapshot(*active_stage().revision());
@@ -3725,8 +3759,24 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                             },
                             attachment));
                     }
+                    std::optional<std::string> controller_state;
+                    std::optional<std::string> controller_fault;
+                    if (world.controller_mode &&
+                        std::ranges::find(attachments, "controller") != attachments.end()) {
+                        if (const auto inspected =
+                                m_preview_host.inspect_focused_controller(node.occurrence)) {
+                            controller_state = inspected->state;
+                            if (!inspected->fault.empty())
+                                controller_fault = inspected->fault;
+                        } else {
+                            controller_state =
+                                *world.controller_mode == "neutral" ? "neutral" : "unmounted";
+                        }
+                    }
                     world.nodes.push_back({node.key, node.authored, node.occurrence, node.parent,
-                                           node.visible, std::move(attachments)});
+                                           node.visible, std::move(attachments), node.transient,
+                                           std::move(controller_state),
+                                           std::move(controller_fault)});
                 }
             }
             for (const auto& output : active_stage().input_outputs()) {

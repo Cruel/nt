@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type {
+  DevtoolsDebugReport,
   FocusedControllerAction,
   FocusedControllerState,
 } from '../../../shared/preview-protocol';
@@ -31,6 +32,10 @@ export function FocusedControllerControls({
   const { t } = useTranslation('workspace');
   const [state, setState] = useState<FocusedControllerState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [inspect, setInspect] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [report, setReport] = useState<DevtoolsDebugReport | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<Record<string, CompositionValue>>(() =>
     Object.fromEntries(
       Object.entries(contract?.inputs ?? {}).flatMap(([name, type]) => {
@@ -40,6 +45,23 @@ export function FocusedControllerControls({
     ),
   );
   const mode = state?.mode ?? 'neutral';
+  useEffect(() => {
+    if (!inspect) return;
+    let disposed = false;
+    setReport(null);
+    setInspectError(null);
+    void lease
+      .send((controller) => controller.requestDevtoolsDebugReport())
+      .then((next) => {
+        if (!disposed) setReport(next);
+      })
+      .catch((error: unknown) => {
+        if (!disposed) setInspectError(error instanceof Error ? error.message : String(error));
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [inspect, lease, generation, mode, refresh]);
   useEffect(() => {
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
@@ -125,6 +147,14 @@ export function FocusedControllerControls({
               ? t('stageController.preview.' + result.kind)
               : t('stageController.preview.' + mode)}
         </span>
+        <button
+          type="button"
+          className={button}
+          aria-pressed={inspect}
+          onClick={() => setInspect((previous) => !previous)}
+        >
+          {t('stageController.preview.inspect')}
+        </button>
       </div>
       {!!Object.keys(contract?.inputs ?? {}).length && (
         <div className="mt-2 grid grid-cols-2 gap-2">
@@ -147,6 +177,78 @@ export function FocusedControllerControls({
             );
           })}
         </div>
+      )}
+      {inspect && (
+        <section
+          className="mt-2 max-h-64 overflow-auto space-y-2"
+          aria-label={t('stageController.preview.inspect')}
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={button}
+              onClick={() => setRefresh((value) => value + 1)}
+            >
+              {t('stageController.preview.refresh')}
+            </button>
+            {report?.snapshot.stage.controllerMode && (
+              <span className="text-muted-foreground">
+                {t('stageController.preview.' + report.snapshot.stage.controllerMode)}
+              </span>
+            )}
+          </div>
+          {inspectError && (
+            <p role="alert" className="text-destructive">
+              {inspectError}
+            </p>
+          )}
+          {report && (
+            <>
+              <details open>
+                <summary>
+                  {t('stageController.preview.nodes', {
+                    count: report.snapshot.stage.nodes.length,
+                  })}
+                </summary>
+                {report.snapshot.stage.nodes.map((node) => (
+                  <div key={node.occurrence} className="pl-2 break-all">
+                    {node.authored.path.join('/')} · #{node.occurrence}
+                    {node.parent ? ` ← #${node.parent}` : ''}
+                    {node.transient ? ' · ' + t('stageController.preview.transient') : ''}
+                    {node.controllerState ? ` · ${node.controllerState}` : ''}
+                    {node.controllerFault && (
+                      <p className="pl-2 text-destructive">{node.controllerFault}</p>
+                    )}
+                  </div>
+                ))}
+              </details>
+              <details open>
+                <summary>{t('stageController.preview.console')}</summary>
+                {report.console.records.slice(-100).map((entry) => (
+                  <div
+                    key={entry.sequence}
+                    className={
+                      entry.severity === 'error' ? 'text-destructive break-words' : 'break-words'
+                    }
+                  >
+                    [{entry.severity}] {entry.message}
+                  </div>
+                ))}
+              </details>
+              <details open>
+                <summary>{t('stageController.preview.trace')}</summary>
+                {report.trace.records
+                  .filter((entry) => entry.kind === 'controller-preview')
+                  .slice(-100)
+                  .map((entry) => (
+                    <div key={entry.sequence} className="break-all">
+                      {entry.detail}
+                    </div>
+                  ))}
+              </details>
+            </>
+          )}
+        </section>
       )}
     </div>
   );

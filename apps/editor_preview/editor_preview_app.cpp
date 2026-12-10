@@ -78,6 +78,8 @@ void set_host_active(bool active)
         emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
         emscripten_resume_main_loop();
     } else {
+        if (g_engine)
+            EngineTooling::reset_focused_controller_preview(*g_engine);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
         stop_workspace_zoom();
 #endif
@@ -351,6 +353,11 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
              {"parent", node.parent ? nlohmann::json(std::to_string(node.parent->number()))
                                     : nlohmann::json(nullptr)},
              {"visible", node.visible},
+             {"transient", node.transient},
+             {"controllerState", node.controller_state ? nlohmann::json(*node.controller_state)
+                                                       : nlohmann::json(nullptr)},
+             {"controllerFault", node.controller_fault ? nlohmann::json(*node.controller_fault)
+                                                       : nlohmann::json(nullptr)},
              {"attachments", node.attachments}});
     }
     auto outputs = nlohmann::json::array();
@@ -434,6 +441,9 @@ nlohmann::json devtools_snapshot_json(const noveltea::devtools::DevtoolsSnapshot
           {"hotspots", std::move(hotspots)},
           {"nodes", std::move(nodes)},
           {"outputs", std::move(outputs)},
+          {"controllerMode", value.stage.controller_mode
+                                 ? nlohmann::json(*value.stage.controller_mode)
+                                 : nlohmann::json(nullptr)},
           {"hit", spatial_hit_json(value.stage.hit)}}},
         {"tooling",
          {{"previewRunning", value.tooling.preview_running},

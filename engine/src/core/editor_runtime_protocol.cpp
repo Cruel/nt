@@ -2809,6 +2809,43 @@ std::string encode_focused_controller_state_text(std::uint64_t generation,
     return message.dump();
 }
 
+std::string encode_focused_controller_signal_text(std::uint64_t generation,
+                                                  const MountedCompositionSignal& signal)
+{
+    nlohmann::json payload = nlohmann::json::object();
+    for (const auto& [name, value] : signal.payload)
+        payload[name] = std::visit(
+            [](const auto& item) -> nlohmann::json {
+                using T = std::decay_t<decltype(item)>;
+                if constexpr (std::is_same_v<T, Vec2>)
+                    return nlohmann::json::array({item.x, item.y});
+                else if constexpr (std::is_same_v<T, Vec3>)
+                    return nlohmann::json::array({item.x, item.y, item.z});
+                else if constexpr (std::is_same_v<T, Color>)
+                    return {{"rgba", {item.r, item.g, item.b, item.a}}};
+                else if constexpr (std::is_same_v<T, AssetId> || std::is_same_v<T, AnimationId> ||
+                                   std::is_same_v<T, MaterialId> ||
+                                   std::is_same_v<T, MotionTrackId> ||
+                                   std::is_same_v<T, TextStyleId>) {
+                    constexpr auto kind = std::is_same_v<T, AssetId>         ? "asset"
+                                          : std::is_same_v<T, AnimationId>   ? "animation"
+                                          : std::is_same_v<T, MaterialId>    ? "material"
+                                          : std::is_same_v<T, MotionTrackId> ? "motion-track"
+                                                                             : "text-style";
+                    return {{"kind", kind}, {"id", item.text()}};
+                } else
+                    return item;
+            },
+            value);
+    return nlohmann::json{{"type", "composition-signal"},
+                          {"generation", generation},
+                          {"occurrence", std::to_string(signal.occurrence.number())},
+                          {"composition", signal.composition.text()},
+                          {"signal", signal.signal},
+                          {"payload", std::move(payload)}}
+        .dump();
+}
+
 Result<FocusedPreviewSampleTimeRequest, Diagnostics>
 decode_focused_preview_sample_time_request_text(std::string_view request_text,
                                                 const FocusedEditorDocumentLimits& limits)

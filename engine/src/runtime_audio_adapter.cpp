@@ -162,8 +162,9 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
     for (const auto& voice : m_controller_voices) {
         m_audio.set_track_volume(
             voice.track, effective_gain(core::compiled::AudioPurpose::SoundEffect, voice.gain));
-        m_audio.set_track_paused(voice.track, m_gameplay_paused &&
-                                                  voice.clock == core::LayoutClockDomain::Gameplay);
+        m_audio.set_track_paused(
+            voice.track, m_controller_paused || (m_gameplay_paused &&
+                                                 voice.clock == core::LayoutClockDomain::Gameplay));
     }
     for (const auto& active : m_active) {
         m_audio.set_track_volume(active.track, active.locale_suspended
@@ -181,6 +182,14 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             desired.track, desired.locale_suspended ||
                                should_pause(desired.desired.pause_policy, desired.desired.owner));
     }
+}
+
+void RuntimeAudioAdapter::set_controller_paused(bool paused) noexcept
+{
+    if (m_controller_paused == paused)
+        return;
+    m_controller_paused = paused;
+    refresh_mix_and_pause();
 }
 
 core::Result<void, core::Diagnostic>
@@ -202,14 +211,15 @@ RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const co
         return Result::failure(audio_error("stage.sfx_asset_unavailable", "Unknown SFX Asset"));
     const assets::AudioAssetRequest request{
         .path = *path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
-    const auto* lease = m_typed_assets.leased_audio_on_owner(request);
+    const auto* lease = m_controller_leases ? m_controller_leases(request)
+                                            : m_typed_assets.leased_audio_on_owner(request);
     if (!lease)
         return Result::failure(
             audio_error("stage.sfx_asset_unavailable", "SFX Asset is not resident"));
     if (m_next_controller_voice == std::numeric_limits<std::uint64_t>::max())
         return Result::failure(
             audio_error("stage.sfx_voice_limit", "Controller SFX identities exhausted"));
-    const auto track = "noveltea.controller.sfx." + std::to_string(m_next_controller_voice++);
+    const auto track = m_controller_track_prefix + std::to_string(m_next_controller_voice++);
     const AudioTrackDesc desc{.track_id = track,
                               .bus = AudioBus::Sfx,
                               .volume =
@@ -222,7 +232,8 @@ RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const co
             audio_error("stage.sfx_play_failed", "Audio backend rejected disposable SFX"));
     m_controller_voices.push_back({owner, track, clock, gain});
     m_audio.set_track_paused(track,
-                             m_gameplay_paused && clock == core::LayoutClockDomain::Gameplay);
+                             m_controller_paused ||
+                                 (m_gameplay_paused && clock == core::LayoutClockDomain::Gameplay));
     return Result::success();
 }
 

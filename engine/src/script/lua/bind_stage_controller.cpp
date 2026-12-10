@@ -1418,6 +1418,12 @@ core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::Stag
 void StageControllerContext::report_rejection(core::Diagnostics diagnostics)
 {
     for (auto& diagnostic : diagnostics) {
+        if (m_preview && (m_diagnostics.size() >= 32 ||
+                          std::ranges::any_of(m_diagnostics, [&](const auto& existing) {
+                              return existing.code == diagnostic.code &&
+                                     existing.message == diagnostic.message;
+                          })))
+            continue;
         diagnostic.severity = core::ErrorSeverity::Warning;
         m_diagnostics.push_back(std::move(diagnostic));
     }

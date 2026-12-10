@@ -369,6 +369,12 @@ TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks a
     adapter.set_gameplay_paused(true);
     CHECK(fake->paused_voices.at(1));
     CHECK_FALSE(fake->paused_voices.at(unscaled_voice));
+    adapter.set_controller_paused(true);
+    CHECK(fake->paused_voices.at(1));
+    CHECK(fake->paused_voices.at(unscaled_voice));
+    adapter.set_controller_paused(false);
+    CHECK(fake->paused_voices.at(1));
+    CHECK_FALSE(fake->paused_voices.at(unscaled_voice));
     CHECK(adapter.take_completions().empty());
     CHECK(adapter.take_terminations().empty());
     adapter.retire_controller(a);
@@ -383,6 +389,48 @@ TEST_CASE("Stage Controller SFX uses resident leases, independent pause clocks a
     CHECK(fake->active_voice_count() == 0);
     CHECK(adapter.take_completions().empty());
     CHECK(adapter.take_terminations().empty());
+}
+
+TEST_CASE("Detached Controller SFX cannot steal gameplay voices and freezes both clocks")
+{
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::MemoryAssetSource>());
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published(assets);
+    MutableAudioAssetService resolver;
+    const auto asset = core::AssetId::create("audio-voice").value();
+    resolver.bind(asset, "project:/assets/audio/voice.ogg");
+    RuntimeAudioAdapter gameplay(audio, resolver, assets);
+    bool admit_preview = false;
+    RuntimeAudioAdapter preview(audio, resolver, assets, "noveltea.focused.controller.sfx.",
+                                [&](const assets::AudioAssetRequest& request) {
+                                    return admit_preview ? assets.leased_audio_on_owner(request)
+                                                         : nullptr;
+                                });
+    const auto owner = core::StageOccurrenceId::from_number(1);
+    using Clock = core::LayoutClockDomain;
+    REQUIRE(gameplay.play_controller_sfx(owner, asset, Clock::Gameplay, 1, 0));
+    CHECK_FALSE(preview.play_controller_sfx(owner, asset, Clock::UnscaledPresentation, 1, 0));
+    admit_preview = true;
+    REQUIRE(preview.play_controller_sfx(owner, asset, Clock::UnscaledPresentation, 1, 0));
+    REQUIRE(preview.play_controller_sfx(owner, asset, Clock::Gameplay, 1, 0));
+    REQUIRE(fake->active_voice_count() == 3);
+    preview.set_controller_paused(true);
+    CHECK_FALSE(fake->paused_voices.at(1));
+    CHECK(fake->paused_voices.at(2));
+    CHECK(fake->paused_voices.at(3));
+    preview.set_controller_paused(false);
+    CHECK_FALSE(fake->paused_voices.at(2));
+    CHECK_FALSE(fake->paused_voices.at(3));
+    preview.retire_controller(owner);
+    CHECK(fake->active_voice_count() == 1);
+    CHECK(fake->active.at(1));
+    CHECK(preview.take_completions().empty());
+    CHECK(preview.take_terminations().empty());
 }
 
 TEST_CASE("runtime audio play operations overlap by default and channel stop ends all instances")

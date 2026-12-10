@@ -1769,3 +1769,16 @@ mode (`neutral`, `live-play`, `live-paused`), plus a terminal Activity
 settlement and its typed scalar payload where applicable. An Activity
 settlement freezes the preview rather than navigating to a gameplay branch.
 The renderer ignores state events from other document generations.
+
+Inspect reads the native DevTools report, including Controller mode, transient
+Stage nodes, and fault quarantine details. Console and Trace retain native
+read-only mutation rejection diagnostics, local Composition signals and
+Activity settlements. Refresh requests a new snapshot; the inspector also
+refreshes on mode changes.
+
+Controller SFX use only admitted audio assets and preview-owned resource
+leases and voices. Explicit Play with audio assets lazily enables the host's
+audio device; ordinary authoring previews do not initialize it. Pause freezes
+both clock domains, and Reset, replacement, or host deactivation retires all
+preview voices and leases. The initialized device is retained until host
+shutdown.

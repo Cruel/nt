@@ -94,6 +94,19 @@ void TraceBuffer::append_debugger_mutation(std::string source_frontend, std::str
          .generation_marker = false});
 }
 
+void TraceBuffer::append_controller_preview(std::string detail, std::uint64_t frame)
+{
+    append_record({.host_generation = m_host_generation,
+                   .runtime_generation = std::nullopt,
+                   .kind = TraceRecordKind::ControllerPreview,
+                   .category = "controller-preview",
+                   .first_frame = frame,
+                   .last_frame = frame,
+                   .input = std::nullopt,
+                   .debugger_mutation = std::nullopt,
+                   .detail = std::move(detail)});
+}
+
 bool TraceBuffer::try_coalesce_input(const TraceInputRouting& input, std::uint64_t frame)
 {
     if (m_records.empty())
@@ -187,6 +200,8 @@ const char* trace_record_kind_name(TraceRecordKind kind) noexcept
         return "debugger-mutation";
     case TraceRecordKind::Generation:
         return "generation";
+    case TraceRecordKind::ControllerPreview:
+        return "controller-preview";
     }
     return "input-routing";
 }
