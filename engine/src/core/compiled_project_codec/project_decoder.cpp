@@ -1024,6 +1024,97 @@ detail::decode_material_interface(Decoder& decoder, const nlohmann::json& item,
                : std::nullopt;
 }
 
+namespace {
+ProfileDeclarations decode_profile_declarations(Decoder& decoder, const nlohmann::json& document)
+{
+    ProfileDeclarations result;
+    if (const auto profiles = document.find("profiles"); profiles != document.end()) {
+        if (decoder.object(*profiles, "/profiles", {"allowMultiple"})) {
+            if (const auto* value = decoder.member(*profiles, "allowMultiple", "/profiles")) {
+                if (auto allowed = decoder.boolean(*value, "/profiles/allowMultiple"))
+                    result.allow_multiple = *allowed;
+            }
+        }
+    }
+    if (const auto unlocks = document.find("unlocks"); unlocks != document.end()) {
+        if (!unlocks->is_object()) {
+            decoder.error(k_code_type, "Expected Unlock declarations keyed by ID.", "/unlocks");
+        } else {
+            for (const auto& [key, value] : unlocks->items()) {
+                const auto path = pointer_child("/unlocks", key);
+                auto id = UnlockId::create(key);
+                if (!id) {
+                    decoder.error(k_code_id, "Invalid Unlock ID.", path);
+                    continue;
+                }
+                if (!decoder.object(value, path, {"kind", "title", "description", "asset"}))
+                    continue;
+                const auto* kind_field = decoder.member(value, "kind", path);
+                auto kind =
+                    kind_field
+                        ? decoder.enumeration<UnlockKind>(*kind_field, pointer_child(path, "kind"),
+                                                          {{"cg", UnlockKind::Cg},
+                                                           {"music", UnlockKind::Music},
+                                                           {"ending", UnlockKind::Ending},
+                                                           {"achievement", UnlockKind::Achievement},
+                                                           {"custom", UnlockKind::Custom}})
+                        : std::nullopt;
+                if (!kind)
+                    continue;
+                UnlockDefinition definition{*kind, {}, {}, {}};
+                const auto decode_message = [&](const char* field, std::optional<MessageRef>& out) {
+                    const auto it = value.find(field);
+                    if (it == value.end())
+                        return;
+                    auto decoded =
+                        decode_runtime_value(decoder, *it, pointer_child(path, field), false);
+                    const auto* message = decoded ? std::get_if<MessageRef>(&*decoded) : nullptr;
+                    if (message)
+                        out = *message;
+                    else
+                        decoder.error(k_code_type, "Expected a Message reference.",
+                                      pointer_child(path, field));
+                };
+                decode_message("title", definition.title);
+                decode_message("description", definition.description);
+                if (const auto asset = value.find("asset"); asset != value.end())
+                    definition.asset = decode_reference<AssetId>(
+                        decoder, *asset, pointer_child(path, "asset"), "asset");
+                result.unlocks.emplace(std::move(id).value(), std::move(definition));
+            }
+        }
+    }
+    if (const auto properties = document.find("profileProperties"); properties != document.end()) {
+        if (!properties->is_object()) {
+            decoder.error(k_code_type, "Expected Profile Properties keyed by ID.",
+                          "/profileProperties");
+        } else {
+            for (const auto& [key, value] : properties->items()) {
+                const auto path = pointer_child("/profileProperties", key);
+                auto id = ProfilePropertyId::create(key);
+                if (!id) {
+                    decoder.error(k_code_id, "Invalid Profile Property ID.", path);
+                    continue;
+                }
+                auto shape = decode_layout_state_shape(decoder, value, path);
+                if (!shape)
+                    continue;
+                if (!shape->default_value) {
+                    decoder.error("player_profile.missing_default",
+                                  "Profile Property requires a default.", path);
+                    continue;
+                }
+                auto default_value = *shape->default_value;
+                result.properties.emplace(
+                    std::move(id).value(),
+                    ProfilePropertyDefinition{std::move(*shape), std::move(default_value)});
+            }
+        }
+    }
+    return result;
+}
+} // namespace
+
 Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& document,
                                                          std::string source_path)
 {
@@ -1039,6 +1130,9 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                          "localization",
                          "project",
                          "properties",
+                         "profiles",
+                         "profileProperties",
+                         "unlocks",
                          "resources",
                          "saveContract",
                          "schema",
@@ -1081,6 +1175,7 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
         undefined_interaction_iter == document.end() ? nullptr : &*undefined_interaction_iter;
     auto spatial = decode_spatial_definitions(decoder, document);
     auto typography = decode_typography(decoder, document);
+    auto profile_declarations = decode_profile_declarations(decoder, document);
 
     auto schema = schema_value ? decoder.string(*schema_value, "/schema") : std::nullopt;
     if (schema && *schema != "noveltea.compiled.project") {
@@ -1715,7 +1810,8 @@ Result<SharedProject, Diagnostics> decode_shared_project(const nlohmann::json& d
                       std::move(*dialogues),
                       std::move(*maps),
                       std::move(spatial),
-                      std::move(typography)});
+                      std::move(typography),
+                      std::move(profile_declarations)});
 }
 
 } // namespace noveltea::core::compiled::wire

@@ -328,8 +328,9 @@ TEST_CASE("player profile management is disabled by project policy", "[profile]"
 {
     MemoryPlayerProfileStorage storage;
     Diagnostics recovery;
-    auto opened =
-        PlayerProfileRepository::open(storage, declarations, accessibility, recovery, false);
+    auto single_profile = declarations;
+    single_profile.allow_multiple = false;
+    auto opened = PlayerProfileRepository::open(storage, single_profile, accessibility, recovery);
     REQUIRE(opened);
     auto& profiles = opened.value();
     CHECK_FALSE(profiles.create_profile(id<PlayerProfileId>("other"), "Other"));

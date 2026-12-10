@@ -136,8 +136,7 @@ Outcome PlayerProfileRepository::write_new_data(PlayerProfileStorage& storage,
 
 Result<PlayerProfileRepository, Diagnostics>
 PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations declarations,
-                              compiled::AccessibilitySettings accessibility, Diagnostics& recovery,
-                              bool allow_multiple)
+                              compiled::AccessibilitySettings accessibility, Diagnostics& recovery)
 {
     using OpenResult = Result<PlayerProfileRepository, Diagnostics>;
     auto bytes = storage.read(ProfileRegistryFile{});
@@ -148,9 +147,9 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
             auto data = load_data(storage, registry.active, declarations, accessibility, recovery);
             if (!data)
                 return OpenResult::failure(data.error());
-            return OpenResult::success(PlayerProfileRepository(
-                storage, std::move(declarations), std::move(accessibility), std::move(registry),
-                std::move(data).value(), allow_multiple));
+            return OpenResult::success(
+                PlayerProfileRepository(storage, std::move(declarations), std::move(accessibility),
+                                        std::move(registry), std::move(data).value()));
         }
         append_diagnostics(recovery, decoded.error());
     } else if (!bytes) {
@@ -195,7 +194,7 @@ PlayerProfileRepository::open(PlayerProfileStorage& storage, ProfileDeclarations
     }
     return OpenResult::success(
         PlayerProfileRepository(storage, std::move(declarations), std::move(accessibility),
-                                std::move(registry), std::move(data).value(), allow_multiple));
+                                std::move(registry), std::move(data).value()));
 }
 
 Outcome PlayerProfileRepository::publish_registry(const PlayerProfileRegistry& registry)
@@ -206,7 +205,7 @@ Outcome PlayerProfileRepository::publish_registry(const PlayerProfileRegistry& r
 Outcome PlayerProfileRepository::create_profile(const PlayerProfileId& id, std::string label,
                                                 std::optional<PlayerProfileId> copy_settings_from)
 {
-    if (!m_allow_multiple)
+    if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
     auto occupied = m_storage.directories();
     if (!occupied)
@@ -247,7 +246,7 @@ Outcome PlayerProfileRepository::create_profile(const PlayerProfileId& id, std::
 
 Outcome PlayerProfileRepository::rename_profile(const PlayerProfileId& id, std::string label)
 {
-    if (!m_allow_multiple)
+    if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
     auto candidate = m_registry;
     auto found = candidate.profiles.find(id);
@@ -276,7 +275,7 @@ void PlayerProfileRepository::activate(PlayerProfileRegistry registry, ProfileDa
 Outcome PlayerProfileRepository::activate_profile(const PlayerProfileId& id, Diagnostics& recovery,
                                                   const std::function<void()>& before_activate)
 {
-    if (!m_allow_multiple)
+    if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
     if (!m_registry.profiles.contains(id))
         return fail("unknown_id", "Player Profile does not exist: " + id.text());
@@ -302,7 +301,7 @@ Outcome PlayerProfileRepository::activate_profile(const PlayerProfileId& id, Dia
 Outcome PlayerProfileRepository::delete_profile(PlayerProfileId id, Diagnostics& recovery,
                                                 const std::function<void()>& before_activate)
 {
-    if (!m_allow_multiple)
+    if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
     if (!m_registry.profiles.contains(id))
         return fail("unknown_id", "Player Profile does not exist: " + id.text());

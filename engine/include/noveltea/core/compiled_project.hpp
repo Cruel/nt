@@ -7,6 +7,7 @@
 #include "noveltea/core/gameplay_references.hpp"
 #include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/layout_scale_policy.hpp"
+#include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/text_content.hpp"
@@ -2654,6 +2655,7 @@ struct CompiledProjectInput {
     std::vector<MapDefinition> maps;
     std::shared_ptr<const SpatialDefinitions> spatial = {};
     Typography typography = {};
+    ProfileDeclarations profile_declarations = {};
 };
 
 } // namespace noveltea::core::compiled
@@ -2682,6 +2684,10 @@ public:
         return m_localization;
     }
     [[nodiscard]] const compiled::Typography& typography() const noexcept { return m_typography; }
+    [[nodiscard]] const ProfileDeclarations& profile_declarations() const noexcept
+    {
+        return m_profile_declarations;
+    }
     [[nodiscard]] bool is_active_text_message(MessageId id) const noexcept
     {
         return m_active_text_messages.contains(id);
@@ -2850,6 +2856,7 @@ private:
     std::shared_ptr<const SpatialDefinitions> m_spatial;
     std::shared_ptr<const FeatureContractGraph> m_feature_contract;
     compiled::Typography m_typography;
+    ProfileDeclarations m_profile_declarations;
     std::set<MessageId> m_active_text_messages;
 
 #define NOVELTEA_COMPILED_INDEX(type, name) std::unordered_map<type, std::size_t> m_##name##_index

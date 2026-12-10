@@ -1259,7 +1259,8 @@ CompiledProject::CompiledProject(compiled::CompiledProjectInput input,
       m_undefined_interaction_program(std::move(input.undefined_interaction_program)),
       m_scenes(std::move(input.scenes)), m_dialogues(std::move(input.dialogues)),
       m_maps(std::move(input.maps)), m_spatial(std::move(input.spatial)),
-      m_feature_contract(std::move(features)), m_typography(std::move(input.typography))
+      m_feature_contract(std::move(features)), m_typography(std::move(input.typography)),
+      m_profile_declarations(std::move(input.profile_declarations))
 {
     Diagnostics unused;
 #define INDEX(id_type, singular, plural, expression, label)                                        \

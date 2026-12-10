@@ -238,6 +238,7 @@ struct SharedProject {
     std::vector<MapDefinition> maps;
     std::shared_ptr<const SpatialDefinitions> spatial = {};
     Typography typography = {};
+    ProfileDeclarations profile_declarations = {};
 };
 
 [[nodiscard]] Result<SharedProject, Diagnostics>

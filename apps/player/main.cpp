@@ -39,6 +39,8 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten/emscripten.h>
 extern "C" void noveltea_web_sync_persistent_fs();
+extern "C" void noveltea_web_mark_persistent_fs_dirty();
+extern "C" int noveltea_web_persistent_fs_status();
 extern "C" void noveltea_web_report_loading_progress(std::uint32_t operation, std::uint32_t phase,
                                                      std::uint32_t state, std::uint32_t completed,
                                                      std::int32_t total, std::int32_t retryable,
@@ -548,6 +550,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::uint32_t noveltea_player_retained_package_b
 struct WebPlayerState {
     std::unique_ptr<noveltea::Engine> engine;
     std::unique_ptr<noveltea::core::TypedFilesystemSaveSlotStore> saves;
+    int last_storage_status = 0;
 };
 
 WebPlayerState* g_web_player_state = nullptr;
@@ -584,6 +587,18 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::int32_t noveltea_player_backbuffer_height()
 void web_main_loop(void* opaque)
 {
     auto* state = static_cast<WebPlayerState*>(opaque);
+    const auto storage_status = noveltea_web_persistent_fs_status();
+    if (storage_status != state->last_storage_status) {
+        if (storage_status < 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "[player.web_storage_sync_failed] Persistent writes are pending; "
+                         "browser storage has not acknowledged durability.");
+        } else if (storage_status == 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[player.web_storage_sync_completed] Browser storage acknowledged writes.");
+        }
+        state->last_storage_status = storage_status;
+    }
     if (state->engine->tick())
         return;
 
@@ -830,7 +845,12 @@ int main(int argc, char** argv)
         << bootstrap.config.version_name << '\n';
     log.flush();
 
+#if defined(__EMSCRIPTEN__)
+    auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(
+        roots / "saves", [] { noveltea_web_mark_persistent_fs_dirty(); });
+#else
     auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(roots / "saves");
+#endif
     noveltea::PlatformConfig platform;
     platform.title = bootstrap.config.display_name.c_str();
     const bool portrait =

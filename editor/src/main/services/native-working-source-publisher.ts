@@ -61,6 +61,9 @@ function pendingOwner(field: string): string | null {
       'entrypoint',
       'bootstrapModule',
       'sessionStages',
+      'profiles',
+      'unlocks',
+      'profileProperties',
       'interactableInstances',
       'prefetchHints',
     ].includes(parts[1]!)

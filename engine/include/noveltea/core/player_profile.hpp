@@ -38,6 +38,7 @@ struct ProfilePropertyDefinition {
 struct ProfileDeclarations {
     std::map<UnlockId, UnlockDefinition> unlocks;
     std::map<ProfilePropertyId, ProfilePropertyDefinition> properties;
+    bool allow_multiple = true;
 };
 
 struct SeenDialogueLine {

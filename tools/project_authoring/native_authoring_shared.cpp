@@ -1543,19 +1543,42 @@ Json lower_shared_authoring_project(const Json& admitted_project,
     Json compiled_settings = settings(admitted_project, messages);
     if (player_operand)
         compiled_settings["inventory"]["playerInventory"] = "player";
-    return {{"project", project.at("project")},
-            {"settings", compiled_settings},
-            {"properties", compiled_properties},
-            {"traits", traits(admitted_project, messages)},
-            {"archetypes", compiled_archetypes},
-            {"inventories", project_inventory
-                                ? Json::array({{{"id", "player"}, {"label", "Player Inventory"}}})
-                                : Json::array()},
-            {"interactableInstances", instances},
-            {"definitions", definitions},
-            {"resources",
-             {{"layouts", layouts(admitted_project, messages)},
-              {"materialInterfaces", material_interfaces(project)}}}};
+    Json result{{"project", project.at("project")},
+                {"settings", compiled_settings},
+                {"properties", compiled_properties},
+                {"traits", traits(admitted_project, messages)},
+                {"archetypes", compiled_archetypes},
+                {"inventories", project_inventory ? Json::array({{{"id", "player"},
+                                                                  {"label", "Player Inventory"}}})
+                                                  : Json::array()},
+                {"interactableInstances", instances},
+                {"definitions", definitions},
+                {"resources",
+                 {{"layouts", layouts(admitted_project, messages)},
+                  {"materialInterfaces", material_interfaces(project)}}}};
+    if (project.contains("profiles"))
+        result["profiles"] = project.at("profiles");
+    if (project.contains("unlocks")) {
+        Json unlocks = Json::object();
+        for (const auto& [id, definition] : project.at("unlocks").items()) {
+            Json entry{{"kind", definition.at("kind")}};
+            for (const auto* field : {"title", "description"})
+                if (definition.contains(field))
+                    entry[field] = lower_authoring_message_value(admitted_project, messages,
+                                                                 definition.at(field));
+            if (definition.contains("asset"))
+                entry["asset"] = reference(definition.at("asset"), "asset");
+            unlocks[id] = std::move(entry);
+        }
+        result["unlocks"] = std::move(unlocks);
+    }
+    if (project.contains("profileProperties")) {
+        Json properties = Json::object();
+        for (const auto& [id, shape] : project.at("profileProperties").items())
+            properties[id] = state_shape(shape);
+        result["profileProperties"] = std::move(properties);
+    }
+    return result;
 }
 
 Json effective_room_authoring_data(const Json& project, const std::string& id, bool archetype)

@@ -153,6 +153,12 @@ if(NOVELTEA_NODE_EXECUTABLE)
             "${CMAKE_CURRENT_SOURCE_DIR}/web/player_bootstrap_tests.mjs")
     set_tests_properties(noveltea_web_player_bootstrap_contracts PROPERTIES
         LABELS "web;bootstrap;assets")
+    add_test(
+        NAME noveltea_web_persistent_fs_contracts
+        COMMAND "${NOVELTEA_NODE_EXECUTABLE}" --test
+            "${CMAKE_CURRENT_SOURCE_DIR}/web/persistent_fs_tests.mjs")
+    set_tests_properties(noveltea_web_persistent_fs_contracts PROPERTIES
+        LABELS "web;storage")
 endif()
 
 set(NOVELTEA_CONTENT_TEST_SOURCES

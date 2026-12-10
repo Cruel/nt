@@ -105,6 +105,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.activity-scope",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
+                                                   "profile.property-default",
                                                    "property.default-unique",
                                                    "property.default-value",
                                                    "property.local-unique",
@@ -803,6 +804,10 @@ class Validator {
                 !layout_state_matches(*value, value->at("defaultValue")))
                 issue(errors, path + "/defaultValue", "semantic." + id,
                       "Layout state default must match its recursive State Shape.");
+        } else if (id == "profile.property-default") {
+            if (value && value->is_object() && !value->contains("defaultValue"))
+                issue(errors, path + "/defaultValue", "semantic." + id,
+                      "Profile Property requires a defaultValue.");
         } else if (id == "property.default-unique" || id == "property.local-unique") {
             if (!value || !value->is_array())
                 return;

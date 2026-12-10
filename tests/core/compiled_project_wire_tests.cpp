@@ -103,6 +103,62 @@ TEST_CASE("compiled project shared decoder consumes every golden boundary")
     }
 }
 
+TEST_CASE("compiled profile declarations validate typed defaults and references independently",
+          "[profile]")
+{
+    auto document = fixture("minimal");
+    const auto baseline = decode_compiled_project(document);
+    REQUIRE(baseline);
+    CHECK(baseline.value().profile_declarations().allow_multiple);
+    CHECK(baseline.value().profile_declarations().unlocks.empty());
+    document["profiles"] = {{"allowMultiple", false}};
+    document["unlocks"] = {{"ending", {{"kind", "ending"}}}};
+    document["profileProperties"] = {
+        {"count",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto decoded = decode_compiled_project(document);
+    REQUIRE(decoded);
+    const auto& declarations = decoded.value().profile_declarations();
+    CHECK_FALSE(declarations.allow_multiple);
+    CHECK(declarations.unlocks.at(UnlockId::create("ending").value()).kind == UnlockKind::Ending);
+    const auto& property = declarations.properties.at(ProfilePropertyId::create("count").value());
+    CHECK(property.shape.type == LayoutStateShapeType::Integer);
+    CHECK(property.default_value == PersistableValue{std::int64_t{0}});
+    CHECK(decoded.value().save_contract() == baseline.value().save_contract());
+    SECTION("missing default")
+    {
+        document["profileProperties"]["count"]["hasDefault"] = false;
+        document["profileProperties"]["count"]["defaultValue"] = nullptr;
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "player_profile.missing_default"));
+    }
+    SECTION("wrong default type")
+    {
+        document["profileProperties"]["count"]["defaultValue"] = true;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+    SECTION("unknown asset")
+    {
+        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "missing"}};
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unresolved_asset"));
+    }
+    SECTION("unknown Message")
+    {
+        document["unlocks"]["ending"]["title"] = {{"kind", "message"}, {"id", 999999}};
+        const auto invalid = decode_compiled_project(document);
+        REQUIRE_FALSE(invalid);
+        CHECK(has_code(invalid.error(), "compiled_project.unresolved_message"));
+    }
+    SECTION("unknown Unlock kind")
+    {
+        document["unlocks"]["ending"]["kind"] = "unknown";
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("compiled typography wire decodes strictly and resolves effective styles", "[typography]")
 {
     auto document = fixture("minimal");

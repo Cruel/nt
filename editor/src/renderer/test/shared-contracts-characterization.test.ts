@@ -31,13 +31,43 @@ import {
   roomPreviewDocumentSchema,
 } from '../../shared/project-schema/room-preview';
 import { defaultLayoutData, layoutDataSchema } from '../../shared/project-schema/authoring-layouts';
-import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import {
+  authoringProjectSchema,
+  createAuthoringProject,
+} from '../../shared/project-schema/authoring-project';
 import { defaultScriptModuleData } from '../../shared/project-schema/authoring-script-modules';
 import { shaderVariantValues } from '../../shared/shader-variants';
 
 const hash = `sha256:${'a'.repeat(64)}`;
 
 describe('shared contracts characterization', () => {
+  it('admits and lowers typed player profile declarations with required defaults', () => {
+    const project = createAuthoringProject({ id: 'profile-test', name: 'Profiles' });
+    project.rooms.room = { id: 'room', label: 'Room', data: defaultRoomData('Room') };
+    project.entrypoint = { kind: 'room', id: 'room' };
+    const authored = authoringProjectSchema.parse({
+      ...project,
+      profiles: {},
+      unlocks: { ending: { kind: 'ending' } },
+      profileProperties: { count: { type: 'integer', nullable: false, defaultValue: 0 } },
+    });
+    const lowered = lowerSharedAuthoringProject(authored);
+    expect(lowered.diagnostics).toEqual([]);
+    expect(lowered.draft?.profiles).toEqual({ allowMultiple: true });
+    expect(lowered.draft?.unlocks).toEqual({ ending: { kind: 'ending' } });
+    expect(lowered.draft?.profileProperties).toEqual({
+      count: { type: 'integer', nullable: false, hasDefault: true, defaultValue: 0 },
+    });
+    for (const shape of [
+      { type: 'integer', nullable: false },
+      { type: 'integer', nullable: false, defaultValue: 'invalid' },
+    ]) {
+      expect(
+        authoringProjectSchema.safeParse({ ...authored, profileProperties: { count: shape } })
+          .success,
+      ).toBe(false);
+    }
+  });
   it('keeps focused limits and shader variants closed and in native parity', () => {
     expect(shaderVariantValues).toEqual(['glsl-330', 'essl-300', 'metal']);
     expect(FOCUSED_PREVIEW_RESOURCE_LIMITS).toEqual({

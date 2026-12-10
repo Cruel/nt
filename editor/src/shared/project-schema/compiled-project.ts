@@ -2942,6 +2942,33 @@ const roomMountMappingSchema = z
   .optional();
 
 export const compiledProjectWireSchema = strict({
+  profiles: strict({ allowMultiple: z.boolean() }).optional(),
+  unlocks: z
+    .record(
+      id,
+      strict({
+        kind: z.enum(['cg', 'music', 'ending', 'achievement', 'custom']),
+        title: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        description: strict({
+          kind: z.literal('message'),
+          id: z.number().int().nonnegative(),
+        }).optional(),
+        asset: typedReference('asset').optional(),
+      }),
+    )
+    .optional(),
+  profileProperties: z
+    .record(
+      id,
+      compiledLayoutStateShapeSchema.refine(
+        (shape) => (shape as { hasDefault: boolean }).hasDefault,
+        { message: 'Profile Property requires a default.' },
+      ),
+    )
+    .optional(),
   typography: compiledTypographySchema.optional(),
   sessionStages: z.array(strict(compiledStageMountShape)).optional(),
   stages: z

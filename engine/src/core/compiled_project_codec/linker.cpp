@@ -926,6 +926,7 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         .maps = std::move(maps),
         .spatial = std::move(wire.spatial),
         .typography = std::move(wire.typography),
+        .profile_declarations = std::move(wire.profile_declarations),
     });
     if (result)
         return result;

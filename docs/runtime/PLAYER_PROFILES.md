@@ -52,11 +52,32 @@ An accepted snapshot remains authoritative in memory even if its durable
 write fails; the repository records a pending flush and reports diagnostics.
 Retry and shutdown explicitly attempt to persist the accepted snapshot.
 
+## Project declarations
+
+The optional Project manifest fields `profiles`, `unlocks`, and
+`profileProperties` compile to typed profile declarations independently of
+the Save Contract. `profiles.allowMultiple` defaults to true. Unlocks are
+keyed by ID and declare `kind` (`cg`, `music`, `ending`, `achievement`, or
+`custom`), optional localized Message references `title` and `description`,
+and an optional Asset reference `asset`. Profile Properties are keyed by ID
+and use the existing State Shape syntax with a required `defaultValue`.
+Compiled declarations validate Message and Asset references and property
+defaults. Projects omitting these fields retain their existing wire and Save
+Contract behavior.
+
+## Browser persistence
+
+Successful player save-slot writes mark the IDBFS mount dirty. The bridge
+coalesces writes into asynchronous outbound syncs, acknowledges the synced
+generation, and schedules a follow-up when newer writes arrived during sync.
+Failure retains dirty state, reports a structured diagnostic, and permits
+retry on subsequent writes or an explicit flush. Profile and settings store
+observers use the same boundary once wired into the player host.
+
 ## Integration status
 
 This is the persistence boundary, not the completed player profile feature.
-Project compilation and declaration validation, runtime candidate and replay
-integration, exact seen-credit emission, Lua and shell commands, RmlUi
-projection, host session lifecycle, and Web IDBFS synchronization still need
-to be connected under #759. No change to the Save Contract hash is required
-by the repository.
+Runtime candidate and replay integration, exact seen-credit emission, Lua
+and shell commands, RmlUi projection, host session lifecycle, and the profile
+and settings IDBFS observers still need to be connected under #759. No
+change to the Save Contract hash is required by the repository.

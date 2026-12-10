@@ -371,6 +371,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:set|clear|resetAll)(?:\/|$)/, OWNER],
   // #750: Stage mount options affect the owning Scene or Project projection.
   [/^\/sessionStages(?:\/|$)/, OWNER],
+  [/^\/(?:profiles|unlocks|profileProperties)(?:\/|$)/, OWNER],
   [/^\/scripts\/\*\/data\/additionalDependencies(?:\/|$)/, OWNER],
   [
     /^\/(?:scenes|dialogues|interactions|verbs)\/\*\/data\/(?:.*\/)?(?:steps|events|segments|operations|effects|instructions|then|else)\/\*\/additionalDependencies(?:\/|$)/,
@@ -1875,6 +1876,8 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     materials: 'ebb95c76',
     'motion-tracks': '92a7e956',
     prefetchHints: 'b985056c',
+    profileProperties: '7610ba84',
+    profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '27a2ae70',
     scenes: 'd981ad97',
@@ -1887,6 +1890,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     traits: '371bbceb',
     typography: '7fd73b83',
     undefinedInteractionProgram: 'e3b26e9c',
+    unlocks: '394b72ce',
     variables: 'b023a11b',
     verbs: '966783fb',
   });

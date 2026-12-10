@@ -82,6 +82,7 @@ public:
     Diagnostics run(std::set<MessageId>* active_text_messages)
     {
         validate_localization();
+        validate_profiles();
         validate_typography();
         validate_traits();
         validate_root_and_resources();
@@ -94,6 +95,30 @@ public:
     }
 
 private:
+    void validate_profiles()
+    {
+        for (const auto& [id, unlock] : m_input.profile_declarations.unlocks) {
+            const auto path = "/unlocks/" + id.text();
+            for (const auto& [name, message] :
+                 {std::pair{"title", unlock.title}, std::pair{"description", unlock.description}}) {
+                if (message && !m_message_ids.contains(message->id))
+                    error("compiled_project.unresolved_message",
+                          "Unlock Message is absent from the source locale catalog.",
+                          path + "/" + name);
+            }
+            if (unlock.asset && !m_assets.contains(*unlock.asset))
+                error("compiled_project.unresolved_asset", "Unlock Asset does not exist.",
+                      path + "/asset");
+        }
+        for (const auto& [id, property] : m_input.profile_declarations.properties) {
+            if (!layout_state_shape_valid(property.shape) ||
+                !persistable_value_matches(property.shape, property.default_value))
+                error("player_profile.invalid_property",
+                      "Profile Property requires a valid State Shape and matching default.",
+                      "/profileProperties/" + id.text());
+        }
+    }
+
     void validate_typography()
     {
         const auto& typography = m_input.typography;

@@ -16,7 +16,7 @@ class PlayerProfileRepository {
 public:
     [[nodiscard]] static Result<PlayerProfileRepository, Diagnostics>
     open(PlayerProfileStorage&, ProfileDeclarations, compiled::AccessibilitySettings,
-         Diagnostics& recovery_diagnostics, bool allow_multiple = true);
+         Diagnostics& recovery_diagnostics);
 
     PlayerProfileRepository(const PlayerProfileRepository&) = delete;
     PlayerProfileRepository& operator=(const PlayerProfileRepository&) = delete;
@@ -32,7 +32,7 @@ public:
     }
     [[nodiscard]] ProfileGeneration generation() const noexcept { return m_generation; }
     [[nodiscard]] bool pending_durable_flush() const noexcept { return m_pending_durable_flush; }
-    [[nodiscard]] bool allow_multiple() const noexcept { return m_allow_multiple; }
+    [[nodiscard]] bool allow_multiple() const noexcept { return m_declarations.allow_multiple; }
     [[nodiscard]] TypedSaveSlotStore& save_slots()
     {
         return m_storage.save_slots(m_registry.active);
@@ -65,10 +65,10 @@ private:
 
     PlayerProfileRepository(PlayerProfileStorage& storage, ProfileDeclarations declarations,
                             compiled::AccessibilitySettings accessibility,
-                            PlayerProfileRegistry registry, ProfileData data, bool allow_multiple)
+                            PlayerProfileRegistry registry, ProfileData data)
         : m_storage(storage), m_declarations(std::move(declarations)),
           m_accessibility(std::move(accessibility)), m_registry(std::move(registry)),
-          m_data(std::move(data)), m_allow_multiple(allow_multiple)
+          m_data(std::move(data))
     {
     }
     [[nodiscard]] static Result<ProfileData, Diagnostics>
@@ -86,7 +86,6 @@ private:
     ProfileData m_data;
     ProfileGeneration m_generation = 1;
     bool m_pending_durable_flush = false;
-    bool m_allow_multiple;
 };
 
 } // namespace noveltea::core
