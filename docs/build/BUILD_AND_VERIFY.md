@@ -4,6 +4,20 @@
 
 Collect the supported local build, test, smoke, and packaging verification commands for NovelTea.
 
+## Choosing verification scope
+
+The repository's [development policy](../agents/development.md#verification-boundaries) defines
+V1 implementation verification, V2 integration certification, and V3 release qualification.
+Commands in this guide are available verification tools, not a checklist to execute for every
+ticket. Select the smallest sufficient checks for the ticket's level and touched contracts.
+
+For routine V1 work, build affected targets and select relevant tests (for example, CTest
+`-R` or focused editor test files); use the quick native tier when broader component coverage
+is appropriate. Reserve full relevant regression suites, cross-feature witnesses and statistical
+performance runs for their owning V2 boundary, and production/platform qualification for V3
+unless a specific risk or explicit acceptance requirement requires earlier evidence.
+Record deferred checks and their owner; do not treat them as passing results.
+
 ## Prerequisites
 
 The `noveltea_engine` target requires bgfx, RmlUi (with Lua plugin), Lua 5.5 + sol2,

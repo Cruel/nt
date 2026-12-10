@@ -1,8 +1,41 @@
 # Development Policy
 
-Apply this policy to every NovelTea implementation task, alongside upstream skills such as
-`implement` and `tdd`. NovelTea-specific rules take precedence where generic guidance leaves room
-or conflicts with a documented repository rule; do not fork upstream skills to encode this policy.
+Apply this policy to NovelTea planning, ticket decomposition and implementation, including
+`noveltea-to-spec`, `noveltea-to-tickets`, `noveltea-implement` and upstream skills such as `tdd`.
+NovelTea-specific rules take precedence over generic skill guidance. Keep the policy here rather
+than duplicating it across skills.
+
+## Verification boundaries
+
+Test continuously, certify at integration boundaries, and qualify at release boundaries.
+Each ticket declares its verification level and the owner of any deferred acceptance checks.
+These levels describe scope, not a fixed command list.
+
+| Level | Boundary | Required scope |
+| --- | --- | --- |
+| V1 — Implementation | Individual implementation ticket (default) | Compile affected targets, exercise focused behavioral and regression tests, run relevant typechecking and contract/policy checks, and review the change. |
+| V2 — Integration certification | Assembled specification or integration ticket | Full relevant regression suites, cross-feature interactions, applicable Feature Lab, Web/WASM and platform integration, performance and specification acceptance gates. |
+| V3 — Release qualification | Production or release boundary | Required platform matrix, packaged artifacts, deployment/distribution checks, Extended Qualification and human acceptance where applicable. |
+
+- Do not routinely run complete native/editor suites, exhaustive certification, full Feature Lab,
+  statistical benchmarks, or release/platform matrices for V1. Escalate only when a concrete risk,
+  downstream dependency, or explicit acceptance requirement warrants it; explain why.
+- Substantial multi-ticket specifications must have a final V2 certification owner blocked by all
+  required implementation slices. Assign broader checks there or to an existing V3 release
+  qualification owner; do not repeat them in each implementation ticket.
+- Implementation tickets may close once their own requirements and focused verification pass
+  and their changes are integrated into the owning branch. This is not specification certification
+  or release qualification. Do not integrate known correctness failures attributable to the change.
+- Existing explicit ticket acceptance criteria remain binding until reconciled with maintainer
+  approval. Transfer deferred requirements to an identified owning ticket without losing coverage;
+  do not create another follow-up solely to defer checks already assigned to that owner.
+- Reuse verification evidence when the artifact, revision and contract remain applicable. Preserve
+  exact-revision requirements where specified. Report unverified, failed and passed separately;
+  unavailable evidence is not a pass.
+- Do not weaken required CI checks, bypass policies, or relax acceptance thresholds merely because
+  local implementation verification is focused. Explicitly document any approved exception.
+
+Use [Build and Verify](../build/BUILD_AND_VERIFY.md) for commands and test tiers.
 
 ## Meaningful tests
 
@@ -54,7 +87,8 @@ agent guidance and overviews as pointers.
 Briefly state:
 
 - **Tests:** the layer and checks run, coverage added/updated/already sufficient, or why no test was
-  warranted; identify skipped verification and its reason. Use the repository's
+  warranted; identify the verification level, results, known failures, and deferred or unavailable
+  checks with their reason and owning certification boundary. Use the repository's
   [verification guidance](../build/BUILD_AND_VERIFY.md) for commands.
 - **Feature Lab:** added/updated, already covered, or not applicable with a reason; disclose any
   applicable coverage gap and follow-up.

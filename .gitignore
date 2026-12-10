@@ -43,3 +43,9 @@ android/app/libs/*.aar
 
 DESLOPPIFY.md
 docs/desloppify/
+
+# Downloaded agent skills
+/.agents/skills/*
+
+# Project-owned skills
+!/.agents/skills/noveltea-*/
