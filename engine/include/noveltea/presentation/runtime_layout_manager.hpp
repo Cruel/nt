@@ -173,6 +173,9 @@ public:
         [[nodiscard]] bool replace_policy(core::MountedLayoutInstanceId id,
                                           core::MountedLayoutPolicy policy);
         void set_dialogue_document_state(bool visible, bool foreground) noexcept;
+        // Retire all predecessor documents in this publication, without
+        // changing the manager until admission succeeds.
+        void clear() noexcept;
 
     private:
         friend class RuntimeLayoutManager;

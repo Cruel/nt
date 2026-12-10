@@ -7,6 +7,7 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -14,6 +15,22 @@
 
 namespace noveltea::runtime {
 namespace {
+
+// Requests are process-local, never serialized. A replacement checkpoint
+// service may reuse checkpoint and presentation revisions, but must never
+// reuse the capture token of a retired session or profile.
+std::uint64_t allocate_thumbnail_capture_token() noexcept
+{
+    static std::atomic<std::uint64_t> next{1};
+    auto current = next.load(std::memory_order_relaxed);
+    while (current != 0) {
+        const auto successor =
+            current == std::numeric_limits<std::uint64_t>::max() ? 0 : current + 1;
+        if (next.compare_exchange_weak(current, successor, std::memory_order_relaxed))
+            return current;
+    }
+    return 0;
+}
 
 core::Diagnostics checkpoint_error(std::string code, std::string message)
 {
@@ -577,8 +594,7 @@ bool RuntimeCheckpointService::discard_thumbnail_capture(
 void RuntimeCheckpointService::queue_thumbnail_capture(
     const core::LatestSaveCheckpoint& checkpoint) noexcept
 {
-    if (checkpoint.thumbnail || !checkpoint.presentation_revision ||
-        m_next_thumbnail_capture_token == 0)
+    if (checkpoint.thumbnail || !checkpoint.presentation_revision)
         return;
     const auto already_queued =
         std::find_if(m_pending_thumbnail_captures.begin(), m_pending_thumbnail_captures.end(),
@@ -588,11 +604,9 @@ void RuntimeCheckpointService::queue_thumbnail_capture(
     if (already_queued != m_pending_thumbnail_captures.end())
         return;
 
-    const auto token = m_next_thumbnail_capture_token;
-    if (m_next_thumbnail_capture_token == std::numeric_limits<std::uint64_t>::max())
-        m_next_thumbnail_capture_token = 0;
-    else
-        ++m_next_thumbnail_capture_token;
+    const auto token = allocate_thumbnail_capture_token();
+    if (token == 0)
+        return;
     m_pending_thumbnail_captures.push_back(PendingThumbnailCapture{
         core::CheckpointThumbnailCaptureRequest{token, checkpoint.revision,
                                                 *checkpoint.presentation_revision},

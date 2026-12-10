@@ -106,6 +106,8 @@ struct FakeSystemLayoutHost final : RuntimeSystemLayoutHost {
         view.locale_change_result = locale_change_result;
         view.confirmation = confirmation;
         view.game_active = game_active;
+        view.profiles_allow_multiple = profiles_enabled;
+        view.profiles = profiles;
         return view;
     }
 
@@ -120,6 +122,12 @@ struct FakeSystemLayoutHost final : RuntimeSystemLayoutHost {
     }
 
     void request_shell_quit() override { quit_requested = true; }
+    core::Result<void, core::Diagnostics>
+    apply_profile_shell_command(const core::RuntimeShellCommand& command) override
+    {
+        profile_commands.push_back(command);
+        return core::Result<void, core::Diagnostics>::success();
+    }
 
     template<typename T> bool dispatched() const
     {
@@ -144,6 +152,9 @@ struct FakeSystemLayoutHost final : RuntimeSystemLayoutHost {
     std::vector<core::MountedLayoutInstanceId> unmounted;
     std::vector<core::RuntimeInputMessage> inputs;
     std::vector<core::RuntimeShellViewState> publications;
+    bool profiles_enabled = false;
+    std::vector<core::RuntimeShellProfileView> profiles;
+    std::vector<core::RuntimeShellCommand> profile_commands;
 };
 
 const FakeSystemLayoutHost::Mounted* mounted_role(const FakeSystemLayoutHost& host,
@@ -241,6 +252,44 @@ TEST_CASE("system Layout workflow supports nested pause settings confirmation an
     CHECK(host.dispatched<core::StopRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
     CHECK_FALSE(layouts.game_active());
+}
+
+TEST_CASE("Shell profile operations enforce policy, confirmation and active deletion rules",
+          "[profile]")
+{
+    FakeSystemLayoutHost host;
+    RuntimeSystemLayouts layouts(host);
+    const auto first = core::PlayerProfileId::create("first").value();
+    const auto second = core::PlayerProfileId::create("second").value();
+    host.profiles = {{first, "First", true}, {second, "Second", false}};
+    REQUIRE(layouts.initialize(true));
+    const core::RuntimeShellCommand switch_profile = core::SwitchProfileShellCommand{second};
+    REQUIRE_FALSE(layouts.dispatch(switch_profile));
+    CHECK(host.profile_commands.empty());
+    host.profiles_enabled = true;
+    REQUIRE(layouts.dispatch(switch_profile));
+    REQUIRE(host.profile_commands.size() == 1);
+    CHECK(std::holds_alternative<core::SwitchProfileShellCommand>(host.profile_commands.back()));
+    REQUIRE(layouts.dispatch(core::StartGameShellCommand{}));
+    REQUIRE(layouts.dispatch(core::OpenPauseShellCommand{}));
+    REQUIRE(layouts.dispatch(switch_profile));
+    CHECK(layouts.current_screen() == core::RuntimeShellScreen::Confirmation);
+    REQUIRE(host.publications.back().confirmation);
+    CHECK(host.publications.back().confirmation->profile == second);
+    REQUIRE(layouts.dispatch(core::CancelShellCommand{}));
+    CHECK(layouts.current_screen() == core::RuntimeShellScreen::Pause);
+    CHECK(layouts.game_active());
+    CHECK(host.profile_commands.size() == 1);
+    REQUIRE_FALSE(layouts.dispatch(core::DeleteProfileShellCommand{first}));
+    REQUIRE(layouts.dispatch(switch_profile));
+    REQUIRE(layouts.dispatch(core::ConfirmShellCommand{}));
+    CHECK(host.profile_commands.size() == 2);
+    REQUIRE(layouts.initialize(true));
+    REQUIRE(layouts.dispatch(core::DeleteProfileShellCommand{first}));
+    CHECK(host.profile_commands.size() == 2);
+    REQUIRE(layouts.dispatch(core::ConfirmShellCommand{}));
+    REQUIRE(host.profile_commands.size() == 3);
+    CHECK(std::holds_alternative<core::DeleteProfileShellCommand>(host.profile_commands.back()));
 }
 
 TEST_CASE("licenses return to the originating title or pause without changing gameplay state")

@@ -272,8 +272,41 @@ void PlayerProfileRepository::activate(PlayerProfileRegistry registry, ProfileDa
     m_pending_durable_flush = false;
 }
 
+Outcome PlayerProfileRepository::admit_activation(PlayerProfileRegistry candidate, ProfileData data,
+                                                  const std::function<void()>& before_activate,
+                                                  const PrepareProfileActivation& prepare,
+                                                  const std::function<void()>& abort_prepare)
+{
+    const auto id = candidate.active;
+    bool committed = false;
+    const PublishProfileActivation publish = [&]() -> Outcome {
+        if (committed)
+            return fail("duplicate_activation", "Profile activation has already committed.");
+        auto written = publish_registry(candidate);
+        if (!written)
+            return written;
+        activate(std::move(candidate), std::move(data), before_activate);
+        committed = true;
+        return Outcome::success();
+    };
+    if (!prepare)
+        return publish();
+    auto prepared = prepare(
+        {id, m_generation + 1, data.state, data.settings, m_storage.save_slots(id)}, publish);
+    if (!committed) {
+        if (abort_prepare)
+            abort_prepare();
+        if (prepared)
+            return fail("activation_not_published",
+                        "Profile preparation did not admit activation.");
+    }
+    return prepared;
+}
+
 Outcome PlayerProfileRepository::activate_profile(const PlayerProfileId& id, Diagnostics& recovery,
-                                                  const std::function<void()>& before_activate)
+                                                  const std::function<void()>& before_activate,
+                                                  const PrepareProfileActivation& prepare,
+                                                  const std::function<void()>& abort_prepare)
 {
     if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
@@ -291,15 +324,14 @@ Outcome PlayerProfileRepository::activate_profile(const PlayerProfileId& id, Dia
         return Outcome::failure(data.error());
     auto candidate = m_registry;
     candidate.active = id;
-    auto published = publish_registry(candidate);
-    if (!published)
-        return published;
-    activate(std::move(candidate), std::move(data).value(), before_activate);
-    return Outcome::success();
+    return admit_activation(std::move(candidate), std::move(data).value(), before_activate, prepare,
+                            abort_prepare);
 }
 
 Outcome PlayerProfileRepository::delete_profile(PlayerProfileId id, Diagnostics& recovery,
-                                                const std::function<void()>& before_activate)
+                                                const std::function<void()>& before_activate,
+                                                const PrepareProfileActivation& prepare,
+                                                const std::function<void()>& abort_prepare)
 {
     if (!allow_multiple())
         return fail("multiple_disabled", "Multiple Player Profiles are disabled by the Project.");
@@ -342,13 +374,14 @@ Outcome PlayerProfileRepository::delete_profile(PlayerProfileId id, Diagnostics&
         if (!created)
             return created;
     }
-    auto published = publish_registry(candidate);
+    const auto replacement_id = candidate.active;
+    auto published = admit_activation(std::move(candidate), std::move(data).value(),
+                                      before_activate, prepare, abort_prepare);
     if (!published) {
-        if (fresh)
-            report_cleanup(m_storage, candidate.active, published.error());
+        if (fresh && m_registry.active != replacement_id)
+            report_cleanup(m_storage, replacement_id, published.error());
         return published;
     }
-    activate(std::move(candidate), std::move(data).value(), before_activate);
     return m_storage.remove_profile(id);
 }
 

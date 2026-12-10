@@ -7,9 +7,19 @@
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 
 #include <optional>
+#include <array>
 #include <vector>
 
 namespace noveltea::presentation {
+
+struct ProfileTitleLayoutInstances {
+    core::MountedLayoutInstanceId title;
+    core::MountedLayoutInstanceId hud;
+    core::MountedLayoutInstanceId builder;
+    core::MountedLayoutInstanceId scene_text;
+    core::MountedLayoutInstanceId scene_choice;
+    core::MountedLayoutInstanceId dialogue;
+};
 
 class RuntimeSystemLayoutHost {
 public:
@@ -29,6 +39,24 @@ public:
     set_runtime_text_scale(double scale) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_runtime_locale_change(std::string locale) = 0;
+    // Only the Shell dispatcher can authorize a profile-changing operation.
+    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    apply_profile_shell_command(const core::RuntimeShellCommand&)
+    {
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "runtime_shell.profiles_unavailable",
+              .message = "Profiles are unavailable"}});
+    }
+    // Prepare the six Title-system documents as one replacement publication.
+    // The callback is invoked after layout realization has prepared every
+    // document but before any predecessor is retired.
+    [[nodiscard]] virtual core::Result<ProfileTitleLayoutInstances, core::Diagnostics>
+    replace_profile_title_layouts(const LayoutPublicationAdmission&)
+    {
+        return core::Result<ProfileTitleLayoutInstances, core::Diagnostics>::failure(
+            {{.code = "runtime_shell.profile_layouts_unavailable",
+              .message = "Atomic profile Title layout replacement is unavailable"}});
+    }
     [[nodiscard]] virtual core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,
@@ -47,6 +75,8 @@ public:
     explicit RuntimeSystemLayouts(RuntimeSystemLayoutHost& host) noexcept : m_host(host) {}
 
     [[nodiscard]] core::Result<void, core::Diagnostics> initialize(bool show_title);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    replace_profile_title(const LayoutPublicationAdmission& admit);
     void reset() noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     dispatch(const core::RuntimeShellCommand& command);

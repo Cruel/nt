@@ -36,12 +36,14 @@ private:
     friend class RunningGame;
     RuntimeSessionCandidate(ScriptInvocationPort* scripts, std::unique_ptr<RuntimeSession> session,
                             RuntimeDispatchResult initial_result,
-                            core::PersistableValue startup_context) noexcept;
+                            core::PersistableValue startup_context,
+                            core::TypedSaveSlotStore* saves = nullptr) noexcept;
 
     ScriptInvocationPort* m_scripts = nullptr;
     std::unique_ptr<RuntimeSession> m_session;
     RuntimeDispatchResult m_initial_result;
     core::PersistableValue m_startup_context{core::PersistableValue::Object{}};
+    core::TypedSaveSlotStore* m_saves = nullptr;
 };
 
 class RunningGame final {
@@ -79,6 +81,10 @@ public:
     [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
     prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocationPort& scripts,
                            PresentationRuntimePort& presentation);
+    [[nodiscard]] core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>
+    prepare_profile_title_candidate(ScriptInvocationPort& scripts,
+                                    PresentationRuntimePort& presentation,
+                                    core::TypedSaveSlotStore& saves, RuntimeProfileContext profile);
     [[nodiscard]] std::unique_ptr<RuntimeSessionCandidate>
     commit_candidate(std::unique_ptr<RuntimeSessionCandidate> candidate) noexcept;
 

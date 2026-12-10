@@ -820,6 +820,21 @@ TEST_CASE("checkpoint thumbnail token prevents stale attachment across revision 
     REQUIRE_FALSE(stale);
     CHECK(stale.error().front().code == "checkpoint.stale_thumbnail");
     REQUIRE(service.attach_thumbnail(current_request, thumbnail));
+
+    // A profile switch constructs an entirely new service and save store.
+    core::TypedMemorySaveSlotStore other_saves;
+    RuntimeCheckpointService other(project, other_saves);
+    REQUIRE(other.publish_candidate(state, presentation));
+    REQUIRE(std::holds_alternative<core::CheckpointWriteSucceeded>(
+        other.request(core::ImmediateRetainedCheckpointWriteRequest{slot})));
+    REQUIRE(other.pending_thumbnail_capture());
+    const auto other_request = *other.pending_thumbnail_capture();
+    CHECK(other_request.checkpoint == stale_request.checkpoint);
+    CHECK(other_request.presentation == stale_request.presentation);
+    CHECK(other_request.capture_token != stale_request.capture_token);
+    REQUIRE_FALSE(other.attach_thumbnail(stale_request, thumbnail));
+    CHECK_FALSE(other_saves.read_checkpoint(slot).value().thumbnail);
+    REQUIRE(other.attach_thumbnail(other_request, thumbnail));
 }
 
 TEST_CASE("checkpoint observation exposes readiness and replay distance without changing safety")

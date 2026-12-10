@@ -1525,6 +1525,36 @@ void RuntimeUI::State::install_shell_lua_api()
     shell.set_function("cancel", [this]() {
         return dispatch_shell_command(core::RuntimeShellCommand{core::CancelShellCommand{}});
     });
+    shell.set_function("create_profile", [this](std::string id, std::string label,
+                                                sol::optional<std::string> copy_settings_from) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        std::optional<core::PlayerProfileId> copy;
+        if (copy_settings_from && !copy_settings_from->empty()) {
+            auto source = core::PlayerProfileId::create(*copy_settings_from);
+            if (!source)
+                return false;
+            copy = std::move(source).value();
+        }
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{core::CreateProfileShellCommand{
+                   std::move(parsed).value(), std::move(label), copy}});
+    });
+    shell.set_function("switch_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::SwitchProfileShellCommand{std::move(parsed).value()}});
+    });
+    shell.set_function("rename_profile", [this](std::string id, std::string label) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed &&
+               dispatch_shell_command(core::RuntimeShellCommand{
+                   core::RenameProfileShellCommand{std::move(parsed).value(), std::move(label)}});
+    });
+    shell.set_function("delete_profile", [this](std::string id) {
+        auto parsed = core::PlayerProfileId::create(std::move(id));
+        return parsed && dispatch_shell_command(core::RuntimeShellCommand{
+                             core::DeleteProfileShellCommand{std::move(parsed).value()}});
+    });
     shell.set_function("state", [this, lua]() mutable {
         sol::table state = lua.create_table();
         if (!runtime_shell_view)
@@ -1534,6 +1564,19 @@ void RuntimeUI::State::install_shell_lua_api()
         state["ui_scale"] = runtime_shell_view->settings.ui_scale();
         state["text_scale"] = runtime_shell_view->settings.text_scale();
         state["status"] = runtime_shell_view->status;
+        state["profiles_allow_multiple"] = runtime_shell_view->profiles_allow_multiple;
+        sol::table profiles = lua.create_table();
+        if (runtime_shell_view->profiles_allow_multiple) {
+            std::size_t profile_index = 1;
+            for (const auto& profile : runtime_shell_view->profiles) {
+                sol::table item = lua.create_table();
+                item["id"] = profile.id.text();
+                item["label"] = profile.label;
+                item["active"] = profile.active;
+                profiles[profile_index++] = std::move(item);
+            }
+        }
+        state["profiles"] = std::move(profiles);
         sol::table accessibility = lua.create_table();
         const auto add_policy = [&](const char* name,
                                     const core::compiled::AccessibilityScalePolicy& policy) {

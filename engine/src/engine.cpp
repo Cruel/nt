@@ -417,6 +417,7 @@ Engine::Impl::Impl()
 #endif
           .runtime_session_replaced =
               [this]() {
+                  m_checkpoint_thumbnail_captures.reset();
                   m_stage_presentation.reset_reactive();
                   m_presentation_layouts.replace_runtime_session();
               },
@@ -1685,13 +1686,13 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
     return true;
 }
 
-core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
-Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
-                                  core::MountedLayoutPolicy policy)
+core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>
+Engine::Impl::system_layout_request(core::compiled::SystemLayoutRole role,
+                                    core::MountedLayoutPolicy policy) const
 {
     const auto* running_game = m_game_host.running_game();
     if (!running_game)
-        return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
+        return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::failure(
             {{.code = "runtime_shell.runtime_unavailable",
               .message = "System Layout mounting requires a running game"}});
 
@@ -1724,13 +1725,62 @@ Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
     } else {
         const auto builtin = system_layout_builtin(role);
         if (!builtin)
-            return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
-                {{.code = "runtime_shell.system_layout_unconfigured",
-                  .message = "System Layout role has no authored Layout or built-in fallback: " +
-                             std::string(system_layout_role_key(role))}});
+            return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::
+                failure({{.code = "runtime_shell.system_layout_unconfigured",
+                          .message =
+                              "System Layout role has no authored Layout or built-in fallback: " +
+                              std::string(system_layout_role_key(role))}});
         request.source = RuntimeLayoutBuiltinSource{*builtin};
     }
-    return m_game_host.runtime_layouts().mount(std::move(request));
+    return core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>::success(
+        std::move(request));
+}
+
+core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
+Engine::Impl::mount_system_layout(core::compiled::SystemLayoutRole role,
+                                  core::MountedLayoutPolicy policy)
+{
+    auto request = system_layout_request(role, policy);
+    if (!request)
+        return core::Result<core::MountedLayoutInstanceId, core::Diagnostics>::failure(
+            std::move(request).error());
+    return m_game_host.runtime_layouts().mount(std::move(request).value());
+}
+
+core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>
+Engine::Impl::replace_profile_title_layouts(const presentation::LayoutPublicationAdmission& admit)
+{
+    using Role = core::compiled::SystemLayoutRole;
+    using Outcome = core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>;
+    constexpr std::array roles{Role::Title,     Role::GameHud,     Role::CommandBuilder,
+                               Role::SceneText, Role::SceneChoice, Role::Dialogue};
+    std::vector<core::MountedLayoutInstanceId> instances;
+    instances.reserve(roles.size());
+    auto published = m_game_host.runtime_layouts().publish(
+        [&](presentation::RuntimeLayoutManager::PublicationDraft& draft)
+            -> core::Result<void, core::Diagnostics> {
+            draft.clear();
+            for (const auto role : roles) {
+                auto request = system_layout_request(
+                    role, presentation::runtime_system_layout_policy(role, role == Role::Title));
+                if (!request)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(request).error());
+                request.value().publication_revision =
+                    core::PresentationSnapshotRevision::from_number(0);
+                auto mounted = draft.mount(std::move(request).value());
+                if (!mounted)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        std::move(mounted).error());
+                instances.push_back(mounted.value());
+            }
+            return core::Result<void, core::Diagnostics>::success();
+        },
+        admit);
+    if (!published)
+        return Outcome::failure(std::move(published).error());
+    return Outcome::success(
+        {instances[0], instances[1], instances[2], instances[3], instances[4], instances[5]});
 }
 
 core::Result<void, core::Diagnostics>
@@ -1853,6 +1903,27 @@ Engine::Impl::request_runtime_locale_change(std::string locale)
     return core::Result<void, core::Diagnostics>::success();
 }
 
+core::Result<void, core::Diagnostics>
+Engine::Impl::apply_profile_shell_command(const core::RuntimeShellCommand& command)
+{
+    if (m_pending_runtime_locale_change || m_runtime_locale_resources_preparing)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "runtime_shell.profile_locale_pending",
+              .message = "Wait for the current locale transaction before changing profiles."}});
+    using Prepared = core::Result<std::function<void()>, core::Diagnostics>;
+    return m_game_host.apply_confirmed_profile_command(command, [this](const auto& settings) {
+        auto prepared = m_runtime_ui.prepare_environment(m_presentation, settings);
+        if (!prepared)
+            return Prepared::failure(std::move(prepared).error());
+        auto environment = std::make_shared<ui::rmlui::RmlUiHost::PreparedEnvironment>(
+            std::move(*prepared.value_if()));
+        return Prepared::success([this, environment]() mutable {
+            m_runtime_ui.commit_environment(std::move(*environment));
+            m_runtime_locale_change_result.reset();
+        });
+    });
+}
+
 core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
     core::RuntimeShellScreen screen,
     const std::optional<core::RuntimeShellConfirmation>& confirmation, bool game_active)
@@ -1864,6 +1935,12 @@ core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
     view.locale_change_result = m_runtime_locale_change_result;
     view.confirmation = confirmation;
     view.game_active = game_active;
+    if (const auto* profiles = m_game_host.profile_repository();
+        profiles && profiles->allow_multiple()) {
+        view.profiles_allow_multiple = true;
+        for (const auto& [id, label] : profiles->registry().profiles)
+            view.profiles.push_back({id, label, id == profiles->registry().active});
+    }
     if (!m_game_host.running_game())
         return view;
 

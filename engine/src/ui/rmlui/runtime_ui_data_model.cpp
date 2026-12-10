@@ -953,6 +953,15 @@ struct LicensesProjection {
     bool get_invalid_inventory() { return invalid_inventory; }
 };
 
+struct ProfileEntryProjection {
+    std::string id;
+    std::string label;
+    bool active = false;
+    std::string get_id() { return id; }
+    std::string get_label() { return label; }
+    bool get_active() { return active; }
+};
+
 struct ShellProjection {
     bool available = false;
     std::string screen = "none";
@@ -967,6 +976,8 @@ struct ShellProjection {
     std::vector<SaveSlotProjection> save_slots;
     ConfirmationProjection confirmation;
     LicensesProjection licenses;
+    bool profiles_allow_multiple = false;
+    std::vector<ProfileEntryProjection> profiles;
     bool get_available() { return available; }
     std::string get_screen() { return screen; }
     bool get_game_active() { return game_active; }
@@ -980,6 +991,8 @@ struct ShellProjection {
     std::vector<SaveSlotProjection>& get_save_slots() { return save_slots; }
     ConfirmationProjection& get_confirmation() { return confirmation; }
     LicensesProjection& get_licenses() { return licenses; }
+    bool get_profiles_allow_multiple() { return profiles_allow_multiple; }
+    std::vector<ProfileEntryProjection>& get_profiles() { return profiles; }
 };
 
 struct Projection {
@@ -1265,6 +1278,10 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(LicensesProjection, selected_text), NT_MEMBER(LicensesProjection, empty),
             NT_MEMBER(LicensesProjection, engine_missing),
             NT_MEMBER(LicensesProjection, invalid_inventory));
+        ok &= register_struct<ProfileEntryProjection>(c, NT_MEMBER(ProfileEntryProjection, id),
+                                                      NT_MEMBER(ProfileEntryProjection, label),
+                                                      NT_MEMBER(ProfileEntryProjection, active));
+        ok &= c.RegisterArray<std::vector<ProfileEntryProjection>>();
         ok &= register_struct<ShellProjection>(
             c, NT_MEMBER(ShellProjection, available), NT_MEMBER(ShellProjection, screen),
             NT_MEMBER(ShellProjection, game_active), NT_MEMBER(ShellProjection, status),
@@ -1272,7 +1289,9 @@ struct RuntimeUiDataModel::Impl {
             NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, locale_change_pending),
             NT_MEMBER(ShellProjection, locale_change_result),
             NT_MEMBER(ShellProjection, checkpoint), NT_MEMBER(ShellProjection, save_slots),
-            NT_MEMBER(ShellProjection, confirmation), NT_MEMBER(ShellProjection, licenses));
+            NT_MEMBER(ShellProjection, confirmation), NT_MEMBER(ShellProjection, licenses),
+            NT_MEMBER(ShellProjection, profiles_allow_multiple),
+            NT_MEMBER(ShellProjection, profiles));
 #undef NT_MEMBER
         return ok;
     }
@@ -1466,6 +1485,41 @@ struct RuntimeUiDataModel::Impl {
                                       return gateway.dispatch_shell_command(
                                           core::RuntimeShellCommand{core::ConfirmShellCommand{}});
                                   }));
+        ok &= c.BindEventCallback(
+            "shell_profile_create", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                const auto source = event_arg<std::string>(args, 2);
+                std::optional<core::PlayerProfileId> copy;
+                if (!source.empty()) {
+                    auto parsed = core::PlayerProfileId::create(source);
+                    if (!parsed)
+                        return false;
+                    copy = std::move(parsed).value();
+                }
+                return id &&
+                       gateway.dispatch_shell_command(
+                           core::RuntimeShellCommand{core::CreateProfileShellCommand{
+                               std::move(id).value(), event_arg<std::string>(args, 1), copy}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_switch", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                 core::SwitchProfileShellCommand{std::move(id).value()}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_rename", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(
+                                 core::RuntimeShellCommand{core::RenameProfileShellCommand{
+                                     std::move(id).value(), event_arg<std::string>(args, 1)}});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_profile_delete", callback([this](const auto& args) {
+                auto id = core::PlayerProfileId::create(event_arg<std::string>(args, 0));
+                return id && gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                                 core::DeleteProfileShellCommand{std::move(id).value()}});
+            }));
         ok &= c.BindEventCallback("shell_cancel", callback([this](const auto&) {
                                       return gateway.dispatch_shell_command(
                                           core::RuntimeShellCommand{core::CancelShellCommand{}});
@@ -1829,6 +1883,10 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
     }
     m_impl->licenses_open = opening_licenses;
     out.game_active = view.game_active;
+    out.profiles_allow_multiple = view.profiles_allow_multiple;
+    if (view.profiles_allow_multiple)
+        for (const auto& profile : view.profiles)
+            out.profiles.push_back({profile.id.text(), profile.label, profile.active});
     out.status = view.status;
     out.settings.ui_scale = {view.accessibility.ui_scale.enabled, view.settings.ui_scale(),
                              view.accessibility.ui_scale.minimum,

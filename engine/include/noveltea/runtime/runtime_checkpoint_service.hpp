@@ -138,7 +138,6 @@ private:
         core::LatestSaveCheckpoint checkpoint;
     };
     std::deque<PendingThumbnailCapture> m_pending_thumbnail_captures;
-    std::uint64_t m_next_thumbnail_capture_token = 1;
     std::uint64_t m_next_checkpoint_revision = 1;
     std::uint64_t m_next_readiness_revision = 2;
     std::chrono::milliseconds m_next_time_only_refresh{0};

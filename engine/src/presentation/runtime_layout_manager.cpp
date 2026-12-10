@@ -419,6 +419,14 @@ void RuntimeLayoutManager::PublicationDraft::set_dialogue_document_state(bool vi
     m_dialogue_foreground = foreground;
 }
 
+void RuntimeLayoutManager::PublicationDraft::clear() noexcept
+{
+    m_changed |= !m_candidate.empty() || m_dialogue_visible || m_dialogue_foreground;
+    m_candidate.clear();
+    m_dialogue_visible = false;
+    m_dialogue_foreground = false;
+}
+
 RuntimeLayoutManager::UpdateResult
 RuntimeLayoutManager::publish(const std::function<UpdateResult(PublicationDraft&)>& prepare,
                               const LayoutPublicationAdmission& admit)

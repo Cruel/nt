@@ -138,6 +138,11 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     [[nodiscard]] core::Result<core::MountedLayoutInstanceId, core::Diagnostics>
     mount_system_layout(core::compiled::SystemLayoutRole role,
                         core::MountedLayoutPolicy policy) override;
+    [[nodiscard]] core::Result<presentation::RuntimeLayoutMountRequest, core::Diagnostics>
+    system_layout_request(core::compiled::SystemLayoutRole role,
+                          core::MountedLayoutPolicy policy) const;
+    [[nodiscard]] core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>
+    replace_profile_title_layouts(const presentation::LayoutPublicationAdmission& admit) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_system_layout_visible(core::MountedLayoutInstanceId instance, bool visible) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -148,6 +153,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     set_runtime_text_scale(double scale) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_runtime_locale_change(std::string locale) override;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_profile_shell_command(const core::RuntimeShellCommand& command) override;
     [[nodiscard]] core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,

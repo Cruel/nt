@@ -276,6 +276,13 @@ public:
     }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     persist_runtime_user_settings(const core::RuntimeUserSettings& settings);
+    using PrepareProfileSettings =
+        std::function<core::Result<std::function<void()>, core::Diagnostics>(
+            const core::RuntimeUserSettings&)>;
+    // Called by the authorized Shell dispatcher, not the gameplay command gateway.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_confirmed_profile_command(const core::RuntimeShellCommand& command,
+                                    const PrepareProfileSettings& prepare_settings);
 
     [[nodiscard]] const std::optional<runtime::RuntimePublication>&
     runtime_publication() const noexcept
@@ -368,7 +375,8 @@ private:
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>
     prepare_runtime_replacement_candidate(const core::RuntimeInputMessage& input,
                                           script::ScriptRuntime& candidate_scripts,
-                                          RunningGamePresentationPort& candidate_presentation);
+                                          RunningGamePresentationPort& candidate_presentation,
+                                          const core::ProfileActivationTarget* profile = nullptr);
     [[nodiscard]] runtime::RuntimeDispatchResult
     replace_runtime_session(const core::RuntimeInputMessage& input,
                             std::vector<script::ScriptDebugMessage>& committed_debug_messages);

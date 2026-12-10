@@ -1,5 +1,6 @@
 #include "noveltea/presentation/runtime_system_layouts.hpp"
 
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -188,6 +189,25 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::initialize(bool show
     m_dialogue = *dialogue.value_if();
     m_game_active = !show_title;
     publish();
+    return core::Result<void, core::Diagnostics>::success();
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeSystemLayouts::replace_profile_title(const LayoutPublicationAdmission& admit)
+{
+    auto replaced = m_host.replace_profile_title_layouts(admit);
+    if (!replaced)
+        return core::Result<void, core::Diagnostics>::failure(std::move(replaced).error());
+    const auto& layouts = replaced.value();
+    m_title = layouts.title;
+    m_game_hud = layouts.hud;
+    m_command_builder = layouts.builder;
+    m_dialogue = layouts.dialogue;
+    m_scene_text = layouts.scene_text;
+    m_scene_choice = layouts.scene_choice;
+    m_stack.clear();
+    m_confirmation.reset();
+    m_game_active = false;
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -395,6 +415,19 @@ core::Result<void, core::Diagnostics> RuntimeSystemLayouts::confirm()
             return closed;
     }
     switch (confirmation.kind) {
+    case core::RuntimeShellConfirmationKind::SwitchProfile:
+    case core::RuntimeShellConfirmationKind::DeleteProfile: {
+        if (!confirmation.profile)
+            return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
+                "runtime_shell.profile_missing", "Profile confirmation requires a profile ID"));
+        auto changed = m_host.apply_profile_shell_command(
+            confirmation.kind == core::RuntimeShellConfirmationKind::SwitchProfile
+                ? core::RuntimeShellCommand{core::SwitchProfileShellCommand{*confirmation.profile}}
+                : core::RuntimeShellCommand{
+                      core::DeleteProfileShellCommand{*confirmation.profile}});
+        publish();
+        return changed;
+    }
     case core::RuntimeShellConfirmationKind::ReturnToTitle:
         return return_to_title();
     case core::RuntimeShellConfirmationKind::Quit:
@@ -521,6 +554,51 @@ RuntimeSystemLayouts::dispatch(const core::RuntimeShellCommand& command)
                 if (!requested)
                     return requested;
                 return core::Result<void, core::Diagnostics>::success();
+            } else if constexpr (std::is_same_v<T, core::CreateProfileShellCommand> ||
+                                 std::is_same_v<T, core::RenameProfileShellCommand> ||
+                                 std::is_same_v<T, core::SwitchProfileShellCommand> ||
+                                 std::is_same_v<T, core::DeleteProfileShellCommand>) {
+                const auto view = m_host.build_runtime_shell_view(current_screen(), m_confirmation,
+                                                                  m_game_active);
+                if (!view.profiles_allow_multiple)
+                    return core::Result<void, core::Diagnostics>::failure(
+                        shell_diagnostic("runtime_shell.profiles_disabled",
+                                         "Multiple Player Profiles are disabled"));
+                if constexpr (std::is_same_v<T, core::SwitchProfileShellCommand> ||
+                              std::is_same_v<T, core::DeleteProfileShellCommand>) {
+                    const auto found =
+                        std::find_if(view.profiles.begin(), view.profiles.end(),
+                                     [&](const auto& p) { return p.id == value.id; });
+                    if (found == view.profiles.end())
+                        return core::Result<void, core::Diagnostics>::failure(shell_diagnostic(
+                            "runtime_shell.profile_missing", "Unknown Player Profile"));
+                    if constexpr (std::is_same_v<T, core::SwitchProfileShellCommand>) {
+                        if (found->active)
+                            return core::Result<void, core::Diagnostics>::success();
+                        if (m_game_active)
+                            return request_confirmation(
+                                {core::RuntimeShellConfirmationKind::SwitchProfile, std::nullopt,
+                                 m_host
+                                     .realize_system_message("noveltea.confirmation.switch_profile")
+                                     .value_or("Switch profiles and return to Title? Current "
+                                               "unsaved gameplay will be lost."),
+                                 value.id});
+                    } else {
+                        if (found->active && m_game_active)
+                            return core::Result<void, core::Diagnostics>::failure(
+                                shell_diagnostic("runtime_shell.profile_delete_during_game",
+                                                 "Delete the active profile from Title"));
+                        return request_confirmation(
+                            {core::RuntimeShellConfirmationKind::DeleteProfile, std::nullopt,
+                             m_host.realize_system_message("noveltea.confirmation.delete_profile")
+                                 .value_or(
+                                     "Delete this profile and all of its saves and progression?"),
+                             value.id});
+                    }
+                }
+                auto changed = m_host.apply_profile_shell_command(core::RuntimeShellCommand{value});
+                publish();
+                return changed;
             } else if constexpr (std::is_same_v<T, core::ConfirmShellCommand>) {
                 return confirm();
             }

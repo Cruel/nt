@@ -181,8 +181,39 @@ successful virtual filesystem rename alone is not an IDBFS acknowledgement.
 No migration from legacy global save directories is performed; those files
 are left untouched.
 
+## Shell profile management
+
+When `profiles.allowMultiple` is true, the Shell exposes
+`shell.profiles_allow_multiple` and `shell.profiles` (an array of
+`{id, label, active}` entries). Authored Shell layouts can use these RmlUi
+callbacks:
+
+```text
+shell_profile_create(id, label, optionalCopySettingsFromProfileId)
+shell_profile_switch(id)
+shell_profile_rename(id, label)
+shell_profile_delete(id)
+```
+
+Layout Lua has the equivalent Shell methods `create_profile`,
+`switch_profile`, `rename_profile`, and `delete_profile`. The Shell
+requires confirmation for a switch during gameplay, and for deletion;
+active-profile deletion is only admitted from Title. Cancellation does not
+replace the session. A successful switch returns to Title without executing
+the target profile's entrypoint.
+
+The repository flushes accepted pending writes and loads target data before
+the host prepares a new Project Lua VM and stopped runtime. The Layout
+Realizer's existing atomic publication path stages the complete Title
+document set. Its final admission callback prepares settings realization,
+publishes the replacement registry, retires the old session and checkpoint
+service, and swaps the profile and settings. Failed admission discards only
+the candidate. Active deletion removes the old directory after publication.
+Late thumbnail captures use process-unique capture tokens in addition to
+the host generation guard.
+
 Automatic and skip integration certification, static validation of literal Lua profile calls and Layout Lua
 write admission,
-shell commands, RmlUi projection, host profile switching, and browser
+the gameplay `profile.*` projection, full RmlUi player smoke and browser
 end-to-end persistence verification remain under #759. No change to the Save Contract
 hash is required by the repository.

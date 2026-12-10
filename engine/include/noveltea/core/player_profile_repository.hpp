@@ -10,6 +10,20 @@ struct ProfilePublicationResult {
     Diagnostics diagnostics;
 };
 
+// Borrowed only for the duration of the prepare callback, before registry publication.
+struct ProfileActivationTarget {
+    const PlayerProfileId& id;
+    ProfileGeneration generation;
+    const PlayerProfileState& state;
+    const RuntimeUserSettings& settings;
+    TypedSaveSlotStore& saves;
+};
+// The preparation owner calls publish as its final fallible admission step.
+// Returning without publishing leaves the predecessor active.
+using PublishProfileActivation = std::function<Result<void, Diagnostics>()>;
+using PrepareProfileActivation = std::function<Result<void, Diagnostics>(
+    const ProfileActivationTarget&, const PublishProfileActivation&)>;
+
 // Single-owner persistence coordinator. The host must resolve shell confirmation before calling
 // activate/delete, and supply its non-failing teardown at the generation commit boundary.
 class PlayerProfileRepository {
@@ -45,10 +59,14 @@ public:
                                                            std::string label);
     [[nodiscard]] Result<void, Diagnostics>
     activate_profile(const PlayerProfileId&, Diagnostics& recovery_diagnostics,
-                     const std::function<void()>& before_activate = {});
+                     const std::function<void()>& before_activate = {},
+                     const PrepareProfileActivation& prepare = {},
+                     const std::function<void()>& abort_prepare = {});
     [[nodiscard]] Result<void, Diagnostics>
     delete_profile(PlayerProfileId, Diagnostics& recovery_diagnostics,
-                   const std::function<void()>& before_activate = {});
+                   const std::function<void()>& before_activate = {},
+                   const PrepareProfileActivation& prepare = {},
+                   const std::function<void()>& abort_prepare = {});
 
     [[nodiscard]] Result<void, Diagnostics> save_settings(const RuntimeUserSettings&);
     // Called only after successful runtime/candidate publication. A failed durable flush is not a
@@ -77,6 +95,10 @@ private:
     [[nodiscard]] static Result<void, Diagnostics>
     write_new_data(PlayerProfileStorage&, const PlayerProfileId&, const ProfileData&);
     [[nodiscard]] Result<void, Diagnostics> publish_registry(const PlayerProfileRegistry&);
+    [[nodiscard]] Result<void, Diagnostics> admit_activation(PlayerProfileRegistry, ProfileData,
+                                                             const std::function<void()>&,
+                                                             const PrepareProfileActivation&,
+                                                             const std::function<void()>&);
     void activate(PlayerProfileRegistry, ProfileData, const std::function<void()>&);
 
     PlayerProfileStorage& m_storage;

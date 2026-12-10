@@ -150,6 +150,23 @@ public:
         return core::Result<void, core::Diagnostics>::success();
     }
 
+    core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>
+    replace_profile_title_layouts(const presentation::LayoutPublicationAdmission& admit) override
+    {
+        using Outcome = core::Result<presentation::ProfileTitleLayoutInstances, core::Diagnostics>;
+        if (fail_next_mount) {
+            fail_next_mount = false;
+            return Outcome::failure({{.code = "test.profile_mount_failed",
+                                      .message = "Injected atomic layout preparation failure"}});
+        }
+        auto accepted = admit();
+        if (!accepted)
+            return Outcome::failure(std::move(accepted).error());
+        using Id = core::MountedLayoutInstanceId;
+        return Outcome::success({Id::from_number(1), Id::from_number(2), Id::from_number(3),
+                                 Id::from_number(4), Id::from_number(5), Id::from_number(6)});
+    }
+
     [[nodiscard]] core::RuntimeShellViewState
     build_runtime_shell_view(core::RuntimeShellScreen screen,
                              const std::optional<core::RuntimeShellConfirmation>& confirmation,
@@ -773,9 +790,14 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
     public:
         bool reject_settings = false;
+        bool reject_registry = false;
         core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
                                                     std::string_view bytes) override
         {
+            if (reject_registry && std::holds_alternative<core::ProfileRegistryFile>(file))
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.registry_write_failed",
+                      .message = "Injected registry failure"}});
             if (const auto* data = std::get_if<core::ProfileDataFile>(&file);
                 reject_settings && data && data->kind == core::ProfileFileKind::Settings)
                 return core::Result<void, core::Diagnostics>::failure(
@@ -853,6 +875,50 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(&host.save_slots() == &storage.save_slots(profile_id));
     REQUIRE(host.load_compiled_project(request, {}));
     CHECK(host.runtime_user_settings() == changed);
+    const auto default_id = core::PlayerProfileId::create("default").value();
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(host.save_slots().write_slot(slot, "old-profile-save"));
+    auto* old_session = &host.running_game()->session();
+    const auto old_profile_generation = host.profile_repository()->generation();
+    const auto old_session_generation = host.session_generation();
+    auto prepare_settings = [](const core::RuntimeUserSettings&) {
+        return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
+    };
+    const core::RuntimeShellCommand switch_profile = core::SwitchProfileShellCommand{default_id};
+    system_layout_host.fail_next_mount = true;
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(&host.running_game()->session() == old_session);
+    CHECK(host.profile_repository()->generation() == old_profile_generation);
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, [](const auto&) {
+        return core::Result<std::function<void()>, core::Diagnostics>::failure(
+            {{.code = "test.settings_prepare_failed",
+              .message = "Injected settings preparation failure"}});
+    }));
+    CHECK(&host.running_game()->session() == old_session);
+    storage.reject_registry = true;
+    REQUIRE_FALSE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(&host.running_game()->session() == old_session);
+    CHECK(host.session_generation() == old_session_generation);
+    CHECK(host.profile_repository()->registry().active == profile_id);
+    storage.reject_registry = false;
+    REQUIRE(host.apply_confirmed_profile_command(switch_profile, prepare_settings));
+    CHECK(host.profile_repository()->registry().active == default_id);
+    CHECK(host.profile_repository()->generation() == old_profile_generation + 1);
+    CHECK(host.session_generation().number() == old_session_generation.number() + 1);
+    CHECK(&host.running_game()->session() != old_session);
+    CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Stopped);
+    CHECK_FALSE(host.system_layouts().game_active());
+    CHECK(host.runtime_user_settings() == core::RuntimeUserSettings::defaults());
+    CHECK_FALSE(host.save_slots().has_slot(slot).value());
+    CHECK_FALSE(
+        host.submit_runtime_input(old_session_generation, core::StartRuntimeInput{}).accepted());
+    REQUIRE(host.apply_confirmed_profile_command(core::SwitchProfileShellCommand{profile_id},
+                                                 prepare_settings));
+    CHECK(host.runtime_user_settings() == changed);
+    CHECK(host.save_slots().read_slot(slot).value() == "old-profile-save");
+    REQUIRE(host.apply_confirmed_profile_command(core::DeleteProfileShellCommand{default_id},
+                                                 prepare_settings));
+    CHECK(host.profile_repository()->registry().profiles.size() == 1);
     host.shutdown();
     CHECK_FALSE(host.profile_repository());
     CHECK(&host.save_slots() == &fallback_saves);
@@ -861,6 +927,7 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     REQUIRE(restarted);
     CHECK(restarted.value().registry().active == profile_id);
     CHECK(restarted.value().settings() == changed);
+    CHECK(restarted.value().registry().profiles.size() == 1);
 }
 
 TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
