@@ -421,6 +421,118 @@ async function main() {
     return result;
   };
   await wait((m) => m.type === 'ready', 'ready');
+  const verifyOverlayResize = async () => {
+    const style = {
+      gizmoSize: 36,
+      gizmoThickness: 1,
+      gizmoOpacity: 1,
+      pickTolerance: 0.1,
+      selectionStyle: 'silhouette',
+      outlineWidth: 2,
+      editableColor: '#ff9d32',
+      readOnlyColor: '#b38aff',
+      occludedBounds: true,
+    };
+    const failures = [];
+    for (const space of ['canvas-2d', 'world-3d']) {
+      win.setContentSize(960, 540);
+      const document = makeDocument(space);
+      const nodes = document.data.stages[0].nodes;
+      if (space === 'canvas-2d') {
+        nodes[1].bounds = { x: -800, y: -400, width: 1600, height: 800 };
+      } else {
+        nodes[0].camera = { projection: 'orthographic-3d', verticalSize: 5.4, near: 0.1, far: 20 };
+        nodes[1] = {
+          id: 'sprite',
+          transform: { position: [0, 0, -4] },
+          camera: { projection: 'orthographic-3d', verticalSize: 4.5, near: 0.1, far: 2 },
+        };
+      }
+      document.revision = sha(JSON.stringify(document.data));
+      const ack = await send({ type: 'apply-focused-editor-document', document });
+      await send({
+        type: 'set-stage-viewport-style',
+        style,
+        canvasStyle: style,
+        showHitRegions: false,
+      });
+      await send({
+        type: 'set-stage-viewport-edit',
+        configuration: {
+          configurationId: 'overlay-resize-' + space,
+          routeId: 'overlay-resize',
+          projectInstanceId: document.projectInstanceId,
+          recordId: document.recordId,
+          revision: ack.revision,
+          space,
+          nodePath: ['sprite'],
+          selectionPath: ['sprite'],
+          tool: 'move',
+          axis: 'free',
+          hostInput: true,
+          showGrid: false,
+        },
+      });
+      await send({ type: 'reset-stage-workspace-camera' });
+      let baseline;
+      for (const [w, h] of [
+        [960, 540],
+        [1280, 540],
+        [960, 740],
+        [960, 540],
+      ]) {
+        win.setContentSize(w, h);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        const image = await win.webContents.capturePage();
+        const { width, height } = image.getSize();
+        const bytes = image.toBitmap();
+        const dpr = width / w;
+        let right = -1,
+          bottom = -1;
+        for (let y = 0; y < height; ++y) {
+          for (let x = 0; x < width; ++x) {
+            const i = (y * width + x) * 4;
+            const [b, g, r] = bytes.subarray(i, i + 3);
+            if (r - b > 90 && g > b + 20) {
+              right = Math.max(right, x);
+              bottom = Math.max(bottom, y);
+            }
+          }
+        }
+        // All hosts retain a 960x540 fitted viewport; only its origin moves.
+        const localRight = right / dpr - (w - 960) / 2;
+        const localBottom = bottom / dpr - (h - 540) / 2;
+        if (!baseline) {
+          assert.ok(localRight > 820 && localBottom > 450, space + ' fixture reaches far edges');
+          baseline = [localRight, localBottom];
+        }
+        console.log(
+          JSON.stringify({
+            phase: 'overlay-resize',
+            space,
+            w,
+            h,
+            localRight,
+            localBottom,
+            baseline,
+          }),
+        );
+        if (Math.abs(localRight - baseline[0]) > 3 || Math.abs(localBottom - baseline[1]) > 3)
+          failures.push({ space, w, h, localRight, localBottom, baseline });
+      }
+      await send({ type: 'set-stage-viewport-edit', configuration: null });
+    }
+    assert.deepEqual(
+      failures,
+      [],
+      'overlay far edges survive horizontal and vertical presentation bars',
+    );
+  };
+  if (process.argv.includes('--overlay-resize-only')) {
+    await verifyOverlayResize();
+    win.destroy();
+    return;
+  }
   if (process.argv.includes('--native-prepared-only')) {
     assert.ok(fixtureRoot, 'Native prepared witness requires its temporary artifact directory');
     const envelope = JSON.parse(
@@ -2555,6 +2667,7 @@ async function main() {
       0,
       'compensated parallax image must remain stationary in Preview',
     );
+    await verifyOverlayResize();
     console.log(
       'PASS: visible/occluded World3D outlines, hover precedence, read-only hue, stacked outputs, alpha cutouts, grid, helpers, billboard, orthographic gizmos, Canvas parallax pivot and Preview clearance',
     );

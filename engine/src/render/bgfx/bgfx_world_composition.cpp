@@ -165,10 +165,18 @@ WorldComposition::canvas_placement(Rect viewport, WorldCompositionPass pass) con
         raster = {m_world_transition_world_width, m_world_transition_world_height};
     const auto sx = static_cast<float>(raster.width) / reference_width();
     const auto sy = static_cast<float>(raster.height) / reference_height();
-    const auto scissor = RasterizationPolicy::clip_scissor(
+    auto scissor = RasterizationPolicy::clip_scissor(
         RasterizationPolicy::contain_transformed_scissor(
             {viewport.x * sx, viewport.y * sy, viewport.width * sx, viewport.height * sy}),
         raster.width, raster.height);
+    // The UI underlay normally draws into the fitted backbuffer viewport.
+    // Capture and full-game postprocessing instead use viewport-local targets.
+    if (pass == WorldCompositionPass::GameUiUnderlay &&
+        !m_render_host->screenshot_capture_frame_active() &&
+        m_active_postprocess_scope != PostprocessScope::FullGameViewport) {
+        scissor.x += m_presentation.viewport.host_framebuffer_rect.x;
+        scissor.y += m_presentation.viewport.host_framebuffer_rect.y;
+    }
     return {view, scissor};
 }
 
