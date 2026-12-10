@@ -1117,13 +1117,18 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
                                   scene.identity.id.text()));
         }
     }
-    auto typography_roots = compiled_typography_roots(input.typography);
+    auto global_resource_roots = compiled_typography_roots(input.typography);
+    for (const auto& [id, unlock] : input.profile_declarations.unlocks) {
+        (void)id;
+        if (unlock.asset)
+            global_resource_roots.emplace_back(*unlock.asset);
+    }
     for (const auto& locale : input.localization.locales)
-        typography_roots.insert(typography_roots.end(), locale.font_stack.begin(),
-                                locale.font_stack.end());
+        global_resource_roots.insert(global_resource_roots.end(), locale.font_stack.begin(),
+                                     locale.font_stack.end());
     const auto append_transition_root = [&](const compiled::RoomNavigationTransition& policy) {
         if (policy.material)
-            typography_roots.emplace_back(*policy.material);
+            global_resource_roots.emplace_back(*policy.material);
     };
     append_transition_root(input.settings.room_navigation_transition);
     for (const auto& room : input.rooms)
@@ -1142,7 +1147,7 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             return definition && (definition->presentation.mesh ||
                                   !definition->presentation.input_regions.empty());
         });
-    if (input.spatial || !scene_motion_roots.empty() || !typography_roots.empty() ||
+    if (input.spatial || !scene_motion_roots.empty() || !global_resource_roots.empty() ||
         has_interactable_regions) {
         for (const auto& [room, claims] : spatial.room_drop_surfaces)
             if (!rooms_index.contains(room))
@@ -1223,7 +1228,7 @@ Result<CompiledProject, Diagnostics> CompiledProject::create(compiled::CompiledP
             spatial,
             compiled_feature_resources(input.assets, input.animations, input.layouts,
                                        input.material_interfaces, input.typography),
-            motion_roots, composition_roots.value(), &asset_kinds, {}, typography_roots,
+            motion_roots, composition_roots.value(), &asset_kinds, {}, global_resource_roots,
             input.interactables, input.archetypes, input.scenes);
         if (!graph)
             return Result<CompiledProject, Diagnostics>::failure(std::move(graph.error()));

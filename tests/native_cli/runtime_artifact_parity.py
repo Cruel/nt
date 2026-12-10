@@ -66,7 +66,8 @@ def check_input_region_export():
     # Isolate the Feature Contract Graph from the ordinary authoring reference
     # inventory: none of these new assets appears in that inventory.
     project = deepcopy(native["project"])
-    for asset_id in ("region-export-mask", "region-export-interactable-mask", "region-export-unused"):
+    for asset_id in ("region-export-mask", "region-export-interactable-mask", "profile-export-gallery",
+                     "region-export-unused"):
         record = deepcopy(project["assets"]["white"])
         record["id"] = asset_id
         record["label"] = asset_id
@@ -77,6 +78,7 @@ def check_input_region_export():
     def asset_ref(id):
         return {"$ref": {"collection": "assets", "id": id}}
 
+    project["unlocks"] = {"gallery": {"kind": "cg", "asset": asset_ref("profile-export-gallery")}}
     node = project["compositions"]["layers"]["data"]["nodes"][0]
     node["inputRegions"] = [{
         "id": "export-region", "shape": "bounds", "alphaMask": asset_ref("region-export-mask"),
@@ -118,6 +120,7 @@ def check_input_region_export():
     for ids in (retained, payload):
         assert "region-export-mask" in ids, "Input Region mask was pruned"
         assert "region-export-interactable-mask" in ids, "Reusable Interactable mask was pruned"
+        assert "profile-export-gallery" in ids, "Unlock-only gallery Asset was pruned"
         assert "region-export-unused" not in ids, "Unreferenced control was retained"
     verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
     assert verified["verified"], verified.get("diagnostics", [])[:8]

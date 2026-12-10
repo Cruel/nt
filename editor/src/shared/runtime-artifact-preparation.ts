@@ -381,10 +381,15 @@ export function hasAuthoringShadersOrMaterials(project: AuthoringProject) {
 
 async function referencedRuntimeAssetIds(
   references: readonly string[] | undefined,
+  project: AuthoringProject,
 ): Promise<ReadonlySet<string>> {
   if (!Array.isArray(references))
     throw new Error('Runtime preparation requires native admitted Asset references.');
-  return new Set(references);
+  const retained = new Set(references);
+  for (const unlock of Object.values(project.unlocks ?? {})) {
+    if (unlock.asset) retained.add(unlock.asset.$ref.id);
+  }
+  return retained;
 }
 
 type CompiledMaterialInterface =
@@ -599,7 +604,10 @@ async function assembleRuntimeArtifact(
   };
 
   const sourceGraph = {
-    referencedAssetIds: await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences),
+    referencedAssetIds: await referencedRuntimeAssetIds(
+      options.admittedRuntimeAssetReferences,
+      project,
+    ),
     diagnostics: [] as ProjectValidationDiagnostic[],
   };
   const runtimeReferencedAssetIds = sourceGraph?.referencedAssetIds ?? null;
@@ -1478,7 +1486,7 @@ async function expectedFileEntriesForVerification(
 > {
   const entries: ExportFileEntry[] = [];
   const referencedAssetIds = options.profile.excludeUnusedAssets
-    ? await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences)
+    ? await referencedRuntimeAssetIds(options.admittedRuntimeAssetReferences, options.project)
     : null;
   if (options.profile.excludeUnusedAssets && referencedAssetIds === null)
     return {
@@ -1724,6 +1732,7 @@ export async function verifyPreparedRuntimeArtifact(
 
   const localizationBaseAssetIds = await referencedRuntimeAssetIds(
     options.admittedRuntimeAssetReferences,
+    options.project,
   );
   if (options.profile.excludeUnusedAssets && localizationBaseAssetIds === null)
     return rejectedEvidence(

@@ -247,7 +247,14 @@ and closed literal assignments that do not match the declared State Shape.
 Computed values, aliases, and expressions outside its closed literal
 grammar still receive strict runtime validation.
 
-Automatic and skip integration certification, full RmlUi player smoke,
-graphics-free CLI linkage and browser end-to-end persistence verification
-remain under #759. No change to the Save Contract hash is required by the
-repository.
+Unlock Asset references are global package-inclusion roots, even if the
+ordinary gameplay reference inventory does not mention them. Native and
+reference artifact preparation retain these roots before localized Asset
+selection and unused-Asset pruning.
+
+The focused V1 native CLI link and physical Runtime Package export have
+been verified, including an Asset referenced only by an Unlock. Adding
+profile declarations preserves the recomputed Save Contract hash.
+Automatic advancement and Skip control integration belong to #764;
+cross-feature Feature Lab and browser reload certification belong to #767.
+The complete graphical player smoke remains unverified.

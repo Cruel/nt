@@ -125,6 +125,20 @@ TEST_CASE("compiled profile declarations validate typed defaults and references 
     CHECK(property.shape.type == LayoutStateShapeType::Integer);
     CHECK(property.default_value == PersistableValue{std::int64_t{0}});
     CHECK(decoded.value().save_contract() == baseline.value().save_contract());
+    SECTION("unlock-only resource is a package inclusion root")
+    {
+        auto asset = fixture("resources")["resources"]["assets"][0];
+        asset["id"] = "gallery-audio";
+        document["resources"]["assets"].push_back(asset);
+        document["unlocks"]["ending"]["asset"] = {{"kind", "asset"}, {"id", "gallery-audio"}};
+        const auto with_asset = decode_compiled_project(document);
+        REQUIRE(with_asset);
+        const auto* graph = with_asset.value().feature_contract();
+        REQUIRE(graph);
+        CHECK(graph->package_inclusion().resources.contains(
+            FeatureResource{AssetId::create("gallery-audio").value()}));
+        CHECK(with_asset.value().save_contract() == baseline.value().save_contract());
+    }
     SECTION("missing default")
     {
         document["profileProperties"]["count"]["hasDefault"] = false;
