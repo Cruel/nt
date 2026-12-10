@@ -102,8 +102,9 @@ def main():
         outcome["stageActivityOutcome"]["expectInputs"]["count"] = 8
         write("tests", "activity-mock", data)
         rejected = invoke("test", "run", "activity-mock", expected=6)
+        rejected_step = rejected["native"]["report"]["steps"][0]
         assert any(d["code"] == "execution.activity_expected_inputs"
-                   for d in rejected["diagnostics"]), rejected
+                   for d in rejected_step["diagnostics"]), rejected
         print("Authored Stage Activity mock outcome and input mismatch passed.")
 
 
