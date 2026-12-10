@@ -22,6 +22,7 @@ test('local tiers execute only selected registrations, preserve duplicates and r
     const tests = [
       `add_test("component" "${component}")`,
       `add_test("component" "${component}")`,
+      'add_test("native_cli_repair_project" "/bin/true")',
       'add_test("native_cli_public_contract" "/bin/true")',
       'add_test("native_cli_incremental_validation_coverage" "/bin/true")',
       'add_test("native_cli_incremental_validation_certification" "/bin/false")',
@@ -34,17 +35,28 @@ test('local tiers execute only selected registrations, preserve duplicates and r
     assert.equal(quick.status, 0, quick.stdout + quick.stderr);
     assert.match(quick.stdout, /Selected 2 for quick/);
     assert.match(quick.stdout, /0 tests failed out of 2/);
-    const regression = run('regression');
+    const junit = path.join(root, 'local.xml');
+    const regression = run('regression', '--parallel', '2', '--junit', junit);
     assert.equal(regression.status, 0, regression.stdout + regression.stderr);
-    assert.match(regression.stdout, /Selected 4 for regression/);
+    assert.match(regression.stdout, /Selected 5 for regression/);
     assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_feature_lab_cold/);
     assert.doesNotMatch(regression.stdout, /Start\s+\d+: native_cli_incremental_validation_certification/);
-    assert.match(run('all', '--list-only').stdout, /Selected 6 for all/);
+    const nativeReport = readFileSync(path.join(root, 'local-native.xml'), 'utf8');
+    const cliReport = readFileSync(path.join(root, 'local-cli.xml'), 'utf8');
+    assert.match(nativeReport, /name="native_cli_repair_project"/,
+      'Stateless CLI suites must run in the parallel native pool');
+    assert.doesNotMatch(cliReport, /name="native_cli_repair_project"/);
+    assert.match(cliReport, /name="native_cli_public_contract"/,
+      'Daemon/broker CLI suites must remain in the serial cli pool');
+    assert.match(cliReport, /name="native_cli_incremental_validation_coverage"/);
+    assert.match(run('all', '--list-only').stdout, /Selected 7 for all/);
     assert.notEqual(run('all').status, 0, 'Exhaustive opt-in must execute failures');
     writeFileSync(metadata, tests +
       'set_tests_properties("component" PROPERTIES DEPENDS "native_cli_public_contract")\n');
     assert.notEqual(run('quick', '--list-only').status, 0,
       'A lower tier cannot silently omit a CTest dependency');
+    assert.notEqual(run('regression', '--list-only').status, 0,
+      'A native-pool test cannot depend on a serial-CLI-pool test across execution groups');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

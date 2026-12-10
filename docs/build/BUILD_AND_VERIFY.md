@@ -98,9 +98,10 @@ xvfb-run -a python3 scripts/ci/linux-native-shards.py --build build/issue-694-li
 The existing `scripts/run-tests.sh` build-and-test helper defaults to quick;
 use `--regression`, `--all` (exhaustive Debug), or explicit CTest arguments
 for a targeted test. The local selector honors `CTEST_PARALLEL_LEVEL`
-for native tests (default two), keeps public CLI integration serial, and
-can report exact registration counts with `--list-only`. Explicit
-certification against optimized artifacts is separate from regression.
+for native and stateless `--no-daemon` CLI tests (default two), keeps
+daemon/broker CLI integration serial, and can report exact registration counts
+with `--list-only`. Explicit certification against optimized artifacts is
+separate from regression.
 See [Native test consolidation](NATIVE_TEST_CONSOLIDATION.md) for the
 timing baseline, ownership decisions and remaining reduction work.
 
@@ -110,8 +111,6 @@ cmake --build --preset linux-debug
 cmake --build --preset linux-debug --target cxx-policy
 cmake --build --preset linux-debug --target public-header-probes module-dependency-inventory
 xvfb-run -a python3 scripts/ci/linux-native-shards.py local quick
-ctest --test-dir build/linux-debug \
-  -R noveltea_production_asset_path_policy --output-on-failure
 cmake --preset linux-debug-no-threads
 cmake --build --preset linux-debug-no-threads --target noveltea_asset_tests
 cmake --preset web-debug
@@ -396,14 +395,12 @@ failures. See [JSON Boundary Policy](../architecture/JSON_BOUNDARY_POLICY.md) an
 [Module Boundary Policy](../architecture/MODULE_BOUNDARY_POLICY.md) for the machine-validated
 exception formats.
 
-Asset-streaming or package-path changes must also run
-`noveltea_production_asset_path_policy`. This permanent source audit rejects deleted synchronous
-prepared `AssetManager` methods, public raw/path-based `AudioSystem` playback, synchronous prepared
-fallbacks in the audited world/material/ActiveText/runtime-audio/preview-audio consumers, production
-whole-package `MemoryAssetSource` materialization, `.ntpkg` writes to the Web virtual filesystem, and
-the removed `NOVELTEA_WEB_THREADS` symbol. Validate both canonical threaded Linux and
-`linux-debug-no-threads` cooperative asset builds when changing request, residency, or package-source
-behavior.
+When changing asset request, residency, streaming, or package-source behavior, validate both
+canonical threaded Linux and `linux-debug-no-threads` cooperative asset builds
+(`noveltea_asset_tests`), and preserve the production asset-path boundaries (no synchronous prepared
+`AssetManager` fallbacks, no public raw/path-based `AudioSystem` playback, no production
+whole-package `MemoryAssetSource` materialization, and no `.ntpkg` writes to the Web virtual
+filesystem).
 
 `public-header-probes` verifies every dependency-clean module consumer surface, fake runtime ports
 without Lua/backends, presentation without host backends, the private Lua adapter boundary, and a

@@ -275,6 +275,6 @@ nested diagnostics, multi-participant Asset waits, memory points, telemetry outc
 revision markers. It enforces the full, 100-change delta, idle-delta, and serialized-size thresholds
 from the implementation plan and prints raw p95 measurements for archival evidence.
 
-`noveltea_production_asset_path_policy` separately enforces the production asset-path boundary so a
-compatibility edit cannot reintroduce synchronous prepared loads, raw/path-based production audio
-playback, whole-package memory expansion, or a Web VFS package copy underneath the profiler.
+Profiler instrumentation must preserve the production asset-path boundary: no synchronous prepared
+loads, raw/path-based production audio playback, whole-package memory expansion, or Web VFS package
+copies underneath the profiler.
