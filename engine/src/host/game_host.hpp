@@ -115,6 +115,8 @@ public:
         std::function<void(const script::ScriptDebugMessage&)> candidate_script_debug_sink;
         std::function<void()> runtime_session_replaced;
         std::function<void(HostFrameStage, const core::Diagnostic&)> diagnostic_sink;
+        std::function<core::Result<void, core::Diagnostics>(const core::StageSnapshot&)>
+            controller_transient_admission;
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;
@@ -155,6 +157,8 @@ public:
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
     [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
     stage_controller_samples() const noexcept;
+    [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
+    compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
     [[nodiscard]] std::optional<core::StageControllerCursorSelection>
     stage_controller_cursor(Vec2 normalized_pointer,

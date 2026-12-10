@@ -447,6 +447,16 @@ Engine::Impl::Impl()
                                             m_frame_count);
 #endif
               },
+          .controller_transient_admission = [this](const core::StageSnapshot& candidate) {
+              if (!m_stage_presentation.frame())
+                  return core::Result<void, core::Diagnostics>::failure(
+                      {{.code = "spatial.transient_unavailable",
+                        .message = "No committed Stage presentation"}});
+              m_controller_transient_candidate = &candidate;
+              auto result = m_game_host.runtime_presentation().reapply_published_snapshot_backend();
+              m_controller_transient_candidate = nullptr;
+              return result;
+          },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),
       m_preview_host(host::PreviewHost::Dependencies{
@@ -1346,8 +1356,14 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                              const RuntimePresentationBridge::SnapshotAdmission& admit,
                              const core::CoordinatedOperationDelivery* operation) {
                 std::optional<std::vector<RealizedStageOutput>> admission_sample;
+                auto presentation_snapshot = snapshot;
+                presentation_snapshot.stages =
+                    m_controller_transient_candidate
+                        ? std::make_shared<const core::StageSnapshot>(
+                              *m_controller_transient_candidate)
+                        : m_game_host.compose_controller_transients(snapshot.stages);
                 auto stage = m_stage_presentation.reconcile(
-                    snapshot,
+                    presentation_snapshot,
                     {static_cast<float>(m_renderer.reference_width()),
                      static_cast<float>(m_renderer.reference_height())},
                     [&](const RealizedStageFrame& candidate) {

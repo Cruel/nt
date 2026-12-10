@@ -182,6 +182,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Platform m_platform;
     Renderer m_renderer;
     StagePresentationBackend m_stage_presentation;
+    const core::StageSnapshot* m_controller_transient_candidate = nullptr;
     StageInputController m_stage_hotspots;
 #if !defined(NDEBUG)
     bool m_smoke_capture_composition_signal = false;

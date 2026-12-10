@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -158,6 +159,12 @@ bool RuntimeAudioAdapter::should_pause(core::compiled::AudioPausePolicy policy,
 
 void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
 {
+    for (const auto& voice : m_controller_voices) {
+        m_audio.set_track_volume(
+            voice.track, effective_gain(core::compiled::AudioPurpose::SoundEffect, voice.gain));
+        m_audio.set_track_paused(voice.track, m_gameplay_paused &&
+                                                  voice.clock == core::LayoutClockDomain::Gameplay);
+    }
     for (const auto& active : m_active) {
         m_audio.set_track_volume(active.track, active.locale_suspended
                                                    ? 0.0F
@@ -174,6 +181,59 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             desired.track, desired.locale_suspended ||
                                should_pause(desired.desired.pause_policy, desired.desired.owner));
     }
+}
+
+core::Result<void, core::Diagnostic>
+RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
+                                         core::LayoutClockDomain clock, double gain, double pan)
+{
+    using Result = core::Result<void, core::Diagnostic>;
+    if (!std::isfinite(gain) || gain < 0 || gain > 1 || !std::isfinite(pan) || pan < -1 ||
+        pan > 1 || clock > core::LayoutClockDomain::UnscaledPresentation)
+        return Result::failure(audio_error("stage.sfx_options", "Invalid disposable SFX options"));
+    std::erase_if(m_controller_voices,
+                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
+    if (std::ranges::count(m_controller_voices, owner, &ControllerVoice::owner) >=
+        static_cast<std::ptrdiff_t>(max_controller_voices))
+        return Result::failure(
+            audio_error("stage.sfx_voice_limit", "Controller SFX voice cap reached"));
+    const auto path = m_assets.resolve(asset);
+    if (!path)
+        return Result::failure(audio_error("stage.sfx_asset_unavailable", "Unknown SFX Asset"));
+    const assets::AudioAssetRequest request{
+        .path = *path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
+    const auto* lease = m_typed_assets.leased_audio_on_owner(request);
+    if (!lease)
+        return Result::failure(
+            audio_error("stage.sfx_asset_unavailable", "SFX Asset is not resident"));
+    if (m_next_controller_voice == std::numeric_limits<std::uint64_t>::max())
+        return Result::failure(
+            audio_error("stage.sfx_voice_limit", "Controller SFX identities exhausted"));
+    const auto track = "noveltea.controller.sfx." + std::to_string(m_next_controller_voice++);
+    const AudioTrackDesc desc{.track_id = track,
+                              .bus = AudioBus::Sfx,
+                              .volume =
+                                  effective_gain(core::compiled::AudioPurpose::SoundEffect, gain),
+                              .pan = static_cast<float>(pan),
+                              .loop = false,
+                              .start_normalized_position = std::nullopt};
+    if (!m_audio.play_track(track, *lease, desc))
+        return Result::failure(
+            audio_error("stage.sfx_play_failed", "Audio backend rejected disposable SFX"));
+    m_controller_voices.push_back({owner, track, clock, gain});
+    m_audio.set_track_paused(track,
+                             m_gameplay_paused && clock == core::LayoutClockDomain::Gameplay);
+    return Result::success();
+}
+
+void RuntimeAudioAdapter::retire_controller(core::StageOccurrenceId owner) noexcept
+{
+    std::erase_if(m_controller_voices, [&](const auto& voice) {
+        if (voice.owner != owner)
+            return false;
+        m_audio.stop_track(voice.track);
+        return true;
+    });
 }
 
 void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noexcept
@@ -956,6 +1016,8 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
 
 std::vector<core::CompleteAudioInput> RuntimeAudioAdapter::take_completions()
 {
+    std::erase_if(m_controller_voices,
+                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
     std::vector<core::CompleteAudioInput> completed;
     const auto active_before = m_active.size();
     std::erase_if(m_active, [this](const ActiveTrack& active) {
@@ -1019,6 +1081,9 @@ void RuntimeAudioAdapter::snap_operation(core::AudioOperationId operation) noexc
 void RuntimeAudioAdapter::reset(
     [[maybe_unused]] core::PresentationCancellationReason reason) noexcept
 {
+    for (const auto& voice : m_controller_voices)
+        m_audio.stop_track(voice.track);
+    m_controller_voices.clear();
     for (auto& preparation : m_preparations) {
         if (!preparation.ready_lease)
             preparation.handle.cancel();

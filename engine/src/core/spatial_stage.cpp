@@ -351,15 +351,19 @@ public:
     StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
                    const CompositionAssetKinds* assets = nullptr,
                    const StageMountKey* mount = nullptr,
-                   const CompositionDesiredInputs* desired = nullptr)
+                   const CompositionDesiredInputs* desired = nullptr,
+                   std::size_t node_limit = max_expanded_stage_nodes,
+                   std::size_t composition_depth_offset = 0)
         : m_definitions(definitions), m_space(space), m_assets(assets), m_mount(mount),
-          m_desired(desired)
+          m_desired(desired), m_node_limit(node_limit),
+          m_composition_depth_offset(composition_depth_offset)
     {
     }
 
-    Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage)
+    Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage,
+                                                          std::size_t initial_depth = 0)
     {
-        if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, 0, nullptr, {},
+        if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
         if (!validate_text_motion_targets())
@@ -510,7 +514,7 @@ private:
             if (!siblings.insert(node.id).second)
                 return error("spatial.duplicate_node",
                              "Duplicate sibling Stage Node: " + node.id.text());
-            if (m_nodes.size() >= max_expanded_stage_nodes)
+            if (m_nodes.size() >= m_node_limit)
                 return error("spatial.node_limit", "Expanded Stage exceeds its node limit");
             const auto nested = node.composition
                                     ? m_definitions.compositions.find(*node.composition)
@@ -647,7 +651,7 @@ private:
             }
             m_nodes.push_back({{instances, path}, {record, path}, parent, &node, std::move(bound)});
             if (node.composition) {
-                if (instances.size() >= max_composition_depth)
+                if (instances.size() + m_composition_depth_offset >= max_composition_depth)
                     return error("spatial.composition_depth",
                                  "Composition nesting exceeds its depth limit");
                 if (!m_active_compositions.insert(*node.composition).second)
@@ -685,6 +689,8 @@ private:
     const CompositionAssetKinds* m_assets;
     const StageMountKey* m_mount;
     const CompositionDesiredInputs* m_desired;
+    std::size_t m_node_limit;
+    std::size_t m_composition_depth_offset;
     std::set<CompositionId> m_active_compositions;
     bool m_activity_controller_seen = false;
     std::vector<ExpandedNode> m_nodes;
@@ -697,6 +703,89 @@ SavedStageNodeKey project_key(const StageNodeKey& key, const SavedPresentationOw
 }
 
 } // namespace
+
+Result<StageTransientSubtree, Diagnostics>
+prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const MountedStage& stage,
+                                StageOccurrenceId parent, StageNode root, std::size_t node_limit)
+{
+    using Result = core::Result<StageTransientSubtree, Diagnostics>;
+    node_limit = std::min<std::size_t>(node_limit, max_stage_transient_nodes);
+    if (node_limit == 0)
+        return fail<StageTransientSubtree>("spatial.node_limit", "Transient node budget exhausted");
+
+    auto ancestor = std::optional{parent};
+    std::size_t depth = 0;
+    std::size_t composition_depth = 0;
+    while (ancestor) {
+        const auto found = std::ranges::find(stage.nodes, *ancestor, &MountedStageNode::occurrence);
+        if (found == stage.nodes.end())
+            return fail<StageTransientSubtree>("spatial.stale_node",
+                                               "Transient parent is not mounted");
+        if (++depth >= max_stage_node_depth)
+            return fail<StageTransientSubtree>("spatial.node_depth",
+                                               "Stage Node hierarchy exceeds its depth limit");
+        if (found->composition)
+            ++composition_depth;
+        ancestor = found->parent;
+    }
+
+    // Use the same process-wide occurrence allocator as authored mounts. The synthetic
+    // address only supports presentation-local lookup and never reaches SessionState.
+    std::optional<StageOccurrenceId> root_occurrence;
+    do {
+        root_occurrence = allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
+        if (!root_occurrence)
+            return fail<StageTransientSubtree>("spatial.occurrence_exhausted",
+                                               "Stage occurrence IDs exhausted");
+        root.id = StageNodeId::create("nt-transient-" + std::to_string(root_occurrence->number()))
+                      .value();
+    } while (std::ranges::any_of(stage.nodes, [&](const auto& node) {
+        const auto& address = node.key.address;
+        const auto& prefix = address.composition_instances.empty()
+                                 ? address.terminal
+                                 : address.composition_instances.front();
+        return !prefix.empty() && prefix.front() == root.id;
+    }));
+
+    const Stage synthetic{stage.stage, stage.space, {std::move(root)}, {}};
+    auto expanded = StageExpansion(definitions, stage.space, nullptr, &stage.key, nullptr,
+                                   node_limit, composition_depth)
+                        .expand(synthetic, depth);
+    if (!expanded)
+        return Result::failure(std::move(expanded).error());
+    for (const auto& entry : expanded.value())
+        if (std::ranges::any_of(entry.effective().attachments, [](const auto& item) {
+                return std::holds_alternative<StageControllerAttachment>(item);
+            }))
+            return fail<StageTransientSubtree>("spatial.transient_controller",
+                                               "Transient subtrees cannot contain Controllers");
+
+    StageTransientSubtree subtree;
+    subtree.nodes.reserve(expanded.value().size());
+    for (const auto& entry : expanded.value()) {
+        const auto occurrence =
+            subtree.nodes.empty()
+                ? root_occurrence
+                : allocate_process_identity<StageOccurrenceId>(g_next_stage_occurrence);
+        if (!occurrence)
+            return fail<StageTransientSubtree>("spatial.occurrence_exhausted",
+                                               "Stage occurrence IDs exhausted");
+        const auto& node = entry.effective();
+        subtree.nodes.push_back(
+            {StageNodeKey{stage.key, entry.address}, entry.authored, *occurrence,
+             entry.parent_index ? subtree.nodes[*entry.parent_index].occurrence : parent,
+             node.transform, node.canvas, node.attachments, node.visible, node.canvas_bounds,
+             node.flatten, node.grid_mesh, node.flatten_material, node.ambient_motion,
+             node.composition, entry.mount_inputs, node.motion, node.reactive_drivers});
+        subtree.nodes.back().transient = true;
+        if (const auto* composition = std::get_if<CompositionId>(&entry.authored.record))
+            if (const auto found = definitions.compositions.find(*composition);
+                found != definitions.compositions.end() && !found->second.motion_tracks.empty())
+                subtree.composition_motion_tracks.try_emplace(*composition,
+                                                              found->second.motion_tracks);
+    }
+    return Result::success(std::move(subtree));
+}
 
 InputRegion lower_interactable_input_region(const compiled::InteractableInputRegion& region,
                                             Rect owner_bounds, bool admits_input, StageSpace space)
@@ -2699,7 +2788,7 @@ std::optional<MountedCompositionSignal> resolve_stage_region_signal(const StageS
         const auto node = std::ranges::find(stage.nodes, hit.node, &MountedStageNode::occurrence);
         if (node == stage.nodes.end())
             continue;
-        if (!stage_node_visible(stage, *node))
+        if (node->transient || !stage_node_visible(stage, *node))
             return std::nullopt;
         for (const auto& attachment : node->attachments)
             if (const auto* region = std::get_if<InputRegion>(&attachment);

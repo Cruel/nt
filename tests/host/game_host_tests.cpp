@@ -2325,6 +2325,190 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK_FALSE(host.has_stage_controller_cursor_requests());
 }
 
+TEST_CASE("Stage Controller transient input follows the live owner and pause clock")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(navigable_compiled_project_fixture(), nullptr, false);
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = {{"script", {{"kind", "script"}, {"id", "gameplay"}}}};
+    nodes.push_back(
+        {{"id", "unscaled"},
+         {"controller",
+          {{"script", {{"kind", "script"}, {"id", "unscaled"}}}, {"clock", "unscaled"}}}});
+    project["stages"].push_back(nlohmann::json::parse(R"({
+      "id":"shared","space":"canvas-2d","continuity":"continuous","nodes":[
+        {"id":"shared-camera","camera":{"projection":"canvas-2d"}},
+        {"id":"continuous-owner","controller":{
+          "script":{"kind":"script","id":"unscaled"},"clock":"unscaled"}}
+      ]})"));
+    const auto shared_mount =
+        nlohmann::json::parse(R"({"slotId":"shared","stage":{"kind":"stage","id":"shared"}})");
+    project["roomStageMounts"]["start"].push_back(shared_mount);
+    project["roomStageMounts"]["hall"].push_back(shared_mount);
+    const auto module = R"(
+        local child, region, elapsed
+        return {
+          on_mount=function(ctx)
+            child=assert(ctx:spawn_node())
+            region=assert(ctx:spawn_input_region({parent=child,id="transient-hit",
+              bounds={x=0,y=0,width=20,height=20}}))
+            elapsed=0
+          end,
+          on_update=function(ctx,dt)
+            elapsed=elapsed+dt
+            assert(child:set_position(elapsed,0,0))
+          end,
+          on_pointer_down=function(ctx,event)
+            assert(event.region=="transient-hit" and event.node)
+            assert(event.local_position.x==5 and event.world_position.x==6)
+            assert(event.uv.x==0.25 and not event.ray_distance and not event.surface_normal)
+            assert(event.node:set_pivot(9,0,0))
+            return true
+          end,
+          on_pointer_up=function(ctx,event)
+            assert(event.node and event.region=="transient-hit")
+            assert(event.node:destroy())
+            assert(not region:position())
+            return true
+          end,
+        }
+    )";
+    for (const auto* id : {"gameplay", "unscaled"})
+        project["resources"]["scripts"].push_back(
+            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", module}}}});
+    const auto encoded = project.dump();
+    project_assets->add("transients.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    std::optional<core::StageSnapshot> admitted;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier,
+                   .controller_transient_admission = [&](const core::StageSnapshot& candidate) {
+                       admitted = candidate;
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/transients.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    const auto base = host.runtime_publication()->stages;
+    REQUIRE(base);
+    const auto tick = [&](bool paused) {
+        auto frame = runtime_clock.advance(0.02, paused, false);
+        REQUIRE(frame);
+        REQUIRE(host.advance(
+            {.frame_clock = frame.value(), .effective_gameplay_pause = {.paused = paused}}));
+    };
+    tick(false);
+    REQUIRE(admitted);
+    const auto& stage = admitted->stages.front();
+    REQUIRE(stage.nodes.size() == base->stages.front().nodes.size() + 4);
+    const auto find = [&](std::string_view name) {
+        const auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return !item.transient && item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return node->occurrence;
+    };
+    const auto gameplay_owner = find("camera");
+    const auto unscaled_owner = find("unscaled");
+    const auto child_of = [&](core::StageOccurrenceId parent) {
+        const auto child = std::ranges::find_if(
+            stage.nodes, [&](const auto& node) { return node.transient && node.parent == parent; });
+        REQUIRE(child != stage.nodes.end());
+        return child->occurrence;
+    };
+    const auto gameplay_child = child_of(gameplay_owner);
+    const auto unscaled_child = child_of(unscaled_owner);
+    const auto target = child_of(gameplay_child);
+    const auto& samples = host.stage_controller_samples();
+    REQUIRE(samples.contains(gameplay_child));
+    REQUIRE(samples.contains(unscaled_child));
+    const auto before = samples.at(gameplay_child).transform.position;
+    const auto unscaled_before = samples.at(unscaled_child).transform.position;
+    tick(true);
+    CHECK(samples.at(gameplay_child).transform.position == before);
+    CHECK(samples.at(unscaled_child).transform.position != unscaled_before);
+    tick(false);
+    CHECK(samples.at(gameplay_child).transform.position != before);
+    const core::SpatialHitResult hit{
+        target,       core::InputRegionId::create("transient-hit").value(),
+        {5, 5, 0},    {6, 5, 0},
+        std::nullopt, Vec2{0.25f, 0.25f},
+        std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10, 20},
+                              .primary = true,
+                              .admitted = true};
+    REQUIRE(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(target).transform.pivot == Vec3{9, 0, 0});
+    tick(false); // A transient target remains a valid capture across frame ticks.
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    REQUIRE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK_FALSE(samples.contains(target));
+    REQUIRE(admitted->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto slot = core::TypedSaveSlotId::manual(37);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{slot}).accepted());
+    const auto retained = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(retained->stages.front().nodes.size() == base->stages.front().nodes.size() + 3);
+    const auto shared = std::ranges::find(
+        retained->stages, core::continuous_stage_mount_key(core::StageId::create("shared").value()),
+        &core::MountedStage::key);
+    REQUIRE(shared != retained->stages.end());
+    const auto shared_child =
+        std::ranges::find_if(shared->nodes, [](const auto& node) { return node.transient; });
+    REQUIRE(shared_child != shared->nodes.end());
+    const auto shared_id = shared_child->occurrence;
+    REQUIRE(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("north-exit").value()})
+                .accepted());
+    const auto hall = host.compose_controller_transients(host.runtime_publication()->stages);
+    REQUIRE(hall->stages.size() == 1);
+    CHECK(std::ranges::any_of(hall->stages.front().nodes,
+                              [&](const auto& node) { return node.occurrence == shared_id; }));
+    CHECK(samples.contains(shared_id));
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK_FALSE(samples.contains(unscaled_child));
+    REQUIRE(host.submit_runtime_input(
+                    core::NavigateRoomInput{core::RoomExitId::create("south-exit").value()})
+                .accepted());
+    tick(false);
+    CHECK_FALSE(samples.contains(gameplay_child));
+    CHECK(samples.contains(shared_id));
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    const auto reset = host.compose_controller_transients(host.runtime_publication()->stages);
+    CHECK(std::ranges::none_of(reset->stages.front().nodes,
+                               [](const auto& node) { return node.transient; }));
+    CHECK(host.stage_controller_samples().empty());
+}
+
 TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")
 {
     test::RuntimeUiLifecycleFixture fixture;

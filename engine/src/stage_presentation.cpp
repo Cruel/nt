@@ -403,6 +403,16 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     candidate->snapshot = std::move(snapshot);
     candidate->viewport = viewport;
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
+    // A structural transient edit must not reset the admitted pose of retained
+    // occurrences while rebuilding the render and picking data.
+    std::map<core::StageOccurrenceId, core::StageControllerSample> retained_controllers;
+    if (previous)
+        for (const auto& stage : candidate->snapshot->stages)
+            for (const auto& node : stage.nodes)
+                if (const auto sample =
+                        previous->ambient_samples.eval.controllers.find(node.occurrence);
+                    sample != previous->ambient_samples.eval.controllers.end())
+                    retained_controllers.emplace(sample->first, sample->second);
 
     // Multiple occurrences of the same resolved authored definition share compiled
     // data, with separate evaluator storage and clocks.
@@ -413,7 +423,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 const auto* text = std::get_if<core::StageText>(&node.attachments[i]);
                 if (!text)
                     continue;
-                auto prepared = m_resources.resolve_stage_text(*text, "stage/text");
+                auto resolved_text = *text;
+                if (const auto sample = retained_controllers.find(node.occurrence);
+                    sample != retained_controllers.end() && sample->second.text_content)
+                    resolved_text.content = {core::InlineText{*sample->second.text_content},
+                                             core::TextMarkup::Plain};
+                auto prepared = m_resources.resolve_stage_text(resolved_text, "stage/text");
                 if (!prepared)
                     return Result::failure(std::move(prepared).error());
                 candidate->ambient_samples.eval.text_effect_padding.emplace(
@@ -465,6 +480,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (!sampled)
             return Result::failure(std::move(sampled).error());
     }
+    candidate->ambient_samples.eval.controllers = std::move(retained_controllers);
 
     for (const auto& output : candidate->snapshot->outputs) {
         const auto* destination = std::get_if<core::ViewportOutput>(&output.target);

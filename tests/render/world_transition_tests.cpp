@@ -801,7 +801,7 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
                                   .front()
                                   .material_uniform_overrides.front()
                                   .value) == Catch::Approx(0.25f));
-        REQUIRE(composed.value().front().material_readback);
+        REQUIRE(composed.value().front().material_readback.has_value());
         CHECK(composed.value().front().material_readback->at(node).at("strength") ==
               compiled::MaterialParameterValue{0.5});
         stages.set_controller_samples({});

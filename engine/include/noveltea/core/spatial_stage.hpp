@@ -210,6 +210,8 @@ struct StageText {
     double reveal = 1.0;
     double reveal_feather_glyphs = 1.0;
     double pixels_per_meter = 100.0;
+    // Presentation-local override for a transient literal. Not authored or serialized.
+    std::optional<MaterialId> transient_material = std::nullopt;
     bool operator==(const StageText&) const = default;
 };
 
@@ -538,6 +540,8 @@ struct MountedStageNode {
     bool operator==(const MountedStageNode&) const = default;
     // Projection-only compensation when a Room resolve changes the inherited Camera's base.
     Vec3 inherited_camera_offset{};
+    // Presentation-local occurrence: its synthetic address is never a durable target.
+    bool transient = false;
 };
 
 struct MountedStage {
@@ -1000,6 +1004,17 @@ validate_composition_mount_inputs(const CompiledProject& project, const RoomId& 
                                   const CompositionInputs& overrides);
 
 inline constexpr std::size_t max_expanded_stage_nodes = 65536;
+
+struct StageTransientSubtree {
+    std::vector<MountedStageNode> nodes;
+    std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks;
+};
+
+// Expand and validate against the parent's actual mounted hierarchy before returning any
+// nodes. The caller owns admission, aggregate accounting and publication.
+[[nodiscard]] Result<StageTransientSubtree, Diagnostics>
+prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const MountedStage& stage,
+                                StageOccurrenceId parent, StageNode root, std::size_t node_limit);
 
 [[nodiscard]] Result<void, Diagnostics>
 validate_stage_node(const StageNode& node, std::optional<StageSpace> space = std::nullopt);

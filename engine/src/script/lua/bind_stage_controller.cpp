@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <new>
 #include <utility>
@@ -142,6 +143,13 @@ int node(lua_State* state)
     const auto* path = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
     return handle && path ? push_node(state, *handle, handle->context->node({path, size}))
                           : rejected(state, "spatial.invalid_controller_path");
+}
+
+int pointer_target(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    return handle ? push_node(state, *handle, handle->context->pointer_target())
+                  : rejected(state, "spatial.invalid_controller_context");
 }
 
 void push_vec(lua_State* state, Vec3 value)
@@ -525,6 +533,314 @@ std::optional<std::string> signal_string(lua_State* state, int index)
     return std::string(value, size);
 }
 
+enum class SpawnKind {
+    Node,
+    Sprite,
+    Mesh,
+    Text,
+    Region,
+    Composition
+};
+
+template<class Id> bool spawn_id(lua_State* state, const char* key, std::optional<Id>& result)
+{
+    lua_pushstring(state, key);
+    lua_rawget(state, 2);
+    if (lua_isnil(state, -1)) {
+        lua_pop(state, 1);
+        return true;
+    }
+    auto text = signal_string(state, -1);
+    lua_pop(state, 1);
+    if (!text)
+        return false;
+    auto id = Id::create(*text);
+    if (!id)
+        return false;
+    result = std::move(id).value();
+    return true;
+}
+
+bool spawn_string(lua_State* state, const char* key, std::string& result)
+{
+    lua_pushstring(state, key);
+    lua_rawget(state, 2);
+    const bool absent = lua_isnil(state, -1);
+    auto text = signal_string(state, -1);
+    lua_pop(state, 1);
+    if (text)
+        result = std::move(*text);
+    return absent || text.has_value();
+}
+
+bool spawn_rect(lua_State* state, Rect& rect)
+{
+    lua_pushliteral(state, "bounds");
+    lua_rawget(state, 2);
+    if (lua_isnil(state, -1)) {
+        lua_pop(state, 1);
+        return true;
+    }
+    if (!lua_istable(state, -1)) {
+        lua_pop(state, 1);
+        return false;
+    }
+    std::array<float, 4> values{};
+    const std::array<const char*, 4> fields{"x", "y", "width", "height"};
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        lua_pushstring(state, fields[i]);
+        lua_rawget(state, -2);
+        auto value = number(state, -1);
+        lua_pop(state, 1);
+        if (!value) {
+            lua_pop(state, 1);
+            return false;
+        }
+        values[i] = *value;
+    }
+    lua_pop(state, 1);
+    rect = {values[0], values[1], values[2], values[3]};
+    return true;
+}
+
+bool spawn_vector(lua_State* state, const char* key, Vec3& vector)
+{
+    lua_pushstring(state, key);
+    lua_rawget(state, 2);
+    if (lua_isnil(state, -1)) {
+        lua_pop(state, 1);
+        return true;
+    }
+    if (!lua_istable(state, -1)) {
+        lua_pop(state, 1);
+        return false;
+    }
+    std::array<float, 3> values{};
+    const std::array<const char*, 3> fields{"x", "y", "z"};
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        lua_pushstring(state, fields[i]);
+        lua_rawget(state, -2);
+        auto value = number(state, -1);
+        lua_pop(state, 1);
+        if (!value) {
+            lua_pop(state, 1);
+            return false;
+        }
+        values[i] = *value;
+    }
+    lua_pop(state, 1);
+    vector = {values[0], values[1], values[2]};
+    return true;
+}
+
+template<SpawnKind Kind> int spawn(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle)
+        return rejected(state, "spatial.invalid_controller_context");
+    if constexpr (Kind == SpawnKind::Node) {
+        if (lua_isnoneornil(state, 2)) {
+            lua_settop(state, 1);
+            lua_newtable(state);
+        }
+    }
+    if (!lua_istable(state, 2))
+        return rejected(state, "spatial.invalid_spawn_options");
+
+    std::optional<core::StageOccurrenceId> parent;
+    lua_pushliteral(state, "parent");
+    lua_rawget(state, 2);
+    if (!lua_isnil(state, -1)) {
+        const auto* node = static_cast<NodeHandle*>(luaL_testudata(state, -1, node_type));
+        if (!node || node->context != handle->context) {
+            lua_pop(state, 1);
+            return rejected(state, "spatial.stale_node");
+        }
+        parent = node->id;
+    }
+    lua_pop(state, 1);
+    core::StageNode root{.id = core::StageNodeId::create("transient").value()};
+    if (!spawn_vector(state, "position", root.transform.position) ||
+        !spawn_vector(state, "scale", root.transform.scale) ||
+        !spawn_vector(state, "pivot", root.transform.pivot))
+        return rejected(state, "spatial.invalid_spawn_options");
+    std::vector<core::FeatureDependency> resources;
+    std::optional<core::MaterialId> material;
+    if constexpr (Kind == SpawnKind::Sprite || Kind == SpawnKind::Mesh) {
+        if (!spawn_id(state, "material", material))
+            return rejected(state, "spatial.invalid_spawn_options");
+        if (material)
+            resources.emplace_back(*material);
+    }
+    if constexpr (Kind == SpawnKind::Sprite) {
+        std::optional<core::AssetId> asset;
+        std::optional<core::AnimationId> animation;
+        std::optional<core::AnimationMotionId> motion;
+        core::Visual visual;
+        if (!spawn_id(state, "asset", asset) || !spawn_id(state, "animation", animation) ||
+            !spawn_id(state, "motion", motion) || (motion && !animation) ||
+            !spawn_rect(state, visual.bounds) ||
+            (asset.has_value() == animation.has_value() && !material) || (asset && animation))
+            return rejected(state, "spatial.invalid_spawn_options");
+        if (asset) {
+            visual.source = core::compiled::ImageVisual{*asset};
+            resources.emplace_back(*asset);
+        }
+        if (animation) {
+            visual.source = core::compiled::AnimationVisual{*animation, motion};
+            resources.emplace_back(*animation);
+        }
+        if (material)
+            visual.material = core::compiled::MaterialApplication{*material, {}, {}};
+        root.attachments.emplace_back(std::move(visual));
+    } else if constexpr (Kind == SpawnKind::Mesh) {
+        std::string primitive = "box";
+        std::optional<core::AssetId> texture;
+        if (!spawn_string(state, "primitive", primitive) ||
+            (primitive != "box" && primitive != "plane") || !spawn_id(state, "texture", texture))
+            return rejected(state, "spatial.invalid_spawn_options");
+        core::Mesh mesh{primitive == "box" ? core::MeshPrimitive::Box : core::MeshPrimitive::Plane};
+        if (!spawn_vector(state, "size", mesh.size))
+            return rejected(state, "spatial.invalid_spawn_options");
+        mesh.texture = texture;
+        if (texture)
+            resources.emplace_back(*texture);
+        if (material)
+            mesh.material = core::compiled::MaterialApplication{*material, {}, {}};
+        root.attachments.emplace_back(std::move(mesh));
+    } else if constexpr (Kind == SpawnKind::Text) {
+        std::string value;
+        core::StageText text{.content = {core::InlineText{}}};
+        if (!spawn_string(state, "text", value) || !spawn_id(state, "style", text.style) ||
+            !spawn_rect(state, text.bounds))
+            return rejected(state, "spatial.invalid_spawn_options");
+        if (text.style)
+            resources.emplace_back(*text.style);
+        if (!spawn_id(state, "material", material))
+            return rejected(state, "spatial.invalid_spawn_options");
+        if (material) {
+            text.transient_material = *material;
+            resources.emplace_back(*material);
+        }
+        text.content.source = core::InlineText{std::move(value)};
+        root.attachments.emplace_back(std::move(text));
+    } else if constexpr (Kind == SpawnKind::Region) {
+        std::optional<core::InputRegionId> region;
+        std::string shape = "rect";
+        Rect bounds{0, 0, 1, 1};
+        if (!spawn_id(state, "id", region) || !spawn_string(state, "shape", shape) ||
+            (shape != "rect" && shape != "box") || !spawn_rect(state, bounds))
+            return rejected(state, "spatial.invalid_spawn_options");
+        core::InputRegion input{region.value_or(core::InputRegionId::create("input").value()),
+                                bounds};
+        if (shape == "box") {
+            core::InputBox box{{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+            if (!spawn_vector(state, "minimum", box.minimum) ||
+                !spawn_vector(state, "maximum", box.maximum))
+                return rejected(state, "spatial.invalid_spawn_options");
+            input.shape = box;
+        }
+        root.attachments.emplace_back(std::move(input));
+    } else if constexpr (Kind == SpawnKind::Composition) {
+        if (!spawn_id(state, "composition", root.composition) || !root.composition)
+            return rejected(state, "spatial.invalid_spawn_options");
+        resources.emplace_back(*root.composition);
+    }
+    auto spawned = handle->context->spawn(std::move(root), resources, parent);
+    if (!spawned) {
+        auto diagnostics = std::move(spawned).error();
+        const auto code =
+            diagnostics.empty() ? std::string("spatial.spawn_rejected") : diagnostics.front().code;
+        handle->context->report_rejection(std::move(diagnostics));
+        return rejected(state, code.c_str());
+    }
+    return push_node(state, *handle, handle->context->resolve(spawned.value()));
+}
+
+int destroy_node(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle)
+        return rejected(state, "spatial.stale_node");
+    auto result = handle->context->destroy(handle->id);
+    if (!result) {
+        auto diagnostics = std::move(result).error();
+        const auto code = diagnostics.empty() ? std::string("spatial.destroy_rejected")
+                                              : diagnostics.front().code;
+        handle->context->report_rejection(std::move(diagnostics));
+        return rejected(state, code.c_str());
+    }
+    lua_pushboolean(state, 1);
+    return 1;
+}
+
+int child_node(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto path = signal_string(state, 2);
+    return handle && path ? push_node(state, ContextHandle{handle->context},
+                                      handle->context->node(handle->id, *path))
+                          : rejected(state, "spatial.invalid_controller_path");
+}
+
+int play_sfx(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle)
+        return rejected(state, "spatial.invalid_controller_context");
+    std::optional<core::AssetId> asset;
+    if (lua_istable(state, 2)) {
+        if (!spawn_id(state, "asset", asset))
+            return rejected(state, "stage.sfx_options");
+    } else {
+        const auto id = signal_string(state, 2);
+        if (id) {
+            auto parsed = core::AssetId::create(*id);
+            if (parsed)
+                asset = std::move(parsed).value();
+        }
+        if (lua_isnoneornil(state, 3)) {
+            lua_settop(state, 2);
+            lua_newtable(state);
+        }
+        if (!lua_istable(state, 3))
+            return rejected(state, "stage.sfx_options");
+        lua_pushvalue(state, 3);
+        lua_replace(state, 2);
+        lua_settop(state, 2);
+    }
+    std::string clock;
+    if (!asset || !spawn_string(state, "clock", clock))
+        return rejected(state, "stage.sfx_options");
+    std::optional<core::LayoutClockDomain> domain;
+    if (clock == "gameplay")
+        domain = core::LayoutClockDomain::Gameplay;
+    else if (clock == "unscaled")
+        domain = core::LayoutClockDomain::UnscaledPresentation;
+    else if (!clock.empty())
+        return rejected(state, "stage.sfx_options");
+    const auto option = [&](const char* key, float fallback) -> std::optional<float> {
+        lua_pushstring(state, key);
+        lua_rawget(state, 2);
+        auto value = lua_isnil(state, -1) ? std::optional{fallback} : number(state, -1);
+        lua_pop(state, 1);
+        return value;
+    };
+    const auto gain = option("gain", 1), pan = option("pan", 0);
+    if (!gain || !pan)
+        return rejected(state, "stage.sfx_options");
+    auto result = handle->context->play_sfx(*asset, domain, *gain, *pan);
+    if (!result) {
+        auto diagnostics = std::move(result).error();
+        const auto code =
+            diagnostics.empty() ? std::string("stage.sfx_rejected") : diagnostics.front().code;
+        handle->context->report_rejection(std::move(diagnostics));
+        return rejected(state, code.c_str());
+    }
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 template<class Id> std::optional<core::CompositionValue> signal_id(lua_State* state, int index)
 {
     auto text = signal_string(state, index);
@@ -797,6 +1113,213 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
     }
 }
 
+namespace {
+template<class T>
+core::Result<T, core::Diagnostics> transient_failure(std::string code, std::string message)
+{
+    return core::Result<T, core::Diagnostics>::failure(
+        {{.code = std::move(code), .message = std::move(message)}});
+}
+} // namespace
+
+core::StageSnapshot StageControllerTransientForest::compose(const core::StageSnapshot& base) const
+{
+    return compose_without(base, {});
+}
+
+core::StageSnapshot StageControllerTransientForest::compose_without(
+    const core::StageSnapshot& base, const std::set<core::StageOccurrenceId>& excluded) const
+{
+    auto candidate = base;
+    for (auto& stage : candidate.stages) {
+        std::set<core::StageOccurrenceId> live;
+        for (const auto& node : stage.nodes)
+            live.insert(node.occurrence);
+        for (const auto& [owner, tree] : m_owned) {
+            if (!live.contains(owner))
+                continue;
+            for (const auto& node : tree.nodes) {
+                if (excluded.contains(node.occurrence) || !node.parent ||
+                    !live.contains(*node.parent))
+                    continue;
+                stage.nodes.push_back(node);
+                live.insert(node.occurrence);
+                if (const auto* composition =
+                        std::get_if<core::CompositionId>(&node.authored.record))
+                    if (const auto tracks = tree.composition_motion_tracks.find(*composition);
+                        tracks != tree.composition_motion_tracks.end())
+                        stage.composition_motion_tracks.try_emplace(*composition, tracks->second);
+            }
+        }
+    }
+    return candidate;
+}
+
+const core::MountedStageNode*
+StageControllerTransientForest::resolve(core::StageOccurrenceId owner,
+                                        core::StageOccurrenceId id) const
+{
+    const auto tree = m_owned.find(owner);
+    if (tree == m_owned.end())
+        return nullptr;
+    const auto found =
+        std::ranges::find(tree->second.nodes, id, &core::MountedStageNode::occurrence);
+    return found == tree->second.nodes.end() ? nullptr : &*found;
+}
+
+core::Result<core::StageOccurrenceId, core::Diagnostics>
+StageControllerTransientForest::spawn(const core::SpatialDefinitions& definitions,
+                                      const core::StageSnapshot& base,
+                                      core::StageOccurrenceId owner, core::StageOccurrenceId parent,
+                                      core::StageNode root, std::size_t owner_limit)
+{
+    using Result = core::Result<core::StageOccurrenceId, core::Diagnostics>;
+    if (!m_admit)
+        return transient_failure<core::StageOccurrenceId>(
+            "spatial.transient_unavailable", "Transient presentation admission unavailable");
+    std::size_t total = 0;
+    for (const auto& [_, tree] : m_owned)
+        total += tree.nodes.size();
+    const auto owned = m_owned.find(owner);
+    const auto count = owned == m_owned.end() ? 0 : owned->second.nodes.size();
+    if (count >= owner_limit || total >= core::max_stage_transient_nodes)
+        return transient_failure<core::StageOccurrenceId>("spatial.node_limit",
+                                                          "Transient node budget exhausted");
+    const auto limit = std::min(owner_limit - count, core::max_stage_transient_nodes - total);
+    auto candidate = compose(base);
+    auto stage = std::ranges::find_if(candidate.stages, [&](const auto& mounted) {
+        return std::ranges::any_of(mounted.nodes,
+                                   [&](const auto& node) { return node.occurrence == owner; });
+    });
+    if (stage == candidate.stages.end())
+        return transient_failure<core::StageOccurrenceId>("spatial.stale_node",
+                                                          "Controller is not mounted");
+    auto expanded =
+        core::prepare_stage_transient_subtree(definitions, *stage, parent, std::move(root), limit);
+    if (!expanded)
+        return Result::failure(std::move(expanded).error());
+    auto subtree = std::move(expanded).value();
+    const auto id = subtree.nodes.front().occurrence;
+    stage->nodes.insert(stage->nodes.end(), subtree.nodes.begin(), subtree.nodes.end());
+    for (const auto& [composition, tracks] : subtree.composition_motion_tracks)
+        stage->composition_motion_tracks.try_emplace(composition, tracks);
+    auto admitted = m_admit(candidate);
+    if (!admitted)
+        return Result::failure(std::move(admitted).error());
+    auto& tree = m_owned[owner];
+    tree.nodes.insert(tree.nodes.end(), std::make_move_iterator(subtree.nodes.begin()),
+                      std::make_move_iterator(subtree.nodes.end()));
+    tree.composition_motion_tracks.merge(subtree.composition_motion_tracks);
+    return Result::success(id);
+}
+
+core::Result<void, core::Diagnostics>
+StageControllerTransientForest::destroy(const core::StageSnapshot& base,
+                                        core::StageOccurrenceId owner, core::StageOccurrenceId id)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto owned = m_owned.find(owner);
+    if (!m_admit || owned == m_owned.end() || !resolve(owner, id))
+        return transient_failure<void>("spatial.stale_node",
+                                       "Node is not an owned transient occurrence");
+    auto& tree = owned->second;
+    std::set<core::StageOccurrenceId> removed{id};
+    for (const auto& node : tree.nodes)
+        if (node.parent && removed.contains(*node.parent))
+            removed.insert(node.occurrence);
+    auto candidate = compose_without(base, removed);
+    auto admitted = m_admit(candidate);
+    if (!admitted)
+        return admitted;
+    std::erase_if(tree.nodes, [&](const auto& node) { return removed.contains(node.occurrence); });
+    if (tree.nodes.empty())
+        m_owned.erase(owner);
+    else
+        std::erase_if(tree.composition_motion_tracks, [&](const auto& entry) {
+            return std::ranges::none_of(tree.nodes, [&](const auto& node) {
+                return node.authored.record == decltype(node.authored.record){entry.first};
+            });
+        });
+    return Result::success();
+}
+
+core::Result<core::StageOccurrenceId, core::Diagnostics>
+StageControllerContext::spawn(core::StageNode root,
+                              std::span<const core::FeatureDependency> resources,
+                              std::optional<core::StageOccurrenceId> parent)
+{
+    const auto* controller = attachment<core::StageControllerAttachment>(resolve(m_owner));
+    if (!controller || !m_snapshot || !m_project || !m_project->spatial() || !m_transients)
+        return transient_failure<core::StageOccurrenceId>("spatial.transient_unavailable",
+                                                          "No live transient controller context");
+    const auto target = parent.value_or(m_owner);
+    if (!resolve(target))
+        return transient_failure<core::StageOccurrenceId>("spatial.stale_node",
+                                                          "Invalid transient parent");
+    if (!resources.empty()) {
+        const auto* graph = m_project->feature_contract();
+        if (!graph)
+            return transient_failure<core::StageOccurrenceId>(
+                "spatial.resource_not_admitted", "Controller has no resource allowlist");
+        const auto allowed = graph->controller_allowlist(*m_snapshot, m_owner);
+        if (!allowed)
+            return core::Result<core::StageOccurrenceId, core::Diagnostics>::failure(
+                allowed.error());
+        for (const auto& resource : resources)
+            if (!allowed.value().admitted.contains(resource))
+                return transient_failure<core::StageOccurrenceId>(
+                    "spatial.resource_not_admitted",
+                    "Controller resource is not admitted: " +
+                        std::visit([](const auto& id) { return id.text(); }, resource));
+    }
+    return m_transients->spawn(*m_project->spatial(), *m_snapshot, m_owner, target, std::move(root),
+                               controller->max_transient_nodes);
+}
+
+core::Result<void, core::Diagnostics> StageControllerContext::destroy(core::StageOccurrenceId id)
+{
+    const auto* node = resolve(id);
+    if (!node || !node->transient || !m_transients)
+        return transient_failure<void>("spatial.stale_node",
+                                       "Node is not an owned transient occurrence");
+    auto destroyed = m_transients->destroy(*m_snapshot, m_owner, id);
+    if (destroyed)
+        std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
+    return destroyed;
+}
+
+void StageControllerContext::report_rejection(core::Diagnostics diagnostics)
+{
+    for (auto& diagnostic : diagnostics) {
+        diagnostic.severity = core::ErrorSeverity::Warning;
+        m_diagnostics.push_back(std::move(diagnostic));
+    }
+}
+
+core::Result<void, core::Diagnostics>
+StageControllerContext::play_sfx(const core::AssetId& asset,
+                                 std::optional<core::LayoutClockDomain> clock, double gain,
+                                 double pan)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* controller = attachment<core::StageControllerAttachment>(resolve(m_owner));
+    if (!controller || !m_project || !m_sfx || !m_project->feature_contract())
+        return transient_failure<void>("stage.sfx_unavailable", "No live SFX controller context");
+    const auto allowed = m_project->feature_contract()->controller_allowlist(*m_snapshot, m_owner);
+    if (!allowed)
+        return Result::failure(allowed.error());
+    if (!allowed.value().admitted.contains(core::FeatureDependency{asset}))
+        return transient_failure<void>("spatial.resource_not_admitted",
+                                       "Controller SFX Asset is not admitted: " + asset.text());
+    const auto* resource = m_project->find_asset(asset);
+    if (!resource || resource->kind != core::compiled::AssetKind::Audio)
+        return transient_failure<void>("stage.sfx_asset_kind", "SFX requires an Audio Asset");
+    auto result = m_sfx(m_owner, asset, clock.value_or(controller->clock), gain, pan);
+    if (!result)
+        return Result::failure({std::move(result).error()});
+    return Result::success();
+}
+
 void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
@@ -814,11 +1337,16 @@ void StageControllerContext::end() noexcept
     m_motion_samples = nullptr;
     m_locale = {};
     m_batch.reset();
+    m_pointer_target.reset();
 }
 
 void StageControllerContext::retire() noexcept
 {
     end();
+    if (m_retire_sfx)
+        m_retire_sfx(m_owner);
+    if (m_transients)
+        m_transients->retire(m_owner);
     m_writes.clear();
     m_cursor.reset();
     clear_input();
@@ -851,26 +1379,43 @@ const core::MountedStageNode* StageControllerContext::resolve(core::StageOccurre
 {
     if (!m_snapshot)
         return nullptr;
-    const auto* target = find_node(*m_snapshot, id);
+    const auto lookup = [&](core::StageOccurrenceId occurrence) {
+        if (m_transients)
+            if (const auto* transient = m_transients->resolve(m_owner, occurrence))
+                return transient;
+        return find_node(*m_snapshot, occurrence);
+    };
+    const auto* target = lookup(id);
     auto* ancestor = target;
     while (ancestor) {
         if (ancestor->occurrence == m_owner)
             return target;
-        ancestor = ancestor->parent ? find_node(*m_snapshot, *ancestor->parent) : nullptr;
+        ancestor = ancestor->parent ? lookup(*ancestor->parent) : nullptr;
     }
     return nullptr;
 }
 
 const core::MountedStageNode* StageControllerContext::node(std::string_view path) const
 {
-    auto* current = resolve(m_owner);
+    return node(m_owner, path);
+}
+
+const core::MountedStageNode* StageControllerContext::node(core::StageOccurrenceId root,
+                                                           std::string_view path) const
+{
+    auto* current = resolve(root);
+    // Resolve paths against the same presentation-local tree that provides handles.
+    const auto augmented = m_snapshot && m_transients && !m_transients->empty()
+                               ? std::optional{m_transients->compose(*m_snapshot)}
+                               : std::nullopt;
+    const auto* snapshot = augmented ? &*augmented : m_snapshot;
     while (current && !path.empty()) {
         const auto slash = path.find('/');
         const auto segment = path.substr(0, slash);
         if (segment.empty() || segment == "." || segment == "..")
             return nullptr;
         const core::MountedStageNode* child = nullptr;
-        for (const auto& stage : m_snapshot->stages)
+        for (const auto& stage : snapshot->stages)
             for (const auto& candidate : stage.nodes)
                 if (candidate.parent == current->occurrence && !candidate.authored.path.empty() &&
                     candidate.authored.path.back().text() == segment) {
@@ -878,7 +1423,7 @@ const core::MountedStageNode* StageControllerContext::node(std::string_view path
                         return nullptr;
                     child = &candidate;
                 }
-        current = child;
+        current = child ? resolve(child->occurrence) : nullptr;
         if (slash == std::string_view::npos)
             return current;
         path.remove_prefix(slash + 1);
@@ -1227,7 +1772,8 @@ bool StageControllerContext::set_region_admission(core::StageOccurrenceId id,
 bool StageControllerContext::commit_transform(core::StageOccurrenceId id)
 {
     const auto* target = resolve(id);
-    if (!m_batch || !target || !target->key.address.composition_instances.empty())
+    if (!m_batch || !target || target->transient ||
+        !target->key.address.composition_instances.empty())
         return false;
     const auto pose = transform(id);
     if (!pose)
@@ -1327,9 +1873,20 @@ bool StageControllerContext::emit_signal(std::string name, core::CompositionInpu
 void bind_stage_controller_context(lua_State* state, int environment,
                                    const std::shared_ptr<StageControllerContext>& context)
 {
-    static const luaL_Reg context_methods[] = {{"root", root},       {"node", node},
-                                               {"is_down", is_down}, {"axis", axis},
-                                               {"pointer", pointer}, {"emit_signal", emit_signal},
+    static const luaL_Reg context_methods[] = {{"root", root},
+                                               {"node", node},
+                                               {"is_down", is_down},
+                                               {"axis", axis},
+                                               {"pointer", pointer},
+                                               {"emit_signal", emit_signal},
+                                               {"pointer_target", pointer_target},
+                                               {"spawn_node", spawn<SpawnKind::Node>},
+                                               {"spawn_sprite", spawn<SpawnKind::Sprite>},
+                                               {"spawn_mesh", spawn<SpawnKind::Mesh>},
+                                               {"spawn_text", spawn<SpawnKind::Text>},
+                                               {"spawn_input_region", spawn<SpawnKind::Region>},
+                                               {"spawn_composition", spawn<SpawnKind::Composition>},
+                                               {"play_sfx", play_sfx},
                                                {nullptr, nullptr}};
     static const luaL_Reg node_methods[] = {
         {"position", read_vector<&core::Transform::position>},
@@ -1359,6 +1916,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"admits_input", read_region_admission},
         {"set_admits_input", set_region_admission},
         {"commit_transform", commit_transform},
+        {"destroy", destroy_node},
+        {"node", child_node},
         {nullptr, nullptr}};
     metatable(state, context_type, destroy<ContextHandle>, context_methods);
     metatable(state, node_type, destroy<NodeHandle>, node_methods);

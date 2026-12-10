@@ -1406,8 +1406,18 @@ bool GameHost::advance(GameHostAdvanceInput input)
             m_stage_controllers = std::make_unique<StageControllerHost>();
             auto initialized = m_stage_controllers->initialize(
                 m_running_game->package().project(), m_dependencies.content_assets,
-                m_dependencies.script_debug_sink, [this](const core::AssetId& asset) {
+                m_dependencies.script_debug_sink,
+                [this](const core::AssetId& asset) {
                     return m_dependencies.runtime_ui.controller_cursor_image_ready(asset);
+                },
+                m_dependencies.controller_transient_admission,
+                [this](core::StageOccurrenceId owner, const core::AssetId& asset,
+                       core::LayoutClockDomain clock, double gain, double pan) {
+                    return m_runtime_audio_adapter.play_controller_sfx(owner, asset, clock, gain,
+                                                                       pan);
+                },
+                [this](core::StageOccurrenceId owner) {
+                    m_runtime_audio_adapter.retire_controller(owner);
                 });
             if (!initialized)
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
@@ -1443,6 +1453,12 @@ GameHost::stage_controller_samples() const noexcept
 {
     static const std::map<core::StageOccurrenceId, core::StageControllerSample> empty;
     return m_stage_controllers ? m_stage_controllers->samples() : empty;
+}
+
+std::shared_ptr<const core::StageSnapshot>
+GameHost::compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const
+{
+    return m_stage_controllers ? m_stage_controllers->compose_transients(std::move(base)) : base;
 }
 
 bool GameHost::has_stage_controller_cursor_requests() const noexcept
@@ -1879,6 +1895,12 @@ bool GameHost::publish_runtime_publication(const runtime::RuntimePublication& pu
     bool accepted = true;
 
     m_runtime_publication = publication;
+    if (m_stage_controllers) {
+        if (publication.stages)
+            m_stage_controllers->retire_unmounted(*publication.stages);
+        else
+            m_stage_controllers.reset();
+    }
     m_runtime_events.assign(events.begin(), events.end());
     m_runtime_observations = publication.observations;
     auto prediction_diagnostics =

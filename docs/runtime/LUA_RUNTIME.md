@@ -87,6 +87,24 @@ controllers, actual unmount, and fault quarantine remove cursor eligibility. Dir
 inferred controller image dependencies and authored Composition image inputs are prepared when
 binding the package, avoiding frame-time source reads; an unprepared image cannot be displayed.
 
+Controller transient children use `ctx:spawn_node()`, `ctx:spawn_sprite(options)`,
+`ctx:spawn_mesh(options)`, `ctx:spawn_text(options)`, `ctx:spawn_input_region(options)`,
+and `ctx:spawn_composition(options)`. Each returns a disposable Node handle or `nil, errorCode`.
+Options can include a `parent` Node handle from the same controller; the default is its root.
+Children use the normal Node transform and visibility methods, and `node:destroy()` removes the
+owned transient subtree. Transient handles cannot commit authored transforms. Expanded Composition
+nodes count toward the controller's budget (default 512) and the global 2048-node budget.
+
+`ctx:play_sfx(assetId, {clock="gameplay", gain=1, pan=0})` or
+`ctx:play_sfx({asset=assetId, clock="unscaled"})` starts a non-looping disposable Sound Effect.
+The default clock is the controller's clock. Gain is in [0, 1] and pan in [-1, 1].
+Each controller may have at most 16 simultaneously active voices; a seventeenth request returns
+`nil, "stage.sfx_voice_limit"` rather than interrupting an existing voice. Completed voices free
+their slots. Playback requires an admitted, resident decoded Audio Asset and cannot trigger an
+asset request, gameplay command, completion event, or checkpoint barrier. Gameplay-clock voices
+pause with gameplay; unscaled voices continue. Actual owner retirement and session replacement
+stop its voices, while Save alone does not.
+
 The live gameplay host initializes a separate controller VM without running gameplay bootstrap
 hooks. The module returns a table of optional `on_mount(ctx)`, `on_fixed_update(ctx, dt)`,
 `on_update(ctx, dt)`, `on_key_down(ctx, key)`, and `on_key_up(ctx, key)` functions. `dt` is in
