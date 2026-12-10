@@ -88,13 +88,14 @@ std::optional<std::vector<SmokeRuntimeAction>> read_smoke_runtime_actions(const 
         if (action.action != "pause" && action.action != "resume" && action.action != "save" &&
             action.action != "autosave" && action.action != "load" &&
             action.action != "load-autosave" && action.action != "continue" &&
-            action.action != "skip" && action.action != "observe" &&
+            action.action != "skip" && action.action != "skip-blocked" && action.action != "observe" &&
             action.action != "observe-stages" && action.action != "observe-resources" &&
             action.action != "capture-signal" && action.action != "replay-signal" &&
             action.action != "capture-dialogue-advance" &&
             action.action != "replay-dialogue-advance" && !action.action.starts_with("navigate:") &&
             !action.action.starts_with("inspect-feature:") &&
-            !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:"))
+            !action.action.starts_with("save-slot:") && !action.action.starts_with("load-slot:") &&
+            !action.action.starts_with("key:"))
             return std::nullopt;
         actions.push_back(std::move(action));
     }
@@ -161,7 +162,20 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         slot = core::TypedSaveSlotId::manual(static_cast<std::uint32_t>(number[0] - '0'));
     }
     bool ok = true;
-    if (action.action == "pause" || action.action == "resume")
+    if (action.action.starts_with("key:")) {
+        const auto key = SDL_GetKeyFromName(action.action.substr(4).c_str());
+        if (key == SDLK_UNKNOWN)
+            return false;
+        SDL_Event event{};
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = key;
+        event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+        event.key.down = true;
+        ok = SDL_PushEvent(&event);
+        event.type = SDL_EVENT_KEY_UP;
+        event.key.down = false;
+        ok = SDL_PushEvent(&event) && ok;
+    } else if (action.action == "pause" || action.action == "resume")
         ok = EngineTooling::set_smoke_gameplay_paused(engine, action.action == "pause");
     else if (action.action == "save" || action.action == "autosave" ||
              action.action.starts_with("save-slot:"))
@@ -185,6 +199,8 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
         ok = preview.continue_dialogue();
     else if (action.action == "skip")
         ok = dispatch(core::FastForwardInput{});
+    else if (action.action == "skip-blocked")
+        ok = !dispatch(core::FastForwardInput{});
     else if (action.action.starts_with("navigate:")) {
         const auto exit = core::RoomExitId::create(action.action.substr(9));
         ok = exit && dispatch(core::NavigateRoomInput{*exit.value_if()});
@@ -228,6 +244,14 @@ bool run_smoke_runtime_action(noveltea::Engine& engine, const SmokeRuntimeAction
             std::fprintf(stderr, "NOVELTEA_SMOKE_MOUNT frame=%u stage=%s owner=%s viewport=%d\n",
                          action.frame, stage.stage.text().c_str(), owner.c_str(),
                          core::stage_has_visible_viewport(stage) ? 1 : 0);
+            const bool admits_input = std::ranges::any_of(stage.outputs, [](const auto& output) {
+                const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                return viewport && viewport->visible && viewport->admits_input;
+            });
+            std::fprintf(stderr,
+                         "NOVELTEA_SMOKE_SLOT frame=%u index=%zu slot=%s visible=%d input=%d\n",
+                         action.frame, index, stage.key.slot.text().c_str(),
+                         core::stage_has_visible_viewport(stage) ? 1 : 0, admits_input ? 1 : 0);
             if (continuous)
                 std::fprintf(stderr, "NOVELTEA_SMOKE_STAGE frame=%u index=%zu stage=%s\n",
                              action.frame, index, stage.stage.text().c_str());

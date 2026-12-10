@@ -31,11 +31,26 @@ RuntimeUI must not treat its internal context root or bare document focus as key
 
 ## Reference Fixture F
 
-The authored project is `tests/projects/spatial-reference-f`. The existing reference-fixture harness accepts `--fixture f` for `package`, `readback`, `capture` and `verify`. The first witness checks the Session compass, viewport hit and miss, Room changes and a live Activity win with saved property values. The project also contains an Activity mock and neutral clickability expectations. The primary Activity controller has an explicit cancellation path and a finish-then-fault path; these still require execution witnesses. The contract uses an integer payload, as required by the current scalar Activity outcome schema, rather than a Lua table payload.
+The authored project is `tests/projects/spatial-reference-f`. The existing reference-fixture harness accepts `--fixture f` and `--fixture f-extended` for `package`, `readback`, `capture` and `verify`. The first witness checks the Session compass, viewport hit and miss, Room changes and a live Activity win with saved property values. The extended witness drives real SDL keyboard and pointer events against the same authored Project. The project also contains an Activity mock and neutral clickability expectations. The contract uses an integer payload, as required by the current scalar Activity outcome schema, rather than a Lua table payload.
 
 The passing local real-player witness now checks independent hit and miss saves, the same Session compass occurrence at the Hall, Gallery and modal visibility boundaries, Lua-local presses 1 then 2 across navigation, white mesh pixels in the compass and Activity viewports, an actual rejected background write at both live and restored modal entry, the pre-entry Save cursor, successful load and re-entry, and identical durable post-win presentation, flow, property and Room-visit state from live, deferred autosave and restored play. These are implementation results; the final clean-revision run remains required.
 
-Remaining fixture coverage includes dynamic mounts and equal-order restoration, ambient failure/dispatch rollback, disposable SFX, modal visible variant, different-cadence semantic Replay, cancellation and fault paths, exhaustive three-state/provisional spatial verdict witnesses, and rendered runtime-ui verification.
+The extended witness first reproduced a runtime lifecycle defect: a loaded checkpoint published valid Controller occurrences but left `RuntimeSession::m_running` false, rejecting all subsequent ambient command batches as stale. Restore now marks the Session running after the checkpoint is admitted, without executing Start or repeating the entry flow.
+
+Implementation checks on the working tree based on `0183ae9b1`:
+
+| Check | Result |
+| --- | --- |
+| `cmake --build --preset linux-debug --target noveltea-player noveltea_script_lua_tests noveltea_host_tests` | Passed |
+| `build/linux-debug/tests/noveltea_script_lua_tests 'Stage Controller*,*Stage Activity*' --reporter compact` | 15 cases, 730 assertions passed, including the post-load Controller command regression |
+| `xvfb-run -a build/linux-debug/tests/noveltea_host_tests '*Stage Controller*,*Stage Activity*,*Controller SFX*' --reporter compact` | 9 cases, 1084 assertions passed |
+| `scripts/spatial-reference-fixtures.py package/readback/capture/verify --fixture f-extended` | Passed; `build/reports/spatial-756-local/extended-sfx/f-extended` |
+| Same harness with `--fixture f` | Passed; `build/reports/spatial-756-local/base-sfx/f` |
+| `xvfb-run -a python3 tests/native_cli/spatial_reference_f.py build/linux-debug/tools/editor_tool/native-cli/noveltea .` | Passed; staged CLI at 566665a16 |
+
+The extended witness checks actual mounted stack order before and after V1 Save/Load (reverse lexical equal-order slots), dynamic unmount, a buffered write followed by a Lua throw, a clean callback whose subsequent navigation guard rejects the whole batch, sibling interactivity, visible display-only versus hidden modal overlays with pixel evidence, semantic Skip rejection, Escape cancellation, and primary finish-then-throw into the fault branch. The authored Activity admits a synthesized 0.5-second PCM WAV through `ctx:play_sfx` on each entry; the audio-adapter test covers owner retirement and clock behavior. The host has no physical audio device; these are admission and lifecycle witnesses, not acoustic measurements. Exactly two intentional Controller faults and one rejected navigation batch are expected in the extended run.
+
+Remaining fixture coverage includes different-cadence semantic Replay, full rollback/pause matrix evidence, exhaustive three-state/provisional spatial verdict witnesses, and rendered runtime-ui verification.
 
 ## Performance gate
 

@@ -3,6 +3,9 @@ label: Compass hall
 data:
   displayName: Compass hall
   description: {source: {kind: inline, text: A corner compass above a Canvas room.}}
+  scriptHooks:
+    - hook: can-leave
+      handler: {module: bootstrap, export: can_leave_hall}
   stages:
     - {slotId: canvas, stage: canvas}
   features:

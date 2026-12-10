@@ -22,6 +22,12 @@ COLORS = {
 }
 
 POINTERS = {
+    "f-extended": [(30, "down", 1132, 90), (31, "up", 1132, 90),
+                   (85, "down", 160, 90), (86, "up", 160, 90),
+                   (102, "down", 1132, 90), (103, "up", 1132, 90),
+                   (110, "down", 1132, 90), (111, "up", 1132, 90),
+                   (145, "down", 160, 90), (146, "up", 160, 90),
+                   (212, "down", 160, 90), (213, "up", 160, 90)],
     "f": [(30, "move", 1132, 90), (31, "down", 1132, 90), (32, "up", 1132, 90),
           (40, "move", 970, 15), (41, "down", 970, 15), (42, "up", 970, 15),
           (85, "move", 1132, 90), (86, "down", 1132, 90), (87, "up", 1132, 90),
@@ -123,6 +129,17 @@ E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", 
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
+    "f-extended": [(10, "continue"), (20, "observe-stages"),
+                   (40, "key:m"), (55, "observe-stages"), (60, "save"),
+                   (65, "load"), (75, "continue"), (80, "observe-stages"), (82, "save-slot:5"),
+                   (95, "key:u"), (100, "observe-stages"), (105, "key:f"),
+                   (114, "key:r"), (118, "observe"), (120, "save-slot:2"),
+                   (125, "inspect-feature:hall:start-activity"),
+                   (140, "observe-stages"), (150, "skip-blocked"), (155, "observe-stages"),
+                   (160, "key:Escape"), (175, "save-slot:3"),
+                   (185, "load-slot:2"), (195, "continue"),
+                   (200, "inspect-feature:hall:start-activity"), (210, "observe-stages"), (220, "key:b"),
+                   (235, "observe-stages"), (245, "save-slot:4")],
     "f": [(10, "continue"), (20, "observe-stages"), (36, "save-slot:3"),
           (50, "save"), (55, "navigate:gallery"), (65, "continue"),
           (75, "observe-stages"), (90, "navigate:hall"), (96, "continue"),
@@ -243,6 +260,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "f-extended": (260,),
     "f": (260,),
     "e-wipe-pixels": (22, 30, 48, 65, 100),
     "e-leases": (190,),
@@ -468,6 +486,8 @@ def readback(output, variant):
                 raise RuntimeError("f: Session compass lost during compilation")
             if not {"canvas", "compass", "activity"} <= {stage["id"] for stage in game["stages"]}:
                 raise RuntimeError("f: missing authored stages")
+            if "assets/audio/activity-cue.wav" not in archive.namelist():
+                raise RuntimeError("f: missing reachable Controller SFX")
             print("f: archive hash, features, Save Contract and Session mount: pass")
             return
         if family == "e":
@@ -570,6 +590,8 @@ def capture(output, player, variant):
         # Fresh runs at the active overlay and active modal boundaries.
         capture_at(directory, player, variant, 25, True)
         capture_at(directory, player, variant, 130, True)
+    if variant == "f-extended":
+        capture_at(directory, player, variant, 140, True)
     for frame_limit in frames:
         capture_at(directory, player, variant, frame_limit,
                    len(frames) > 1)
@@ -591,7 +613,7 @@ def capture_at(directory, player, variant, frame_limit, multiple, viewport=None)
     screenshot.unlink(missing_ok=True)
     data_root = directory / f"data{suffix}"
     # Save/replay witnesses must never accidentally load an earlier run.
-    if (variant.startswith("c-") or variant in D_VARIANTS + E_VARIANTS or variant == "f") and data_root.exists():
+    if (variant.startswith(("c-", "f")) or variant in D_VARIANTS + E_VARIANTS) and data_root.exists():
         shutil.rmtree(data_root)
     env = {**os.environ, "XDG_DATA_HOME": str(data_root),
            "NOVELTEA_PLAYER_SMOKE_FRAMES": str(frame_limit),
@@ -624,7 +646,7 @@ def capture_at(directory, player, variant, frame_limit, multiple, viewport=None)
         )
     if not screenshot.is_file():
         raise RuntimeError(f"{variant}: no player readback")
-    if variant in D_VARIANTS + E_VARIANTS or variant == "f":
+    if variant in D_VARIANTS + E_VARIANTS or variant.startswith("f"):
         # Capture identity is not a claim that an arbitrary binary was built
         # from HEAD. The clean-revision qualification driver supplies that proof.
         def digest(path):
@@ -1466,6 +1488,63 @@ def verify_e_click_replay(directory):
 
 def verify(output, variant):
     directory = output / variant
+    if variant == "f-extended":
+        log = (directory / "player-stderr.log").read_text()
+        if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
+            raise RuntimeError("f-extended: incomplete action schedule")
+        states = [read_fixture_c_save(directory, f"slot-{i}.ntsav") for i in range(1, 5)]
+        def props(state):
+            return {row["property"]: row["value"] for row in state["propertyOverrides"]}
+        def slots(state):
+            return [row["slot"] for row in state["presentation"]["desiredMountedStages"]]
+        if slots(states[0]) != ["compass", "z-overlay", "a-overlay"]:
+            raise RuntimeError("f-extended: equal-order insertion order lost")
+        if slots(states[1]) != ["compass", "z-overlay"]:
+            raise RuntimeError("f-extended: unmount after restore failed")
+        if slots(read_fixture_c_save(directory, "slot-5.ntsav")) != slots(states[0]):
+            raise RuntimeError("f-extended: restored mount order changed")
+        def observed_slots(frame):
+            return re.findall(rf"NOVELTEA_SMOKE_SLOT frame={frame} index=\d+ slot=(\S+) visible=(\d) input=(\d)", log)
+        for frame in (55, 80):
+            overlay_slots = [slot for slot, _, _ in observed_slots(frame)
+                             if slot in ("compass", "z-overlay", "a-overlay")]
+            if overlay_slots != slots(states[0]):
+                raise RuntimeError("f-extended: realized stack order diverged from durable order")
+        for frame in (140, 210):
+            observed = observed_slots(frame)
+            if ("z-overlay", "1", "0") not in observed or ("compass", "0", "0") not in observed:
+                raise RuntimeError("f-extended: modal visible overlay must not admit input")
+        if props(states[1]).get("compass-clicks") != 4:
+            raise RuntimeError("f-extended: ambient fault leaked a write or sibling failed")
+        if ("runtime.controller_navigation_rejected" not in log or
+                "NOVELTEA_SMOKE_OBSERVE frame=118 room=hall scene=- next=-" not in log or
+                "fixture ambient fault after write" not in log or
+                "fixture primary fault after finish" not in log):
+            raise RuntimeError("f-extended: missing fault or dispatch-time rejection")
+        errors = re.findall(r"^ERROR: \[runtime:[^\]]+\] (\S+)", log, re.MULTILINE)
+        if sorted(errors) != ["runtime.controller_navigation_rejected",
+                              "stage.controller_fault", "stage.controller_fault"]:
+            raise RuntimeError(f"f-extended: unexpected runtime error sequence: {errors}")
+        for state, branch in zip(states[2:], ("cancelled", "faulted")):
+            values = props(state)
+            if (values.get("branch") != branch or values.get("score", 7) != 7 or
+                    values.get("compass-clicks") != 4 or values.get("modal-active") or
+                    values.get("background-writes", 0) != 0):
+                raise RuntimeError(f"f-extended: {branch} settlement mismatch: {values}")
+        if "NOVELTEA_SMOKE_OBSERVE frame=155 room=hall scene=activity next=activity" not in log:
+            raise RuntimeError("f-extended: semantic Skip bypassed the Activity")
+        if "NOVELTEA_SMOKE_INPUT " in log and "message=fixture compass modal write rejected" not in log:
+            raise RuntimeError("f-extended: missing visible modal overlay write rejection")
+        if "NOVELTEA_SMOKE_INPUT " in log and log.count("message=fixture Activity disposable SFX admitted") != 2:
+            raise RuntimeError("f-extended: missing disposable SFX admission on modal entry")
+        width, pixels = read_ppm(directory / "frame-140.ppm")
+        def white(x0, x1):
+            return sum(min(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3]) > 240
+                       for y in range(180) for x in range(x0, x1))
+        if white(0, 320) < 100 or white(960, 1280) != 0:
+            raise RuntimeError("f-extended: visible or hidden modal overlay pixel mismatch")
+        print("f-extended: dynamic mounts, equal-order save/load, batch rollback, sibling fault isolation, modal display-only/SFX/Skip/cancel/fault: pass")
+        return
     if variant == "f":
         log = (directory / "player-stderr.log").read_text()
         if f"NOVELTEA_SMOKE_ACTIONS_EXECUTED={len(ACTIONS[variant])}" not in log:
@@ -1520,6 +1599,8 @@ def verify(output, variant):
                 raise RuntimeError("f: compass Lua state did not survive Room transition")
             if len(re.findall(r"NOVELTEA_SMOKE_LUA frame=\d+ message=fixture background write rejected", log)) != 2:
                 raise RuntimeError("f: missing live or restored modal write rejection")
+            if log.count("message=fixture Activity disposable SFX admitted") != 2:
+                raise RuntimeError("f: missing disposable SFX admission on live or restored Activity entry")
         # The neutral white primitive mesh appears only in the small compass
         # viewport before entry, and in the central modal viewport while active.
         def white_pixels(frame, rect):
@@ -1866,7 +1947,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("phase", choices=["package", "readback", "capture", "verify", "scrub"])
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
+    parser.add_argument("--fixture", choices=[*VARIANTS, *D_VARIANTS, *E_VARIANTS, "f", "f-extended", "both", "all", "c", "typography", "room-stage", "b-motion", "b-motion-perf",
                                                "c-motion-perf"],
                         default="both")
     parser.add_argument("--cli", type=Path)

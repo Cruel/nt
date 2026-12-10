@@ -171,6 +171,10 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(checkpoint).error());
     session->m_checkpoint_service.commit_loaded_checkpoint(std::move(*checkpoint.value_if()));
+    // A restored checkpoint represents an already-started Session. Loading
+    // publishes that state directly rather than dispatching StartRuntimeInput
+    // (which would execute the entry flow again).
+    session->m_running = true;
     return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::success(
         std::move(session));
 }

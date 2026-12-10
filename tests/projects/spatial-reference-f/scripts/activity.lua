@@ -4,6 +4,8 @@ return {
         score = inputs.score
         elapsed = 0
         assert(not Game.set_prop("background-writes", 99))
+        assert(ctx:play_sfx("activity-cue", {clock = "gameplay", gain = 0.5}))
+        Debug.info("fixture Activity disposable SFX admitted")
         box = assert(ctx:spawn_mesh({primitive = "box", size = {x = 1, y = 1, z = 1}}))
         assert(ctx:spawn_mesh({primitive = "plane", position = {x = 1.5, y = 0, z = 0},
             size = {x = 1, y = 1, z = 1}}))

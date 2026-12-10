@@ -1588,6 +1588,14 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
     REQUIRE(new_context->transform(restored_camera.occurrence));
     CHECK(new_context->transform(restored_camera.occurrence)->position == Vec3{12, 0, 0});
     new_context->end();
+    // A load publishes a new live occurrence without dispatching Start.
+    // Subsequent Controller gameplay writes must be admitted by that Session.
+    const auto count = make_id<core::PropertyIdTag>("count");
+    const auto write = dispatch_settled(*fixture.session, core::ControllerCommandBatchInput{
+        restored_camera.occurrence, restored_camera.key,
+        {core::ControllerPropertyCommand{std::nullopt, count, core::RuntimeValue{std::int64_t{17}}}}});
+    REQUIRE(write.diagnostics.empty());
+    CHECK(fixture.session->gateway().global_property(count).value() == core::RuntimeValue{std::int64_t{17}});
 }
 
 TEST_CASE("Stage Controller transient budget is shared by all mounted owners",
