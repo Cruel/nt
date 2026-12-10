@@ -7,6 +7,13 @@
 #include <cmath>
 #include <set>
 
+#ifdef __APPLE__
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <xlocale.h>
+#endif
+
 namespace noveltea::host {
 namespace {
 
@@ -53,9 +60,33 @@ bool admits_input(const core::StageSnapshot& snapshot, const core::MountedStage&
 
 std::string lua_number(float value)
 {
+    if (!std::isfinite(value))
+        return "0";
     char buffer[64];
+#ifdef __APPLE__
+    // Floating-point to_chars is unavailable on the macOS 11 player target.
+    // Match the shortest float round-trip using the C numeric locale, as in
+    // message_realization.cpp. Lua numeric literals must never use locale separators.
+    locale_t c_locale = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    if (c_locale == nullptr)
+        return "0";
+    for (int precision = 1; precision <= std::numeric_limits<float>::max_digits10; ++precision) {
+        const int written = snprintf_l(buffer, sizeof(buffer), c_locale, "%.*g", precision,
+                                       static_cast<double>(value));
+        if (written <= 0 || static_cast<std::size_t>(written) >= sizeof(buffer))
+            continue;
+        char* parsed_end = nullptr;
+        if (strtof_l(buffer, &parsed_end, c_locale) == value && parsed_end == buffer + written) {
+            freelocale(c_locale);
+            return std::string(buffer, static_cast<std::size_t>(written));
+        }
+    }
+    freelocale(c_locale);
+    return "0";
+#else
     const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value);
-    return result.ec == std::errc{} && std::isfinite(value) ? std::string(buffer, result.ptr) : "0";
+    return result.ec == std::errc{} ? std::string(buffer, result.ptr) : "0";
+#endif
 }
 
 } // namespace
