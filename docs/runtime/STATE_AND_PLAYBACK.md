@@ -221,10 +221,25 @@ System save/load menus consume the published `CheckpointRuntimeObservation` and 
 confirmation state, and the mounted shell stack remain shell-owned ephemeral state and are cleared by
 reset/load/project reload. Runtime user settings are passed as the typed `RuntimeUserSettings` value
 and are not stored in gameplay checkpoints. Their separate strict Runtime User Settings Format V1
-persistence document contains independent UI and text scales. Loading clamps both values against the
-accessibility policy on the validated loaded compiled project, while disabled settings resolve to
-`1.0`. A project reload retains the user selections only through that new
-project's authoritative policy rather than interpreting bootstrap accessibility metadata again.
+persistence document requires independent UI and text scales, `volumes` (master, music, ambience,
+voice, sfx in [0, 1]), `textRevealSpeed` (0.25–4 multiplier or `"instant"`),
+`autoAdvanceDelayMs` (0–10000 ms), `autoWaitForVoice`, `skipUnseen`, `skipAfterChoices`,
+`touchGesturesEnabled`, `textLocale`, nullable `voiceLocale`, and `inputBindings`.
+The retired scale-only document is invalid even with schema version 1. The input map contains only
+overrides; a missing action or missing/null device inherits its Project or engine default. An empty
+device array explicitly unbinds it, and a nonempty device array contains at most two distinct
+device-appropriate Stage Controller key names (desktop also admits `wheel_up` and `wheel_down`).
+An action whose two devices inherit is omitted from canonical output; a retained action writes
+both device fields. Reconciliation discards overrides for action IDs no longer admitted and leaves
+newly declared IDs inheriting defaults. Loading clamps scales against the accessibility policy on
+the validated loaded compiled project, while disabled settings resolve to `1.0`. Accessibility
+reconfiguration preserves the other user preferences.
+
+At the compiled-project lookup boundary, an explicitly authored localized Source realization is
+distinct from an absent realization. The purpose-aware audio lookup consults the voice locale
+first for Voice cues only; an explicit Source or localized variant ends that lookup, while an
+absent realization falls through to the text locale and finally the base Asset. Non-Voice audio
+uses the ordinary text-locale lookup.
 
 ## Playback and Debugging
 

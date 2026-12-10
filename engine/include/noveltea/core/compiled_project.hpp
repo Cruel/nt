@@ -2792,6 +2792,13 @@ public:
     find_animation(const AnimationId& id) const noexcept;
     [[nodiscard]] const compiled::AssetResource*
     resolve_asset(const AssetId& id, std::string_view locale) const noexcept;
+    // A null result means no authored realization, not an explicit Source realization.
+    [[nodiscard]] const compiled::AssetResource*
+    find_asset_realization(const AssetId& id, std::string_view locale) const noexcept;
+    [[nodiscard]] const compiled::AssetResource*
+    resolve_audio_asset(const AssetId& id, compiled::AudioPurpose purpose,
+                        std::string_view text_locale,
+                        std::optional<std::string_view> voice_locale = std::nullopt) const noexcept;
     [[nodiscard]] const compiled::LayoutResource* find_layout(const LayoutId& id) const noexcept;
     [[nodiscard]] const compiled::MaterialInterfaceResource*
     find_material_interface(const MaterialId& id) const noexcept;

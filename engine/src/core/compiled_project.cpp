@@ -1407,11 +1407,31 @@ FIND(animation, animations, AnimationId, compiled::AnimationResource)
 const compiled::AssetResource*
 CompiledProject::resolve_asset(const AssetId& id, std::string_view locale) const noexcept
 {
+    if (const auto* realized = find_asset_realization(id, locale))
+        return realized;
+    return find_asset(id);
+}
+
+const compiled::AssetResource*
+CompiledProject::resolve_audio_asset(const AssetId& id, compiled::AudioPurpose purpose,
+                                     std::string_view text_locale,
+                                     std::optional<std::string_view> voice_locale) const noexcept
+{
+    if (purpose == compiled::AudioPurpose::Voice && voice_locale) {
+        if (const auto* realized = find_asset_realization(id, *voice_locale))
+            return realized;
+    }
+    return resolve_asset(id, text_locale);
+}
+
+const compiled::AssetResource*
+CompiledProject::find_asset_realization(const AssetId& id, std::string_view locale) const noexcept
+{
     // Export closure may rebind the package source locale to the selected export default, so an
     // explicit realization for that locale must still take precedence over the authored base path.
     const auto* base = find_asset(id);
     if (base == nullptr || base->localized.empty() || locale.empty())
-        return base;
+        return nullptr;
 
     std::unordered_set<std::string> visited;
     std::string current(locale);
@@ -1435,7 +1455,7 @@ CompiledProject::resolve_asset(const AssetId& id, std::string_view locale) const
             break;
         current = *definition->parent_locale;
     }
-    return base;
+    return nullptr;
 }
 
 FIND(material_interface, material_interfaces, MaterialId, compiled::MaterialInterfaceResource)

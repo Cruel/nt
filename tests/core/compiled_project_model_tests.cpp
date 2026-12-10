@@ -536,6 +536,44 @@ TEST_CASE("compiled project resolves localized physical Assets through explicit 
     CHECK(project.resolve_asset(base_id, "es")->id == base_id);
 }
 
+TEST_CASE("compiled project resolves audio by purpose without confusing source and absence")
+{
+    auto input = project_input();
+    for (const auto* locale : {"fr", "ja", "de", "es"}) {
+        input.localization.locales.push_back({locale, std::nullopt, true, {}});
+        input.localization.catalogs.push_back({locale, {}});
+    }
+    const auto base = id<AssetId>("localized-audio");
+    const auto french = id<AssetId>("localized-audio-fr");
+    const auto japanese = id<AssetId>("localized-audio-ja");
+    input.assets.push_back(compiled::AssetResource{
+        .id = base,
+        .kind = compiled::AssetKind::Audio,
+        .path = "assets/localized-audio.ogg",
+        .localized = {{"fr", compiled::LocalizedAssetRealizationState::Variant, french},
+                      {"ja", compiled::LocalizedAssetRealizationState::Variant, japanese},
+                      {"de", compiled::LocalizedAssetRealizationState::Source, std::nullopt}},
+    });
+    input.assets.push_back(compiled::AssetResource{
+        .id = french, .kind = compiled::AssetKind::Audio, .path = "assets/localized-audio-fr.ogg"});
+    input.assets.push_back(compiled::AssetResource{.id = japanese,
+                                                   .kind = compiled::AssetKind::Audio,
+                                                   .path = "assets/localized-audio-ja.ogg"});
+    const auto result = CompiledProject::create(std::move(input));
+    REQUIRE(result);
+    const auto& project = result.value();
+    using Purpose = compiled::AudioPurpose;
+    REQUIRE(project.find_asset_realization(base, "de"));
+    CHECK(project.find_asset_realization(base, "de")->id == base);
+    CHECK_FALSE(project.find_asset_realization(base, "es"));
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "ja")->id == japanese);
+    CHECK(project.resolve_audio_asset(base, Purpose::SoundEffect, "fr", "ja")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "es")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "de")->id == base);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr")->id == french);
+    CHECK(project.resolve_audio_asset(base, Purpose::Voice, "en", "es")->id == base);
+}
+
 TEST_CASE("compiled project rejects an invalid project default Room transition")
 {
     auto input = project_input();

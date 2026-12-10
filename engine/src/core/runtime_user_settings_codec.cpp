@@ -22,16 +22,123 @@ Diagnostic diagnostic(std::string code, std::string message, const std::string& 
                       .json_pointer = std::move(json_pointer)};
 }
 
+using Json = nlohmann::json;
+
+template<class Token, class DecodeToken>
+bool decode_device(const Json* document, std::optional<std::vector<Token>>& result,
+                   DecodeToken decode_token)
+{
+    if (!document || document->is_null())
+        return true;
+    if (!document->is_array() || document->size() > 2)
+        return false;
+    result.emplace();
+    for (const auto& item : *document) {
+        const auto name = json_access::get<std::string_view>(item);
+        if (!name)
+            return false;
+        auto token = decode_token(*name);
+        if (!token)
+            return false;
+        result->push_back(*token);
+    }
+    return true;
+}
+
+template<class Token, class EncodeToken>
+Json encode_device(const std::optional<std::vector<Token>>& tokens, EncodeToken encode_token)
+{
+    if (!tokens)
+        return nullptr;
+    auto result = Json::array();
+    for (const auto& token : *tokens)
+        result.push_back(encode_token(token));
+    return result;
+}
+
+std::optional<DesktopInputBinding> decode_desktop_token(std::string_view name)
+{
+    if (name == "wheel_up")
+        return DesktopWheelBinding::Up;
+    if (name == "wheel_down")
+        return DesktopWheelBinding::Down;
+    const auto key = stage_controller_key_from_name(name);
+    if (key == StageControllerKey::Unknown || key >= StageControllerKey::GamepadSouth)
+        return std::nullopt;
+    return key;
+}
+
+std::optional<StageControllerKey> decode_gamepad_token(std::string_view name)
+{
+    const auto key = stage_controller_key_from_name(name);
+    if (key < StageControllerKey::GamepadSouth)
+        return std::nullopt;
+    return key;
+}
+
+std::string_view encode_desktop_token(const DesktopInputBinding& token)
+{
+    if (const auto* key = std::get_if<StageControllerKey>(&token))
+        return stage_controller_key_name(*key);
+    return std::get<DesktopWheelBinding>(token) == DesktopWheelBinding::Up ? "wheel_up"
+                                                                           : "wheel_down";
+}
+
+bool decode_bindings(const Json& document, InputBindingOverrides& result)
+{
+    if (!document.is_object())
+        return false;
+    for (auto item = document.cbegin(); item != document.cend(); ++item) {
+        if (!item->is_object() || item.key().empty())
+            return false;
+        for (auto field = item->cbegin(); field != item->cend(); ++field)
+            if (field.key() != "keyboard" && field.key() != "gamepad")
+                return false;
+        InputBindingOverride bindings;
+        if (!decode_device(json_access::member(*item, "keyboard"), bindings.keyboard,
+                           decode_desktop_token) ||
+            !decode_device(json_access::member(*item, "gamepad"), bindings.gamepad,
+                           decode_gamepad_token))
+            return false;
+        result.emplace(item.key(), std::move(bindings));
+    }
+    return true;
+}
+
 } // namespace
 
 Result<nlohmann::json, Diagnostics>
 encode_runtime_user_settings(const RuntimeUserSettings& settings)
 {
+    const auto& preferences = settings.preferences();
+    auto bindings = Json::object();
+    for (const auto& [action, override] : preferences.input_bindings) {
+        bindings[action] = Json::object({
+            {"keyboard", encode_device(override.keyboard, encode_desktop_token)},
+            {"gamepad", encode_device(override.gamepad, stage_controller_key_name)},
+        });
+    }
+    const auto* speed = std::get_if<double>(&preferences.text_reveal_speed);
     return Result<nlohmann::json, Diagnostics>::success(nlohmann::json::object({
         {"schema", schema_name},
         {"schemaVersion", schema_version},
         {"uiScale", settings.ui_scale()},
         {"textScale", settings.text_scale()},
+        {"volumes",
+         {{"master", preferences.volumes.master},
+          {"music", preferences.volumes.music},
+          {"ambience", preferences.volumes.ambience},
+          {"voice", preferences.volumes.voice},
+          {"sfx", preferences.volumes.sfx}}},
+        {"textRevealSpeed", speed ? Json(*speed) : Json("instant")},
+        {"autoAdvanceDelayMs", preferences.auto_advance_delay_ms},
+        {"autoWaitForVoice", preferences.auto_wait_for_voice},
+        {"skipUnseen", preferences.skip_unseen},
+        {"skipAfterChoices", preferences.skip_after_choices},
+        {"touchGesturesEnabled", preferences.touch_gestures_enabled},
+        {"textLocale", preferences.text_locale},
+        {"voiceLocale", preferences.voice_locale ? Json(*preferences.voice_locale) : Json(nullptr)},
+        {"inputBindings", std::move(bindings)},
     }));
 }
 
@@ -47,8 +154,20 @@ decode_runtime_user_settings(const nlohmann::json& document,
         return Result<RuntimeUserSettings, Diagnostics>::failure(std::move(diagnostics));
     }
 
-    constexpr std::array<std::string_view, 4> fields = {"schema", "schemaVersion", "uiScale",
-                                                        "textScale"};
+    constexpr std::array<std::string_view, 14> fields = {"schema",
+                                                         "schemaVersion",
+                                                         "uiScale",
+                                                         "textScale",
+                                                         "volumes",
+                                                         "textRevealSpeed",
+                                                         "autoAdvanceDelayMs",
+                                                         "autoWaitForVoice",
+                                                         "skipUnseen",
+                                                         "skipAfterChoices",
+                                                         "touchGesturesEnabled",
+                                                         "textLocale",
+                                                         "voiceLocale",
+                                                         "inputBindings"};
     for (auto item = document.cbegin(); item != document.cend(); ++item) {
         bool known = false;
         for (const auto field : fields) {
@@ -84,6 +203,14 @@ decode_runtime_user_settings(const nlohmann::json& document,
         diagnostics.push_back(diagnostic("runtime_user_settings.missing_field",
                                          "Missing required field 'textScale'.", source_path,
                                          "/textScale"));
+    for (std::size_t i = 4; i < fields.size(); ++i) {
+        if (!json_access::member(document, fields[i])) {
+            diagnostics.push_back(
+                diagnostic("runtime_user_settings.missing_field",
+                           "Missing required field '" + std::string(fields[i]) + "'.", source_path,
+                           "/" + std::string(fields[i])));
+        }
+    }
 
     if (schema != nullptr) {
         const auto value = json_access::get<std::string_view>(*schema);
@@ -142,7 +269,72 @@ decode_runtime_user_settings(const nlohmann::json& document,
         }
         return Result<RuntimeUserSettings, Diagnostics>::failure(std::move(diagnostics));
     }
-    return loaded;
+    RuntimePlayerPreferences preferences;
+    const auto invalid = [&](std::string_view field) {
+        return Result<RuntimeUserSettings, Diagnostics>::failure(Diagnostics{
+            diagnostic("runtime_user_settings.type", "Invalid runtime user settings field.",
+                       source_path, "/" + std::string(field))});
+    };
+    const auto& volumes = *json_access::member(document, "volumes");
+    if (!volumes.is_object() || volumes.size() != 5)
+        return invalid("volumes");
+    const auto read_volume = [&](std::string_view name, double& target) {
+        const auto* field = json_access::member(volumes, name);
+        const auto value = field ? json_access::get<double>(*field) : std::nullopt;
+        if (!value)
+            return false;
+        target = *value;
+        return true;
+    };
+    if (!read_volume("master", preferences.volumes.master) ||
+        !read_volume("music", preferences.volumes.music) ||
+        !read_volume("ambience", preferences.volumes.ambience) ||
+        !read_volume("voice", preferences.volumes.voice) ||
+        !read_volume("sfx", preferences.volumes.sfx))
+        return invalid("volumes");
+    const auto& reveal = *json_access::member(document, "textRevealSpeed");
+    if (const auto speed = json_access::get<double>(reveal))
+        preferences.text_reveal_speed = *speed;
+    else if (json_access::get<std::string_view>(reveal) ==
+             std::optional<std::string_view>("instant"))
+        preferences.text_reveal_speed = InstantTextReveal{};
+    else
+        return invalid("textRevealSpeed");
+    const auto delay =
+        json_access::get<std::uint32_t>(*json_access::member(document, "autoAdvanceDelayMs"));
+    if (!delay)
+        return invalid("autoAdvanceDelayMs");
+    preferences.auto_advance_delay_ms = *delay;
+    for (const auto& [name, target] :
+         std::array{std::pair{"autoWaitForVoice", &preferences.auto_wait_for_voice},
+                    std::pair{"skipUnseen", &preferences.skip_unseen},
+                    std::pair{"skipAfterChoices", &preferences.skip_after_choices},
+                    std::pair{"touchGesturesEnabled", &preferences.touch_gestures_enabled}}) {
+        const auto value = json_access::get<bool>(*json_access::member(document, name));
+        if (!value)
+            return invalid(name);
+        *target = *value;
+    }
+    const auto text_locale =
+        json_access::get<std::string_view>(*json_access::member(document, "textLocale"));
+    if (!text_locale)
+        return invalid("textLocale");
+    preferences.text_locale = *text_locale;
+    const auto& voice_locale = *json_access::member(document, "voiceLocale");
+    if (!voice_locale.is_null()) {
+        const auto name = json_access::get<std::string_view>(voice_locale);
+        if (!name)
+            return invalid("voiceLocale");
+        preferences.voice_locale = std::string(*name);
+    }
+    if (!decode_bindings(*json_access::member(document, "inputBindings"),
+                         preferences.input_bindings))
+        return invalid("inputBindings");
+    auto configured = loaded.value().with_preferences(std::move(preferences));
+    if (!configured)
+        for (auto& error : configured.error())
+            error.source_path = source_path;
+    return configured;
 }
 
 Result<std::string, Diagnostics>

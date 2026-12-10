@@ -3,8 +3,61 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
 
 namespace noveltea::core {
+
+struct RuntimeAudioVolumes {
+    double master = 1.0;
+    double music = 1.0;
+    double ambience = 1.0;
+    double voice = 1.0;
+    double sfx = 1.0;
+    bool operator==(const RuntimeAudioVolumes&) const = default;
+};
+
+struct InstantTextReveal {
+    bool operator==(const InstantTextReveal&) const = default;
+};
+
+using TextRevealSpeed = std::variant<double, InstantTextReveal>;
+
+enum class DesktopWheelBinding {
+    Up,
+    Down
+};
+using DesktopInputBinding = std::variant<StageControllerKey, DesktopWheelBinding>;
+
+struct InputBindingOverride {
+    // nullopt inherits the device default; an empty vector explicitly unbinds it.
+    std::optional<std::vector<DesktopInputBinding>> keyboard;
+    std::optional<std::vector<StageControllerKey>> gamepad;
+    bool operator==(const InputBindingOverride&) const = default;
+};
+
+using InputBindingOverrides = std::map<std::string, InputBindingOverride>;
+
+struct RuntimePlayerPreferences {
+    RuntimeAudioVolumes volumes;
+    TextRevealSpeed text_reveal_speed = 1.0;
+    std::uint32_t auto_advance_delay_ms = 1500;
+    bool auto_wait_for_voice = true;
+    bool skip_unseen = false;
+    bool skip_after_choices = false;
+    bool touch_gestures_enabled = true;
+    std::string text_locale = "en";
+    std::optional<std::string> voice_locale;
+    InputBindingOverrides input_bindings;
+    bool operator==(const RuntimePlayerPreferences&) const = default;
+};
 
 class RuntimeUserSettings {
 public:
@@ -21,9 +74,19 @@ public:
     with_ui_scale(double ui_scale, const compiled::AccessibilitySettings& accessibility) const;
     [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
     with_text_scale(double text_scale, const compiled::AccessibilitySettings& accessibility) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_accessibility(const compiled::AccessibilitySettings& accessibility) const;
+    [[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+    with_preferences(RuntimePlayerPreferences preferences) const;
+    [[nodiscard]] RuntimeUserSettings
+    reconcile_input_bindings(std::span<const std::string> admitted_action_ids) const;
 
     [[nodiscard]] double ui_scale() const noexcept { return m_ui_scale; }
     [[nodiscard]] double text_scale() const noexcept { return m_text_scale; }
+    [[nodiscard]] const RuntimePlayerPreferences& preferences() const noexcept
+    {
+        return m_preferences;
+    }
     bool operator==(const RuntimeUserSettings&) const = default;
 
 private:
@@ -34,6 +97,7 @@ private:
 
     double m_ui_scale;
     double m_text_scale;
+    RuntimePlayerPreferences m_preferences;
 };
 
 } // namespace noveltea::core

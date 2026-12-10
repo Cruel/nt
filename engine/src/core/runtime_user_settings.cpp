@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace noveltea::core {
 namespace {
@@ -111,14 +112,97 @@ Result<RuntimeUserSettings, Diagnostics>
 RuntimeUserSettings::with_ui_scale(double ui_scale,
                                    const compiled::AccessibilitySettings& accessibility) const
 {
-    return apply_accessibility(ui_scale, m_text_scale, accessibility, PolicyApplication::Reject);
+    auto result =
+        apply_accessibility(ui_scale, m_text_scale, accessibility, PolicyApplication::Reject);
+    if (result)
+        result.value().m_preferences = m_preferences;
+    return result;
 }
 
 Result<RuntimeUserSettings, Diagnostics>
 RuntimeUserSettings::with_text_scale(double text_scale,
                                      const compiled::AccessibilitySettings& accessibility) const
 {
-    return apply_accessibility(m_ui_scale, text_scale, accessibility, PolicyApplication::Reject);
+    auto result =
+        apply_accessibility(m_ui_scale, text_scale, accessibility, PolicyApplication::Reject);
+    if (result)
+        result.value().m_preferences = m_preferences;
+    return result;
+}
+
+Result<RuntimeUserSettings, Diagnostics>
+RuntimeUserSettings::with_accessibility(const compiled::AccessibilitySettings& accessibility) const
+{
+    auto result = load(m_ui_scale, m_text_scale, accessibility);
+    if (result)
+        result.value().m_preferences = m_preferences;
+    return result;
+}
+
+Result<RuntimeUserSettings, Diagnostics>
+RuntimeUserSettings::with_preferences(RuntimePlayerPreferences preferences) const
+{
+    const auto fail = [](std::string field, std::string message) {
+        return Result<RuntimeUserSettings, Diagnostics>::failure(Diagnostics{Diagnostic{
+            .code = "runtime_user_settings.invalid_preference",
+            .message = std::move(message),
+            .json_pointer = "/" + field,
+        }});
+    };
+    const auto valid_volume = [](double value) {
+        return std::isfinite(value) && value >= 0.0 && value <= 1.0;
+    };
+    const auto& volumes = preferences.volumes;
+    if (!valid_volume(volumes.master) || !valid_volume(volumes.music) ||
+        !valid_volume(volumes.ambience) || !valid_volume(volumes.voice) ||
+        !valid_volume(volumes.sfx))
+        return fail("volumes", "Audio bus volumes must be finite numbers in [0, 1].");
+    if (const auto* speed = std::get_if<double>(&preferences.text_reveal_speed);
+        speed && (!std::isfinite(*speed) || *speed < 0.25 || *speed > 4.0))
+        return fail("textRevealSpeed", "Text reveal speed must be in [0.25, 4] or instant.");
+    if (preferences.auto_advance_delay_ms > 10000)
+        return fail("autoAdvanceDelayMs", "Auto-advance delay must be in [0, 10000] ms.");
+    if (preferences.text_locale.empty())
+        return fail("textLocale", "Text locale must not be empty.");
+    if (preferences.voice_locale && preferences.voice_locale->empty())
+        return fail("voiceLocale", "Voice locale must not be empty.");
+    const auto valid_keyboard = [](const DesktopInputBinding& token) {
+        if (const auto* key = std::get_if<StageControllerKey>(&token))
+            return *key > StageControllerKey::Unknown && *key < StageControllerKey::GamepadSouth;
+        const auto wheel = std::get<DesktopWheelBinding>(token);
+        return wheel == DesktopWheelBinding::Up || wheel == DesktopWheelBinding::Down;
+    };
+    const auto valid_gamepad = [](StageControllerKey key) {
+        return key >= StageControllerKey::GamepadSouth && key < StageControllerKey::Count;
+    };
+    const auto valid_device = [](const auto& bindings, auto valid_token) {
+        if (!bindings)
+            return true;
+        const auto& tokens = *bindings;
+        return tokens.size() <= 2 && std::ranges::all_of(tokens, valid_token) &&
+               (tokens.size() != 2 || tokens[0] != tokens[1]);
+    };
+    for (const auto& [action, bindings] : preferences.input_bindings) {
+        if (action.empty() || !valid_device(bindings.keyboard, valid_keyboard) ||
+            !valid_device(bindings.gamepad, valid_gamepad))
+            return fail("inputBindings", "Invalid action binding override: " + action);
+    }
+    std::erase_if(preferences.input_bindings, [](const auto& entry) {
+        return !entry.second.keyboard && !entry.second.gamepad;
+    });
+    auto result = *this;
+    result.m_preferences = std::move(preferences);
+    return Result<RuntimeUserSettings, Diagnostics>::success(std::move(result));
+}
+
+RuntimeUserSettings RuntimeUserSettings::reconcile_input_bindings(
+    std::span<const std::string> admitted_action_ids) const
+{
+    auto result = *this;
+    std::erase_if(result.m_preferences.input_bindings, [&](const auto& entry) {
+        return std::ranges::find(admitted_action_ids, entry.first) == admitted_action_ids.end();
+    });
+    return result;
 }
 
 } // namespace noveltea::core

@@ -1052,9 +1052,8 @@ core::Result<void, core::Diagnostics> Engine::Impl::apply_authored_preview_envir
     const auto current_user_settings = m_authored_preview_baseline
                                            ? m_authored_preview_baseline->user_settings
                                            : m_game_host.runtime_user_settings();
-    auto candidate_user_settings = core::RuntimeUserSettings::load(
-        current_user_settings.ui_scale(), current_user_settings.text_scale(),
-        environment.accessibility);
+    auto candidate_user_settings =
+        current_user_settings.with_accessibility(environment.accessibility);
     if (!candidate_user_settings)
         return core::Result<void, core::Diagnostics>::failure(
             std::move(candidate_user_settings).error());
@@ -1098,9 +1097,8 @@ Engine::Impl::prepare_authored_preview_environment_commit(
     const auto current_user_settings = m_authored_preview_baseline
                                            ? m_authored_preview_baseline->user_settings
                                            : m_game_host.runtime_user_settings();
-    auto candidate_user_settings = core::RuntimeUserSettings::load(
-        current_user_settings.ui_scale(), current_user_settings.text_scale(),
-        environment.accessibility);
+    auto candidate_user_settings =
+        current_user_settings.with_accessibility(environment.accessibility);
     if (!candidate_user_settings)
         return core::Result<std::function<void()>, core::Diagnostics>::failure(
             std::move(candidate_user_settings).error());
@@ -1328,9 +1326,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_renderer.resize(m_presentation);
         m_runtime_ui.resize(m_presentation);
         const auto current_settings = m_game_host.runtime_user_settings();
-        auto effective_settings = core::RuntimeUserSettings::load(current_settings.ui_scale(),
-                                                                  current_settings.text_scale(),
-                                                                  project.settings().accessibility);
+        auto effective_settings =
+            current_settings.with_accessibility(project.settings().accessibility);
         if (!effective_settings) {
             for (const auto& diagnostic : effective_settings.error())
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-settings] %s: %s",
