@@ -2545,6 +2545,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
             assert(not ctx:finish('done', 99))
             assert(not ctx:cancel())
             assert(not Game.set_prop('count', 99))
+            assert(ctx:spawn_node())
             error('isolated secondary activity fault')
         end }
     )");
@@ -2554,6 +2555,8 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
                 assert(inputs.count == 7 and ctx.inputs.count == 7)
                 assert(not Game.set_prop('count', 99))
                 assert(ctx:root():set_position(3, 0, 0))
+                local child = assert(ctx:spawn_node())
+                assert(child:set_position(4, 0, 0))
             end,
             on_key_down = function(ctx, key)
                 if key == 'a' then
@@ -2645,7 +2648,10 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
                    .runtime_clock = clock,
                    .host_values = values,
                    .system_layout_host = layouts,
-                   .script_certifier = certifier});
+                   .script_certifier = certifier,
+                   .controller_transient_admission = [](const core::StageSnapshot&) {
+                       return core::Result<void, core::Diagnostics>::success();
+                   }});
     GameHostLoadHooks hooks;
     hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
                                  const assets::AssetManager&) {
@@ -2662,6 +2668,15 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         (void)host.advance({.frame_clock = frame.value()});
     };
     const auto count = core::PropertyId::create("count").value();
+    const auto transient_count = [&] {
+        const auto composed =
+            host.compose_controller_transients(host.runtime_publication()->stages);
+        std::size_t total = 0;
+        for (const auto& stage : composed->stages)
+            total +=
+                std::ranges::count_if(stage.nodes, [](const auto& node) { return node.transient; });
+        return total;
+    };
     const auto enter = [&](double delta) {
         for (int i = 0; i < 4; ++i) {
             tick(delta);
@@ -2670,6 +2685,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
         }
         REQUIRE(host.runtime_publication()->stages->activity);
         tick(delta);
+        CHECK(transient_count() == 1);
     };
     enter(0.010);
     auto snapshot = host.runtime_publication()->stages;
@@ -2699,6 +2715,7 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
@@ -2711,18 +2728,21 @@ TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses backgr
     REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
     REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     restore(0.016);
     CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false, nullptr));
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{7}});
     restore(0.016);
     (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
     REQUIRE(host.dispatch_pending_runtime_inputs());
     CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(transient_count() == 0);
     CHECK(host.running_game()->session().gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{7}});
 }
