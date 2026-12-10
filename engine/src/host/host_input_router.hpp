@@ -4,6 +4,7 @@
 #include "noveltea/core/gameplay_pause.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/surface.hpp"
 
@@ -66,6 +67,7 @@ enum class NormalizedHostKey : std::uint8_t {
 struct NormalizedHostEvent {
     NormalizedHostEventKind kind = NormalizedHostEventKind::Unknown;
     NormalizedHostKey key = NormalizedHostKey::Unknown;
+    core::StageControllerKey controller_key = core::StageControllerKey::Unknown;
     std::int32_t scancode = 0;
     std::uint8_t mouse_button = 0;
     float wheel_x = 0.0f;
@@ -170,6 +172,8 @@ struct HostInputRouteDiagnostics {
     bool runtime_ui_processed = false;
     bool gameplay_event = false;
     bool gameplay_admitted = false;
+    // Gameplay pause alone does not block unscaled Controller input.
+    bool controller_input_admitted = false;
     HostGameplayInputBlockReason block_reason = HostGameplayInputBlockReason::None;
     std::optional<core::MountedLayoutInstanceId> governing_layout;
     core::LayoutInputMode governing_layout_mode = core::LayoutInputMode::None;

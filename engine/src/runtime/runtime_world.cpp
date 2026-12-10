@@ -1949,7 +1949,7 @@ bool RuntimeWorld::matches_interactable(const core::InteractableInstanceId& inst
             return false;
     }
     for (const auto& property : matcher.properties) {
-        auto resolved = resolve_property(instance, property.property);
+        auto resolved = resolve_property(instance, property.property_id);
         const auto* result = resolved.value_if();
         const auto* value = result != nullptr ? std::get_if<core::RuntimeValue>(result) : nullptr;
         if (value == nullptr || *value != property.value)

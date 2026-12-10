@@ -1,0 +1,112 @@
+#pragma once
+
+#include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
+#include "noveltea/core/stage_motion.hpp"
+#include "noveltea/runtime/runtime_capabilities.hpp"
+
+#include <memory>
+#include <functional>
+#include <string_view>
+
+namespace noveltea::script {
+
+using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControllerSample>;
+
+// Owned by the mounted controller; Lua handles retain this state rather than
+// borrowing StageSnapshot node addresses. All borrowed data is callback-scoped.
+class StageControllerContext final {
+public:
+    explicit StageControllerContext(
+        core::StageOccurrenceId owner, const core::CompiledProject* project = nullptr,
+        std::function<bool(const core::AssetId&)> cursor_image_ready = {})
+        : m_owner(owner), m_project(project), m_cursor_image_ready(std::move(cursor_image_ready))
+    {
+    }
+
+    void begin(const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+               std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept;
+    void end() noexcept;
+    void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
+    {
+        m_motion_samples = samples;
+    }
+    void set_locale(std::string_view locale) noexcept { m_locale = locale; }
+    void retire() noexcept;
+    [[nodiscard]] core::StageOccurrenceId owner() const noexcept { return m_owner; }
+    [[nodiscard]] const ControllerSamples& samples() const noexcept { return m_writes; }
+    [[nodiscard]] const core::MountedStageNode* resolve(core::StageOccurrenceId id) const;
+    [[nodiscard]] const core::MountedStageNode* node(std::string_view path) const;
+    [[nodiscard]] std::optional<core::Transform> transform(core::StageOccurrenceId id) const;
+    [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool write(core::StageOccurrenceId id, const core::TransformOverride& value);
+    [[nodiscard]] bool set_visible(core::StageOccurrenceId id, bool value);
+    [[nodiscard]] std::optional<double> opacity(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_opacity(core::StageOccurrenceId id, double value);
+    [[nodiscard]] std::optional<double> text_reveal(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_text_reveal(core::StageOccurrenceId id, double value);
+    [[nodiscard]] std::optional<std::string> text_content(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_text_content(core::StageOccurrenceId id, std::string_view value);
+    [[nodiscard]] std::optional<float> camera_zoom(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_camera_zoom(core::StageOccurrenceId id, float value);
+    [[nodiscard]] std::optional<float> camera_fov(core::StageOccurrenceId id) const;
+    [[nodiscard]] bool set_camera_fov(core::StageOccurrenceId id, float value);
+    [[nodiscard]] std::optional<core::compiled::MaterialParameterType>
+    material_type(core::StageOccurrenceId id, std::string_view parameter) const;
+    [[nodiscard]] std::optional<core::compiled::MaterialParameterValue>
+    material_parameter(core::StageOccurrenceId id, std::string_view parameter) const;
+    [[nodiscard]] bool set_material_parameter(core::StageOccurrenceId id,
+                                              std::string_view parameter,
+                                              core::compiled::MaterialParameterValue value);
+    [[nodiscard]] std::optional<bool> region_admission(core::StageOccurrenceId id,
+                                                       std::string_view region) const;
+    [[nodiscard]] bool set_region_admission(core::StageOccurrenceId id, std::string_view region,
+                                            bool value);
+    [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
+    [[nodiscard]] const core::CompositionSignal* signal_contract(std::string_view name) const;
+    [[nodiscard]] bool emit_signal(std::string name, core::CompositionInputs payload);
+    [[nodiscard]] bool set_cursor(std::string name);
+    [[nodiscard]] bool set_cursor_image(core::AssetId asset, std::optional<std::uint32_t> x,
+                                        std::optional<std::uint32_t> y);
+    [[nodiscard]] bool clear_cursor() noexcept;
+    [[nodiscard]] const std::optional<core::StageControllerCursor>& cursor() const noexcept
+    {
+        return m_cursor;
+    }
+    [[nodiscard]] bool pointer_admitted() const noexcept { return m_pointer.has_value(); }
+    void clear_input() noexcept;
+    [[nodiscard]] bool set_key(core::StageControllerKey key, bool down);
+    void set_pointer(std::optional<Vec2> pointer) noexcept { m_pointer = pointer; }
+    [[nodiscard]] bool is_down(core::StageControllerKey key) const noexcept;
+    [[nodiscard]] std::optional<Vec2> pointer() const noexcept;
+
+private:
+    template<class T>
+    [[nodiscard]] std::optional<T>
+    sample(core::StageOccurrenceId id, std::optional<T> core::StageControllerSample::*field) const
+    {
+        if (const auto found = m_writes.find(id); found != m_writes.end() && found->second.*field)
+            return found->second.*field;
+        if (m_base_samples)
+            if (const auto found = m_base_samples->controllers.find(id);
+                found != m_base_samples->controllers.end() && found->second.*field)
+                return found->second.*field;
+        return std::nullopt;
+    }
+    core::StageOccurrenceId m_owner;
+    const core::CompiledProject* m_project;
+    const core::StageSnapshot* m_snapshot = nullptr;
+    const core::StageEvaluationSamples* m_base_samples = nullptr;
+    const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    std::string_view m_locale;
+    std::shared_ptr<runtime::ControllerCommandBatch> m_batch;
+    ControllerSamples m_writes;
+    std::set<core::StageControllerKey> m_held;
+    std::optional<Vec2> m_pointer;
+    std::optional<core::StageControllerCursor> m_cursor;
+    std::function<bool(const core::AssetId&)> m_cursor_image_ready;
+};
+
+void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);
+
+} // namespace noveltea::script

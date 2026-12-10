@@ -300,6 +300,7 @@ add_executable(noveltea_host_tests
     host/host_characterization_tests.cpp
     host/host_contracts_tests.cpp
     host/host_input_router_tests.cpp
+    host/stage_controller_runtime_tests.cpp
     host/layout_realizer_tests.cpp
     host/miniaudio_build_mode_tests.cpp
     host/screenshot_capture_tests.cpp

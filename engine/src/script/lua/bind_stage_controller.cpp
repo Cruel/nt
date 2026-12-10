@@ -1,0 +1,1371 @@
+#include "bind_stage_controller.hpp"
+
+#include "noveltea/core/feature_contract_graph.hpp"
+#include "noveltea/core/message_realization.hpp"
+#include "noveltea/core/stage_node_key.hpp"
+
+#include <lua.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <new>
+#include <utility>
+
+namespace noveltea::script {
+namespace {
+
+void merge_transform(core::TransformOverride& target, const core::TransformOverride& source)
+{
+    if (source.position)
+        target.position = source.position;
+    if (source.rotation)
+        target.rotation = source.rotation;
+    if (source.scale)
+        target.scale = source.scale;
+    if (source.pivot)
+        target.pivot = source.pivot;
+    if (source.billboard)
+        target.billboard = source.billboard;
+}
+
+const core::MountedStageNode* find_node(const core::StageSnapshot& snapshot,
+                                        core::StageOccurrenceId id)
+{
+    for (const auto& stage : snapshot.stages)
+        for (const auto& node : stage.nodes)
+            if (node.occurrence == id)
+                return &node;
+    return nullptr;
+}
+
+template<class T> const T* attachment(const core::MountedStageNode* node)
+{
+    if (node)
+        for (const auto& item : node->attachments)
+            if (const auto* value = std::get_if<T>(&item))
+                return value;
+    return nullptr;
+}
+
+const core::compiled::MaterialApplication* material_application(const core::MountedStageNode* node)
+{
+    if (!node)
+        return nullptr;
+    if (const auto* surface = attachment<core::LayoutSurface>(node); surface && surface->material)
+        return &*surface->material;
+    const auto* visual = attachment<core::Visual>(node);
+    if (node->flatten_material && visual && visual->material)
+        return nullptr; // Ambiguous application on a single Node.
+    if (node->flatten_material)
+        return &*node->flatten_material;
+    if (visual && visual->material)
+        return &*visual->material;
+    return nullptr;
+}
+
+bool unit_value(double value) { return std::isfinite(value) && value >= 0 && value <= 1; }
+
+bool valid_text_utf8(std::string_view value)
+{
+    for (std::size_t i = 0; i < value.size();) {
+        const auto lead = static_cast<unsigned char>(value[i++]);
+        if (lead < 0x80) {
+            if (lead == 0)
+                return false;
+            continue;
+        }
+        const unsigned count = lead >= 0xc2 && lead <= 0xdf   ? 1
+                               : lead >= 0xe0 && lead <= 0xef ? 2
+                               : lead >= 0xf0 && lead <= 0xf4 ? 3
+                                                              : 0;
+        if (!count || count > value.size() - i)
+            return false;
+        unsigned code = lead & (0x7fU >> (count + 1));
+        for (unsigned j = 0; j < count; ++j) {
+            const auto next = static_cast<unsigned char>(value[i++]);
+            if ((next & 0xc0U) != 0x80U)
+                return false;
+            code = (code << 6U) | (next & 0x3fU);
+        }
+        if ((count == 1 && code < 0x80) || (count == 2 && code < 0x800) ||
+            (count == 3 && code < 0x10000) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+            return false;
+    }
+    return true;
+}
+
+constexpr const char* context_type = "noveltea.stage-controller.context";
+constexpr const char* node_type = "noveltea.stage-controller.node";
+struct ContextHandle {
+    std::shared_ptr<StageControllerContext> context;
+};
+struct NodeHandle {
+    std::shared_ptr<StageControllerContext> context;
+    core::StageOccurrenceId id;
+};
+
+template<class T> int destroy(lua_State* state)
+{
+    static_cast<T*>(lua_touserdata(state, 1))->~T();
+    return 0;
+}
+
+int rejected(lua_State* state, const char* message)
+{
+    lua_pushnil(state);
+    lua_pushstring(state, message);
+    return 2;
+}
+
+int push_node(lua_State* state, const ContextHandle& context, const core::MountedStageNode* node)
+{
+    if (!node)
+        return rejected(state, "spatial.stale_or_outside_controller_subtree");
+    new (lua_newuserdatauv(state, sizeof(NodeHandle), 0))
+        NodeHandle{context.context, node->occurrence};
+    luaL_setmetatable(state, node_type);
+    return 1;
+}
+
+int root(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    return handle ? push_node(state, *handle, handle->context->resolve(handle->context->owner()))
+                  : rejected(state, "spatial.invalid_controller_context");
+}
+
+int node(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    std::size_t size = 0;
+    const auto* path = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    return handle && path ? push_node(state, *handle, handle->context->node({path, size}))
+                          : rejected(state, "spatial.invalid_controller_path");
+}
+
+void push_vec(lua_State* state, Vec3 value)
+{
+    lua_createtable(state, 0, 3);
+    lua_pushnumber(state, value.x);
+    lua_setfield(state, -2, "x");
+    lua_pushnumber(state, value.y);
+    lua_setfield(state, -2, "y");
+    lua_pushnumber(state, value.z);
+    lua_setfield(state, -2, "z");
+}
+
+std::optional<float> number(lua_State* state, int index)
+{
+    if (lua_type(state, index) != LUA_TNUMBER)
+        return std::nullopt;
+    int valid = 0;
+    const auto value = static_cast<float>(lua_tonumberx(state, index, &valid));
+    if (!valid || !std::isfinite(value))
+        return std::nullopt;
+    return value;
+}
+
+std::optional<Vec3> vector_arg(lua_State* state)
+{
+    if (lua_istable(state, 2)) {
+        // Raw reads avoid invoking an arbitrary metatable while C++ owns state.
+        lua_pushliteral(state, "x");
+        lua_rawget(state, 2);
+        lua_pushliteral(state, "y");
+        lua_rawget(state, 2);
+        lua_pushliteral(state, "z");
+        lua_rawget(state, 2);
+        const auto x = number(state, -3), y = number(state, -2), z = number(state, -1);
+        lua_pop(state, 3);
+        if (x && y && z)
+            return Vec3{*x, *y, *z};
+    } else {
+        const auto x = number(state, 2), y = number(state, 3), z = number(state, 4);
+        if (x && y && z)
+            return Vec3{*x, *y, *z};
+    }
+    return std::nullopt;
+}
+
+NodeHandle* node_handle(lua_State* state)
+{
+    return static_cast<NodeHandle*>(luaL_testudata(state, 1, node_type));
+}
+
+template<Vec3 core::Transform::*Field> int read_vector(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto transform = handle ? handle->context->transform(handle->id) : std::nullopt;
+    if (!transform)
+        return rejected(state, "spatial.stale_node");
+    push_vec(state, (*transform).*Field);
+    return 1;
+}
+
+template<std::optional<Vec3> core::TransformOverride::*Field> int write_vector(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = vector_arg(state);
+    core::TransformOverride transform;
+    transform.*Field = value;
+    if (!handle || !value || !handle->context->write(handle->id, transform))
+        return rejected(state, "spatial.invalid_controller_transform");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int rotation(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto transform = handle ? handle->context->transform(handle->id) : std::nullopt;
+    if (!transform)
+        return rejected(state, "spatial.stale_node");
+    const auto& q = transform->rotation;
+    push_vec(state, {q.x, q.y, q.z});
+    lua_pushnumber(state, q.w);
+    lua_setfield(state, -2, "w");
+    return 1;
+}
+
+int set_rotation(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = vector_arg(state);
+    if (!handle || !value)
+        return rejected(state, "spatial.invalid_controller_rotation");
+    core::TransformOverride transform;
+    std::optional<float> w;
+    if (lua_istable(state, 2)) {
+        lua_pushliteral(state, "w");
+        lua_rawget(state, 2);
+        w = number(state, -1);
+        const bool invalid = !lua_isnil(state, -1) && !w;
+        lua_pop(state, 1);
+        if (invalid)
+            return rejected(state, "spatial.invalid_controller_rotation");
+    } else {
+        w = number(state, 5);
+        if (!lua_isnoneornil(state, 5) && !w)
+            return rejected(state, "spatial.invalid_controller_rotation");
+    }
+    transform.rotation =
+        w ? core::Quaternion{value->x, value->y, value->z, *w} : core::euler_yxz_degrees(*value);
+    if (!handle->context->write(handle->id, transform))
+        return rejected(state, "spatial.invalid_controller_rotation");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int billboard(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto transform = handle ? handle->context->transform(handle->id) : std::nullopt;
+    if (!transform)
+        return rejected(state, "spatial.stale_node");
+    switch (transform->billboard) {
+    case core::Billboard::None:
+        lua_pushliteral(state, "none");
+        break;
+    case core::Billboard::YAxis:
+        lua_pushliteral(state, "y-axis");
+        break;
+    case core::Billboard::Full:
+        lua_pushliteral(state, "full");
+        break;
+    }
+    return 1;
+}
+
+int set_billboard(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    std::size_t size = 0;
+    const auto* text = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    if (!handle || !text)
+        return rejected(state, "spatial.invalid_controller_billboard");
+    const std::string_view value(text, size);
+    core::TransformOverride transform;
+    if (value == "none")
+        transform.billboard = core::Billboard::None;
+    else if (value == "y-axis")
+        transform.billboard = core::Billboard::YAxis;
+    else if (value == "full")
+        transform.billboard = core::Billboard::Full;
+    else
+        return rejected(state, "spatial.invalid_controller_billboard");
+    if (!handle->context->write(handle->id, transform))
+        return rejected(state, "spatial.invalid_controller_billboard");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int visible(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto value = handle ? handle->context->visible(handle->id) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.stale_node");
+    lua_pushboolean(state, *value);
+    return 1;
+}
+
+int set_visible(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    if (!handle || !lua_isboolean(state, 2) ||
+        !handle->context->set_visible(handle->id, lua_toboolean(state, 2) != 0))
+        return rejected(state, "spatial.invalid_controller_visibility");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+template<class T, std::optional<T> (StageControllerContext::*Read)(core::StageOccurrenceId) const>
+int read_scalar(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto value = handle ? ((*handle->context).*Read)(handle->id) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_property_unavailable");
+    lua_pushnumber(state, *value);
+    return 1;
+}
+
+template<class T, bool (StageControllerContext::*Write)(core::StageOccurrenceId, T)>
+int write_scalar(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = number(state, 2);
+    if (!handle || !value || !((*handle->context).*Write)(handle->id, static_cast<T>(*value)))
+        return rejected(state, "spatial.invalid_controller_property");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int read_text(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto value = handle ? handle->context->text_content(handle->id) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_text_unavailable");
+    lua_pushlstring(state, value->data(), value->size());
+    return 1;
+}
+
+std::optional<std::string_view> string_arg(lua_State* state, int index)
+{
+    std::size_t size = 0;
+    const auto* value =
+        lua_type(state, index) == LUA_TSTRING ? lua_tolstring(state, index, &size) : nullptr;
+    return value ? std::optional{std::string_view(value, size)} : std::nullopt;
+}
+
+int write_text(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto value = string_arg(state, 2);
+    if (!handle || !value || !handle->context->set_text_content(handle->id, *value))
+        return rejected(state, "spatial.invalid_controller_text");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+using MaterialValue = core::compiled::MaterialParameterValue;
+using MaterialType = core::compiled::MaterialParameterType;
+
+template<std::size_t N> std::optional<std::array<double, N>> material_vector(lua_State* state)
+{
+    if (!lua_istable(state, 3) || lua_rawlen(state, 3) != N)
+        return std::nullopt;
+    std::array<double, N> values{};
+    for (std::size_t index = 0; index < N; ++index) {
+        lua_rawgeti(state, 3, static_cast<lua_Integer>(index + 1));
+        const auto component = number(state, -1);
+        lua_pop(state, 1);
+        if (!component)
+            return std::nullopt;
+        values[index] = *component;
+    }
+    return values;
+}
+
+std::optional<MaterialValue> material_arg(lua_State* state, MaterialType type)
+{
+    switch (type) {
+    case MaterialType::Float:
+        if (const auto value = number(state, 3))
+            return MaterialValue{static_cast<double>(*value)};
+        break;
+    case MaterialType::Vec2:
+        if (const auto value = material_vector<2>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Vec3:
+        if (const auto value = material_vector<3>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Vec4:
+        if (const auto value = material_vector<4>(state))
+            return MaterialValue{*value};
+        break;
+    case MaterialType::Color:
+        if (const auto value = material_vector<4>(state))
+            return MaterialValue{core::compiled::MaterialColorValue{(*value)[0], (*value)[1],
+                                                                    (*value)[2], (*value)[3]}};
+        break;
+    case MaterialType::Int:
+        if (lua_isinteger(state, 3))
+            return MaterialValue{static_cast<std::int64_t>(lua_tointeger(state, 3))};
+        break;
+    case MaterialType::Bool:
+        if (lua_isboolean(state, 3))
+            return MaterialValue{lua_toboolean(state, 3) != 0};
+        break;
+    }
+    return std::nullopt;
+}
+
+void push_material_value(lua_State* state, const MaterialValue& value)
+{
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, double>)
+                lua_pushnumber(state, item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                lua_pushinteger(state, static_cast<lua_Integer>(item));
+            else if constexpr (std::is_same_v<T, bool>)
+                lua_pushboolean(state, item);
+            else {
+                const auto values = [&] {
+                    if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                        return std::array<double, 4>{item.r, item.g, item.b, item.a};
+                    else
+                        return item;
+                }();
+                lua_createtable(state, static_cast<int>(values.size()), 0);
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    lua_pushnumber(state, values[i]);
+                    lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
+                }
+            }
+        },
+        value);
+}
+
+int read_material(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto parameter = string_arg(state, 2);
+    const auto value = handle && parameter
+                           ? handle->context->material_parameter(handle->id, *parameter)
+                           : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_material_parameter_unavailable");
+    push_material_value(state, *value);
+    return 1;
+}
+
+int write_material(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    const auto parameter = string_arg(state, 2);
+    const auto type =
+        handle && parameter ? handle->context->material_type(handle->id, *parameter) : std::nullopt;
+    const auto value = type ? material_arg(state, *type) : std::nullopt;
+    if (!value || !handle->context->set_material_parameter(handle->id, *parameter, *value))
+        return rejected(state, "spatial.invalid_controller_material_parameter");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int read_region_admission(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto region = string_arg(state, 2);
+    const auto value =
+        handle && region ? handle->context->region_admission(handle->id, *region) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_region_unavailable");
+    lua_pushboolean(state, *value);
+    return 1;
+}
+
+int set_region_admission(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    std::size_t size = 0;
+    const auto* region =
+        lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    if (!handle || !region || !lua_isboolean(state, 3) ||
+        !handle->context->set_region_admission(handle->id, {region, size},
+                                               lua_toboolean(state, 3) != 0))
+        return rejected(state, "spatial.invalid_controller_region");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int commit_transform(lua_State* state)
+{
+    auto* handle = node_handle(state);
+    if (!handle || !handle->context->commit_transform(handle->id))
+        return rejected(state, "spatial.controller_transform_commit_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+std::optional<std::string> signal_string(lua_State* state, int index)
+{
+    if (lua_type(state, index) != LUA_TSTRING)
+        return std::nullopt;
+    std::size_t size = 0;
+    const auto* value = lua_tolstring(state, index, &size);
+    if (size > 16384 || !valid_text_utf8({value, size}))
+        return std::nullopt;
+    return std::string(value, size);
+}
+
+template<class Id> std::optional<core::CompositionValue> signal_id(lua_State* state, int index)
+{
+    auto text = signal_string(state, index);
+    if (!text)
+        return std::nullopt;
+    auto id = Id::create(std::move(*text));
+    return id ? std::optional<core::CompositionValue>{std::move(id).value()} : std::nullopt;
+}
+
+std::optional<core::CompositionValue> signal_value(lua_State* state, int index,
+                                                   core::CompositionInputKind kind)
+{
+    using K = core::CompositionInputKind;
+    using V = core::CompositionValue;
+    index = lua_absindex(state, index);
+    switch (kind) {
+    case K::Boolean:
+        if (lua_isboolean(state, index))
+            return V{lua_toboolean(state, index) != 0};
+        break;
+    case K::Integer:
+        if (lua_isinteger(state, index))
+            return V{static_cast<std::int64_t>(lua_tointeger(state, index))};
+        break;
+    case K::Number:
+        if (lua_type(state, index) == LUA_TNUMBER) {
+            const auto value = static_cast<double>(lua_tonumber(state, index));
+            if (std::isfinite(value))
+                return V{value};
+        }
+        break;
+    case K::String:
+    case K::Enum:
+        if (auto value = signal_string(state, index))
+            return V{std::move(*value)};
+        break;
+    case K::Asset:
+        return signal_id<core::AssetId>(state, index);
+    case K::Animation:
+        return signal_id<core::AnimationId>(state, index);
+    case K::Material:
+        return signal_id<core::MaterialId>(state, index);
+    case K::MotionTrack:
+        return signal_id<core::MotionTrackId>(state, index);
+    case K::TextStyle:
+        return signal_id<core::TextStyleId>(state, index);
+    case K::Vec2:
+    case K::Vec3:
+    case K::Color: {
+        const std::size_t size = kind == K::Vec2 ? 2 : kind == K::Vec3 ? 3 : 4;
+        if (!lua_istable(state, index) || lua_rawlen(state, index) != size)
+            break;
+        std::array<float, 4> values{};
+        for (std::size_t i = 0; i < size; ++i) {
+            lua_rawgeti(state, index, static_cast<lua_Integer>(i + 1));
+            const auto value = number(state, -1);
+            lua_pop(state, 1);
+            if (!value)
+                return std::nullopt;
+            values[i] = *value;
+        }
+        if (kind == K::Vec2)
+            return V{Vec2{values[0], values[1]}};
+        if (kind == K::Vec3)
+            return V{Vec3{values[0], values[1], values[2]}};
+        return V{Color{values[0], values[1], values[2], values[3]}};
+    }
+    }
+    return std::nullopt;
+}
+
+int emit_signal(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    auto name = signal_string(state, 2);
+    const auto* contract = handle && name ? handle->context->signal_contract(*name) : nullptr;
+    if (!contract || (!lua_istable(state, 3) && !(lua_isnoneornil(state, 3) && contract->empty())))
+        return rejected(state, "composition.invalid_controller_signal");
+    core::CompositionInputs payload;
+    if (lua_istable(state, 3)) {
+        lua_pushnil(state);
+        while (lua_next(state, 3) != 0) {
+            auto key = signal_string(state, -2);
+            const auto field = key ? contract->find(*key) : contract->end();
+            auto value = field != contract->end() ? signal_value(state, -1, field->second.kind)
+                                                  : std::nullopt;
+            if (!value) {
+                lua_pop(state, 2);
+                return rejected(state, "composition.invalid_controller_signal_payload");
+            }
+            payload.emplace(std::move(*key), std::move(*value));
+            lua_pop(state, 1);
+        }
+    }
+    if (!handle->context->emit_signal(std::move(*name), std::move(payload)))
+        return rejected(state, "composition.controller_signal_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+core::StageControllerKey input_key(lua_State* state, int index)
+{
+    std::size_t size = 0;
+    const auto* value =
+        lua_type(state, index) == LUA_TSTRING ? lua_tolstring(state, index, &size) : nullptr;
+    return value ? core::stage_controller_key_from_name({value, size})
+                 : core::StageControllerKey::Unknown;
+}
+
+int is_down(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto key = input_key(state, 2);
+    if (!handle || key == core::StageControllerKey::Unknown)
+        return rejected(state, "spatial.invalid_controller_key");
+    lua_pushboolean(state, handle->context->is_down(key));
+    return 1;
+}
+
+int axis(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto negative = input_key(state, 2), positive = input_key(state, 3);
+    if (!handle || negative == core::StageControllerKey::Unknown ||
+        positive == core::StageControllerKey::Unknown)
+        return rejected(state, "spatial.invalid_controller_key");
+    lua_pushinteger(state, static_cast<int>(handle->context->is_down(positive)) -
+                               static_cast<int>(handle->context->is_down(negative)));
+    return 1;
+}
+
+int pointer(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    const auto value = handle ? handle->context->pointer() : std::nullopt;
+    if (!value) {
+        lua_pushnil(state);
+        return 1;
+    }
+    lua_createtable(state, 0, 2);
+    lua_pushnumber(state, value->x);
+    lua_setfield(state, -2, "x");
+    lua_pushnumber(state, value->y);
+    lua_setfield(state, -2, "y");
+    return 1;
+}
+
+ContextHandle* cursor_context(lua_State* state)
+{
+    return static_cast<ContextHandle*>(luaL_testudata(state, lua_upvalueindex(1), context_type));
+}
+
+int cursor_set(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    auto name = signal_string(state, lua_istable(state, 1) ? 2 : 1);
+    if (!handle || !name || !handle->context->set_cursor(std::move(*name)))
+        return rejected(state, "stage.invalid_controller_cursor");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int cursor_clear(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    if (!handle || !handle->context->clear_cursor())
+        return rejected(state, "stage.stale_controller_cursor");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int cursor_set_image(lua_State* state)
+{
+    auto* handle = cursor_context(state);
+    const int index = lua_istable(state, 1) ? 2 : 1;
+    auto name = signal_string(state, index);
+    if (!handle || !name)
+        return rejected(state, "stage.invalid_controller_cursor");
+    auto asset = core::AssetId::create(*name);
+    if (!asset)
+        return rejected(state, "stage.invalid_controller_cursor");
+    std::optional<std::uint32_t> x, y;
+    if (!lua_isnoneornil(state, index + 1)) {
+        if (!lua_istable(state, index + 1))
+            return rejected(state, "stage.invalid_controller_cursor_hotspot");
+        const auto read = [&](const char* field, std::optional<std::uint32_t>& target) {
+            lua_pushstring(state, field);
+            lua_rawget(state, index + 1);
+            const auto value = lua_tointeger(state, -1);
+            const bool valid =
+                lua_isnil(state, -1) ||
+                (lua_isinteger(state, -1) && value >= 0 &&
+                 static_cast<std::uint64_t>(value) <= std::numeric_limits<std::uint32_t>::max());
+            if (valid && !lua_isnil(state, -1))
+                target = static_cast<std::uint32_t>(value);
+            lua_pop(state, 1);
+            return valid;
+        };
+        if (!read("hotspot_x", x) || !read("hotspot_y", y) || x.has_value() != y.has_value())
+            return rejected(state, "stage.invalid_controller_cursor_hotspot");
+    }
+    if (!handle->context->set_cursor_image(std::move(asset).value(), x, y))
+        return rejected(state, "stage.controller_cursor_image_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int context_index(lua_State* state)
+{
+    std::size_t size = 0;
+    const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
+    if (key && std::string_view(key, size) == "input") {
+        lua_pushvalue(state, 1);
+        return 1;
+    }
+    if (key && std::string_view(key, size) == "cursor") {
+        lua_newtable(state);
+        for (const auto& method : std::array<luaL_Reg, 3>{
+                 {{"set", cursor_set}, {"set_image", cursor_set_image}, {"clear", cursor_clear}}}) {
+            lua_pushvalue(state, 1);
+            lua_pushcclosure(state, method.func, 1);
+            lua_setfield(state, -2, method.name);
+        }
+        return 1;
+    }
+    lua_pushvalue(state, 2);
+    lua_rawget(state, lua_upvalueindex(1));
+    return 1;
+}
+
+void metatable(lua_State* state, const char* name, lua_CFunction gc, const luaL_Reg* methods)
+{
+    if (luaL_newmetatable(state, name)) {
+        lua_pushcfunction(state, gc);
+        lua_setfield(state, -2, "__gc");
+        lua_pushliteral(state, "Stage Controller handle");
+        lua_setfield(state, -2, "__metatable");
+        lua_newtable(state);
+        luaL_setfuncs(state, methods, 0);
+        if (std::string_view(name) == context_type)
+            lua_pushcclosure(state, context_index, 1);
+        lua_setfield(state, -2, "__index");
+    }
+    lua_pop(state, 1);
+}
+
+} // namespace
+
+void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source)
+{
+    for (const auto& [id, value] : source) {
+        auto& destination = target[id];
+        merge_transform(destination.transform, value.transform);
+        if (value.visible)
+            destination.visible = value.visible;
+        if (value.opacity)
+            destination.opacity = value.opacity;
+        if (value.text_reveal)
+            destination.text_reveal = value.text_reveal;
+        if (value.text_content)
+            destination.text_content = value.text_content;
+        if (value.camera_zoom)
+            destination.camera_zoom = value.camera_zoom;
+        if (value.camera_fov)
+            destination.camera_fov = value.camera_fov;
+        for (const auto& [parameter, parameter_value] : value.material_parameters)
+            destination.material_parameters.insert_or_assign(parameter, parameter_value);
+        for (const auto& [region, admits] : value.region_admission)
+            destination.region_admission.insert_or_assign(region, admits);
+    }
+}
+
+void StageControllerContext::begin(const core::StageSnapshot& snapshot,
+                                   const core::StageEvaluationSamples& samples,
+                                   std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
+{
+    m_snapshot = &snapshot;
+    m_base_samples = &samples;
+    m_batch = std::move(batch);
+    std::erase_if(m_writes, [&](const auto& entry) { return !resolve(entry.first); });
+}
+
+void StageControllerContext::end() noexcept
+{
+    m_snapshot = nullptr;
+    m_base_samples = nullptr;
+    m_motion_samples = nullptr;
+    m_locale = {};
+    m_batch.reset();
+}
+
+void StageControllerContext::retire() noexcept
+{
+    end();
+    m_writes.clear();
+    m_cursor.reset();
+    clear_input();
+}
+
+void StageControllerContext::clear_input() noexcept
+{
+    m_held.clear();
+    m_pointer.reset();
+}
+
+bool StageControllerContext::set_key(core::StageControllerKey key, bool down)
+{
+    if (key == core::StageControllerKey::Unknown || key == core::StageControllerKey::Count)
+        return false;
+    return down ? m_held.insert(key).second : m_held.erase(key) != 0;
+}
+
+bool StageControllerContext::is_down(core::StageControllerKey key) const noexcept
+{
+    return m_snapshot && m_held.contains(key);
+}
+
+std::optional<Vec2> StageControllerContext::pointer() const noexcept
+{
+    return m_snapshot ? m_pointer : std::nullopt;
+}
+
+const core::MountedStageNode* StageControllerContext::resolve(core::StageOccurrenceId id) const
+{
+    if (!m_snapshot)
+        return nullptr;
+    const auto* target = find_node(*m_snapshot, id);
+    auto* ancestor = target;
+    while (ancestor) {
+        if (ancestor->occurrence == m_owner)
+            return target;
+        ancestor = ancestor->parent ? find_node(*m_snapshot, *ancestor->parent) : nullptr;
+    }
+    return nullptr;
+}
+
+const core::MountedStageNode* StageControllerContext::node(std::string_view path) const
+{
+    auto* current = resolve(m_owner);
+    while (current && !path.empty()) {
+        const auto slash = path.find('/');
+        const auto segment = path.substr(0, slash);
+        if (segment.empty() || segment == "." || segment == "..")
+            return nullptr;
+        const core::MountedStageNode* child = nullptr;
+        for (const auto& stage : m_snapshot->stages)
+            for (const auto& candidate : stage.nodes)
+                if (candidate.parent == current->occurrence && !candidate.authored.path.empty() &&
+                    candidate.authored.path.back().text() == segment) {
+                    if (child)
+                        return nullptr;
+                    child = &candidate;
+                }
+        current = child;
+        if (slash == std::string_view::npos)
+            return current;
+        path.remove_prefix(slash + 1);
+    }
+    return nullptr;
+}
+
+std::optional<core::Transform> StageControllerContext::transform(core::StageOccurrenceId id) const
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return std::nullopt;
+    const core::TransformOverride empty;
+    const auto desired = m_snapshot->desired.find(target->key);
+    const auto layer = [&](const auto& values) -> const core::TransformOverride& {
+        const auto found = values.find(id);
+        return found != values.end() ? found->second : empty;
+    };
+    core::TransformOverride controller;
+    if (const auto found = m_base_samples->controllers.find(id);
+        found != m_base_samples->controllers.end())
+        controller = found->second.transform;
+    if (const auto found = m_writes.find(id); found != m_writes.end())
+        merge_transform(controller, found->second.transform);
+    // Local pose evaluation does not require rebuilding the Stage tree. The
+    // inherited Camera offset is projection-only, not a durable local field.
+    auto evaluated = core::evaluate_transform(
+        target->authored_transform, desired == m_snapshot->desired.end() ? empty : desired->second,
+        layer(m_base_samples->motion_replace), layer(m_base_samples->finite),
+        layer(m_base_samples->motion_additive), layer(m_base_samples->disposable), controller,
+        core::identity_matrix);
+    return evaluated ? std::optional{evaluated->local} : std::nullopt;
+}
+
+std::optional<bool> StageControllerContext::visible(core::StageOccurrenceId id) const
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return std::nullopt;
+    if (const auto found = m_writes.find(id); found != m_writes.end() && found->second.visible)
+        return found->second.visible;
+    if (const auto found = m_base_samples->controllers.find(id);
+        found != m_base_samples->controllers.end() && found->second.visible)
+        return found->second.visible;
+    if (const auto found = m_base_samples->visibility.find(id);
+        found != m_base_samples->visibility.end())
+        return found->second;
+    return target->visible;
+}
+
+bool StageControllerContext::write(core::StageOccurrenceId id, const core::TransformOverride& value)
+{
+    if (!resolve(id) || !core::valid_stage_transform_override(value))
+        return false;
+    auto candidate = m_writes[id].transform;
+    merge_transform(candidate, value);
+    if (!core::valid_stage_transform_override(candidate))
+        return false;
+    m_writes[id].transform = candidate;
+    return true;
+}
+
+bool StageControllerContext::set_visible(core::StageOccurrenceId id, bool value)
+{
+    if (!resolve(id))
+        return false;
+    m_writes[id].visible = value;
+    return true;
+}
+
+std::optional<double> StageControllerContext::opacity(core::StageOccurrenceId id) const
+{
+    const auto* node = resolve(id);
+    if (!node)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::opacity))
+        return value;
+    std::optional<double> base;
+    if (const auto* visual = attachment<core::Visual>(node))
+        base = visual->color ? visual->color->a : 1.0;
+    else if (attachment<core::Mesh>(node) || attachment<core::StageText>(node))
+        base = 1.0;
+    if (base && m_motion_samples)
+        if (const auto found = m_motion_samples->opacity.find(id);
+            found != m_motion_samples->opacity.end()) {
+            auto blended = core::blend_motion_value(
+                core::MotionProperty::Opacity, core::MotionValue{*base},
+                core::MotionValue{found->second.second}, found->second.first);
+            if (blended)
+                base = std::get<double>(blended.value());
+        }
+    return base;
+}
+
+bool StageControllerContext::set_opacity(core::StageOccurrenceId id, double value)
+{
+    if (!unit_value(value) || !opacity(id))
+        return false;
+    m_writes[id].opacity = value;
+    return true;
+}
+
+std::optional<double> StageControllerContext::text_reveal(core::StageOccurrenceId id) const
+{
+    const auto* text = attachment<core::StageText>(resolve(id));
+    if (!text)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::text_reveal))
+        return value;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->text_reveal.find(id);
+            found != m_motion_samples->text_reveal.end())
+            return found->second;
+    return text->reveal;
+}
+
+bool StageControllerContext::set_text_reveal(core::StageOccurrenceId id, double value)
+{
+    if (!unit_value(value) || !attachment<core::StageText>(resolve(id)))
+        return false;
+    m_writes[id].text_reveal = value;
+    return true;
+}
+
+std::optional<std::string> StageControllerContext::text_content(core::StageOccurrenceId id) const
+{
+    const auto* text = attachment<core::StageText>(resolve(id));
+    if (!text)
+        return std::nullopt;
+    if (auto value = sample(id, &core::StageControllerSample::text_content))
+        return value;
+    if (const auto* literal = std::get_if<core::InlineText>(&text->content.source))
+        return literal->value;
+    if (m_project)
+        if (const auto* message = std::get_if<core::MessageRef>(&text->content.source)) {
+            const auto& localization = m_project->localization();
+            const auto locale =
+                m_locale.empty() ? std::string_view(localization.default_locale) : m_locale;
+            const auto realized = core::MessageRealizer(localization)
+                                      .realize({message->id, locale, {}, text->content.markup});
+            if (realized)
+                return realized->text;
+        }
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_text_content(core::StageOccurrenceId id, std::string_view value)
+{
+    if (value.size() > 16 * 1024 || !valid_text_utf8(value) ||
+        !attachment<core::StageText>(resolve(id)))
+        return false;
+    m_writes[id].text_content = std::string(value);
+    return true;
+}
+
+std::optional<float> StageControllerContext::camera_zoom(core::StageOccurrenceId id) const
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    if (!camera)
+        return std::nullopt;
+    if (const auto* canvas = std::get_if<core::Canvas2D>(&camera->projection))
+        return sample(id, &core::StageControllerSample::camera_zoom).value_or(canvas->zoom);
+    if (std::holds_alternative<core::Orthographic3D>(camera->projection))
+        return sample(id, &core::StageControllerSample::camera_zoom).value_or(1.0f);
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_camera_zoom(core::StageOccurrenceId id, float value)
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    if (!camera || !std::isfinite(value) || value <= 0)
+        return false;
+    auto projection = camera->projection;
+    if (auto* canvas = std::get_if<core::Canvas2D>(&projection))
+        canvas->zoom = value;
+    else if (auto* orthographic = std::get_if<core::Orthographic3D>(&projection))
+        orthographic->vertical_size /= value;
+    else
+        return false;
+    if (!core::valid_projection(projection))
+        return false;
+    m_writes[id].camera_zoom = value;
+    return true;
+}
+
+std::optional<float> StageControllerContext::camera_fov(core::StageOccurrenceId id) const
+{
+    const auto* camera = attachment<core::Camera>(resolve(id));
+    const auto* perspective =
+        camera ? std::get_if<core::Perspective3D>(&camera->projection) : nullptr;
+    return perspective ? std::optional{sample(id, &core::StageControllerSample::camera_fov)
+                                           .value_or(perspective->vertical_fov_degrees)}
+                       : std::nullopt;
+}
+
+bool StageControllerContext::set_camera_fov(core::StageOccurrenceId id, float value)
+{
+    if (!camera_fov(id) || !std::isfinite(value) || value <= 0 || value >= 180)
+        return false;
+    m_writes[id].camera_fov = value;
+    return true;
+}
+
+std::optional<MaterialType> StageControllerContext::material_type(core::StageOccurrenceId id,
+                                                                  std::string_view parameter) const
+{
+    const auto* application = material_application(resolve(id));
+    const auto* interface = application && m_project
+                                ? m_project->find_material_interface(application->material)
+                                : nullptr;
+    if (!interface)
+        return std::nullopt;
+    for (const auto& declaration : interface->parameters)
+        if (declaration.name == parameter)
+            return declaration.type;
+    return std::nullopt;
+}
+
+std::optional<MaterialValue>
+StageControllerContext::material_parameter(core::StageOccurrenceId id,
+                                           std::string_view parameter) const
+{
+    const auto* application = material_application(resolve(id));
+    if (!application || !material_type(id, parameter))
+        return std::nullopt;
+    for (const auto* samples : {&m_writes, &m_base_samples->controllers})
+        if (const auto found = samples->find(id); found != samples->end())
+            if (const auto value = found->second.material_parameters.find(std::string(parameter));
+                value != found->second.material_parameters.end())
+                return value->second;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->evaluated_material_parameters.find(id);
+            found != m_motion_samples->evaluated_material_parameters.end())
+            if (const auto value = found->second.find(std::string(parameter));
+                value != found->second.end())
+                return value->second;
+    std::optional<MaterialValue> base;
+    for (const auto& entry : application->parameters)
+        if (entry.name == parameter)
+            if (const auto* literal =
+                    std::get_if<core::compiled::MaterialApplicationLiteralSource>(&entry.source))
+                base = literal->value;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->material_parameters.find(id);
+            found != m_motion_samples->material_parameters.end()) {
+            for (const auto& entry : found->second) {
+                if (entry.parameter != parameter)
+                    continue;
+                auto motion_base = std::visit(
+                    [](const auto& value) -> core::MotionValue {
+                        using T = std::decay_t<decltype(value)>;
+                        if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                            return core::compiled::MaterialColorValue{0, 0, 0, 0};
+                        else
+                            return T{};
+                    },
+                    entry.value);
+                if (base)
+                    std::visit(
+                        [&](const auto& value) {
+                            using T = std::decay_t<decltype(value)>;
+                            if constexpr (!std::is_same_v<T, std::int64_t>)
+                                if (std::holds_alternative<T>(motion_base))
+                                    motion_base = value;
+                        },
+                        *base);
+                auto blended = core::blend_motion_value(core::MotionProperty::MaterialParameter,
+                                                        motion_base, entry.value, entry.blend);
+                if (blended)
+                    std::visit(
+                        [&](const auto& value) {
+                            using T = std::decay_t<decltype(value)>;
+                            if constexpr (std::is_constructible_v<MaterialValue, T>)
+                                base = MaterialValue{value};
+                        },
+                        blended.value());
+            }
+        }
+    return base;
+}
+
+bool StageControllerContext::set_material_parameter(core::StageOccurrenceId id,
+                                                    std::string_view parameter, MaterialValue value)
+{
+    const auto type = material_type(id, parameter);
+    if (!type || static_cast<std::size_t>(*type) != value.index())
+        return false;
+    const auto valid = std::visit(
+        [](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            const auto finite = [](double v) {
+                return std::isfinite(v) && std::abs(v) <= std::numeric_limits<float>::max();
+            };
+            if constexpr (std::is_same_v<T, double>)
+                return finite(item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                return core::compiled::material_int_is_exact(item);
+            else if constexpr (std::is_same_v<T, bool>)
+                return true;
+            else if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
+                return finite(item.r) && finite(item.g) && finite(item.b) && finite(item.a);
+            else
+                return std::ranges::all_of(item, finite);
+        },
+        value);
+    if (!valid)
+        return false;
+    m_writes[id].material_parameters.insert_or_assign(std::string(parameter), std::move(value));
+    return true;
+}
+
+std::optional<bool> StageControllerContext::region_admission(core::StageOccurrenceId id,
+                                                             std::string_view region) const
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return std::nullopt;
+    for (const auto& item : target->attachments)
+        if (const auto* input = std::get_if<core::InputRegion>(&item);
+            input && input->id.text() == region) {
+            for (const auto* samples : {&m_writes, &m_base_samples->controllers})
+                if (const auto found = samples->find(id); found != samples->end())
+                    if (const auto value = found->second.region_admission.find(input->id);
+                        value != found->second.region_admission.end())
+                        return value->second;
+            return input->admits_input;
+        }
+    return std::nullopt;
+}
+
+bool StageControllerContext::set_region_admission(core::StageOccurrenceId id,
+                                                  std::string_view region, bool value)
+{
+    const auto* target = resolve(id);
+    if (!target)
+        return false;
+    for (const auto& attachment : target->attachments)
+        if (const auto* input = std::get_if<core::InputRegion>(&attachment);
+            input && input->id.text() == region) {
+            m_writes[id].region_admission.insert_or_assign(input->id, value);
+            return true;
+        }
+    return false;
+}
+
+bool StageControllerContext::commit_transform(core::StageOccurrenceId id)
+{
+    const auto* target = resolve(id);
+    if (!m_batch || !target || !target->key.address.composition_instances.empty())
+        return false;
+    const auto pose = transform(id);
+    if (!pose)
+        return false;
+    return static_cast<bool>(m_batch->append(core::ControllerTransformCommand{
+        id,
+        target->key,
+        {pose->position, pose->rotation, pose->scale, pose->pivot, pose->billboard}}));
+}
+
+const core::CompositionSignal* StageControllerContext::signal_contract(std::string_view name) const
+{
+    const auto* owner = resolve(m_owner);
+    if (!owner || !m_project || !m_project->spatial())
+        return nullptr;
+    auto key = owner->key;
+    if (!owner->composition) {
+        if (key.address.composition_instances.empty())
+            return nullptr;
+        key.address.terminal = std::move(key.address.composition_instances.back());
+        key.address.composition_instances.pop_back();
+    }
+    const auto* mount = core::mounted_stage_node(*m_snapshot, key);
+    if (!mount || !mount->composition)
+        return nullptr;
+    const auto& definitions = m_project->spatial()->compositions;
+    const auto composition = definitions.find(*mount->composition);
+    if (composition == definitions.end())
+        return nullptr;
+    const auto& signals = composition->second.contract.signals;
+    const auto signal = signals.find(std::string(name));
+    return signal == signals.end() ? nullptr : &signal->second;
+}
+
+bool StageControllerContext::set_cursor(std::string name)
+{
+    if (!resolve(m_owner) || !m_project)
+        return false;
+    constexpr std::array<std::string_view, 13> names{
+        "default",     "pointer",   "text",      "wait",        "progress",    "crosshair", "move",
+        "not-allowed", "ns-resize", "ew-resize", "nesw-resize", "nwse-resize", "none"};
+    if (name == "auto" || (std::ranges::find(names, name) == names.end() &&
+                           std::ranges::find(m_project->settings().cursors.named, name,
+                                             &core::compiled::NamedCursorDefinition::id) ==
+                               m_project->settings().cursors.named.end()))
+        return false;
+    m_cursor = std::move(name);
+    return true;
+}
+
+bool StageControllerContext::set_cursor_image(core::AssetId asset, std::optional<std::uint32_t> x,
+                                              std::optional<std::uint32_t> y)
+{
+    if (!resolve(m_owner) || !m_project || !m_project->feature_contract())
+        return false;
+    const auto* image = m_project->find_asset(asset);
+    if (!image || image->kind != core::compiled::AssetKind::Image || !image->width ||
+        !image->height || *image->width == 0 || *image->height == 0 ||
+        x.has_value() != y.has_value())
+        return false;
+    const auto hotspot_x = x.value_or(*image->width / 2);
+    const auto hotspot_y = y.value_or(*image->height / 2);
+    if (hotspot_x >= *image->width || hotspot_y >= *image->height)
+        return false;
+    const auto allowed = m_project->feature_contract()->controller_allowlist(*m_snapshot, m_owner);
+    if (!allowed || !allowed.value().admitted.contains(core::FeatureDependency{asset}))
+        return false;
+    if (m_cursor_image_ready && !m_cursor_image_ready(asset))
+        return false;
+    m_cursor = core::StageControllerCursorImage{std::move(asset), hotspot_x, hotspot_y};
+    return true;
+}
+
+bool StageControllerContext::clear_cursor() noexcept
+{
+    if (!m_snapshot)
+        return false;
+    m_cursor.reset();
+    return true;
+}
+
+bool StageControllerContext::emit_signal(std::string name, core::CompositionInputs payload)
+{
+    const auto* owner = resolve(m_owner);
+    if (!owner || !m_batch || !m_project)
+        return false;
+    core::CompositionSignalEmission emission{std::move(name), {}};
+    for (auto& [key, value] : payload)
+        emission.payload.emplace(key, std::move(value));
+    auto mounted = core::resolve_mounted_composition_signal(*m_snapshot, owner->key, emission,
+                                                            owner->composition.has_value());
+    if (!mounted || !core::validate_mounted_composition_signal(*m_project, *m_snapshot, *mounted))
+        return false;
+    return static_cast<bool>(m_batch->append(std::move(*mounted)));
+}
+
+void bind_stage_controller_context(lua_State* state, int environment,
+                                   const std::shared_ptr<StageControllerContext>& context)
+{
+    static const luaL_Reg context_methods[] = {{"root", root},       {"node", node},
+                                               {"is_down", is_down}, {"axis", axis},
+                                               {"pointer", pointer}, {"emit_signal", emit_signal},
+                                               {nullptr, nullptr}};
+    static const luaL_Reg node_methods[] = {
+        {"position", read_vector<&core::Transform::position>},
+        {"set_position", write_vector<&core::TransformOverride::position>},
+        {"scale", read_vector<&core::Transform::scale>},
+        {"set_scale", write_vector<&core::TransformOverride::scale>},
+        {"pivot", read_vector<&core::Transform::pivot>},
+        {"set_pivot", write_vector<&core::TransformOverride::pivot>},
+        {"rotation", rotation},
+        {"set_rotation", set_rotation},
+        {"billboard", billboard},
+        {"set_billboard", set_billboard},
+        {"visible", visible},
+        {"set_visible", set_visible},
+        {"opacity", read_scalar<double, &StageControllerContext::opacity>},
+        {"set_opacity", write_scalar<double, &StageControllerContext::set_opacity>},
+        {"text_reveal", read_scalar<double, &StageControllerContext::text_reveal>},
+        {"set_text_reveal", write_scalar<double, &StageControllerContext::set_text_reveal>},
+        {"text_content", read_text},
+        {"set_text_content", write_text},
+        {"zoom", read_scalar<float, &StageControllerContext::camera_zoom>},
+        {"set_zoom", write_scalar<float, &StageControllerContext::set_camera_zoom>},
+        {"fov", read_scalar<float, &StageControllerContext::camera_fov>},
+        {"set_fov", write_scalar<float, &StageControllerContext::set_camera_fov>},
+        {"material_parameter", read_material},
+        {"set_material_parameter", write_material},
+        {"admits_input", read_region_admission},
+        {"set_admits_input", set_region_admission},
+        {"commit_transform", commit_transform},
+        {nullptr, nullptr}};
+    metatable(state, context_type, destroy<ContextHandle>, context_methods);
+    metatable(state, node_type, destroy<NodeHandle>, node_methods);
+    lua_pushliteral(state, "__nt_controller_ctx");
+    new (lua_newuserdatauv(state, sizeof(ContextHandle), 0)) ContextHandle{context};
+    luaL_setmetatable(state, context_type);
+    lua_rawset(state, environment);
+}
+
+} // namespace noveltea::script

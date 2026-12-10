@@ -89,6 +89,8 @@ struct RealizedStageOutput {
         std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
         std::optional<core::compiled::MaterialApplication> application = std::nullopt;
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
+        std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
+        std::vector<core::StageMotionNodeSamples::MaterialSample> motion_parameters = {};
     };
     // Children are evaluated before their enclosing flattened group.
     std::vector<Group> groups = {};
@@ -115,6 +117,7 @@ struct RealizedStageOutput {
     };
     std::optional<World> world = std::nullopt;
     bool reactive_visual_only = false;
+    std::optional<core::StageMaterialReadback> material_readback = std::nullopt;
 };
 
 struct CanvasOutputComposition {
@@ -137,8 +140,8 @@ struct CanvasHighlight {
 struct StageDirectReplay;
 
 [[nodiscard]] CanvasOutputComposition
-compose_canvas_groups(const RealizedStageOutput& output,
-                      const CanvasHighlight* highlight = nullptr);
+compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
+                      core::StageMaterialReadback* readback = nullptr);
 
 using StageMotionNodeSamples = core::StageMotionNodeSamples;
 
@@ -290,6 +293,11 @@ public:
                                                                const Admission& admit = {},
                                                                bool current_only = false);
     void realize(const core::RuntimeClockUpdate& clock);
+    void set_controller_samples(
+        const std::map<core::StageOccurrenceId, core::StageControllerSample>& samples)
+    {
+        m_controller_samples = samples;
+    }
     // A render-only copy. Never publish these outputs as gameplay input.
     [[nodiscard]] std::optional<RealizedStageFrame>
     sample_reactive(const RealizedStageFrame& source,
@@ -348,6 +356,7 @@ public:
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
+    [[nodiscard]] std::optional<core::StageMotionNodeSamples> controller_motion_sample() const;
     [[nodiscard]] const RealizedStageFrame* input_resource_frame() const noexcept;
 
     [[nodiscard]] std::optional<CanvasHighlight>
@@ -387,6 +396,7 @@ private:
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
+    std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
     std::vector<RealizedStageOutput> m_input_sample;
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
     std::uint64_t m_input_sample_generation = 0;

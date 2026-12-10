@@ -19,6 +19,7 @@
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
+#include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/surface.hpp"
 
 union SDL_Event;
@@ -69,6 +70,9 @@ public:
     void set_world_hotspot_cursor(const std::optional<core::compiled::CursorTarget>& cursor,
                                   std::string owner_label);
     void clear_world_hotspot_cursor() noexcept;
+    void set_stage_controller_cursor(std::optional<core::StageControllerCursorSelection> selection);
+    [[nodiscard]] bool
+    controller_cursor_image_ready(const core::AssetId& asset) const noexcept override;
     void clear_project_cursors() noexcept;
     void configure_focused_preview_cursors(
         const core::editor::TypedEditorPreviewCursorSettings& cursors);

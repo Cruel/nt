@@ -3,6 +3,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/result.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/typed_save_slot_id.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
@@ -13,10 +14,12 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace noveltea::core {
@@ -103,7 +106,9 @@ enum class RuntimeCapabilityProfile : std::uint8_t {
     GameplayLayoutEvent,
     ShellLayoutEvent,
     Tooling,
-    StaticLayoutInitialization
+    StaticLayoutInitialization,
+    StageControllerAmbient,
+    StageControllerActivity
 };
 
 enum class RuntimeCapabilityGroup : std::uint8_t {
@@ -126,6 +131,32 @@ enum class RuntimeCapabilityGroup : std::uint8_t {
 };
 
 class RuntimeCapabilityIssuer;
+
+// Copyable capability sets retain the callback-local buffer, but closing it
+// revokes all copies. Only a clean callback may take the accumulated commands.
+class ControllerCommandBatch final {
+public:
+    explicit ControllerCommandBatch(core::ControllerCommandBatchInput input)
+        : m_input(std::move(input))
+    {
+    }
+
+    [[nodiscard]] bool active() const noexcept { return m_input.has_value(); }
+    [[nodiscard]] std::span<const core::ControllerCommand> commands() const noexcept
+    {
+        return m_input ? std::span<const core::ControllerCommand>(m_input->commands)
+                       : std::span<const core::ControllerCommand>{};
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics> append(core::ControllerCommand command);
+    [[nodiscard]] std::optional<core::ControllerCommandBatchInput> finish() noexcept
+    {
+        return std::exchange(m_input, std::nullopt);
+    }
+    void discard() noexcept { m_input.reset(); }
+
+private:
+    std::optional<core::ControllerCommandBatchInput> m_input;
+};
 
 class RuntimeQueryCapabilities {
 public:
@@ -186,7 +217,9 @@ public:
     }
     [[nodiscard]] bool can_command(RuntimeCapabilityGroup group) const noexcept
     {
-        return m_commands.has(group);
+        return m_commands.has(group) &&
+               (m_profile != RuntimeCapabilityProfile::StageControllerAmbient ||
+                (m_controller_batch && m_controller_batch->active()));
     }
     [[nodiscard]] CapabilityGeneration generation() const noexcept
     {
@@ -453,6 +486,17 @@ public:
 
 private:
     friend class RuntimeCapabilityIssuer;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_property(core::ControllerPropertyCommand command) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_state(RuntimeCapabilityGroup group,
+                            core::ControllerStateCommand command) const;
+    [[nodiscard]] core::Result<core::ControllerWorldResult, core::Diagnostics>
+    buffer_controller_world(RuntimeCapabilityGroup group,
+                            core::ControllerWorldOperation operation) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    buffer_controller_transition(RuntimeCapabilityGroup group,
+                                 core::ControllerTransition transition) const;
     [[nodiscard]] core::Result<const RuntimeQueryProvider*, core::Diagnostics>
     require_provider(RuntimeCapabilityGroup group, std::string_view operation) const;
     [[nodiscard]] core::Result<const RuntimeCommandGateway*, core::Diagnostics>
@@ -495,6 +539,7 @@ private:
     RuntimeQueryCapabilities m_queries;
     RuntimeCommandCapabilities m_commands;
     RoomCompositionDraftAccess* m_room_composition_draft = nullptr;
+    std::shared_ptr<ControllerCommandBatch> m_controller_batch;
 };
 
 struct RuntimeCapabilityProfileDescriptor {
@@ -536,7 +581,15 @@ describe(RuntimeCapabilityProfile profile) noexcept
         return {profile, all_gameplay_queries, 0, false, false};
     case RuntimeCapabilityProfile::SynchronousExpression:
     case RuntimeCapabilityProfile::StaticLayoutInitialization:
+    case RuntimeCapabilityProfile::StageControllerActivity:
         return {profile, expression_queries, 0, false, false};
+    case RuntimeCapabilityProfile::StageControllerAmbient:
+        return {profile,
+                expression_queries | capability_bit(G::Presentation) | capability_bit(G::Audio),
+                capability_bit(G::Properties) | capability_bit(G::Interactable) |
+                    capability_bit(G::Character) | capability_bit(G::Presentation) |
+                    capability_bit(G::Audio) | capability_bit(G::Room) | capability_bit(G::Flow),
+                false, false};
     case RuntimeCapabilityProfile::RoomComposition:
         return {profile, expression_queries, 0, false, true};
     case RuntimeCapabilityProfile::GameplayLayoutEvent:
@@ -563,6 +616,8 @@ describe(RuntimeCapabilityProfile profile) noexcept
     case RuntimeCapabilityProfile::ShellLayoutEvent:
     case RuntimeCapabilityProfile::Tooling:
     case RuntimeCapabilityProfile::StaticLayoutInitialization:
+    case RuntimeCapabilityProfile::StageControllerAmbient:
+    case RuntimeCapabilityProfile::StageControllerActivity:
         return true;
     }
     return false;
@@ -587,7 +642,7 @@ public:
     [[nodiscard]] std::optional<RuntimeCapabilitySet>
     issue(RuntimeCapabilityProfile profile) const noexcept
     {
-        if (!is_valid(profile)) {
+        if (!is_valid(profile) || profile == RuntimeCapabilityProfile::StageControllerAmbient) {
             return std::nullopt;
         }
         const auto descriptor = describe(profile);
@@ -595,6 +650,15 @@ public:
             return std::nullopt;
         }
         return make(profile, descriptor, nullptr);
+    }
+
+    [[nodiscard]] RuntimeCapabilitySet
+    issue_controller_ambient(std::shared_ptr<ControllerCommandBatch> batch) const noexcept
+    {
+        const auto profile = RuntimeCapabilityProfile::StageControllerAmbient;
+        auto capabilities = make(profile, describe(profile), nullptr);
+        capabilities.m_controller_batch = std::move(batch);
+        return capabilities;
     }
 
     [[nodiscard]] RuntimeCapabilitySet

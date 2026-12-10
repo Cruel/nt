@@ -247,6 +247,9 @@ public:
     consume_layout_signal_wait(const core::LayoutSignalInput& input);
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     consume_composition_signal_wait(const core::MountedCompositionSignal& signal);
+    [[nodiscard]] static core::Result<bool, core::Diagnostics>
+    consume_composition_signal_wait(const core::CompiledProject& project, core::SessionState& state,
+                                    const core::MountedCompositionSignal& signal);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     choose_scene_option(const core::FlowFrameId& owner, const core::InputFlowBlockerHandle& handle,
                         const core::SceneChoiceOptionId& option);
@@ -457,6 +460,7 @@ private:
         m_scene_event_audio_operation_checker;
     std::optional<core::RoomPresentationResolution> m_room_presentation;
     std::optional<core::SessionState> m_room_precommit_state;
+    bool m_controller_room_precommit = false;
     std::vector<core::SceneStageRoomPresentation> m_scene_stage_presentations;
     core::Diagnostics m_room_lifecycle_diagnostics;
     core::Diagnostics m_room_presentation_diagnostics;

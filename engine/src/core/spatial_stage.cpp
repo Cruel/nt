@@ -2104,6 +2104,12 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         projection = std::get_if<Canvas2D>(&workspace_view->projection);
     if (!projection)
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
+    auto sampled_projection = *projection;
+    if (!workspace_view)
+        if (const auto controller = samples.controllers.find(camera->occurrence);
+            controller != samples.controllers.end() && controller->second.camera_zoom)
+            sampled_projection.zoom = *controller->second.camera_zoom;
+    projection = &sampled_projection;
     frame.camera_zoom = projection->zoom;
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
     auto camera_world =
@@ -2267,7 +2273,17 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             lens = value;
     if (!lens || std::holds_alternative<Canvas2D>(lens->projection))
         return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Missing World Camera");
-    const auto& projection = workspace_view ? workspace_view->projection : lens->projection;
+    auto projection = workspace_view ? workspace_view->projection : lens->projection;
+    if (!workspace_view)
+        if (const auto controller = samples.controllers.find(camera->occurrence);
+            controller != samples.controllers.end()) {
+            if (auto* perspective = std::get_if<Perspective3D>(&projection);
+                perspective && controller->second.camera_fov)
+                perspective->vertical_fov_degrees = *controller->second.camera_fov;
+            if (auto* orthographic = std::get_if<Orthographic3D>(&projection);
+                orthographic && controller->second.camera_zoom)
+                orthographic->vertical_size /= *controller->second.camera_zoom;
+        }
     const auto& camera_world =
         workspace_view ? workspace_view->world
                        : evaluated.value()[static_cast<std::size_t>(camera - stage.nodes.begin())]
@@ -2314,7 +2330,12 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         const auto append_draw = [&](std::size_t attachment_index, auto attachment,
                                      WorldPrimitive shape, bool transparent, Vec3 center) {
             const auto depth = -transform_point(matrices->view, transform_point(*world, center)).z;
-            const bool blended = transparent || transform.local.billboard != Billboard::None;
+            const auto controller = samples.controllers.find(node.occurrence);
+            const bool controller_transparent = controller != samples.controllers.end() &&
+                                                controller->second.opacity &&
+                                                *controller->second.opacity < 1.0;
+            const bool blended = transparent || controller_transparent ||
+                                 transform.local.billboard != Billboard::None;
             ordering.push_back({node.canvas, depth, blended, transform.local.billboard});
             frame.draws.push_back(
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});

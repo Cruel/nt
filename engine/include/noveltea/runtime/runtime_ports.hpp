@@ -14,6 +14,7 @@
 
 #include <compare>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -294,6 +295,18 @@ public:
     }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) = 0;
+    // All operations share one candidate publication and must be accepted before
+    // its admission is settled. Live ports override this as a group transaction.
+    [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
+    accept_group(std::span<const core::PresentationOperation> operations)
+    {
+        for (const auto& operation : operations) {
+            auto accepted = accept(operation);
+            if (!accepted || !accepted.value().accepted)
+                return accepted;
+        }
+        return core::Result<PresentationAcceptance, core::Diagnostics>::success({true});
+    }
     [[nodiscard]] virtual core::Result<PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) = 0;
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&

@@ -58,6 +58,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
 
     void bind_services(RuntimeCommandGatewayServices* services) noexcept { m_services = services; }
+    void set_controller_precommit(bool active) noexcept { m_controller_precommit = active; }
     void invalidate() noexcept { m_active = false; }
     [[nodiscard]] bool active(CapabilityGeneration generation) const noexcept override
     {
@@ -70,6 +71,30 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_stage_node_transform(core::StageOccurrenceId occurrence, core::StageNodeKey key,
                                  core::TransformOverride transform);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_property(const core::ControllerPropertyCommand& command,
+                                 std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_state_command(const core::ControllerStateCommand& command,
+                                      std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<core::ControllerWorldCommand, core::Diagnostics>
+    prepare_controller_world_command(std::span<const core::ControllerCommand> prior,
+                                     core::ControllerWorldOperation operation) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_state_command(const core::CompiledProject& project, core::SessionState& state,
+                                   const core::ControllerStateCommand& command,
+                                   const DropMoveSource& drop_source = {});
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_transition(const core::ControllerTransition& transition,
+                                   std::span<const core::ControllerCommand> prior = {}) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_controller_audio(const core::ControllerAudioCommand& command) const;
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    validate_controller_audio(const core::CompiledProject& project,
+                              const core::ControllerAudioCommand& command);
+    [[nodiscard]] static core::Result<void, core::Diagnostics>
+    apply_controller_transition(const core::CompiledProject& project, core::SessionState& state,
+                                const core::ControllerTransition& transition);
 
     [[nodiscard]] core::Result<core::ProjectDefinitionSummary, core::Diagnostics>
     definition(core::ProjectDefinitionKind kind, std::string id) const override;
@@ -346,6 +371,8 @@ public:
     void clear_transient_state() noexcept;
 
 private:
+    [[nodiscard]] core::Result<core::SessionState, core::Diagnostics>
+    controller_candidate(std::span<const core::ControllerCommand> prior) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     require_services(std::string operation) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -366,6 +393,7 @@ private:
     MutationImpactJournal m_mutations;
     CapabilityGeneration m_generation;
     bool m_active = true;
+    bool m_controller_precommit = false;
 };
 
 } // namespace noveltea::runtime

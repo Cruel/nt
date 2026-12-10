@@ -2021,6 +2021,342 @@ TEST_CASE("GameHost advances only admitted loaded-game runtime work")
     CHECK(host.runtime_publication()->revision.number() >= publication_before.number());
 }
 
+TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines only the fault")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = nlohmann::json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    const auto controller =
+        nlohmann::json{{"script", {{"kind", "script"}, {"id", "controller"}}}, {"fixedStepMs", 10}};
+    auto& nodes = project["stages"][0]["nodes"];
+    nodes[0]["controller"] = controller;
+    nodes[0]["children"] = nlohmann::json::array({{{"id", "child"}, {"controller", controller}}});
+    nodes[0]["children"][0]["inputRegion"] = {
+        {"shape", "rect"}, {"rect", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
+    nodes[0]["children"][0]["text"] = {
+        {"content", {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Before"}}}}},
+        {"bounds", {{"x", 0}, {"y", 0}, {"width", 40}, {"height", 40}}}};
+    nodes.push_back(
+        {{"id", "fault"}, {"controller", {{"script", {{"kind", "script"}, {"id", "fault"}}}}}});
+    auto& modules = project["resources"]["scripts"];
+    const auto add_module = [&](std::string id, std::string source) {
+        modules.push_back({{"id", std::move(id)},
+                           {"source", {{"kind", "inline-lua"}, {"source", std::move(source)}}}});
+    };
+    add_module("helper", "local n = 0; return { next = function() n = n + 1; return n end }");
+    add_module("controller", R"(
+        local helper = import('helper')
+        local root
+        return {
+            on_mount = function(ctx)
+                root = assert(ctx:root())
+                assert(not ctx:node('../fault'))
+                assert(root:set_position(helper.next(), 0, 0))
+                local child = ctx:node('child')
+                if child then
+                    assert(ctx.cursor.set('crosshair'))
+                    assert(not ctx.cursor.set('auto'))
+                    assert(child:set_position(100, 0, 0))
+                    assert(child:set_opacity(0.25))
+                    assert(child:set_text_content('Parent'))
+                    assert(root:zoom() == 1)
+                    assert(root:set_zoom(2))
+                    assert(not root:set_zoom(0))
+                    assert(not root:set_fov(90))
+                else
+                    assert(ctx.cursor:set('move'))
+                    assert(not ctx.cursor.set_image('not-admitted'))
+                    assert(root:opacity() == 0.25 and root:text_content() == 'Parent')
+                    assert(root:set_opacity(0.5))
+                    assert(root:set_text_reveal(0.75))
+                    assert(root:set_text_content('Child'))
+                    assert(not root:set_text_content(string.char(255)))
+                    assert(not root:set_text_content(string.char(0)))
+                    assert(not root:set_text_content(string.rep('a', 16385)))
+                    assert(root:admits_input('child'))
+                    assert(not root:set_opacity(2))
+                end
+            end,
+            on_fixed_update = function(ctx, dt)
+                assert(dt == 0.01)
+                assert(root:set_position(helper.next(), 0, 0))
+            end,
+            on_update = function(ctx, dt)
+                assert(dt <= 0.05)
+                if ctx.input:is_down('a') and not ctx:node('child') then
+                    assert(root:commit_transform())
+                end
+            end,
+            on_pointer_down = function(ctx, event)
+                assert(event.region == 'child' and event.primary and event.x == 10)
+                assert(root:set_pivot(1, 0, 0))
+                return true
+            end,
+            on_pointer_move = function(ctx, event)
+                assert(event.region == 'child' and event.x == 200)
+                assert(root:set_pivot(2, 0, 0))
+                return false
+            end,
+            on_pointer_up = function(ctx, event)
+                assert(event.region == 'child')
+                assert(root:set_pivot(3, 0, 0))
+                assert(ctx.cursor.clear())
+                return false
+            end,
+            on_key_down = function(ctx, key)
+                if key == 'a' then return true end
+                assert(key == 'right' and ctx.input:is_down('right'))
+                assert(ctx.input:axis('left', 'right') == 1)
+                assert(root:set_visible(false))
+                return true
+            end,
+            on_key_up = function(ctx, key)
+                if key == 'a' then return true end
+                assert(key == 'right' and not ctx.input:is_down('right'))
+                assert(root:set_visible(true))
+                assert(root:commit_transform())
+                return true
+            end,
+        }
+    )");
+    add_module("fault", R"(
+        return { on_update = function(ctx)
+            local root = assert(ctx:root())
+            assert(ctx.cursor.set('wait'))
+            assert(root:set_position(99, 0, 0))
+            assert(root:commit_transform())
+            error('deliberate controller fault')
+        end }
+    )");
+    auto decoded = core::decode_compiled_project(project, "controller-host-test.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << " @ "
+                                          << diagnostic.source_path);
+    REQUIRE(decoded);
+    const auto fixture = project.dump();
+    project_assets->add("controller.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-test");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/controller.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    REQUIRE(host.runtime_publication());
+    REQUIRE(host.runtime_publication()->stages);
+    const auto snapshot = host.runtime_publication()->stages;
+    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+    const auto& stage = snapshot->stages.front();
+    const auto find = [&](std::string_view name) -> const core::MountedStageNode& {
+        auto node = std::ranges::find_if(stage.nodes, [&](const auto& item) {
+            return item.authored.path.back().text() == name;
+        });
+        REQUIRE(node != stage.nodes.end());
+        return *node;
+    };
+    const auto& camera = find("camera");
+    const auto& child = find("child");
+    const auto& fault = find("fault");
+    const auto tick = [&](double delta) {
+        auto frame = runtime_clock.advance(delta, false, false);
+        REQUIRE(frame);
+        CHECK(host.advance({.frame_clock = frame.value()}));
+    };
+    tick(0.020);
+    const auto& samples = host.stage_controller_samples();
+    REQUIRE(samples.contains(camera.occurrence));
+    REQUIRE(samples.contains(child.occurrence));
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{3, 0, 0});
+    CHECK(samples.at(camera.occurrence).camera_zoom == 2.f);
+    CHECK(samples.at(child.occurrence).opacity == 0.5);
+    CHECK(samples.at(child.occurrence).text_reveal == 0.75);
+    CHECK(samples.at(child.occurrence).text_content == "Child");
+    const core::SpatialHitResult hit{child.occurrence,
+                                     core::InputRegionId::create("child").value(),
+                                     {},
+                                     {},
+                                     std::nullopt,
+                                     std::nullopt,
+                                     std::nullopt};
+    WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
+                              .reference_position = {10, 20},
+                              .primary = true,
+                              .admitted = true};
+    host.update_stage_controller_pointer(Vec2{10, 20}, false);
+    REQUIRE(host.has_stage_controller_cursor_requests());
+    const auto cursor = [&](const std::optional<core::SpatialHitResult>& target) {
+        return host.stage_controller_cursor({0.1f, 0.1f}, target);
+    };
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == child.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("move")});
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
+    CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
+    pointer.kind = WorldPointerEventKind::MouseMove;
+    pointer.reference_position = {200, 300};
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{2, 0, 0});
+    REQUIRE(cursor(std::nullopt));
+    CHECK(cursor(std::nullopt)->occurrence == child.occurrence.number());
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(samples.at(child.occurrence).transform.pivot == Vec3{3, 0, 0});
+    REQUIRE(cursor(hit));
+    CHECK(cursor(hit)->occurrence == camera.occurrence.number());
+    CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("crosshair")});
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    pointer.kind = WorldPointerEventKind::MouseDown;
+    pointer.reference_position = {10, 20};
+    CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
+    host.clear_stage_controller_input();
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+    CHECK_FALSE(cursor(hit));
+    pointer.kind = WorldPointerEventKind::MouseUp;
+    CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == false);
+    CHECK_FALSE(samples.at(camera.occurrence).visible);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    CHECK(samples.at(child.occurrence).visible == true);
+    CHECK_FALSE(samples.contains(fault.occurrence));
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        fault.key));
+    tick(0.010);
+    CHECK(samples.at(camera.occurrence).transform.position == Vec3{4, 0, 0});
+    CHECK(samples.at(child.occurrence).transform.position == Vec3{4, 0, 0});
+    const auto& desired = host.running_game()->session().presentation_state().stage_desired_state();
+    REQUIRE(desired.contains(child.key));
+    CHECK(desired.at(child.key).position == Vec3{3, 0, 0});
+    const auto recorded = host.running_game()->session().recorded_controller_batches();
+    REQUIRE(recorded.size() == 1);
+    CHECK(recorded.front().input.key == child.key);
+    CHECK(recorded.front().ordinal == 0);
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_fault" &&
+                     diagnostic.message.find("deliberate controller fault") != std::string::npos;
+          }) == 1);
+    // Restore a clean runtime generation; tick controllers at a different cadence and
+    // replay only the committed typed batch, not the presentation callbacks' writes.
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    REQUIRE(host.submit_runtime_input(core::ResetRuntimeInput{}).accepted());
+    REQUIRE(host.runtime_publication());
+    const auto replay_snapshot = host.runtime_publication()->stages;
+    REQUIRE(replay_snapshot);
+    const auto& replay_nodes = replay_snapshot->stages.front().nodes;
+    const auto replay_child = std::ranges::find_if(
+        replay_nodes, [&](const auto& node) { return node.key.address == child.key.address; });
+    REQUIRE(replay_child != replay_nodes.end());
+    CHECK(replay_child->occurrence != child.occurrence);
+    // A queued live callback must not leak across the mode transition.
+    host.enqueue_runtime_input(recorded.front().input);
+    REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+    REQUIRE(host.running_game()->session().controller_replay_active());
+    tick(0.040);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, true, false, nullptr));
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Right, false, false, nullptr));
+    tick(0.020);
+    CHECK_FALSE(host.running_game()->session().presentation_state().stage_desired_state().contains(
+        replay_child->key));
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    CHECK_FALSE(host.submit_runtime_input(recorded.front().input).accepted());
+    auto replay = recorded.front().replay_input();
+    auto gap = replay;
+    gap.replay_ordinal = 1;
+    CHECK_FALSE(host.submit_runtime_input(gap).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 0);
+    auto replayed = host.submit_runtime_input(replay);
+    for (const auto& diagnostic : replayed.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(replayed.disposition == runtime::RuntimeInputDisposition::Handled);
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()
+              ->session()
+              .presentation_state()
+              .stage_desired_state()
+              .at(replay_child->key)
+              .position == Vec3{3, 0, 0});
+    CHECK_FALSE(host.submit_runtime_input(replay).accepted());
+    auto wrong_lifetime = replay;
+    wrong_lifetime.replay_ordinal = 1;
+    wrong_lifetime.key.address = camera.key.address;
+    CHECK_FALSE(host.submit_runtime_input(wrong_lifetime).accepted());
+    CHECK(host.running_game()->session().controller_replay_position() == 1);
+    CHECK(host.running_game()->session().recorded_controller_batches().empty());
+    REQUIRE(host.submit_runtime_input(core::EndPlaybackInput{}).accepted());
+    CHECK_FALSE(host.running_game()->session().controller_replay_active());
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    tick(0.010);
+    tick(0.010);
+    tick(0.010);
+    CHECK(std::ranges::count_if(host.runtime_diagnostics(), [](const auto& diagnostic) {
+              return diagnostic.code == "stage.controller_frame_mutation";
+          }) == 1);
+    host.clear_stage_controller_input();
+    CHECK(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
+    CHECK(host.stage_controller_samples().empty());
+    CHECK_FALSE(host.has_stage_controller_cursor_requests());
+}
+
+TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")
+{
+    test::RuntimeUiLifecycleFixture fixture;
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    const auto metrics = make_presentation_metrics(make_host_surface_metrics(640, 360, 640, 360),
+                                                   {.reference = {.size = {640, 360}}});
+    REQUIRE(metrics);
+    ui.resize(metrics.value());
+    ui.configure_focused_preview_cursors({.default_cursor = "default",
+                                          .pointer_cursor = "pointer",
+                                          .hotspot_cursor = "pointer",
+                                          .named = {}});
+    const auto inspect = [&] { return ui::rmlui::RuntimeUiFacadeAccess::cursor_inspection(ui); };
+    ui.set_world_hotspot_cursor(std::nullopt, "hotspot");
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{42, std::string("move")});
+    CHECK(inspect().source == "stage-controller");
+    CHECK(inspect().owner == "stage-controller:42");
+    CHECK(inspect().effective == CursorShape::Move);
+    REQUIRE(ui.set_gameplay_cursor("wait"));
+    CHECK(inspect().source == "gameplay-lua");
+    ui.clear_gameplay_cursor();
+    CHECK(inspect().source == "stage-controller");
+    ui.set_stage_controller_cursor(std::nullopt);
+    CHECK(inspect().source == "world-hotspot");
+    ui.set_stage_controller_cursor(core::StageControllerCursorSelection{43, std::string("none")});
+    CHECK(inspect().effective == CursorShape::Hidden);
+    ui.clear_project_cursors();
+    CHECK(inspect().source != "stage-controller");
+}
+
 TEST_CASE("GameHost failed reset and load candidates preserve the live session and Project VM")
 {
     assets::AssetManager assets;

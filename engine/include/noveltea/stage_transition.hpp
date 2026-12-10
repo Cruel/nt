@@ -24,6 +24,12 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> realize_candidate(
         const core::CoordinatedOperationDelivery& delivery, const RealizedStageFrame& target,
         const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    realize_candidate_group(const core::CoordinatedOperationDelivery& primary,
+                            std::span<const core::CoordinatedOperationDelivery> layouts,
+                            const RealizedStageFrame& target,
+                            const core::RuntimePresentationSnapshot& snapshot,
+                            const PublicationAdmission& admit);
     void advance(const core::RuntimeClockUpdate& clocks) override;
     void snap_to_target(core::PresentationOperationRef operation) override;
     void skip_operation(core::PresentationOperationRef operation) override;

@@ -151,6 +151,277 @@ struct SetPropertyDebugInput {
     RuntimeValue value;
     bool operator==(const SetPropertyDebugInput&) const = default;
 };
+// A controller callback's gameplay writes cross the runtime boundary together.
+// A missing owner denotes a Global Property; a missing value denotes unset.
+struct ControllerPropertyCommand {
+    std::optional<PropertyOwnerRef> owner;
+    PropertyId property;
+    std::optional<RuntimeValue> value;
+    bool operator==(const ControllerPropertyCommand&) const = default;
+};
+struct ControllerTransformCommand {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    TransformOverride transform;
+    bool operator==(const ControllerTransformCommand&) const = default;
+};
+struct ControllerMoveInteractable {
+    InteractableInstanceId instance;
+    compiled::InteractableLocation location;
+    bool require_drop = false;
+    std::optional<DropSelection> drop = std::nullopt;
+    bool operator==(const ControllerMoveInteractable&) const = default;
+};
+struct ControllerMoveOffscreen {
+    InteractableInstanceId instance;
+    RoomId room;
+    StageMountSlotId mount;
+    StageNodePath node;
+    std::uint64_t revision;
+    bool operator==(const ControllerMoveOffscreen&) const = default;
+};
+struct ControllerMoveCharacter {
+    CharacterId character;
+    CharacterWorldLocation location;
+    bool operator==(const ControllerMoveCharacter&) const = default;
+};
+struct ControllerMountStage {
+    DesiredMountedStage mount;
+    bool operator==(const ControllerMountStage&) const = default;
+};
+struct ControllerUnmountStage {
+    StageMountKey key;
+    bool operator==(const ControllerUnmountStage&) const = default;
+};
+struct LayoutFadeRequest {
+    std::chrono::milliseconds duration{0};
+    bool skippable = true;
+    bool operator==(const LayoutFadeRequest&) const = default;
+};
+struct ControllerMountLayout {
+    DesiredMountedLayout mount;
+    std::optional<LayoutFadeRequest> entrance = std::nullopt;
+    bool operator==(const ControllerMountLayout&) const = default;
+};
+struct ControllerUnmountLayout {
+    MountedLayoutPresentationKey key;
+    PresentationOwner owner;
+    std::optional<LayoutFadeRequest> exit = std::nullopt;
+    bool operator==(const ControllerUnmountLayout&) const = default;
+};
+struct ControllerReservedLayout {
+    compiled::LayoutSlot slot;
+    std::optional<LayoutId> layout;
+    bool operator==(const ControllerReservedLayout&) const = default;
+};
+struct ControllerSetAudio {
+    DesiredAudioInstance value;
+    bool operator==(const ControllerSetAudio&) const = default;
+};
+struct ControllerRemoveAudio {
+    DesiredAudioInstanceId instance;
+    PresentationOwner owner;
+    bool operator==(const ControllerRemoveAudio&) const = default;
+};
+struct ControllerRemoveAudioPurpose {
+    compiled::AudioPurpose purpose;
+    PresentationOwner owner;
+    bool operator==(const ControllerRemoveAudioPurpose&) const = default;
+};
+struct ArchetypeInstanceConfiguration {
+    ArchetypeId archetype;
+    bool operator==(const ArchetypeInstanceConfiguration&) const = default;
+};
+struct CompiledInstanceConfiguration {
+    GameplayInstanceRef instance;
+    bool operator==(const CompiledInstanceConfiguration&) const = default;
+};
+struct EffectiveInstanceConfiguration {
+    GameplayInstanceRef instance;
+    bool operator==(const EffectiveInstanceConfiguration&) const = default;
+};
+using RuntimeInstanceConfigurationRequest =
+    std::variant<ArchetypeInstanceConfiguration, CompiledInstanceConfiguration,
+                 EffectiveInstanceConfiguration>;
+
+// Narrow reusable matcher for exact live Interactable Instances. Empty fields mean broad matching;
+// populated fields are conjunctive rather than a second recursive boolean expression language.
+struct InteractableMatcher {
+    std::optional<InteractableDefinitionId> definition;
+    std::vector<TraitId> traits;
+    std::vector<InteractablePropertyMatch> properties;
+    std::optional<InteractableInstanceId> instance;
+
+    InteractableMatcher() = default;
+    explicit InteractableMatcher(InteractableDefinitionId definition_id)
+        : definition(std::move(definition_id))
+    {
+    }
+    explicit InteractableMatcher(std::optional<InteractableDefinitionId> definition_id)
+        : definition(std::move(definition_id))
+    {
+    }
+    bool operator==(const InteractableMatcher&) const = default;
+};
+
+struct InteractableQuantityFilter {
+    InteractableMatcher matcher;
+    std::optional<compiled::InteractableLocation> location;
+
+    InteractableQuantityFilter() = default;
+    InteractableQuantityFilter(std::optional<InteractableDefinitionId> definition,
+                               std::optional<compiled::InteractableLocation> target_location)
+        : matcher(std::move(definition)), location(std::move(target_location))
+    {
+    }
+    bool operator==(const InteractableQuantityFilter&) const = default;
+};
+
+struct InteractableQuantityMutation {
+    std::uint64_t quantity = 0;
+    std::vector<InteractableInstanceId> surviving;
+    std::vector<InteractableInstanceId> changed;
+    std::vector<InteractableInstanceId> created;
+    std::vector<InteractableInstanceId> ended;
+    bool operator==(const InteractableQuantityMutation&) const = default;
+};
+
+enum class InteractableRoomPresentationPolicy : std::uint8_t {
+    Resolve,
+    None,
+    Drop
+};
+
+// World operations that return identities or quantity results carry the exact
+// predicted result. Dispatch must reproduce that result before committing.
+struct ControllerCreateCharacter {
+    RuntimeInstanceConfigurationRequest source;
+    CharacterWorldLocation location;
+    bool enabled;
+    bool visible;
+    bool operator==(const ControllerCreateCharacter&) const = default;
+};
+struct ControllerCreateQuantity {
+    InteractableDefinitionId definition;
+    std::uint64_t quantity;
+    compiled::InteractableLocation location;
+    bool enabled;
+    bool visible;
+    InteractableRoomPresentationPolicy presentation;
+    bool operator==(const ControllerCreateQuantity&) const = default;
+};
+struct ControllerSplitQuantity {
+    InteractableInstanceId source;
+    std::uint64_t quantity;
+    bool operator==(const ControllerSplitQuantity&) const = default;
+};
+struct ControllerMergeQuantity {
+    InteractableInstanceId receiver;
+    InteractableInstanceId donor;
+    bool operator==(const ControllerMergeQuantity&) const = default;
+};
+struct ControllerTransferQuantity {
+    std::variant<InteractableInstanceId, InteractableQuantityFilter> source;
+    std::uint64_t quantity;
+    compiled::InteractableLocation location;
+    bool operator==(const ControllerTransferQuantity&) const = default;
+};
+struct ControllerAddQuantity {
+    InteractableDefinitionId definition;
+    std::uint64_t quantity;
+    compiled::InteractableLocation location;
+    bool operator==(const ControllerAddQuantity&) const = default;
+};
+struct ControllerConsumeQuantity {
+    std::variant<InteractableInstanceId, InteractableQuantityFilter> source;
+    std::uint64_t quantity;
+    bool operator==(const ControllerConsumeQuantity&) const = default;
+};
+struct ControllerDestroyInstance {
+    GameplayInstanceRef instance;
+    bool operator==(const ControllerDestroyInstance&) const = default;
+};
+struct ControllerReplaceConfiguration {
+    GameplayInstanceRef instance;
+    RuntimeInstanceConfigurationRequest source;
+    bool operator==(const ControllerReplaceConfiguration&) const = default;
+};
+struct ControllerClearConfiguration {
+    GameplayInstanceRef instance;
+    bool operator==(const ControllerClearConfiguration&) const = default;
+};
+using ControllerWorldOperation =
+    std::variant<ControllerCreateCharacter, ControllerCreateQuantity, ControllerSplitQuantity,
+                 ControllerMergeQuantity, ControllerTransferQuantity, ControllerAddQuantity,
+                 ControllerConsumeQuantity, ControllerDestroyInstance,
+                 ControllerReplaceConfiguration, ControllerClearConfiguration>;
+using ControllerWorldResult =
+    std::variant<std::monostate, CharacterId, InteractableQuantityMutation>;
+struct ControllerWorldCommand {
+    ControllerWorldOperation operation;
+    ControllerWorldResult expected;
+    bool operator==(const ControllerWorldCommand&) const = default;
+};
+
+// Closed state-only vocabulary. External operations require their own admission seam.
+using ControllerStateCommand =
+    std::variant<ControllerMoveInteractable, ControllerMoveOffscreen, ControllerMoveCharacter,
+                 ControllerMountStage, ControllerUnmountStage, ControllerMountLayout,
+                 ControllerUnmountLayout, ControllerReservedLayout, ControllerSetAudio,
+                 ControllerRemoveAudio, ControllerRemoveAudioPurpose, ControllerWorldCommand>;
+struct ControllerNavigate {
+    compiled::RoomExitRef exit;
+    bool operator==(const ControllerNavigate&) const = default;
+};
+struct ControllerStartTransient {
+    std::variant<SceneId, DialogueId> target;
+    bool operator==(const ControllerStartTransient&) const = default;
+};
+struct ControllerCallChild {
+    std::variant<SceneId, DialogueId> target;
+    bool operator==(const ControllerCallChild&) const = default;
+};
+struct ControllerReplaceFlow {
+    FlowTarget target;
+    bool operator==(const ControllerReplaceFlow&) const = default;
+};
+using ControllerTransition = std::variant<ControllerNavigate, ControllerStartTransient,
+                                          ControllerCallChild, ControllerReplaceFlow>;
+struct ControllerAudioCommand {
+    compiled::AudioAction action;
+    compiled::AudioPurpose purpose;
+    std::optional<AssetId> asset;
+    std::chrono::milliseconds fade;
+    double gain;
+    double pan;
+    compiled::AudioCausality causality;
+    compiled::AudioPausePolicy pause_policy;
+    compiled::AudioSkipBehavior skip_behavior;
+    bool operator==(const ControllerAudioCommand&) const = default;
+};
+using ControllerCommand =
+    std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand,
+                 ControllerTransition, MountedCompositionSignal, ControllerAudioCommand>;
+struct ControllerCommandBatchInput {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    std::vector<ControllerCommand> commands;
+    // Only the Replay driver supplies an ordinal. Live callbacks never do.
+    std::optional<std::size_t> replay_ordinal = std::nullopt;
+    bool operator==(const ControllerCommandBatchInput&) const = default;
+};
+struct RecordedControllerBatch {
+    std::size_t ordinal;
+    std::size_t step_index;
+    ControllerCommandBatchInput input;
+    [[nodiscard]] ControllerCommandBatchInput replay_input() const
+    {
+        auto result = input;
+        result.replay_ordinal = ordinal;
+        return result;
+    }
+    bool operator==(const RecordedControllerBatch&) const = default;
+};
 struct LayoutSignalInput {
     PresentationOwner owner;
     MountedLayoutPresentationKey key;
@@ -250,7 +521,7 @@ using RuntimeInputMessage = std::variant<
     ClearLayoutStateInput, DismissLayoutInput, SaveRuntimeInput, LoadRuntimeInput,
     BeginPlaybackInput, EndPlaybackInput, ClearPlaybackInput, UndoPlaybackStepInput,
     ReplayPlaybackInput, CompletePresentationInput, CancelPresentationInput, CompleteAudioInput,
-    CancelAudioInput, AcknowledgeAudioTerminationInput>;
+    CancelAudioInput, AcknowledgeAudioTerminationInput, ControllerCommandBatchInput>;
 
 using PresentationOperation = AuthoredPresentationOperation;
 

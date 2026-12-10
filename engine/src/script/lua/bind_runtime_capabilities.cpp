@@ -3180,9 +3180,13 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     sol::table audio = lua.create_table();
     audio.set_function(
         "_play",
-        [binding](std::string asset_id, std::string purpose_name, sol::optional<sol::table> options,
+        [binding](std::string asset_id, std::string purpose_name, sol::object raw_options,
                   bool await_completion, sol::this_state state) -> MutationResult {
             sol::state_view view(state);
+            const sol::optional<sol::table> options =
+                raw_options.is<sol::table>()
+                    ? sol::optional<sol::table>{raw_options.as<sol::table>()}
+                    : sol::nullopt;
             auto asset = parse_id<core::AssetId>(std::move(asset_id));
             auto purpose = parse_audio_purpose(purpose_name);
             auto* asset_value = asset.value_if();
@@ -3231,9 +3235,13 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
         });
     audio.set_function(
         "_stop",
-        [binding](std::string purpose_name, sol::optional<sol::table> options,
-                  bool await_completion, sol::this_state state) -> MutationResult {
+        [binding](std::string purpose_name, sol::object raw_options, bool await_completion,
+                  sol::this_state state) -> MutationResult {
             sol::state_view view(state);
+            const sol::optional<sol::table> options =
+                raw_options.is<sol::table>()
+                    ? sol::optional<sol::table>{raw_options.as<sol::table>()}
+                    : sol::nullopt;
             auto purpose = parse_audio_purpose(purpose_name);
             const auto* purpose_value = purpose.value_if();
             if (!purpose_value)

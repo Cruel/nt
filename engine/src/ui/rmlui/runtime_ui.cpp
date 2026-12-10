@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -836,6 +837,8 @@ struct RuntimeUI::State {
     std::unordered_map<std::string, host::CursorPresentation> named_cursors;
     std::unordered_map<std::string, CursorImageAssetMetadata> cursor_image_assets;
     std::unordered_map<std::string, CursorImageAssetMetadata> gameplay_cursor_image_assets;
+    std::optional<core::StageControllerCursorSelection> stage_controller_cursor;
+    std::set<core::AssetId> prepared_controller_cursor_images;
     struct PendingCursorImage {
         host::CursorPresentation presentation;
         assets::AssetRequestHandle<assets::TextureAsset> request;
@@ -2120,6 +2123,9 @@ void RuntimeUI::configure_project_cursors(const core::CompiledProject& project)
         return;
 
     m_state->cursor_settings = project.settings().cursors;
+    m_state->stage_controller_cursor.reset();
+    m_state->prepared_controller_cursor_images.clear();
+    m_state->cursor_authority->clear_source(host::CursorRequestSource::StageController);
     m_state->named_cursors.clear();
     m_state->cursor_image_assets.clear();
     m_state->gameplay_cursor_image_assets.clear();
@@ -2159,6 +2165,57 @@ void RuntimeUI::configure_project_cursors(const core::CompiledProject& project)
                                             "'; native fallback will be used."});
         }
         m_state->named_cursors.insert_or_assign(cursor.id, std::move(presentation));
+    }
+
+    // Decode admitted cursor-image sources at package binding, not on pointer motion.
+    // Dynamic hotspot variants reuse the decoded source in the native cursor cache.
+    if (const auto* spatial = project.spatial()) {
+        std::set<core::AssetId> images;
+        bool has_controllers = false;
+        const auto collect = [&](const auto& self,
+                                 const std::vector<core::StageNode>& nodes) -> void {
+            for (const auto& node : nodes) {
+                for (const auto& attachment : node.attachments)
+                    if (const auto* controller =
+                            std::get_if<core::StageControllerAttachment>(&attachment)) {
+                        has_controllers = true;
+                        images.insert(controller->dependencies.assets.begin(),
+                                      controller->dependencies.assets.end());
+                        images.insert(controller->inferred_dependencies.assets.begin(),
+                                      controller->inferred_dependencies.assets.end());
+                    }
+                for (const auto& [_, value] : node.inputs)
+                    if (const auto* asset = std::get_if<core::AssetId>(&value))
+                        images.insert(*asset);
+                self(self, node.children);
+            }
+        };
+        for (const auto& [_, stage] : spatial->stages)
+            collect(collect, stage.nodes);
+        for (const auto& [_, composition] : spatial->compositions) {
+            collect(collect, composition.nodes);
+            for (const auto& [name, input] : composition.contract.inputs)
+                if (const auto* asset = std::get_if<core::AssetId>(&input.default_value))
+                    images.insert(*asset);
+        }
+        if (has_controllers)
+            for (const auto& asset : images) {
+                const auto found = m_state->gameplay_cursor_image_assets.find(asset.text());
+                if (found == m_state->gameplay_cursor_image_assets.end() || !found->second.image ||
+                    !found->second.width || !found->second.height)
+                    continue;
+                const auto& metadata = found->second;
+                host::CustomCursorPresentation image{.id = "asset:" + asset.text(),
+                                                     .logical_path = metadata.logical_path,
+                                                     .width = 0,
+                                                     .height = 0,
+                                                     .hotspot_x = metadata.width / 2,
+                                                     .hotspot_y = metadata.height / 2,
+                                                     .sampling = metadata.sampling,
+                                                     .fit_to_portable_bound = true};
+                if (!m_state->cursor_realizer || m_state->cursor_realizer->prepare(image))
+                    m_state->prepared_controller_cursor_images.insert(asset);
+            }
     }
 
     constexpr host::CursorAuthority::OwnerToken project_default_owner = 1;
@@ -2241,6 +2298,64 @@ void RuntimeUI::clear_world_hotspot_cursor() noexcept
         return;
     m_state->cursor_authority->clear_source(host::CursorRequestSource::WorldHotspot);
     m_state->cursor_authority->resolve();
+}
+
+bool RuntimeUI::controller_cursor_image_ready(const core::AssetId& asset) const noexcept
+{
+    return m_state && m_state->prepared_controller_cursor_images.contains(asset);
+}
+
+void RuntimeUI::set_stage_controller_cursor(
+    std::optional<core::StageControllerCursorSelection> selection)
+{
+    if (!m_state || !m_state->cursor_authority || m_state->stage_controller_cursor == selection)
+        return;
+    m_state->stage_controller_cursor = selection;
+    constexpr auto source = host::CursorRequestSource::StageController;
+    auto& authority = *m_state->cursor_authority;
+    authority.clear_source(source);
+    std::optional<host::CursorPresentation> presentation;
+    if (selection) {
+        if (const auto* name = std::get_if<std::string>(&selection->cursor)) {
+            if (*name == "none")
+                presentation = host::CursorPresentation{.shape = host::CursorShape::Hidden,
+                                                        .custom = std::nullopt};
+            else if (m_state->cursor_settings && (*name == "default" || *name == "pointer")) {
+                const auto& settings = *m_state->cursor_settings;
+                presentation = resolve_cursor_target(
+                    settings, m_state->named_cursors,
+                    *name == "default" ? settings.default_cursor : settings.pointer_cursor,
+                    *name == "default" ? host::CursorShape::Default : host::CursorShape::Pointer);
+            } else if (const auto shape = cursor_shape(*name))
+                presentation = host::CursorPresentation{.shape = *shape, .custom = std::nullopt};
+            else if (const auto found = m_state->named_cursors.find(*name);
+                     found != m_state->named_cursors.end())
+                presentation = found->second;
+        } else if (const auto& image =
+                       std::get<core::StageControllerCursorImage>(selection->cursor);
+                   m_state->prepared_controller_cursor_images.contains(image.asset)) {
+            if (const auto found = m_state->gameplay_cursor_image_assets.find(image.asset.text());
+                found != m_state->gameplay_cursor_image_assets.end()) {
+                const auto& metadata = found->second;
+                presentation = host::CursorPresentation{
+                    .shape = host::CursorShape::Default,
+                    .custom = host::CustomCursorPresentation{.id = "asset:" + image.asset.text(),
+                                                             .logical_path = metadata.logical_path,
+                                                             .width = 0,
+                                                             .height = 0,
+                                                             .hotspot_x = image.hotspot_x,
+                                                             .hotspot_y = image.hotspot_y,
+                                                             .sampling = metadata.sampling,
+                                                             .fit_to_portable_bound = true}};
+            }
+        }
+        if (presentation) {
+            authority.publish(source, selection->occurrence, std::move(*presentation),
+                              "stage-controller:" + std::to_string(selection->occurrence));
+            authority.set_eligible_order(source, {selection->occurrence});
+        }
+    }
+    authority.resolve();
 }
 
 core::Result<void, core::Diagnostics> RuntimeUI::set_gameplay_cursor(std::string name)
@@ -2485,11 +2600,14 @@ void RuntimeUI::clear_project_cursors() noexcept
     if (!m_state)
         return;
     m_state->pending_gameplay_cursor.reset();
+    m_state->stage_controller_cursor.reset();
+    m_state->prepared_controller_cursor_images.clear();
     m_state->pending_layout_cursors.clear();
     m_state->layout_cursor_owners.clear();
     m_state->layout_cursor_retirements.clear();
     if (m_state->cursor_authority) {
         m_state->cursor_authority->clear_source(host::CursorRequestSource::GameplayLua);
+        m_state->cursor_authority->clear_source(host::CursorRequestSource::StageController);
         m_state->cursor_authority->clear_source(host::CursorRequestSource::LayoutLua);
     }
     m_state->cursor_settings.reset();

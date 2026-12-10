@@ -1112,6 +1112,75 @@ TEST_CASE("Project Script Modules cache exports and Bootstrap uses controlled im
     REQUIRE(fixture.runtime.run_project_bootstrap());
 }
 
+TEST_CASE("Stage Controller imports isolate entry and helper closures per occurrence")
+{
+    RuntimeFixture fixture;
+    REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+    auto project = load_script_project_with_modules({
+        {"bootstrap", "return {}"},
+        {"helper", "local n = 0; return { next = function() n = n + 1; return n end }"},
+        {"controller", "local helper = import('helper'); local n = 0; "
+                       "return { tick = function() n = n + 1; assert(helper.next() == n); "
+                       "return n end }"},
+    });
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    auto first = fixture.runtime.create_controller_environment();
+    auto second = fixture.runtime.create_controller_environment();
+    REQUIRE(first);
+    REQUIRE(second);
+    CHECK_FALSE(fixture.runtime.activate_environment(first.value()));
+    auto tick = [&](script::ScriptEnvironmentHandle occurrence, int count) {
+        REQUIRE(fixture.runtime.execute_in_environment(
+            occurrence, "assert(import('controller', 'tick')() == " + std::to_string(count) + ")"));
+    };
+    tick(first.value(), 1);
+    tick(first.value(), 2);
+    tick(second.value(), 1);
+    REQUIRE_FALSE(fixture.runtime.execute_in_environment(first.value(), "error('fault')"));
+    auto quarantined =
+        fixture.runtime.execute_in_environment(first.value(), "import('controller')");
+    REQUIRE_FALSE(quarantined);
+    CHECK(quarantined.error().code == script::ScriptErrorCode::StaleInvocation);
+    fixture.runtime.destroy_environment(first.value());
+    CHECK_FALSE(fixture.runtime.execute_in_environment(first.value(), "import('controller')"));
+    tick(second.value(), 2);
+    auto remounted = fixture.runtime.create_controller_environment();
+    REQUIRE(remounted);
+    tick(remounted.value(), 1);
+    tick(second.value(), 3);
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    CHECK_FALSE(fixture.runtime.execute_in_environment(second.value(), "import('controller')"));
+}
+
+TEST_CASE("Stage Controller execution budget includes helper initialization and resets per call")
+{
+    RuntimeFixture fixture;
+    REQUIRE(fixture.runtime.initialize({&fixture.sources}));
+    auto project = load_script_project_with_modules({
+        {"bootstrap", "return {}"},
+        {"helper", "while true do end; return {}"},
+        {"controller", "return { tick = function() while true do end end }"},
+    });
+    REQUIRE(fixture.runtime.prepare_project_modules(project));
+    auto first = fixture.runtime.create_controller_environment();
+    auto second = fixture.runtime.create_controller_environment();
+    auto healthy = fixture.runtime.create_controller_environment();
+    REQUIRE(first);
+    REQUIRE(second);
+    REQUIRE(healthy);
+    auto failed = fixture.runtime.execute_in_environment(first.value(), "import('helper')");
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().message.find("budget exhausted") != std::string::npos);
+    auto callback = fixture.runtime.execute_in_environment(second.value(),
+                                                           "pcall(import('controller', 'tick'))");
+    REQUIRE_FALSE(callback);
+    CHECK(callback.error().message.find("budget exhausted") != std::string::npos);
+    CHECK_FALSE(fixture.runtime.execute_in_environment(first.value(), "return"));
+    CHECK_FALSE(fixture.runtime.execute_in_environment(second.value(), "return"));
+    REQUIRE(fixture.runtime.execute_in_environment(healthy.value(), "assert(coroutine == nil)"));
+    REQUIRE(fixture.runtime.execute_in_environment(healthy.value(), "assert(2 + 2 == 4)"));
+}
+
 TEST_CASE("Project Script Module imports reject cycles missing modules exports and failed retries")
 {
     RuntimeFixture fixture;

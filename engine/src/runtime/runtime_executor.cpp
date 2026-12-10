@@ -1045,10 +1045,13 @@ void RuntimeExecutor::commit_pending_presentation(bool retain_source) noexcept
 
 void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) noexcept
 {
-    const bool room_navigation = m_pending_presentation_source_state &&
-                                 !m_pending_presentation_source_state->flow_stack().empty() &&
-                                 std::holds_alternative<core::RoomTransitionFrame>(
-                                     m_pending_presentation_source_state->flow_stack().back());
+    const bool room_navigation =
+        m_pending_presentation_source_state &&
+        ((!m_pending_presentation_source_state->flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(
+              m_pending_presentation_source_state->flow_stack().back())) ||
+         (!m_state.flow_stack().empty() &&
+          std::holds_alternative<core::RoomTransitionFrame>(m_state.flow_stack().back())));
     if (m_pending_presentation_source_state) {
         auto preserved_flow =
             preserve_flow_stack ? std::optional{std::move(m_state.m_flow_stack)} : std::nullopt;
@@ -1062,8 +1065,10 @@ void RuntimeExecutor::rollback_pending_presentation(bool preserve_flow_stack) no
     m_room_presentation = std::move(m_pending_presentation_source_room);
     m_room_presentation_locale = std::move(m_pending_presentation_source_locale);
     m_room_presentation_dirty = m_pending_presentation_source_dirty;
-    if (room_navigation)
+    if (room_navigation) {
         m_gateway.clear_transient_state();
+        m_pending_audio_operations.clear();
+    }
     commit_pending_presentation();
 }
 
@@ -1073,8 +1078,11 @@ void RuntimeExecutor::rollback_room_precommit() noexcept
         return;
     m_state = std::move(*m_room_precommit_state);
     m_room_precommit_state.reset();
+    m_controller_room_precommit = false;
+    m_gateway.set_controller_precommit(false);
     m_flow.abort_unpublished_navigation();
     m_gateway.clear_transient_state();
+    m_pending_audio_operations.clear();
 }
 
 core::Result<void, core::Diagnostics>
@@ -1510,10 +1518,18 @@ RuntimeExecutor::consume_layout_signal_wait(const core::LayoutSignalInput& input
 core::Result<bool, core::Diagnostics>
 RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionSignal& signal)
 {
+    return consume_composition_signal_wait(m_project, m_state, signal);
+}
+
+core::Result<bool, core::Diagnostics>
+RuntimeExecutor::consume_composition_signal_wait(const core::CompiledProject& project,
+                                                 core::SessionState& state,
+                                                 const core::MountedCompositionSignal& signal)
+{
     const auto* blocker =
-        m_state.blocker() ? std::get_if<core::InputFlowBlocker>(&*m_state.blocker()) : nullptr;
-    const auto* frame = !m_state.flow_stack().empty()
-                            ? std::get_if<core::SceneFrame>(&m_state.flow_stack().back())
+        state.blocker() ? std::get_if<core::InputFlowBlocker>(&*state.blocker()) : nullptr;
+    const auto* frame = !state.flow_stack().empty()
+                            ? std::get_if<core::SceneFrame>(&state.flow_stack().back())
                             : nullptr;
     if (!blocker || !frame || blocker->owner != frame->frame_id)
         return core::Result<bool, core::Diagnostics>::success(false);
@@ -1525,12 +1541,12 @@ RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionS
             : nullptr;
     if (!target)
         return core::Result<bool, core::Diagnostics>::success(false);
-    auto owner = resolve_scene_presentation_owner(m_state, *frame, target->owner);
+    auto owner = resolve_scene_presentation_owner(state, *frame, target->owner);
     if (!owner)
         return core::Result<bool, core::Diagnostics>::failure(owner.error());
     auto signal_owner = *owner.value_if();
     auto selector = target->target;
-    if (const auto* spatial = m_project.spatial()) {
+    if (const auto* spatial = project.spatial()) {
         if (auto* instance =
                 std::get_if<core::compiled::CompositionSignalInstanceTarget>(&selector)) {
             const auto key =
@@ -1548,7 +1564,10 @@ RuntimeExecutor::consume_composition_signal_wait(const core::MountedCompositionS
     }
     if (!core::matches_composition_signal(signal, signal_owner, selector, target->signal))
         return core::Result<bool, core::Diagnostics>::success(false);
-    auto completed = complete(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
+    RuntimeWorld world(project, state);
+    core::FlowExecutor flow(project, state, world);
+    auto completed =
+        flow.resume_blocker(blocker->owner, core::AnyFlowBlockerHandle{blocker->handle});
     return completed ? core::Result<bool, core::Diagnostics>::success(true)
                      : core::Result<bool, core::Diagnostics>::failure(completed.error());
 }

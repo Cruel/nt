@@ -266,6 +266,14 @@ headless tests therefore remain on the same semantic input/publication seam.
 Recorder begin/end/clear/undo/replay are typed session inputs. Replayed steps therefore exercise the
 same runtime state machine as live actions.
 
+Native controller recording additionally exposes the accepted `RecordedControllerBatch` stream at
+`RuntimeSession::recorded_controller_batches()`. Pending and rejected controller batches do not
+appear in the stream. Native drivers retain the stream across a fresh session reset, enter Replay,
+and submit the indexed batch inputs at the corresponding semantic boundaries. Presentation frame
+callbacks cannot resubmit ambient writes while Replay is active. The native stream has not yet
+been added to the saved authoring test format or editor recorder export; those tools cannot
+currently capture and replay these transactions automatically.
+
 ## Presentation Boundary
 
 `RuntimeUI` consumes typed publications/events and emits typed inputs through a host-provided

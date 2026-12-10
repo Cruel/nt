@@ -1,0 +1,89 @@
+#pragma once
+
+#include "host/stage_controller_clock.hpp"
+
+#include "noveltea/script/script_runtime.hpp"
+#include "noveltea/script/stage_controller_context.hpp"
+#include "noveltea/world_presentation.hpp"
+
+namespace noveltea::host {
+
+struct StageControllerFrameResult {
+    std::vector<core::ControllerCommandBatchInput> batches;
+    core::Diagnostics diagnostics;
+    bool consumed = false;
+};
+
+// Presentation-owned VM. Never bootstraps Project gameplay hooks or shares
+// the RmlUi global environment. Lifetime follows committed occurrences.
+class StageControllerHost final {
+public:
+    [[nodiscard]] core::Result<void, script::ScriptError>
+    initialize(const core::CompiledProject& project, const runtime::ScriptSourcePort& sources,
+               std::function<void(const script::ScriptDebugMessage&)> sink = {},
+               std::function<bool(const core::AssetId&)> cursor_image_ready = {});
+    void reset() noexcept;
+    [[nodiscard]] StageControllerFrameResult advance(const core::StageSnapshot& snapshot,
+                                                     const core::RuntimeClockUpdate& clock,
+                                                     const runtime::RuntimeCapabilityIssuer& issuer,
+                                                     const core::StageEvaluationSamples& base,
+                                                     bool read_only = false);
+    [[nodiscard]] const script::ControllerSamples& samples() const noexcept { return m_samples; }
+    [[nodiscard]] bool has_cursor_requests() const noexcept;
+    [[nodiscard]] std::optional<core::StageControllerCursorSelection>
+    cursor(const core::StageSnapshot& snapshot, Vec2 normalized_pointer,
+           const std::optional<core::SpatialHitResult>& hit) const;
+    [[nodiscard]] StageControllerFrameResult
+    route_key(const core::StageSnapshot& snapshot, core::StageControllerKey key, bool down,
+              bool gameplay_paused, const runtime::RuntimeCapabilityIssuer& issuer,
+              const core::StageEvaluationSamples& base, bool read_only = false);
+    void update_pointer(const core::StageSnapshot& snapshot, std::optional<Vec2> pointer,
+                        bool gameplay_paused);
+    [[nodiscard]] StageControllerFrameResult
+    route_pointer(const core::StageSnapshot& snapshot, const WorldPointerEvent& event,
+                  const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
+                  const runtime::RuntimeCapabilityIssuer& issuer,
+                  const core::StageEvaluationSamples& base, bool read_only = false);
+    void clear_input(bool gameplay_only = false) noexcept;
+    void set_locale(std::string_view locale);
+    // Borrowed only for the duration of a single host advance or input dispatch.
+    void set_motion_sample(const core::StageMotionNodeSamples* samples) noexcept
+    {
+        m_motion_samples = samples;
+    }
+
+private:
+    struct Occurrence {
+        core::StageControllerAttachment attachment;
+        script::ScriptEnvironmentHandle environment;
+        std::shared_ptr<script::StageControllerContext> context;
+        StageControllerClock clock;
+        bool faulted = false;
+        bool mounted = false;
+        bool mutated_last_frame = false;
+        bool mutation_warning = false;
+    };
+    [[nodiscard]] std::optional<bool>
+    invoke(Occurrence& occurrence, const core::MountedStageNode& node,
+           const core::StageSnapshot& snapshot, const core::StageEvaluationSamples& samples,
+           const runtime::RuntimeCapabilityIssuer& issuer, bool read_only,
+           std::string_view callback, std::string_view args, StageControllerFrameResult& result);
+    void rebuild_samples(const core::StageSnapshot& snapshot);
+    struct PointerCapture {
+        core::StageOccurrenceId owner;
+        core::StageOccurrenceId target;
+        core::InputRegionId region;
+        std::uint64_t pointer_id;
+        bool touch;
+        bool primary;
+    };
+    std::optional<PointerCapture> m_capture;
+    script::ScriptRuntime m_scripts;
+    const core::CompiledProject* m_project = nullptr;
+    const core::StageMotionNodeSamples* m_motion_samples = nullptr;
+    std::map<core::StageOccurrenceId, Occurrence> m_occurrences;
+    script::ControllerSamples m_samples;
+    std::function<bool(const core::AssetId&)> m_cursor_image_ready;
+};
+
+} // namespace noveltea::host
