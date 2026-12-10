@@ -2088,12 +2088,14 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                 end
             end,
             on_pointer_down = function(ctx, event)
-                assert(event.region == 'child' and event.primary and event.x == 10)
+                assert(event.region == 'child' and event.primary and event.x == 10.125)
+                assert(event.y == 20.375)
                 assert(root:set_pivot(1, 0, 0))
                 return true
             end,
             on_pointer_move = function(ctx, event)
-                assert(event.region == 'child' and event.x == 200)
+                assert(event.region == 'child' and event.x == 200.125)
+                assert(math.abs(event.y - 0.12345678) < 0.00000001)
                 assert(root:set_pivot(2, 0, 0))
                 return false
             end,
@@ -2206,7 +2208,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
                                      std::nullopt,
                                      std::nullopt};
     WorldPointerEvent pointer{.kind = WorldPointerEventKind::MouseDown,
-                              .reference_position = {10, 20},
+                              .reference_position = {10.125f, 20.375f},
                               .primary = true,
                               .admitted = true};
     host.update_stage_controller_pointer(Vec2{10, 20}, false);
@@ -2221,7 +2223,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{1, 0, 0});
     CHECK_FALSE(samples.at(camera.occurrence).transform.pivot);
     pointer.kind = WorldPointerEventKind::MouseMove;
-    pointer.reference_position = {200, 300};
+    pointer.reference_position = {200.125f, 0.12345678f};
     CHECK(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     CHECK(samples.at(child.occurrence).transform.pivot == Vec3{2, 0, 0});
     REQUIRE(cursor(std::nullopt));
@@ -2234,7 +2236,7 @@ TEST_CASE("GameHost ticks isolated mounted Stage Controllers and quarantines onl
     CHECK(cursor(hit)->cursor == core::StageControllerCursor{std::string("crosshair")});
     CHECK_FALSE(host.route_stage_controller_pointer(pointer, std::nullopt, false, nullptr));
     pointer.kind = WorldPointerEventKind::MouseDown;
-    pointer.reference_position = {10, 20};
+    pointer.reference_position = {10.125f, 20.375f};
     CHECK(host.route_stage_controller_pointer(pointer, hit, false, nullptr));
     host.clear_stage_controller_input();
     CHECK_FALSE(host.has_stage_controller_cursor_requests());
