@@ -296,6 +296,8 @@ Result<bool, Diagnostics> TypedFilesystemSaveSlotStore::has_slot(TypedSaveSlotId
 {
     std::error_code error;
     const bool exists = std::filesystem::is_regular_file(slot_path(slot), error);
+    if (error == std::errc::no_such_file_or_directory)
+        return Result<bool, Diagnostics>::success(false);
     if (error)
         return Result<bool, Diagnostics>::failure(
             slot_error("save_slot.stat_failed", "Could not inspect save slot: " + error.message()));
@@ -344,7 +346,10 @@ Result<void, Diagnostics> TypedFilesystemSaveSlotStore::write_slot(TypedSaveSlot
         TypedSaveSlotCheckpoint{std::string(bytes), std::nullopt, std::nullopt});
     if (!encoded)
         return Result<void, Diagnostics>::failure(std::move(encoded).error());
-    return write_file_atomically(m_root, slot_path(slot), *encoded.value_if());
+    auto result = write_file_atomically(m_root, slot_path(slot), *encoded.value_if());
+    if (result && m_on_write)
+        m_on_write();
+    return result;
 }
 
 Result<void, Diagnostics>
@@ -354,7 +359,10 @@ TypedFilesystemSaveSlotStore::write_checkpoint(TypedSaveSlotId slot,
     auto encoded = encode_checkpoint_bundle(checkpoint);
     if (!encoded)
         return Result<void, Diagnostics>::failure(std::move(encoded).error());
-    return write_file_atomically(m_root, slot_path(slot), *encoded.value_if());
+    auto result = write_file_atomically(m_root, slot_path(slot), *encoded.value_if());
+    if (result && m_on_write)
+        m_on_write();
+    return result;
 }
 
 Result<void, Diagnostics> TypedFilesystemSaveSlotStore::delete_slot(TypedSaveSlotId slot)
@@ -367,6 +375,8 @@ Result<void, Diagnostics> TypedFilesystemSaveSlotStore::delete_slot(TypedSaveSlo
     if (!removed)
         return Result<void, Diagnostics>::failure(
             slot_error("save_slot.missing", "Save slot does not exist."));
+    if (m_on_write)
+        m_on_write();
     return Result<void, Diagnostics>::success();
 }
 

@@ -30,6 +30,7 @@ Use this entrypoint before changing runtime state, playback, Lua scripting, runt
   transaction, command/request, semantic capability, Lua-adapter, checkpoint-integration, and
   coherent-publication architecture that runtime implementation work must follow.
 - `docs/runtime/STATE_AND_PLAYBACK.md` describes runtime input/output contracts, save policy, diagnostics, recorded playback, and remaining work.
+- `docs/runtime/PLAYER_PROFILES.md` describes the independent player profile persistence contracts and repository boundary.
 - `docs/runtime/FEATURE_LAB_PERFORMANCE_DIAGNOSIS.md` records the Lab menu's prediction-requirement
   hotspot, actual WSL GPU identity, and the cache fix's measured verification.
 - `docs/runtime/LUA_RUNTIME.md` describes Lua runtime direction and command API.

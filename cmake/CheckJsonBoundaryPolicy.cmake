@@ -86,6 +86,7 @@ set(approved_source_paths
     "engine/src/core/editor_runtime_protocol.cpp"
     "engine/src/core/package_export.cpp"
     "engine/src/core/player_bootstrap.cpp"
+    "engine/src/core/player_profile_codec.cpp"
     "engine/src/core/rich_text_codec.cpp"
     "engine/src/core/runtime_user_settings_codec.cpp"
     "engine/src/core/save_state_codec.cpp"

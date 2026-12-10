@@ -41,6 +41,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/presentation_contracts.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
+    engine/include/noveltea/core/player_profile.hpp
     engine/include/noveltea/core/property_resolver.hpp
     engine/include/noveltea/core/result.hpp
     engine/include/noveltea/core/rich_text.hpp
@@ -65,6 +66,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/text_content.hpp
     engine/include/noveltea/core/typography.hpp
     engine/include/noveltea/core/typed_save_slot_id.hpp
+    engine/include/noveltea/core/utf8_validation.hpp
     engine/include/noveltea/core/wait.hpp
     engine/include/noveltea/math/geometry.hpp
     engine/include/noveltea/render/material.hpp
@@ -82,6 +84,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/motion_track.cpp
     engine/src/core/reactive_driver.cpp
     engine/src/core/property_resolver.cpp
+    engine/src/core/player_profile.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/runtime_user_settings.cpp
     engine/src/core/save_state.cpp
@@ -109,8 +112,10 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/include/noveltea/core/package_export.hpp
     engine/include/noveltea/core/shader_binary_integrity.hpp
     engine/include/noveltea/core/player_bootstrap.hpp
+    engine/include/noveltea/core/player_profile_codec.hpp
     engine/include/noveltea/core/rich_text_codec.hpp
     engine/include/noveltea/core/runtime_user_settings_codec.hpp
+    engine/include/noveltea/core/runtime_user_settings_text_codec.hpp
     engine/include/noveltea/core/save_state_codec.hpp
     engine/include/noveltea/core/save_state_text_codec.hpp
     engine/include/noveltea/render/material_codec.hpp
@@ -135,6 +140,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/editor_protocol.cpp
     engine/src/core/package_export.cpp
     engine/src/core/player_bootstrap.cpp
+    engine/src/core/player_profile_codec.cpp
     engine/src/core/rich_text_codec.cpp
     engine/src/core/runtime_user_settings_codec.cpp
     engine/src/core/save_state_codec.cpp
@@ -157,6 +163,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/core/runtime_shell_contracts.hpp
     engine/include/noveltea/core/shared_evaluator.hpp
     engine/include/noveltea/core/typed_save_slot_store.hpp
+    engine/include/noveltea/core/player_profile_storage.hpp
+    engine/include/noveltea/core/player_profile_repository.hpp
     engine/include/noveltea/runtime/running_game.hpp
     engine/include/noveltea/runtime/flow_prediction.hpp
     engine/include/noveltea/runtime/runtime_capabilities.hpp
@@ -181,6 +189,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/session_restore.cpp
     engine/src/runtime/shared_evaluator.cpp
     engine/src/runtime/typed_save_slot_store.cpp
+    engine/src/runtime/player_profile_storage.cpp
+    engine/src/runtime/player_profile_repository.cpp
     engine/src/runtime/running_game.cpp
     engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp

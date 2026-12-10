@@ -160,6 +160,7 @@ set(NOVELTEA_CONTENT_TEST_SOURCES
     core/compiled_project_wire_tests.cpp
     core/json_access_tests.cpp
     core/player_bootstrap_tests.cpp
+    core/player_profile_tests.cpp
     core/package_export_storage_tests.cpp
     core/rich_text_tests.cpp
     core/runtime_user_settings_tests.cpp
@@ -194,6 +195,7 @@ endif()
 catch_discover_tests(noveltea_content_tests)
 
 add_executable(noveltea_runtime_tests
+    core/player_profile_repository_tests.cpp
     core/gameplay_pause_tests.cpp
     core/runtime_clock_tests.cpp
     core/session_state_tests.cpp
