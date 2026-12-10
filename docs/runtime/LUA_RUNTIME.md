@@ -344,6 +344,9 @@ The current capability surface includes:
 - `audio.set_loop`, `audio.set_music`, `audio.clear_loop`, `audio.clear_purpose`, and `audio.state` for
   scoped reconstructible desired audio;
 - `noveltea.text_log.append` and `noveltea.text_log.clear`.
+- `noveltea.rollback.block()` clears earlier rollback and rollforward history at the
+  next admitted Gameplay Lua transaction. It is not admitted by read-only Hydration,
+  expression, Shell, or Stage Controller capability profiles.
 
 Mutation functions return `ok, error`. Query functions return `value, error`; a legitimate absent
 value is represented by `nil, nil`. Stable project IDs are used instead of file paths, resource

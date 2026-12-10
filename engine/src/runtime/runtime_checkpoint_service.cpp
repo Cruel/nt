@@ -161,7 +161,9 @@ void RuntimeRollbackHistory::clear() noexcept
 RuntimeCheckpointService::RuntimeCheckpointService(const core::CompiledProject& project,
                                                    core::TypedSaveSlotStore& saves) noexcept
     : m_project(project), m_saves(saves),
-      m_readiness{core::CheckpointReadinessRevision::from_number(1), {}}
+      m_readiness{core::CheckpointReadinessRevision::from_number(1), {}},
+      m_rollback_history({.max_steps = project.settings().rollback.max_steps,
+                          .memory_budget_bytes = project.settings().rollback.memory_budget_bytes})
 {
 }
 
@@ -239,6 +241,8 @@ void RuntimeCheckpointService::adopt_rollback_history(RuntimeRollbackHistory his
 {
     m_rollback_history = std::move(history);
     m_last_rollback_boundary = rollback_boundary(session);
+    m_rollback_room_sequence = session.room_entry_sequence();
+    m_rollback_activity_active = false;
 }
 
 core::Result<void, core::Diagnostics> RuntimeCheckpointService::record_structural_mutation()
@@ -350,7 +354,24 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
     const auto reconstructibility = validate_reconstructibility(facts);
     add_issue(issues, core::CheckpointReadinessReason::ReconstructibleStateInvalid,
               reconstructibility);
-    if (facts.rollback_capture_enabled && !rollback_boundary(session)) {
+    const auto& policy = m_project.settings().rollback;
+    const bool capture_enabled = facts.rollback_capture_enabled && policy.enabled;
+    // Observe committed Room/Activity crossings, not an asset-admission candidate
+    // that may still roll back to its source presentation and gameplay state.
+    if (capture_enabled && facts.presentation_acknowledgements_settled) {
+        const auto room_sequence = session.room_entry_sequence();
+        const bool activity_active =
+            session.blocker() &&
+            std::holds_alternative<core::StageActivityFlowBlocker>(*session.blocker());
+        if ((!policy.allow_across_room_transitions && m_rollback_room_sequence &&
+             *m_rollback_room_sequence != room_sequence) ||
+            (!policy.allow_across_stage_activities && activity_active &&
+             !m_rollback_activity_active))
+            block_rollback();
+        m_rollback_room_sequence = room_sequence;
+        m_rollback_activity_active = activity_active;
+    }
+    if (capture_enabled && !rollback_boundary(session)) {
         if (mutations.structural)
             m_rollback_history.depart();
         m_last_rollback_boundary.reset();
@@ -376,8 +397,7 @@ RuntimeCheckpointService::settle(const core::SessionState& session,
     fulfill_deferred_autosave();
     if (!captured)
         return captured;
-    if (facts.rollback_capture_enabled && m_latest_checkpoint &&
-        (structural_newer || !m_last_rollback_boundary))
+    if (capture_enabled && m_latest_checkpoint && (structural_newer || !m_last_rollback_boundary))
         capture_rollback(session);
     return core::Result<void, core::Diagnostics>::success();
 }
@@ -470,6 +490,8 @@ void RuntimeCheckpointService::commit_loaded_checkpoint(
 {
     m_rollback_history.clear();
     m_last_rollback_boundary.reset();
+    m_rollback_room_sequence.reset();
+    m_rollback_activity_active = false;
     m_rollback_diagnostics.clear();
     m_generations = {};
     m_latest_checkpoint = std::move(checkpoint);
@@ -485,6 +507,8 @@ void RuntimeCheckpointService::reset() noexcept
 {
     m_rollback_history.clear();
     m_last_rollback_boundary.reset();
+    m_rollback_room_sequence.reset();
+    m_rollback_activity_active = false;
     m_rollback_diagnostics.clear();
     m_generations = {};
     m_readiness = {core::CheckpointReadinessRevision::from_number(1), {}};

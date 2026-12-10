@@ -530,6 +530,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> save(core::TypedSaveSlotId slot) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> load(core::TypedSaveSlotId slot) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> autosave() const;
+    [[nodiscard]] core::Result<void, core::Diagnostics> block_rollback() const;
 
 private:
     friend class RuntimeCapabilityIssuer;

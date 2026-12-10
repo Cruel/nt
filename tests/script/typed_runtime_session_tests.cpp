@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
@@ -3660,6 +3661,116 @@ TEST_CASE("rollback captures dialogue waits once and hydrates a private timeline
     CHECK_FALSE(candidate_history.find(2));
     CHECK(candidate_history.find(3));
     CHECK(history.find(2));
+}
+
+TEST_CASE("disabled rollback does not disable the quicksave slot", "[rollback]")
+{
+    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
+        document["settings"]["rollback"] = {{"enabled", false}};
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    CHECK_FALSE(history.find(1));
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{core::TypedSaveSlotId::quicksave()})
+                .diagnostics.empty());
+    REQUIRE(fixture.saves.has_slot(core::TypedSaveSlotId::quicksave()).value());
+    commit_load_candidate(fixture, core::TypedSaveSlotId::quicksave());
+    CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().find(1));
+}
+
+TEST_CASE("Gameplay Lua rollback barrier clears history at the next settled wait", "[rollback]")
+{
+    Fixture fixture("dialogue-program.json", {}, [](nlohmann::json& document) {
+        for (auto& dialogue : document["definitions"]["dialogues"]) {
+            if (dialogue["id"] != "intro")
+                continue;
+            auto& segments = dialogue["program"]["blocks"][0]["segments"];
+            segments[0]["effects"].push_back({{"id", "rollback-barrier"},
+                                              {"kind", "run-lua"},
+                                              {"source", "assert(noveltea.rollback.block())"}});
+            segments[1]["condition"] = {{"kind", "always"}};
+            segments[1]["effects"] = nlohmann::json::array();
+        }
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    const auto& history = fixture.session->checkpoint_service().rollback_history();
+    REQUIRE(history.find(1));
+    REQUIRE(dispatch_settled(*fixture.session, core::ContinueInput{}).diagnostics.empty());
+    REQUIRE(history.find(2));
+    CHECK_FALSE(history.find(1));
+    CHECK(history.backward_depth() == 0);
+}
+
+TEST_CASE("rollback room policy retains only the destination when crossing is prohibited",
+          "[rollback]")
+{
+    for (const bool allow : {true, false}) {
+        CAPTURE(allow);
+        Fixture fixture("comprehensive.json", {}, [allow](nlohmann::json& document) {
+            document["settings"]["rollback"] = {{"allowAcrossRoomTransitions", allow}};
+        });
+        REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        REQUIRE(history.find(1));
+        REQUIRE(
+            dispatch_settled(*fixture.session,
+                             core::NavigateRoomInput{make_id<core::RoomExitIdTag>("north-exit")})
+                .diagnostics.empty());
+        REQUIRE(history.find(2));
+        CHECK(static_cast<bool>(history.find(1)) == allow);
+        CHECK(history.backward_depth() == (allow ? 1 : 0));
+    }
+}
+
+TEST_CASE("rollback choice policy clears history on accepted choice only", "[rollback]")
+{
+    for (const bool allow : {true, false}) {
+        CAPTURE(allow);
+        Fixture fixture("dialogue-program.json", {}, [allow](nlohmann::json& document) {
+            document["settings"]["rollback"] = {{"allowAcrossChoices", allow}};
+            for (auto& dialogue : document["definitions"]["dialogues"]) {
+                if (dialogue["id"] != "intro")
+                    continue;
+                auto& program = dialogue["program"];
+                program["entryBlockId"] = "choice";
+                program["edges"] = nlohmann::json::array(
+                    {{{"id", "pick"},
+                      {"kind", "choice"},
+                      {"fromBlockId", "choice"},
+                      {"toBlockId", "final"},
+                      {"autosaveSafePoint", false},
+                      {"condition", {{"kind", "always"}}},
+                      {"effects", nlohmann::json::array()},
+                      {"logged", false},
+                      {"label",
+                       {{"markup", "plain"},
+                        {"source", {{"kind", "inline"}, {"text", "Pick"}}}}}}});
+                auto& blocks = program["blocks"];
+                for (auto it = blocks.begin(); it != blocks.end();) {
+                    if ((*it)["id"] != "choice" && (*it)["id"] != "final")
+                        it = blocks.erase(it);
+                    else
+                        ++it;
+                }
+                dialogue["completion"] = {{"kind", "end"}};
+            }
+            document["flowPrediction"] = nullptr;
+        });
+        REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        REQUIRE(history.find(1));
+        const auto rejected = fixture.session->dispatch(
+            core::SelectDialogueChoiceInput{make_id<core::DialogueEdgeIdTag>("invalid")});
+        CHECK(rejected.disposition != runtime::RuntimeInputDisposition::Handled);
+        REQUIRE(history.find(1));
+        REQUIRE(dispatch_settled(
+                    *fixture.session,
+                    core::SelectDialogueChoiceInput{make_id<core::DialogueEdgeIdTag>("pick")})
+                    .diagnostics.empty());
+        REQUIRE(history.find(2));
+        CHECK(static_cast<bool>(history.find(1)) == allow);
+        CHECK(history.backward_depth() == (allow ? 1 : 0));
+    }
 }
 
 TEST_CASE("quicksave writes a retained checkpoint and loads it independently", "[rollback]")
@@ -8365,7 +8476,10 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
 TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed mock outcomes",
           "[stage-activity]")
 {
-    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+    const bool allow_rollback = GENERATE(true, false);
+    CAPTURE(allow_rollback);
+    Fixture fixture("scene-program.json", {}, [allow_rollback](nlohmann::json& document) {
+        document["settings"]["rollback"] = {{"allowAcrossStageActivities", allow_rollback}};
         document["resources"]["scripts"].push_back(
             {{"id", "activity-controller"},
              {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
@@ -8415,6 +8529,8 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     REQUIRE(state.blocker());
     const auto* activity = std::get_if<core::StageActivityFlowBlocker>(&*state.blocker());
     REQUIRE(activity);
+    CHECK(static_cast<bool>(fixture.session->checkpoint_service().rollback_history().find(1)) ==
+          allow_rollback);
     CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().find(2));
     CHECK_FALSE(fixture.session->prepare_rollback_candidate(1, fixture.script_port,
                                                             fixture.presentation, fixture.saves));
@@ -8507,7 +8623,7 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
     CHECK(fixture.session->gateway().global_property(count).value() ==
           core::RuntimeValue{std::int64_t{9}});
     const auto post_exit = fixture.session->checkpoint_service().latest_checkpoint()->encoded_save;
-    {
+    if (allow_rollback) {
         ScriptRuntime candidate_runtime;
         REQUIRE(candidate_runtime.initialize({&fixture.sources}));
         prepare_project_scripts(candidate_runtime, fixture.project);
@@ -8530,6 +8646,8 @@ TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed moc
             *candidate.value()->presentation_state().blocker()));
         CHECK(fixture.session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{9}});
+    } else {
+        CHECK_FALSE(fixture.session->checkpoint_service().rollback_history().backward_target(1));
     }
     auto stale = fixture.session->dispatch(
         core::CompleteStageActivityInput{activity_session,

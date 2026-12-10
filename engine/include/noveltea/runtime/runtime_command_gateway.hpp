@@ -373,6 +373,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> autosave();
 
     void request_autosave_safe_point();
+    void request_rollback_barrier() noexcept
+    {
+        m_mutations.record(MutationImpact::RollbackBarrier);
+    }
 
     [[nodiscard]] DeferredRuntimeCommandQueue& command_queue() noexcept { return m_commands; }
     [[nodiscard]] const DeferredRuntimeCommandQueue& command_queue() const noexcept

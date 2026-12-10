@@ -38,6 +38,35 @@ function addAssets(project: ReturnType<typeof createAuthoringProject>) {
 }
 
 describe('authoring project settings', () => {
+  it('accepts sparse rollback settings and enforces positive engine-capped limits', () => {
+    const project = createAuthoringProject();
+    const rollback = {
+      enabled: false,
+      maxSteps: 25,
+      memoryBudgetBytes: 1024 * 1024,
+      allowAcrossChoices: false,
+      allowAcrossRoomTransitions: false,
+      allowAcrossStageActivities: false,
+    };
+    project.settings.rollback = rollback;
+    expect(projectSettingsFromProject(project).rollback).toEqual(rollback);
+    expect(typedProjectSettingsSchema.safeParse({ rollback: { enabled: false } }).success).toBe(
+      true,
+    );
+    for (const invalid of [
+      { maxSteps: 0 },
+      { maxSteps: 1001 },
+      { maxSteps: 1.5 },
+      { memoryBudgetBytes: 0 },
+      { memoryBudgetBytes: 256 * 1024 * 1024 + 1 },
+      { enabled: 'false' },
+      { allowAcrossChoices: 1 },
+      { unknown: true },
+    ]) {
+      expect(typedProjectSettingsSchema.safeParse({ rollback: invalid }).success).toBe(false);
+    }
+  });
+
   it('authors safe Project-wide notice references without inferring Asset licenses', () => {
     const project = createAuthoringProject();
     expect(projectSettingsFromProject(project).distributionNotices).toEqual([]);

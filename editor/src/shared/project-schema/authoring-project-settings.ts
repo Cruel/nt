@@ -266,9 +266,26 @@ export function effectiveProjectAccessibilityScale(
   return Math.min(policy.maximum, Math.max(policy.minimum, requestedValue));
 }
 
+export const rollbackSettingsSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    maxSteps: z.number().int().positive().max(1000).optional(),
+    memoryBudgetBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(256 * 1024 * 1024)
+      .optional(),
+    allowAcrossChoices: z.boolean().optional(),
+    allowAcrossRoomTransitions: z.boolean().optional(),
+    allowAcrossStageActivities: z.boolean().optional(),
+  })
+  .strict();
+
 export const typedProjectSettingsSchema = z
   .object({
     dialogueLineMetaShape: layoutStateShapeSchema.optional(),
+    rollback: rollbackSettingsSchema.optional(),
     distributionNotices: z
       .array(
         z
@@ -813,13 +830,17 @@ export function validateTypedProjectSettings(
   const settings = parsed.success
     ? projectSettingsFromProject(project)
     : projectSettingsForEditing(project);
-  if (settings.dialogueLineMetaShape &&
-      (settings.dialogueLineMetaShape.type !== 'object' || settings.dialogueLineMetaShape.nullable)) {
-    diagnostics.push(diagnostic(
-      'dialogue.meta.shape',
-      '/settings/dialogueLineMetaShape',
-      'Dialogue Line Meta Shape must be a non-nullable object shape.',
-    ));
+  if (
+    settings.dialogueLineMetaShape &&
+    (settings.dialogueLineMetaShape.type !== 'object' || settings.dialogueLineMetaShape.nullable)
+  ) {
+    diagnostics.push(
+      diagnostic(
+        'dialogue.meta.shape',
+        '/settings/dialogueLineMetaShape',
+        'Dialogue Line Meta Shape must be a non-nullable object shape.',
+      ),
+    );
   }
   validateDisplayAndAccessibilitySettings(settings, diagnostics);
   validateCursorSettings(project, settings, diagnostics);

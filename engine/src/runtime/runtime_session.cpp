@@ -618,7 +618,8 @@ core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
         .presentation_revision = m_current_publication
                                      ? std::optional{m_current_publication->presentation.revision}
                                      : std::nullopt,
-        .rollback_capture_enabled = m_running && capture_rollback,
+        .rollback_capture_enabled =
+            m_running && capture_rollback && m_runtime_budget.capture_rollback,
     };
     const RuntimeTransactionMutations mutations{
         .structural =
@@ -2826,6 +2827,8 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         m_kernel->rollback_pending_presentation();
     const bool accepted = result.disposition == RuntimeInputDisposition::Handled &&
                           !has_blocking_diagnostic(result.diagnostics);
+    if (accepted && m_transaction_impacts.contains(MutationImpact::RollbackBarrier))
+        m_checkpoint_service.block_rollback();
     if (accepted && m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) &&
         is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input) &&
         !std::holds_alternative<core::AdvanceDialogueRevealInput>(input))
@@ -3209,6 +3212,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!chosen)
                             result.diagnostics = std::move(chosen).error();
                         else {
+                            if (!m_project.settings().rollback.allow_across_choices)
+                                m_transaction_impacts.record(MutationImpact::RollbackBarrier);
                             if (seen)
                                 m_profile.credit_seen(std::move(*seen));
                             result.diagnostics = run_kernel(result.events, result.observations);
@@ -3237,6 +3242,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         if (!chosen)
                             result.diagnostics = std::move(chosen).error();
                         else {
+                            if (!m_project.settings().rollback.allow_across_choices)
+                                m_transaction_impacts.record(MutationImpact::RollbackBarrier);
                             if (seen)
                                 m_profile.credit_seen(std::move(*seen));
                             result.diagnostics = run_kernel(result.events, result.observations);

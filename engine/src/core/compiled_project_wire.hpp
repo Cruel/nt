@@ -212,6 +212,7 @@ struct RuntimeSettings {
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
     std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
+    compiled::RollbackSettings rollback = {};
 };
 
 struct SharedProject {

@@ -3501,6 +3501,14 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         }));
     });
     noveltea["text_log"] = text_log;
+    sol::table rollback = lua.create_table();
+    rollback.set_function("block", [binding](sol::this_state state) {
+        return mutation(sol::state_view(state),
+                        with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.block_rollback();
+                        }));
+    });
+    noveltea["rollback"] = rollback;
 
     sol::table game = lua["Game"].get_or_create<sol::table>();
     game.set_function("pause", [binding](sol::this_state state) {
@@ -3544,6 +3552,7 @@ void clear_runtime_capabilities(lua_State* state)
     noveltea["stages"] = sol::lua_nil;
     noveltea["presentation"] = sol::lua_nil;
     noveltea["text_log"] = sol::lua_nil;
+    noveltea["rollback"] = sol::lua_nil;
     lua["audio"] = sol::lua_nil;
     sol::table math = lua["math"].get_or_create<sol::table>();
     math["random"] = sol::lua_nil;

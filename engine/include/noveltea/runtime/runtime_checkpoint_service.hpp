@@ -161,6 +161,11 @@ public:
     void settle_candidate_writes(bool admitted);
     void adopt_rollback_history(RuntimeRollbackHistory history, const core::SessionState& session);
     void diverge_rollback() noexcept { m_rollback_history.depart(); }
+    void block_rollback() noexcept
+    {
+        m_rollback_history.clear();
+        m_last_rollback_boundary.reset();
+    }
     [[nodiscard]] core::Diagnostics take_rollback_diagnostics()
     {
         return std::exchange(m_rollback_diagnostics, {});
@@ -219,6 +224,8 @@ private:
     bool m_candidate_writes_deferred = false;
     RuntimeRollbackHistory m_rollback_history;
     std::optional<RollbackBoundary> m_last_rollback_boundary;
+    std::optional<std::uint64_t> m_rollback_room_sequence;
+    bool m_rollback_activity_active = false;
     core::Diagnostics m_rollback_diagnostics;
 };
 

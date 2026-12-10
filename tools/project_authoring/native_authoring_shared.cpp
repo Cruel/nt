@@ -444,6 +444,8 @@ Json settings(const Json& project, const NativeMessageProjection& messages)
     Json result;
     if (source.contains("dialogueLineMetaShape"))
         result["dialogueLineMetaShape"] = state_shape(source.at("dialogueLineMetaShape"));
+    if (source.contains("rollback"))
+        result["rollback"] = source.at("rollback");
     for (const auto* key : {"display", "accessibility", "audio"})
         result[key] = source.at(key);
     result["cursors"] = source.at("cursors");

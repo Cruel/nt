@@ -2180,6 +2180,7 @@ export function lowerSharedAuthoringProject(project: AuthoringProject): SharedLo
         }
       : {}),
     settings: {
+      ...(settings.rollback ? { rollback: { ...settings.rollback } } : {}),
       ...(settings.dialogueLineMetaShape
         ? { dialogueLineMetaShape: lowerLayoutStateShapeForWire(settings.dialogueLineMetaShape) }
         : {}),

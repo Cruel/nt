@@ -205,6 +205,46 @@ TEST_CASE("structured rollback history evicts by bytes and skips oversized state
     CHECK(history.find(4));
 }
 
+TEST_CASE("compiled rollback policy defaults and rejects invalid bounds", "[rollback]")
+{
+    const auto defaults = load_fixture("minimal.json").settings().rollback;
+    CHECK(defaults.enabled);
+    CHECK(defaults.max_steps == 100);
+    CHECK(defaults.memory_budget_bytes == 32u * 1024u * 1024u);
+    CHECK(defaults.allow_across_choices);
+    CHECK(defaults.allow_across_room_transitions);
+    CHECK(defaults.allow_across_stage_activities);
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    auto document = nlohmann::json::parse(input);
+    document["settings"]["rollback"] = {{"enabled", false},
+                                        {"maxSteps", 2},
+                                        {"memoryBudgetBytes", 1024},
+                                        {"allowAcrossChoices", false},
+                                        {"allowAcrossRoomTransitions", false},
+                                        {"allowAcrossStageActivities", false}};
+    auto decoded = core::decode_compiled_project(document, "rollback-settings");
+    REQUIRE(decoded);
+    const auto& settings = decoded.value().settings().rollback;
+    CHECK_FALSE(settings.enabled);
+    CHECK(settings.max_steps == 2);
+    CHECK(settings.memory_budget_bytes == 1024);
+    CHECK_FALSE(settings.allow_across_choices);
+    CHECK_FALSE(settings.allow_across_room_transitions);
+    CHECK_FALSE(settings.allow_across_stage_activities);
+    for (const auto& [name, value] :
+         std::vector<std::pair<std::string, nlohmann::json>>{{"maxSteps", 0},
+                                                             {"maxSteps", 1001},
+                                                             {"memoryBudgetBytes", 0},
+                                                             {"memoryBudgetBytes", 268435457},
+                                                             {"enabled", "false"},
+                                                             {"typo", true}}) {
+        auto invalid = document;
+        invalid["settings"]["rollback"][name] = value;
+        CHECK_FALSE(core::decode_compiled_project(invalid, "invalid-rollback-settings"));
+    }
+}
+
 TEST_CASE(
     "checkpoint service publishes immutable candidates and preserves them on projection failure")
 {

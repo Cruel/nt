@@ -742,7 +742,7 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
     if (!decoder.object(value, pointer,
                         {"accessibility", "audio", "cursors", "display", "interaction", "inventory",
                          "roomNavigationTransition", "systemLayouts", "titleScreen",
-                         "dialogueLineMetaShape"}))
+                         "dialogueLineMetaShape", "rollback"}))
         return std::nullopt;
     const auto* accessibility_value = decoder.member(value, "accessibility", pointer);
     const auto* display_value = decoder.member(value, "display", pointer);
@@ -1224,11 +1224,58 @@ std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann:
         if (!dialogue_meta_shape)
             return std::nullopt;
     }
-    return RuntimeSettings{std::move(*display),    std::move(*accessibility),
-                           std::move(*layouts),    std::move(*title),
-                           std::move(*transition), std::move(*audio),
-                           std::move(*inventory),  std::move(*interaction),
-                           std::move(*cursors),    std::move(dialogue_meta_shape)};
+    compiled::RollbackSettings rollback;
+    if (const auto it = value.find("rollback"); it != value.end()) {
+        const auto path = pointer_child(pointer, "rollback");
+        if (!decoder.object(*it, path,
+                            {"enabled", "maxSteps", "memoryBudgetBytes", "allowAcrossChoices",
+                             "allowAcrossRoomTransitions", "allowAcrossStageActivities"}))
+            return std::nullopt;
+        const auto boolean = [&](const char* name, bool& target) {
+            if (const auto field = it->find(name); field != it->end()) {
+                const auto parsed = decoder.boolean(*field, pointer_child(path, name));
+                if (!parsed)
+                    return false;
+                target = *parsed;
+            }
+            return true;
+        };
+        const auto bounded = [&](const char* name, std::uint32_t& target, std::uint32_t cap) {
+            if (const auto field = it->find(name); field != it->end()) {
+                const auto field_path = pointer_child(path, name);
+                const auto parsed =
+                    decoder.unsigned_integer<std::uint32_t>(*field, field_path, true);
+                if (!parsed)
+                    return false;
+                if (*parsed > cap) {
+                    decoder.error("compiled.rollback_limit", "Rollback limit exceeds engine cap.",
+                                  field_path);
+                    return false;
+                }
+                target = *parsed;
+            }
+            return true;
+        };
+        if (!boolean("enabled", rollback.enabled) ||
+            !bounded("maxSteps", rollback.max_steps, compiled::RollbackSettings::max_steps_cap) ||
+            !bounded("memoryBudgetBytes", rollback.memory_budget_bytes,
+                     compiled::RollbackSettings::memory_budget_cap) ||
+            !boolean("allowAcrossChoices", rollback.allow_across_choices) ||
+            !boolean("allowAcrossRoomTransitions", rollback.allow_across_room_transitions) ||
+            !boolean("allowAcrossStageActivities", rollback.allow_across_stage_activities))
+            return std::nullopt;
+    }
+    return RuntimeSettings{std::move(*display),
+                           std::move(*accessibility),
+                           std::move(*layouts),
+                           std::move(*title),
+                           std::move(*transition),
+                           std::move(*audio),
+                           std::move(*inventory),
+                           std::move(*interaction),
+                           std::move(*cursors),
+                           std::move(dialogue_meta_shape),
+                           rollback};
 }
 
 std::optional<PropertyOwnerRef>

@@ -897,7 +897,8 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         std::move(wire.settings.inventory),
         std::move(wire.settings.interaction),
         std::move(wire.settings.cursors),
-        std::move(wire.settings.dialogue_line_meta_shape)};
+        std::move(wire.settings.dialogue_line_meta_shape),
+        wire.settings.rollback};
 
     auto result = CompiledProject::create(compiled::CompiledProjectInput{
         .identity = std::move(wire.identity),

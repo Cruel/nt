@@ -83,6 +83,8 @@ using RuntimeEvent = std::variant<NotificationEvent, SaveOutcomeEvent, Observati
 struct RuntimeBudgetConfiguration {
     std::size_t instruction_limit = 100'000;
     std::size_t command_limit = 4'096;
+    // Headless consumers can opt out unless a test actually uses rollback.
+    bool capture_rollback = true;
     auto operator<=>(const RuntimeBudgetConfiguration&) const = default;
 };
 
@@ -130,6 +132,7 @@ enum class MutationImpact : std::uint8_t {
     CheckpointReadinessInvalidated,
     ObservationInvalidated,
     RoomPresentationInvalidated,
+    RollbackBarrier,
     Count
 };
 

@@ -312,6 +312,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/settings\/ui\/systemLayouts\/scene-choice\//, OWNER],
   [/^\/settings\/ui\/systemLayouts\/dialogue\//, OWNER],
   [/^\/settings\/dialogueLineMetaShape(?:\/|$)/, OWNER],
+  [/^\/settings\/rollback(?:\/|$)/, OWNER],
   // #417 adds the Licenses shell Layout as a new authoring dependency at the same schema version.
   [/^\/settings\/ui\/systemLayouts\/licenses\//, OWNER],
   // Inventory presentation settings contribute to runtime dependency and preview invalidation.
@@ -1905,7 +1906,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',
-    settings: 'd0559dda',
+    settings: '0ab88051',
     stages: 'fe58a06e',
     tests: '84724de4',
     traits: '371bbceb',

@@ -1479,4 +1479,15 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::autosave() const
     return save(core::TypedSaveSlotId::autosave());
 }
 
+core::Result<void, core::Diagnostics> RuntimeCapabilitySet::block_rollback() const
+{
+    if (m_profile != RuntimeCapabilityProfile::GameplayScript)
+        return core::Result<void, core::Diagnostics>::failure(denied("noveltea.rollback.block"));
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Flow, "noveltea.rollback.block"),
+                          [](RuntimeCommandGateway* gateway) {
+                              gateway->request_rollback_barrier();
+                              return core::Result<void, core::Diagnostics>::success();
+                          });
+}
+
 } // namespace noveltea::runtime

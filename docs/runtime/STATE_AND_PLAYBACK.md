@@ -181,6 +181,15 @@ baseline still has its independent time-refresh policy. A rollback candidate at
 Activity pre-entry stays there until an explicit Continue, unlike an ordinary
 disk Load, which retains its existing automatic entry behavior.
 
+Project `settings.rollback` optionally configures history. Defaults are
+`enabled: true`, `maxSteps: 100`, `memoryBudgetBytes: 33554432`, and
+`allowAcrossChoices: true`, `allowAcrossRoomTransitions: true`,
+`allowAcrossStageActivities: true`. The positive limits are capped at 1,000
+entries and 256 MiB. Missing fields inherit defaults, including in existing
+compiled Projects. A disallowed crossing clears earlier entries; disabling
+rollback does not disable the reserved Quicksave slot. Gameplay Lua can also
+request a barrier with `noveltea.rollback.block()`.
+
 The reserved quicksave slot (`TypedSaveSlotId::quicksave()`, `quicksave.ntsav`)
 is distinct from autosave and every numbered manual slot. Typed save/load inputs
 can target it directly. Like manual saves, quicksave writes the latest retained

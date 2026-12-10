@@ -14,6 +14,25 @@ it('preserves the exact pre-Controller Save Contract for the unchanged golden', 
   expect(computeCompiledProjectSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
 });
 
+it('preserves the Save Contract when only rollback policy changes', () => {
+  const baseline = parseCompiledProjectWire(minimalGolden);
+  const rollback = { enabled: false, maxSteps: 20, allowAcrossChoices: false };
+  const project = parseCompiledProjectWire({
+    ...baseline,
+    settings: { ...baseline.settings, rollback },
+  });
+  expect(project.settings.rollback).toEqual(rollback);
+  expect(computeCompiledProjectSaveContract(project)).toBe(
+    computeCompiledProjectSaveContract(baseline),
+  );
+  expect(
+    compiledProjectWireSchema.safeParse({
+      ...project,
+      settings: { ...project.settings, rollback: { maxSteps: 1001 } },
+    }).success,
+  ).toBe(false);
+});
+
 it('keeps compiled profile declarations independent of the Save Contract', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   const project = parseCompiledProjectWire({

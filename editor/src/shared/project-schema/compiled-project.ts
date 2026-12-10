@@ -2685,6 +2685,19 @@ const cursorHotspotTargetSchema = z.union([
 
 const runtimeSettingsSchema = strict({
   dialogueLineMetaShape: compiledLayoutStateShapeSchema.optional(),
+  rollback: strict({
+    enabled: z.boolean().optional(),
+    maxSteps: z.number().int().positive().max(1000).optional(),
+    memoryBudgetBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(256 * 1024 * 1024)
+      .optional(),
+    allowAcrossChoices: z.boolean().optional(),
+    allowAcrossRoomTransitions: z.boolean().optional(),
+    allowAcrossStageActivities: z.boolean().optional(),
+  }).optional(),
   display: strict({
     referenceResolution: strict({
       height: z.number().int().positive().max(MAX_REFERENCE_RESOLUTION_DIMENSION),

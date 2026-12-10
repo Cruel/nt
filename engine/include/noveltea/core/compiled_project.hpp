@@ -766,6 +766,16 @@ struct RoomNavigationTransition {
     std::optional<MotionTrackId> camera_track = std::nullopt;
     TransitionEasing easing = TransitionEasing::Linear;
 };
+struct RollbackSettings {
+    static constexpr std::uint32_t max_steps_cap = 1000;
+    static constexpr std::uint32_t memory_budget_cap = 256u * 1024u * 1024u;
+    bool enabled = true;
+    std::uint32_t max_steps = 100;
+    std::uint32_t memory_budget_bytes = 32u * 1024u * 1024u;
+    bool allow_across_choices = true;
+    bool allow_across_room_transitions = true;
+    bool allow_across_stage_activities = true;
+};
 struct RuntimeSettings {
     DisplaySettings display;
     AccessibilitySettings accessibility;
@@ -777,6 +787,7 @@ struct RuntimeSettings {
     InteractionPresentationSettings interaction;
     CursorSettings cursors;
     std::optional<LayoutStateShape> dialogue_line_meta_shape = std::nullopt;
+    RollbackSettings rollback = {};
 };
 
 enum class BackgroundFit : std::uint8_t {

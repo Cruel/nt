@@ -2623,6 +2623,14 @@ private:
 
     void validate_root_and_resources()
     {
+        const auto& rollback = m_input.settings.rollback;
+        if (rollback.max_steps == 0 || rollback.max_steps > RollbackSettings::max_steps_cap)
+            error("compiled.rollback_limit", "Rollback step limit is outside the engine range.",
+                  "/settings/rollback/maxSteps");
+        if (rollback.memory_budget_bytes == 0 ||
+            rollback.memory_budget_bytes > RollbackSettings::memory_budget_cap)
+            error("compiled.rollback_limit", "Rollback byte budget is outside the engine range.",
+                  "/settings/rollback/memoryBudgetBytes");
         validate_inventories(m_input.inventories, "/inventories");
         validate_transition(m_input.settings.room_navigation_transition,
                             "/settings/roomNavigationTransition");
