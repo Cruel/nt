@@ -528,12 +528,13 @@
       "onValueChange": 1
     },
     "tests/TestsEditor.tsx": {
-      "onChange": 30,
-      "onCheckedChange": 1,
+      "onBlur": 1,
+      "onChange": 35,
+      "onCheckedChange": 3,
       "onClick": 12,
-      "onCommit": 1,
+      "onCommit": 3,
       "onDelete": 2,
-      "onValueChange": 21
+      "onValueChange": 22
     },
     "tests/TestSuiteEditor.tsx": {
       "onClick": 4

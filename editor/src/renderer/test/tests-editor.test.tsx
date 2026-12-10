@@ -1,6 +1,6 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TestsEditor } from '@/editors/tests/TestsEditor';
 import { useCommandStore } from '@/commands/command-store';
 import { useProjectStore } from '@/project/project-store';
@@ -61,6 +61,55 @@ beforeEach(() => {
 });
 
 describe('TestsEditor', () => {
+  it('authors Stage Activity outcomes and preserves typed payloads through undo and redo', async () => {
+    const project = createAuthoringProject();
+    project.tests.smoke = { id: 'smoke', label: 'Smoke', data: defaultTestData('Smoke') };
+    admitNativeRendererCommandFixture(project);
+    render(<TestsEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Stage Activity Outcome'));
+    await screen.findByLabelText('Activity outcome');
+    const step = () =>
+      (useProjectStore.getState().document as typeof project).tests.smoke.data as ReturnType<
+        typeof defaultTestData
+      >;
+    fireEvent.change(screen.getByLabelText('Activity outcome'), { target: { value: 'won' } });
+    await waitFor(() => expect(step().steps[1]?.stageActivityOutcome?.outcome).toBe('won'));
+    const payload = screen.getByLabelText('Outcome payload (JSON scalar, optional)');
+    fireEvent.change(payload, { target: { value: 'false' } });
+    fireEvent.blur(payload);
+    await waitFor(() => expect(step().steps[1]?.stageActivityOutcome?.payload).toBe(false));
+    const inputs = screen.getByLabelText('Expected activity inputs (JSON object, optional)');
+    fireEvent.change(inputs, { target: { value: '{"score":0,"label":"0"}' } });
+    fireEvent.blur(inputs);
+    await waitFor(() =>
+      expect(step().steps[1]?.stageActivityOutcome?.expectInputs).toEqual({ score: 0, label: '0' }),
+    );
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(step().steps[1]?.stageActivityOutcome?.expectInputs).toBeUndefined();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(step().steps[1]?.stageActivityOutcome?.expectInputs).toEqual({ score: 0, label: '0' });
+  });
+
+  it('authors spatial verification flags on the existing Test command boundary', async () => {
+    const project = createAuthoringProject();
+    const data = defaultTestData('Smoke');
+    data.steps = [{ ...defaultTestStep('primary-activate'), id: 'activate' }];
+    data.preview.selectedStepId = 'activate';
+    project.tests.smoke = { id: 'smoke', label: 'Smoke', data };
+    admitNativeRendererCommandFixture(project);
+    render(<TestsEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('switch', { name: 'Verify clickability before input' }));
+    await waitFor(() =>
+      expect(
+        ((useProjectStore.getState().document as typeof project).tests.smoke.data as typeof data)
+          .steps[0]?.verifyClickable,
+      ).toBe(true),
+    );
+  });
   it('renders typed test data and readiness diagnostics', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };

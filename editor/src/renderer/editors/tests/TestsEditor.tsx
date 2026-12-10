@@ -20,6 +20,8 @@ import { getNativeTestRunReadiness } from '@/project/native-test-readiness';
 import { flushNativeProjectSources } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
 import { recordSaveUnitId } from '@/project/save-unit-registry';
+import { buildJsonPointer } from '@/project/json-pointer';
+import { selectPendingInput, usePendingInputStore } from '@/workbench/pending-input-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { useBottomPanelStore } from '@/workbench/bottom-panel-store';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
@@ -33,6 +35,8 @@ import {
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { compositionSchemas } from '../../../shared/project-schema/authoring-composition-contract';
 import { parseInteractableData } from '../../../shared/project-schema/authoring-interactables';
 import type { LayoutPersistableValue } from '../../../shared/project-schema/authoring-layouts';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
@@ -162,7 +166,17 @@ function expectationHasFailure(expectations: unknown[]) {
   );
 }
 
+function hasErrorDiagnostic(diagnostics: unknown[]) {
+  return diagnostics.some(
+    (diagnostic) =>
+      typeof diagnostic === 'object' &&
+      diagnostic !== null &&
+      (diagnostic as { severity?: unknown }).severity === 'error',
+  );
+}
+
 function expectationOperators(expectation: TestExpectationData): TestExpectationOperator[] {
+  if (expectation.type === 'spatial-clickable') return ['present'];
   if (
     expectation.type === 'trait' ||
     expectation.type === 'event' ||
@@ -206,6 +220,137 @@ function persistableFromText(value: string): LayoutPersistableValue {
   }
 }
 
+type ActivityOutcome = NonNullable<TestStepData['stageActivityOutcome']>;
+
+function OptionalJsonField({
+  label,
+  value,
+  testId,
+  stepId,
+  field,
+  onCommit,
+}: {
+  label: string;
+  value: unknown;
+  testId: string;
+  stepId: string;
+  field: 'payload' | 'expectInputs';
+  onCommit: (value: unknown) => boolean;
+}) {
+  const { t } = useTranslation('workspace');
+  const canonical = value === undefined ? '' : JSON.stringify(value);
+  const owner = recordSaveUnitId('tests', testId);
+  const path = activityValuePath(testId, stepId, field);
+  const pending = usePendingInputStore((state) => selectPendingInput(state, owner, path));
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <label className="block space-y-1">
+      {label}
+      <Input
+        value={editing ?? pending?.value ?? canonical}
+        aria-invalid={Boolean(pending)}
+        onChange={(event) => {
+          const raw = event.currentTarget.value;
+          setEditing(raw);
+          let accepted = false;
+          try {
+            const parsed: unknown = raw.trim() ? JSON.parse(raw) : undefined;
+            accepted = raw === canonical || onCommit(parsed);
+          } catch {
+            // Keep an incomplete value in the Test's normal pending-input recovery.
+          }
+          if (accepted) usePendingInputStore.getState().clearPendingInput(owner, path);
+          else usePendingInputStore.getState().setPendingInput(owner, path, { value: raw });
+        }}
+        onBlur={() => setEditing(null)}
+      />
+      {pending ? (
+        <span className="text-xs text-destructive">{t('tests.invalidActivityValue')}</span>
+      ) : null}
+    </label>
+  );
+}
+
+function activityValuePath(testId: string, stepId: string, field: 'payload' | 'expectInputs') {
+  return buildJsonPointer([
+    'tests',
+    testId,
+    'data',
+    'steps',
+    '@' + stepId,
+    'stageActivityOutcome',
+    field,
+  ]);
+}
+
+function clearActivityValueDrafts(testId: string, stepId: string) {
+  const owner = recordSaveUnitId('tests', testId);
+  for (const field of ['payload', 'expectInputs'] as const)
+    usePendingInputStore
+      .getState()
+      .clearPendingInput(owner, activityValuePath(testId, stepId, field));
+}
+
+function ActivityOutcomeFields({
+  value,
+  testId,
+  stepId,
+  onChange,
+}: {
+  value: ActivityOutcome;
+  testId: string;
+  stepId: string;
+  onChange: (value: ActivityOutcome) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  return (
+    <div className="space-y-2">
+      <label className="block space-y-1">
+        {t('tests.activityOutcome')}
+        <Input
+          value={value.outcome}
+          onChange={(event) => onChange({ ...value, outcome: event.currentTarget.value })}
+        />
+      </label>
+      <OptionalJsonField
+        label={t('tests.activityPayload')}
+        testId={testId}
+        stepId={stepId}
+        field="payload"
+        value={value.payload}
+        onCommit={(payload) => {
+          if (
+            payload !== undefined &&
+            typeof payload !== 'string' &&
+            typeof payload !== 'boolean' &&
+            !(typeof payload === 'number' && Number.isFinite(payload))
+          )
+            return false;
+          onChange({ ...value, payload });
+          return true;
+        }}
+      />
+      <OptionalJsonField
+        label={t('tests.activityExpectedInputs')}
+        testId={testId}
+        stepId={stepId}
+        field="expectInputs"
+        value={value.expectInputs}
+        onCommit={(inputs) => {
+          if (inputs === undefined) {
+            onChange({ ...value, expectInputs: undefined });
+            return true;
+          }
+          const parsed = compositionSchemas.values.safeParse(inputs);
+          if (!parsed.success) return false;
+          onChange({ ...value, expectInputs: parsed.data });
+          return true;
+        }}
+      />
+    </div>
+  );
+}
+
 function ExpectationEditor({
   testId,
   family,
@@ -221,6 +366,7 @@ function ExpectationEditor({
   onChange: (expectation: TestExpectationData) => void;
   onDelete: () => void;
 }) {
+  const { t } = useTranslation('workspace');
   const operators = expectationOperators(expectation);
   const replaceType = (type: TestExpectationType) => {
     const next = defaultTestExpectation(type);
@@ -645,11 +791,79 @@ function ExpectationEditor({
           onChange={(event) => patch({ diagnostic: { code: event.currentTarget.value } })}
         />
       ) : null}
+      {expectation.type === 'spatial-clickable' ? (
+        <div className="space-y-2">
+          <label className="block space-y-1">
+            {t('tests.spatialTargetKind')}
+            <Select
+              aria-label={t('tests.spatialTargetKind')}
+              value={expectation.spatialClickable.targetKind}
+              onValueChange={(value) =>
+                patch({
+                  spatialClickable: {
+                    ...expectation.spatialClickable,
+                    targetKind: value as TestExpectationData['spatialClickable']['targetKind'],
+                    targetId: '',
+                    roomId: '',
+                  },
+                })
+              }
+            >
+              <SelectItem value="interactable">{t('tests.spatialInteractable')}</SelectItem>
+              <SelectItem value="room-feature">{t('tests.spatialRoomFeature')}</SelectItem>
+              <SelectItem value="exit">{t('tests.spatialExit')}</SelectItem>
+            </Select>
+          </label>
+          {expectation.spatialClickable.targetKind !== 'interactable' ? (
+            <Input
+              aria-label={t('tests.spatialRoomId')}
+              placeholder={t('tests.spatialRoomId')}
+              value={expectation.spatialClickable.roomId}
+              onChange={(event) =>
+                patch({
+                  spatialClickable: {
+                    ...expectation.spatialClickable,
+                    roomId: event.currentTarget.value,
+                  },
+                })
+              }
+            />
+          ) : null}
+          <Input
+            aria-label={t('tests.spatialTargetId')}
+            placeholder={t('tests.spatialTargetId')}
+            value={expectation.spatialClickable.targetId}
+            onChange={(event) =>
+              patch({
+                spatialClickable: {
+                  ...expectation.spatialClickable,
+                  targetId: event.currentTarget.value,
+                },
+              })
+            }
+          />
+          <label className="flex items-center gap-2 text-xs">
+            <Switch
+              checked={expectation.spatialClickable.allowInconclusive}
+              onCheckedChange={(checked) =>
+                patch({
+                  spatialClickable: {
+                    ...expectation.spatialClickable,
+                    allowInconclusive: Boolean(checked),
+                  },
+                })
+              }
+            />
+            {t('tests.allowInconclusive')}
+          </label>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 export function TestsEditor({ tab }: WorkbenchEditorProps) {
+  const { t } = useTranslation('workspace');
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const projectDocument = useProjectStore((state) => state.document);
   const projectSessionId = useProjectStore((state) => state.projectSessionId);
@@ -852,6 +1066,19 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
     );
   }
 
+  function changeStepInput(step: TestStepData, input: TestInputType) {
+    if (input !== 'stage-activity-outcome') clearActivityValueDrafts(activeTestId, step.id);
+    replaceStep(step.id, {
+      input,
+      stageActivityOutcome:
+        input === 'stage-activity-outcome'
+          ? (step.stageActivityOutcome ?? defaultTestStep(input).stageActivityOutcome)
+          : undefined,
+      verifyClickable:
+        (input === 'primary-activate' || input === 'open-verb-menu') && step.verifyClickable,
+    });
+  }
+
   function addStep(input: TestInputType) {
     const id = nextUniqueId(
       data.steps.map((step) => step.id),
@@ -879,6 +1106,7 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
   }
 
   function deleteStep(stepId: string) {
+    clearActivityValueDrafts(activeTestId, stepId);
     if (data.steps.length <= 1) return;
     const index = data.steps.findIndex((step) => step.id === stepId);
     const steps = data.steps.filter((step) => step.id !== stepId);
@@ -959,7 +1187,11 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
     setBottomPanel('test-playback');
     // A test run consumes the native acknowledged authoring state, never a
     // transient renderer draft. Incomplete/rejected edits must block the run.
-    if (!(await projectEdits.flush(recordSaveUnitId('tests', activeTestId)))) {
+    const owner = recordSaveUnitId('tests', activeTestId);
+    if (
+      usePendingInputStore.getState().entriesBySaveUnitId[owner] ||
+      !(await projectEdits.flush(owner))
+    ) {
       setStatusMessage('Finish or resolve pending Test edits before running the Test.');
       return;
     }
@@ -1090,14 +1322,14 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                         <Badge
                           variant={
                             !observation.handled ||
-                            observation.diagnostics.length > 0 ||
+                            hasErrorDiagnostic(observation.diagnostics) ||
                             expectationHasFailure(observation.expectations)
                               ? 'destructive'
                               : 'secondary'
                           }
                         >
                           {!observation.handled ||
-                          observation.diagnostics.length > 0 ||
+                          hasErrorDiagnostic(observation.diagnostics) ||
                           expectationHasFailure(observation.expectations)
                             ? 'failed'
                             : 'handled'}
@@ -1186,9 +1418,7 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                   <Label>Input</Label>
                   <Select
                     value={activeStep.input}
-                    onValueChange={(value) =>
-                      replaceStep(activeStep.id, { input: value as TestInputType })
-                    }
+                    onValueChange={(value) => changeStepInput(activeStep, value as TestInputType)}
                   >
                     {testInputTypeValues.map((input) => (
                       <SelectItem key={input} value={input}>
@@ -1304,6 +1534,28 @@ export function TestsEditor({ tab }: WorkbenchEditorProps) {
                     })
                   }
                 />
+              ) : null}
+              {activeStep.input === 'stage-activity-outcome' ? (
+                <ActivityOutcomeFields
+                  key={activeStep.id}
+                  testId={activeTestId}
+                  stepId={activeStep.id}
+                  value={activeStep.stageActivityOutcome ?? { outcome: 'complete' }}
+                  onChange={(stageActivityOutcome) =>
+                    replaceStep(activeStep.id, { stageActivityOutcome })
+                  }
+                />
+              ) : null}
+              {activeStep.input === 'primary-activate' || activeStep.input === 'open-verb-menu' ? (
+                <label className="flex items-center gap-2 text-xs">
+                  <Switch
+                    checked={activeStep.verifyClickable}
+                    onCheckedChange={(checked) =>
+                      replaceStep(activeStep.id, { verifyClickable: Boolean(checked) })
+                    }
+                  />
+                  {t('tests.verifyClickable')}
+                </label>
               ) : null}
               {activeStep.input === 'navigate' ? (
                 <Input

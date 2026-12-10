@@ -377,6 +377,9 @@ export function defaultTestStep(input: TestInputType = 'tick', label?: string): 
     id: input === 'tick' ? 'start' : input,
     input,
     label: label ?? titleCase(input),
+    ...(input === 'stage-activity-outcome'
+      ? { stageActivityOutcome: { outcome: 'complete' } }
+      : {}),
   });
 }
 

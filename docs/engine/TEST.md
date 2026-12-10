@@ -217,6 +217,14 @@ and Feature ID), and `exit` (Room ID and Exit ID). For semantic
 `noveltea test run [<test-id>] --verify-spatial` applies that check to every
 such step without editing the Test records.
 
+In the Tests detail editor, select the Spatial Clickable expectation type and
+configure its target and Allow inconclusive switch. Primary activation and verb
+menu inputs expose Verify clickability before input. The playback report displays
+inconclusive and provisional verified warnings at their pre-action or expectation
+location, independently of pass/fail status; they do not enter Project Problems.
+Stage Activity Outcome steps accept the outcome ID, an optional JSON scalar payload
+and an optional JSON object of expected inputs; leave an optional field empty to omit it.
+
 The report carries a three-state spatial result: `verified` includes a
 reference-pixel witness through the shared Stage-stack picker;
 `proven-unreachable` means neutral geometry has been excluded or exhaustively

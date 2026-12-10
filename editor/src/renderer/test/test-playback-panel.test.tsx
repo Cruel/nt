@@ -8,6 +8,35 @@ beforeEach(() => {
 });
 
 describe('TestPlaybackPanel', () => {
+  it('displays inconclusive and provisional spatial warnings without failing a passing report', () => {
+    const inconclusive = {
+      verdict: 'inconclusive',
+      warning: { code: 'test.spatial.inconclusive', message: 'Verify in a rendered test.' },
+    };
+    const provisional = {
+      verdict: 'verified',
+      warning: { code: 'test.spatial.provisional', message: 'Raster coverage unavailable.' },
+    };
+    useWorkspaceStore.getState().setLastPlaybackReport({
+      id: 'spatial',
+      passed: true,
+      steps: [
+        {
+          index: 0,
+          handled: true,
+          diagnostics: [],
+          preActionSpatial: inconclusive,
+          expectations: [{ id: 'hit', passed: true, spatial: provisional }],
+        },
+      ],
+      finalExpectations: [{ id: 'final-hit', passed: true, spatial: inconclusive }],
+    });
+    render(<TestPlaybackPanel />);
+    expect(screen.getAllByText('Spatial verification inconclusive')).toHaveLength(2);
+    expect(screen.getByText('Spatial verification provisional (verified)')).toBeInTheDocument();
+    expect(screen.getByText('Raster coverage unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('failed')).not.toBeInTheDocument();
+  });
   it('renders an empty state without a report', () => {
     render(<TestPlaybackPanel />);
     expect(screen.getByText('No playback report yet.')).toBeInTheDocument();
