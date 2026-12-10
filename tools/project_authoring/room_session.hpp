@@ -690,6 +690,8 @@ private:
     void revoke_clean_validation();
     std::function<bool()> pending_clean_hydration_;
     std::string pending_clean_resident_json_;
+    std::string pending_clean_cache_file_revision_;
+    std::string pending_clean_cache_stage_revision_;
     mutable ValidationWork validation_work_;
     mutable bool validation_view_active_ = false;
     struct ValidationContribution {
