@@ -1,5 +1,6 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import {
   ContextMenu,
@@ -8,8 +9,10 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
-import { visualForEditorType } from '@/workspace/collection-visuals';
+import { visualForCollection, visualForEditorType } from '@/workspace/collection-visuals';
+import type { AuthoringCollectionKey } from '../../shared/project-schema/authoring-collections';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import {
   navigateToWorkbenchTarget,
   type WorkbenchNavigationRequest,
@@ -32,6 +35,12 @@ export interface EditorDiagnosticItem {
   context?: { sessionId?: string; previewTarget?: string; source?: string; timestamp?: number };
 }
 
+export interface DiagnosticRecordGroup {
+  key: string;
+  label: string;
+  collection: AuthoringCollectionKey;
+}
+
 interface DiagnosticListProps {
   items: EditorDiagnosticItem[];
   emptyMessage?: string;
@@ -40,6 +49,9 @@ interface DiagnosticListProps {
   /** Compact Problems lists participate in the surrounding panel scroll viewport.
    * Large card lists use their own bounded viewport automatically. */
   virtualize?: boolean;
+  /** Opt-in for active Project Problems, using stable record ownership.
+   * Return null for diagnostics without an attributable record. */
+  groupByRecord?: (item: EditorDiagnosticItem, index: number) => DiagnosticRecordGroup | null;
   prepareItem?: (item: EditorDiagnosticItem, index: number) => EditorDiagnosticItem;
   onFix?: (item: EditorDiagnosticItem, index: number) => void;
   onExplain?: (item: EditorDiagnosticItem, index: number) => void;
@@ -61,10 +73,12 @@ export function DiagnosticCard({
   item,
   showPath = true,
   compact = false,
+  grouped = false,
 }: {
   item: EditorDiagnosticItem;
   showPath?: boolean;
   compact?: boolean;
+  grouped?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const message = localizedDiagnosticMessage(item, t);
@@ -104,7 +118,19 @@ export function DiagnosticCard({
       (item.observedAgainst === 'working-file' ? t('diagnostics.observedWorkingFile') : null);
     const content = (
       <div className="col-span-full grid min-w-0 grid-cols-subgrid items-center gap-x-2">
-        {displayLabel ? (
+        {grouped ? (
+          <span className="flex min-w-0 items-center gap-1.5 pl-8" aria-hidden={!item.dirtyOwner}>
+            <span className="h-3 w-2 shrink-0 border-b border-l border-muted-foreground/40" />
+            {item.dirtyOwner ? (
+              <span
+                role="img"
+                aria-label={t('diagnostics.unsavedOwner')}
+                title={t('diagnostics.unsavedOwner')}
+                className="size-1.5 shrink-0 rounded-full bg-amber-500"
+              />
+            ) : null}
+          </span>
+        ) : displayLabel ? (
           <span
             className="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs font-medium text-muted-foreground"
             title={displayLabel}
@@ -126,7 +152,10 @@ export function DiagnosticCard({
             ) : null}
           </span>
         ) : null}
-        <span className={`${displayLabel ? '' : 'col-span-2'} min-w-0 truncate`} title={message}>
+        <span
+          className={`${displayLabel || grouped ? '' : 'col-span-2'} min-w-0 truncate`}
+          title={message}
+        >
           {message}
           {showPath && sourceLocation ? (
             <span className="ml-1 font-mono text-[10px] text-muted-foreground">
@@ -222,9 +251,11 @@ function DiagnosticRow({
   compact = false,
   onFix,
   onExplain,
+  grouped = false,
 }: Pick<DiagnosticListProps, 'showPath' | 'compact' | 'onFix' | 'onExplain'> & {
   item: EditorDiagnosticItem;
   index: number;
+  grouped?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   return (
@@ -232,7 +263,7 @@ function DiagnosticRow({
       <ContextMenuTrigger
         className={compact ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'block min-w-0'}
       >
-        <DiagnosticCard item={item} showPath={showPath} compact={compact} />
+        <DiagnosticCard item={item} showPath={showPath} compact={compact} grouped={grouped} />
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-48">
         <ContextMenuItem
@@ -279,18 +310,23 @@ const compactColumns = (showPath: boolean) =>
     : 'grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)]';
 
 function VirtualDiagnosticList({
-  items,
+  count,
+  rowKey,
+  renderRow,
   showPath = true,
-  prepareItem,
-  onFix,
-  onExplain,
-}: DiagnosticListProps) {
+}: {
+  count: number;
+  rowKey: (index: number) => string | number;
+  renderRow: (index: number) => React.ReactNode;
+  showPath?: boolean;
+}) {
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const scrollElement = () =>
     listRef.current?.closest<HTMLElement>('[data-bottom-panel-scroll]') ?? null;
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count,
+    getItemKey: rowKey,
     getScrollElement: scrollElement,
     estimateSize: () => 25,
     overscan: 8,
@@ -333,14 +369,7 @@ function VirtualDiagnosticList({
           style={{ transform: `translateY(${row.start - scrollMargin}px)` }}
           data-diagnostic-index={row.index}
         >
-          <DiagnosticRow
-            item={prepareItem?.(items[row.index]!, row.index) ?? items[row.index]!}
-            index={row.index}
-            showPath={showPath}
-            compact
-            onFix={onFix}
-            onExplain={onExplain}
-          />
+          {renderRow(row.index)}
         </div>
       ))}
     </div>
@@ -395,6 +424,265 @@ function VirtualDiagnosticCards({
   );
 }
 
+const GROUP_THRESHOLD = 5;
+
+type SeverityCounts = Record<EditorDiagnosticItem['severity'], number>;
+type CompactRow =
+  | { kind: 'diagnostic'; index: number; grouped: boolean }
+  | {
+      kind: 'group';
+      key: string;
+      label: string;
+      counts: SeverityCounts;
+      collection?: AuthoringCollectionKey;
+      code?: string;
+      groupCodes?: string[];
+    };
+
+interface RecordBucket {
+  owner: DiagnosticRecordGroup;
+  indices: number[];
+  counts: SeverityCounts;
+  codes: Map<string, { indices: number[]; counts: SeverityCounts }>;
+}
+
+const emptyCounts = (): SeverityCounts => ({ error: 0, warning: 0, info: 0 });
+
+function buildRecordGroups(
+  items: EditorDiagnosticItem[],
+  groupByRecord: NonNullable<DiagnosticListProps['groupByRecord']>,
+) {
+  const owners: (RecordBucket | null)[] = [];
+  const buckets = new Map<string, RecordBucket>();
+  items.forEach((item, index) => {
+    const owner = groupByRecord(item, index);
+    if (!owner) {
+      owners.push(null);
+      return;
+    }
+    let bucket = buckets.get(owner.key);
+    if (!bucket) {
+      bucket = { owner, indices: [], counts: emptyCounts(), codes: new Map() };
+      buckets.set(owner.key, bucket);
+    }
+    owners.push(bucket);
+    bucket.indices.push(index);
+    bucket.counts[item.severity]++;
+    if (item.code) {
+      let code = bucket.codes.get(item.code);
+      if (!code) {
+        code = { indices: [], counts: emptyCounts() };
+        bucket.codes.set(item.code, code);
+      }
+      code.indices.push(index);
+      code.counts[item.severity]++;
+    }
+  });
+  return { owners };
+}
+
+function visibleCompactRows(
+  items: EditorDiagnosticItem[],
+  { owners }: ReturnType<typeof buildRecordGroups>,
+  expanded: ReadonlySet<string>,
+): CompactRow[] {
+  const rows: CompactRow[] = [];
+  const leaf = (index: number, grouped = false) =>
+    rows.push({ kind: 'diagnostic', index, grouped });
+  owners.forEach((bucket, index) => {
+    if (!bucket || bucket.indices.length < GROUP_THRESHOLD) {
+      leaf(index);
+      return;
+    }
+    if (index !== bucket.indices[0]) return;
+    const { owner } = bucket;
+    const key = JSON.stringify(['record', owner.key]);
+    const groupCodes = [...bucket.codes]
+      .filter(([, group]) => group.indices.length >= GROUP_THRESHOLD)
+      .map(([code]) => code);
+    rows.push({
+      kind: 'group',
+      key,
+      label: owner.label,
+      collection: owner.collection,
+      counts: bucket.counts,
+      groupCodes,
+    });
+    if (!expanded.has(key)) return;
+    // A single code group adds no useful navigation level. Keep the
+    // original leaf order, including any other ungrouped findings.
+    if (groupCodes.length <= 1) {
+      for (const childIndex of bucket.indices) leaf(childIndex, true);
+      return;
+    }
+    for (const childIndex of bucket.indices) {
+      const code = items[childIndex]!.code;
+      const subgroup = code ? bucket.codes.get(code) : undefined;
+      if (!code || !subgroup || subgroup.indices.length < GROUP_THRESHOLD) {
+        leaf(childIndex, true);
+        continue;
+      }
+      if (childIndex !== subgroup.indices[0]) continue;
+      const codeKey = JSON.stringify(['code', owner.key, code]);
+      rows.push({ kind: 'group', key: codeKey, label: code, code, counts: subgroup.counts });
+      if (expanded.has(codeKey)) for (const child of subgroup.indices) leaf(child, true);
+    }
+  });
+  return rows;
+}
+
+function diagnosticGroupLabel(code: string, t: TFunction<'workspace'>) {
+  return code === 'localization.font_coverage' ? t('diagnostics.fontCoverageGroup') : code;
+}
+
+function CompactGroupRow({
+  row,
+  expanded,
+  onToggle,
+}: {
+  row: Extract<CompactRow, { kind: 'group' }>;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const visual = row.collection ? visualForCollection(row.collection) : null;
+  const Icon = visual?.icon;
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  const severity = row.counts.error ? 'error' : row.counts.warning ? 'warning' : 'info';
+  const label = row.code ? diagnosticGroupLabel(row.code, t) : row.label;
+  const summary = row.groupCodes?.map((code) => diagnosticGroupLabel(code, t)).join(', ');
+  const counts = [
+    row.counts.error ? t('diagnostics.groupErrors', { count: row.counts.error }) : '',
+    row.counts.warning ? t('diagnostics.groupWarnings', { count: row.counts.warning }) : '',
+    row.counts.info ? t('diagnostics.groupInfo', { count: row.counts.info }) : '',
+  ].filter(Boolean);
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      aria-label={[label, ...counts, summary].filter(Boolean).join(' ')}
+      data-diagnostic-group={row.collection ? 'record' : 'code'}
+      onClick={onToggle}
+      className={`relative col-span-full grid w-full min-w-0 grid-cols-subgrid items-center border-l-2 px-1.5 py-0.5 text-left text-xs leading-5 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 ${compactSeverityBorder(severity)} ${row.collection ? 'bg-muted/20' : ''}`}
+    >
+      <Chevron
+        className="absolute -left-3.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <span
+        className={`flex min-w-0 items-center gap-1.5 ${row.code ? 'pl-4' : ''}`}
+        title={row.label}
+      >
+        {Icon ? (
+          <Icon
+            className={`size-3.5 shrink-0 ${visual?.colorClassName ?? ''}`}
+            aria-hidden="true"
+          />
+        ) : null}
+        <span className="truncate font-medium">{label}</span>
+      </span>
+      <span className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap tabular-nums">
+        {row.counts.error ? (
+          <span className="text-destructive">
+            {t('diagnostics.groupErrors', { count: row.counts.error })}
+          </span>
+        ) : null}
+        {row.counts.warning ? (
+          <span className="text-amber-600 dark:text-amber-400">
+            {t('diagnostics.groupWarnings', { count: row.counts.warning })}
+          </span>
+        ) : null}
+        {row.counts.info ? (
+          <span className="text-muted-foreground">
+            {t('diagnostics.groupInfo', { count: row.counts.info })}
+          </span>
+        ) : null}
+        {summary ? (
+          <span
+            className="min-w-0 truncate text-muted-foreground"
+            title={summary}
+            data-diagnostic-group-summary
+          >
+            {summary}
+          </span>
+        ) : null}
+      </span>
+    </button>
+  );
+}
+
+function GroupedCompactDiagnostics({
+  items,
+  groupByRecord,
+  showPath = true,
+  virtualize,
+  prepareItem,
+  onFix,
+  onExplain,
+}: DiagnosticListProps) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const tree = useMemo(() => buildRecordGroups(items, groupByRecord!), [items, groupByRecord]);
+  const rows = useMemo(() => visibleCompactRows(items, tree, expanded), [items, tree, expanded]);
+  const rowKey = (index: number) => {
+    const row = rows[index]!;
+    return row.kind === 'group' ? row.key : `diagnostic:${row.index}`;
+  };
+  const renderRow = (index: number) => {
+    const row = rows[index]!;
+    if (row.kind === 'group') {
+      return (
+        <CompactGroupRow
+          row={row}
+          expanded={expanded.has(row.key)}
+          onToggle={() =>
+            setExpanded((previous) => {
+              const next = new Set(previous);
+              if (!next.delete(row.key)) next.add(row.key);
+              return next;
+            })
+          }
+        />
+      );
+    }
+    return (
+      <DiagnosticRow
+        item={prepareItem?.(items[row.index]!, row.index) ?? items[row.index]!}
+        index={row.index}
+        showPath={showPath}
+        compact
+        grouped={row.grouped}
+        onFix={onFix}
+        onExplain={onExplain}
+      />
+    );
+  };
+  // Keep a stable viewport component for large underlying batches, even while
+  // collapsed. Expansion only changes its visible row count.
+  if (rows.length === 0) return null;
+  // Use the Problems panel's existing 12px inset for disclosure arrows.
+  // Grouped and ordinary rows retain the original aligned severity stripes.
+  return (
+    <>
+      {virtualize && items.length > 100 ? (
+        <VirtualDiagnosticList
+          count={rows.length}
+          rowKey={rowKey}
+          renderRow={renderRow}
+          showPath={showPath}
+        />
+      ) : (
+        <div className={compactColumns(showPath) + ' divide-y'}>
+          {rows.map((_row, index) => (
+            <div key={rowKey(index)} className="col-span-full grid min-w-0 grid-cols-subgrid">
+              {renderRow(index)}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function DiagnosticList(props: DiagnosticListProps) {
   const {
     items,
@@ -406,12 +694,30 @@ export function DiagnosticList(props: DiagnosticListProps) {
     onFix,
     onExplain,
   } = props;
+  if (compact && props.groupByRecord) return <GroupedCompactDiagnostics {...props} />;
   if (items.length === 0) {
     return emptyMessage ? <p className="text-muted-foreground">{emptyMessage}</p> : null;
   }
   if (items.length > 100) {
     if (!compact) return <VirtualDiagnosticCards {...props} />;
-    if (virtualize) return <VirtualDiagnosticList {...props} />;
+    if (virtualize)
+      return (
+        <VirtualDiagnosticList
+          count={items.length}
+          rowKey={(index) => index}
+          showPath={showPath}
+          renderRow={(index) => (
+            <DiagnosticRow
+              item={prepareItem?.(items[index]!, index) ?? items[index]!}
+              index={index}
+              showPath={showPath}
+              compact
+              onFix={onFix}
+              onExplain={onExplain}
+            />
+          )}
+        />
+      );
   }
   return (
     <div className={compact ? compactColumns(showPath) + ' divide-y' : 'space-y-1'}>

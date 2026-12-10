@@ -4,8 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCommandStore } from '@/commands/command-store';
-import { DiagnosticList, type EditorDiagnosticItem } from '@/diagnostics/DiagnosticList';
 import {
+  DiagnosticList,
+  type DiagnosticRecordGroup,
+  type EditorDiagnosticItem,
+} from '@/diagnostics/DiagnosticList';
+import {
+  parseJsonPointer,
   resolveProjectDiagnosticTarget,
   resolveRepairDiagnosticTarget,
 } from '@/diagnostics/diagnostic-navigation';
@@ -27,6 +32,10 @@ import { useProjectSourceStore } from '@/project/project-source-store';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import { useWorkspaceStore } from '@/stores/workspace-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
+import {
+  authoringCollectionKeys,
+  type AuthoringCollectionKey,
+} from '../../shared/project-schema/authoring-collections';
 import { isAuthoringProjectView } from '../../shared/project-schema/authoring-project-view';
 import {
   availableBottomPanelDefinitions,
@@ -134,6 +143,18 @@ function ProblemsPanel() {
       projectDocument,
     ],
   );
+  const groupByRecord = useCallback(
+    (_item: EditorDiagnosticItem, index: number): DiagnosticRecordGroup | null => {
+      const diagnostic = orderedDiagnostics[index]!;
+      const path = repairDiagnosticOwnerPath(diagnostic);
+      const [collection, id] = parseJsonPointer(path);
+      if (!id || !authoringCollectionKeys.includes(collection as AuthoringCollectionKey))
+        return null;
+      const key = collection as AuthoringCollectionKey;
+      return { key: path, collection: key, label: project?.[key]?.[id]?.label || id };
+    },
+    [orderedDiagnostics, project],
+  );
   const projectSessionId = useProjectStore(
     (state) => state.projectSessionId ?? state.projectInstanceId,
   );
@@ -189,7 +210,9 @@ function ProblemsPanel() {
         </div>
       ) : null}
       <DiagnosticList
+        key={projectSessionId ?? 'no-project'}
         items={orderedDiagnostics}
+        groupByRecord={groupByRecord}
         prepareItem={prepareDiagnostic}
         showPath={developerMode}
         compact
