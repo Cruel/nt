@@ -3794,6 +3794,11 @@ void RuntimeUI::apply_profile_values(std::optional<RuntimeUiProfileValues> value
         m_state->data_model->set_profile(m_state->profile_values);
 }
 
+std::optional<std::uint64_t> RuntimeUI::layout_error_serial() const noexcept
+{
+    return m_state && m_state->host ? m_state->host->layout_error_serial() : std::nullopt;
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeUI::reconfigure_environment(const PresentationMetrics& presentation,
                                    const core::RuntimeUserSettings& settings)

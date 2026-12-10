@@ -195,6 +195,7 @@ public:
     void set_context_render_observer(ContextRenderObserver observer);
     void set_context_initializer(ContextInitializer initializer);
     void set_error_sink(std::function<void(std::string)> sink, bool include_warnings = false);
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept;
     void set_cursor_owner_resolver(CursorOwnerResolver resolver);
     void set_cursor_presentation_resolver(CursorPresentationResolver resolver);
 #if NOVELTEA_ENABLE_DEVTOOLS

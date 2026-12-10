@@ -57,6 +57,13 @@ public:
     // bindings. Graphics-free consumers settle at the RuntimeSession boundary instead.
     void bind_profile_host_admission() noexcept { m_profile_host_admission = true; }
     [[nodiscard]] core::Diagnostics settle_profile_host_transaction(bool admitted);
+    [[nodiscard]] std::shared_ptr<LayoutProfileWriteScope> begin_layout_profile_event();
+    // A successful callback yields a one-shot input, not a durable write.
+    // The host router can drop it without leaking the callback's progression.
+    [[nodiscard]] std::optional<core::LayoutProfileEventInput>
+    finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope, bool succeeded,
+                                std::vector<core::RuntimeInputMessage>& inputs,
+                                bool has_shell_commands, core::Diagnostics& diagnostics);
     [[nodiscard]] core::Diagnostics take_profile_diagnostics()
     {
         return std::exchange(m_profile_diagnostics, {});
@@ -151,6 +158,15 @@ private:
         std::vector<core::RuntimeObservation> observations;
         core::Diagnostics diagnostics;
     };
+    struct LayoutProfileWork {
+        std::weak_ptr<const core::LayoutProfileEventToken> token;
+        core::PlayerProfileState base;
+        std::vector<LayoutProfileMutation> mutations;
+        std::vector<core::RuntimeInputMessage> inputs;
+        std::vector<DeferredRuntimeCommandRequest> commands;
+    };
+    [[nodiscard]] bool layout_profile_event_ready() const noexcept;
+    void apply_layout_profile_event(const core::LayoutProfileEventInput&, WorkResult&);
 
     struct PendingPresentationCompletion {
         core::PresentationOperationId operation;
@@ -356,6 +372,8 @@ private:
     RuntimeProfileProgression m_profile;
     core::Diagnostics m_profile_diagnostics;
     bool m_profile_host_admission = false;
+    std::shared_ptr<LayoutProfileWriteScope> m_layout_profile_scope;
+    std::vector<LayoutProfileWork> m_layout_profile_work;
     MotionDurationLookup m_motion_duration_lookup;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

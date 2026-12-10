@@ -219,6 +219,11 @@ public:
         profile_values = std::move(values);
     }
     std::optional<RuntimeUiProfileValues> profile_values;
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept override
+    {
+        return profile_layout_error_serial;
+    }
+    std::optional<std::uint64_t> profile_layout_error_serial;
     void clear_runtime_shell_view() override { ++shell_clear_count; }
     void set_runtime_notification(std::string notification) override
     {
@@ -785,7 +790,11 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
 {
     assets::AssetManager assets;
     auto project_assets = std::make_shared<assets::MemoryAssetSource>();
-    const auto fixture = minimal_compiled_project_fixture();
+    auto fixture_document = nlohmann::json::parse(minimal_compiled_project_fixture());
+    fixture_document["profileProperties"] = {
+        {"visits",
+         {{"type", "integer"}, {"nullable", false}, {"hasDefault", true}, {"defaultValue", 0}}}};
+    const auto fixture = fixture_document.dump();
     project_assets->add("minimal.json", assets::AssetBytes(fixture.begin(), fixture.end()),
                         "game-host-profile");
     assets.mount("project", project_assets);
@@ -863,6 +872,44 @@ TEST_CASE("GameHost binds profile persistence only when the game candidate commi
     CHECK(&host.save_slots() == &storage.save_slots(profile_id));
     REQUIRE(runtime_ui.profile_values);
     CHECK(runtime_ui.profile_values->seen_count == 0);
+    const auto visits = core::ProfilePropertyId::create("visits").value();
+    CHECK(runtime_ui.profile_values->properties.at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    REQUIRE(host.submit_runtime_input(core::StartRuntimeInput{}).accepted());
+    REQUIRE(runtime_ui.input_sink);
+    runtime_ui.profile_layout_error_serial = 0;
+    RuntimeUiLayoutEventCapture rejected_layout;
+    CHECK(runtime_ui.input_sink->dispatch_captured_layout_event(
+        core::MountedLayoutOwner::Gameplay,
+        [&] {
+            REQUIRE(script_certifier.execute("assert(Game.profile.set('visits', 1))"));
+            CHECK(host.profile_repository()->state().properties().at(visits) ==
+                  core::PersistableValue{std::int64_t{0}});
+            ++*runtime_ui.profile_layout_error_serial;
+            return true;
+        },
+        rejected_layout));
+    CHECK(rejected_layout.inputs.empty());
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    RuntimeUiLayoutEventCapture accepted_layout;
+    // False is input non-consumption, not a Lua failure.
+    CHECK_FALSE(runtime_ui.input_sink->dispatch_captured_layout_event(
+        core::MountedLayoutOwner::Gameplay,
+        [&] {
+            REQUIRE(script_certifier.execute("assert(Game.profile.set('visits', 2))"));
+            return false;
+        },
+        accepted_layout));
+    REQUIRE(accepted_layout.inputs.size() == 1);
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{0}});
+    REQUIRE(host.submit_runtime_input(std::move(accepted_layout.inputs.front())).accepted());
+    CHECK(host.profile_repository()->state().properties().at(visits) ==
+          core::PersistableValue{std::int64_t{2}});
+    CHECK(runtime_ui.profile_values->properties.at(visits) ==
+          core::PersistableValue{std::int64_t{2}});
+    REQUIRE(host.submit_runtime_input(core::StopRuntimeInput{}).accepted());
 
     const auto changed = settings.with_ui_scale(1.3, project.settings().accessibility).value();
     storage.reject_settings = true;

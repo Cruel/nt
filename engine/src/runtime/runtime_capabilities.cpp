@@ -160,6 +160,8 @@ RuntimeCapabilitySet::require_provider(RuntimeCapabilityGroup group,
                                        std::string_view operation) const
 {
     using Result = core::Result<const RuntimeQueryProvider*, core::Diagnostics>;
+    if (m_layout_profile_scope && !m_layout_profile_scope->active())
+        return Result::failure(stale());
     const auto* provider = query_provider(group);
     if (provider == nullptr)
         return Result::failure(denied(operation));
@@ -172,6 +174,8 @@ core::Result<const RuntimeCommandGateway*, core::Diagnostics>
 RuntimeCapabilitySet::require_query(RuntimeCapabilityGroup group, std::string_view operation) const
 {
     using Result = core::Result<const RuntimeCommandGateway*, core::Diagnostics>;
+    if (m_layout_profile_scope && !m_layout_profile_scope->active())
+        return Result::failure(stale());
     const auto* gateway = query_gateway(group);
     if (gateway == nullptr)
         return Result::failure(denied(operation));
@@ -186,7 +190,8 @@ RuntimeCapabilitySet::require_command(RuntimeCapabilityGroup group,
 {
     using Result = core::Result<RuntimeCommandGateway*, core::Diagnostics>;
     // Ambient writes must never fall through to the immediate gateway.
-    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient || !can_command(group) ||
+        (m_layout_profile_scope && !m_layout_profile_scope->active()))
         return Result::failure(denied(operation));
     auto* gateway = command_gateway(group);
     if (gateway == nullptr)
@@ -268,28 +273,42 @@ RuntimeCapabilitySet::profile_property_shape(const core::ProfilePropertyId& id) 
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::unlock_profile_entry(const core::UnlockId& id) const
 {
-    return invoke_checked(
+    auto result = invoke_checked(
         require_command(RuntimeCapabilityGroup::Profile, "Profile Unlock write"),
         [&](RuntimeCommandGateway* gateway) { return gateway->unlock_profile_entry(id); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(core::UnlockProfileEntryCommand{id});
+    return result;
 }
 
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_profile_property(const core::ProfilePropertyId& id,
                                            core::PersistableValue value) const
 {
-    return invoke_checked(
+    if (!m_layout_profile_scope)
+        return invoke_checked(
+            require_command(RuntimeCapabilityGroup::Profile, "Profile Property write"),
+            [&](RuntimeCommandGateway* gateway) {
+                return gateway->set_profile_property(id, std::move(value));
+            });
+    auto result = invoke_checked(
         require_command(RuntimeCapabilityGroup::Profile, "Profile Property write"),
-        [&](RuntimeCommandGateway* gateway) {
-            return gateway->set_profile_property(id, std::move(value));
-        });
+        [&](RuntimeCommandGateway* gateway) { return gateway->set_profile_property(id, value); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(
+            core::SetProfilePropertyCommand{id, std::move(value)});
+    return result;
 }
 
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::clear_profile_property(const core::ProfilePropertyId& id) const
 {
-    return invoke_checked(
+    auto result = invoke_checked(
         require_command(RuntimeCapabilityGroup::Profile, "Profile Property clear"),
         [&](RuntimeCommandGateway* gateway) { return gateway->clear_profile_property(id); });
+    if (result && m_layout_profile_scope)
+        m_layout_profile_scope->m_mutations.emplace_back(core::ClearProfilePropertyCommand{id});
+    return result;
 }
 
 core::Result<core::RuntimeValue, core::Diagnostics>

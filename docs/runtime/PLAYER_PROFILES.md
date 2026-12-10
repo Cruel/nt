@@ -107,9 +107,20 @@ Gameplay Lua writes enter the same candidate-local draft as typed Gameplay
 Commands. On Game Ready (including restored sessions), Pure Script Contexts,
 Static Layout initialization, and Stage Controller callbacks have read-only
 profile access. Retained Lua functions do not retain a capability after the
-engine-selected invocation ends. Layout event writes remain denied until the
-host can explicitly admit or reject a complete callback transaction; UI
-event consumption alone is not evidence of a successful Lua invocation.
+engine-selected invocation ends.
+
+Gameplay Layout Lua callbacks receive a revocable profile write scope when
+the runtime is running and no other runtime publication is pending. Reads
+within that callback see its draft. The callback must complete without an
+RmlUi error or rejected UI action; input consumption is not a success
+signal. The host routes a one-shot, session-owned transaction containing
+the profile mutations and captured gameplay actions. If routing drops it,
+the profile changes before admission, an action fails, or publication is
+rejected, the draft never reaches durable storage. Deferred commands are
+held with that transaction rather than drained by an unrelated tick.
+Session replacement, Playback-control and Shell commands must be requested
+separately from profile mutations. Shell, static and preview Layout contexts
+remain read-only; busy runtime callbacks cannot borrow profile write authority.
 
 ## Browser persistence
 
@@ -236,7 +247,7 @@ and closed literal assignments that do not match the declared State Shape.
 Computed values, aliases, and expressions outside its closed literal
 grammar still receive strict runtime validation.
 
-Automatic and skip integration certification, Layout Lua write admission,
-full RmlUi player smoke and browser end-to-end persistence verification
+Automatic and skip integration certification, full RmlUi player smoke,
+graphics-free CLI linkage and browser end-to-end persistence verification
 remain under #759. No change to the Save Contract hash is required by the
 repository.

@@ -41,6 +41,7 @@ public:
     void set_elapsed_time(std::chrono::microseconds elapsed) noexcept;
     void set_cursor_request_sink(CursorRequestSink sink);
     void set_error_sink(std::function<void(std::string)> sink, bool include_warnings = false);
+    [[nodiscard]] std::uint64_t error_serial() const noexcept { return m_error_serial; }
 #if NOVELTEA_ENABLE_DEVTOOLS
     void set_devtools_log_sink(DevtoolsLogSink sink);
 #endif
@@ -58,6 +59,7 @@ private:
     CursorRequestSink m_cursor_request_sink;
     std::function<void(std::string)> m_error_sink;
     bool m_error_sink_includes_warnings = false;
+    std::uint64_t m_error_serial = 0;
 #if NOVELTEA_ENABLE_DEVTOOLS
     DevtoolsLogSink m_devtools_log_sink;
 #endif

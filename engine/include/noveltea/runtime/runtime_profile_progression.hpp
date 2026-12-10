@@ -39,6 +39,7 @@ public:
     clear_property(const core::ProfilePropertyId& id);
 
     void discard() noexcept { m_draft.reset(); }
+    [[nodiscard]] bool has_draft() const noexcept { return m_draft.has_value(); }
     [[nodiscard]] std::optional<core::PlayerProfileState> draft_checkpoint() const
     {
         return m_draft;

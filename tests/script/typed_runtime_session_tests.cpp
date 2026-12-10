@@ -7648,6 +7648,62 @@ TEST_CASE("Lua profile APIs are transaction-bound and enforce read-only capabili
         assert(not Game.profile.set('count', 99))
     )lua"));
     CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+
+    // Ordinary Layout issuance remains read-only; the owner-thread callback
+    // scope is revocable, and never writes merely because the handler returned.
+    session->bind_profile_host_admission();
+    const auto capture = [&](std::int64_t value, bool succeeded,
+                             std::vector<core::RuntimeInputMessage> inputs = {},
+                             bool shell = false) {
+        auto scope = session->begin_layout_profile_event();
+        REQUIRE(scope);
+        auto caps = issuer.issue_layout_profile_event(scope);
+        REQUIRE(caps.can_command(runtime::RuntimeCapabilityGroup::Profile));
+        auto invoked = runtime.invoke(
+            {.source = "assert(Game.profile.set('count', " + std::to_string(value) +
+                       ")); assert(Game.profile.get('count') == " + std::to_string(value) + ")",
+             .chunk_name = "layout-profile-write",
+             .result_kind = runtime::ScriptInvocationResultKind::None},
+            caps);
+        REQUIRE(invoked);
+        CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+        core::Diagnostics diagnostics;
+        auto transaction =
+            session->finish_layout_profile_event(scope, succeeded, inputs, shell, diagnostics);
+        CHECK_FALSE(caps.can_command(runtime::RuntimeCapabilityGroup::Profile));
+        CHECK_FALSE(caps.set_profile_property(count, core::PersistableValue{std::int64_t{999}}));
+        CHECK(inputs.empty());
+        if (shell && succeeded)
+            REQUIRE_FALSE(diagnostics.empty());
+        else
+            CHECK(diagnostics.empty());
+        return transaction;
+    };
+    CHECK_FALSE(capture(10, false));
+    CHECK_FALSE(capture(11, true, {}, true));
+    {
+        auto dropped = capture(12, true);
+        REQUIRE(dropped);
+    }
+    const auto invalid_choice = core::SceneChoiceOptionId::create("not-a-choice").value();
+    auto rejected = capture(13, true, {core::SelectSceneChoiceInput{invalid_choice}});
+    REQUIRE(rejected);
+    CHECK_FALSE(session->dispatch(*rejected).accepted());
+    (void)session->settle_profile_host_transaction(false);
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    auto host_rejected = capture(14, true);
+    REQUIRE(host_rejected);
+    REQUIRE(session->dispatch(*host_rejected).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    (void)session->settle_profile_host_transaction(false);
+    auto accepted = capture(15, true);
+    REQUIRE(accepted);
+    REQUIRE(session->dispatch(*accepted).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{7}});
+    CHECK(session->settle_profile_host_transaction(true).empty());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{15}});
+    CHECK_FALSE(session->dispatch(*accepted).accepted());
+    CHECK(repository.state().properties().at(count) == core::PersistableValue{std::int64_t{15}});
 }
 
 TEST_CASE("runtime Lua pause takes effect before the next typed instruction")

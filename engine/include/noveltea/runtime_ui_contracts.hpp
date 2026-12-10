@@ -67,6 +67,12 @@ struct RuntimeUiEventResult {
     std::vector<std::string> routed_layout_surface_documents = {};
 };
 
+struct RuntimeUiLayoutEventCapture {
+    std::vector<core::RuntimeInputMessage> inputs;
+    std::vector<core::RuntimeShellCommand> shell_commands;
+    bool failed = false;
+};
+
 class RuntimeUiInputSink {
 public:
     virtual ~RuntimeUiInputSink() = default;
@@ -75,6 +81,12 @@ public:
     [[nodiscard]] virtual bool submit_shell_command(core::RuntimeShellCommand command) = 0;
     [[nodiscard]] virtual bool dispatch_layout_event(core::MountedLayoutOwner owner,
                                                      const std::function<bool()>& dispatch) = 0;
+    [[nodiscard]] virtual bool dispatch_captured_layout_event(core::MountedLayoutOwner owner,
+                                                              const std::function<bool()>& dispatch,
+                                                              RuntimeUiLayoutEventCapture&)
+    {
+        return dispatch_layout_event(owner, dispatch);
+    }
 };
 
 } // namespace noveltea

@@ -383,6 +383,15 @@ public:
 
     [[nodiscard]] bool submit_gameplay_input(core::RuntimeInputMessage input) override
     {
+        // Pointer refresh and playback callbacks without an outer SDL capture
+        // cannot replace documents inside the RmlUi context traversal.
+        if (std::holds_alternative<core::LayoutProfileEventInput>(input)) {
+            if (!m_host.accepts(m_generation))
+                return false;
+            m_host.enqueue_runtime_input(m_generation, m_host.backend_generation(),
+                                         std::move(input));
+            return true;
+        }
         return m_host.submit_runtime_input(m_generation, std::move(input)).accepted();
     }
 
@@ -395,6 +404,12 @@ public:
                                              const std::function<bool()>& dispatch) override
     {
         return m_host.dispatch_runtime_ui_layout_event(m_generation, owner, dispatch);
+    }
+    [[nodiscard]] bool dispatch_captured_layout_event(core::MountedLayoutOwner owner,
+                                                      const std::function<bool()>& dispatch,
+                                                      RuntimeUiLayoutEventCapture& capture) override
+    {
+        return m_host.dispatch_runtime_ui_layout_event(m_generation, owner, dispatch, &capture);
     }
 
 private:
@@ -1281,7 +1296,8 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
 
 bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation,
                                                 core::MountedLayoutOwner owner,
-                                                const std::function<bool()>& dispatch)
+                                                const std::function<bool()>& dispatch,
+                                                RuntimeUiLayoutEventCapture* capture)
 {
     if (!dispatch)
         return false;
@@ -1302,12 +1318,20 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
         return false;
     }
 
-    auto& gateway = m_running_game->session().gateway();
+    auto& session = m_running_game->session();
+    auto& gateway = session.gateway();
     runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
     const auto profile = owner == core::MountedLayoutOwner::Shell
                              ? runtime::RuntimeCapabilityProfile::ShellLayoutEvent
                              : runtime::RuntimeCapabilityProfile::GameplayLayoutEvent;
-    auto capabilities = issuer.issue(profile);
+    const auto errors = m_dependencies.runtime_ui.layout_error_serial();
+    auto scope =
+        capture && errors && !m_dispatch_active && owner == core::MountedLayoutOwner::Gameplay &&
+                !m_runtime_presentation.mandatory_assets_pending() && !m_pending_runtime_publication
+            ? session.begin_layout_profile_event()
+            : nullptr;
+    auto capabilities =
+        scope ? std::optional{issuer.issue_layout_profile_event(scope)} : issuer.issue(profile);
     if (!capabilities) {
         retain_runtime_diagnostics(
             HostFrameStage::UpdateRuntimeUi,
@@ -1316,9 +1340,27 @@ bool GameHost::dispatch_runtime_ui_layout_event(GameSessionGeneration generation
         return false;
     }
 
+    // The callback is an owner-thread transaction; prevent a direct nested
+    // host dispatch from replacing the session while its lease is open.
+    if (scope)
+        m_dispatch_active = true;
     m_dependencies.script_certifier.replace_runtime_capabilities(std::move(*capabilities));
     const bool consumed = dispatch();
     m_dependencies.script_certifier.clear_runtime_capabilities();
+    if (scope) {
+        m_dispatch_active = false;
+        const bool succeeded =
+            !capture->failed && errors == m_dependencies.runtime_ui.layout_error_serial();
+        core::Diagnostics diagnostics;
+        auto transaction =
+            session.finish_layout_profile_event(std::move(scope), succeeded, capture->inputs,
+                                                !capture->shell_commands.empty(), diagnostics);
+        if (transaction)
+            capture->inputs.emplace_back(std::move(*transaction));
+        if (!succeeded || !diagnostics.empty())
+            capture->shell_commands.clear();
+        retain_runtime_diagnostics(HostFrameStage::UpdateRuntimeUi, diagnostics);
+    }
     return consumed;
 }
 

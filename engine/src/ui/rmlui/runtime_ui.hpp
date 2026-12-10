@@ -168,6 +168,7 @@ public:
     void commit_gameplay_ui_values(RuntimeUiGameplayValues values) noexcept;
     void clear_gameplay_ui_values() override;
     void apply_profile_values(std::optional<RuntimeUiProfileValues> values) override;
+    [[nodiscard]] std::optional<std::uint64_t> layout_error_serial() const noexcept override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconfigure_environment(const PresentationMetrics& presentation,
                             const core::RuntimeUserSettings& settings);

@@ -368,9 +368,9 @@ private:
     void bind_runtime_ui_input_sink();
     [[nodiscard]] bool submit_runtime_ui_shell_command(GameSessionGeneration generation,
                                                        core::RuntimeShellCommand command);
-    [[nodiscard]] bool dispatch_runtime_ui_layout_event(GameSessionGeneration generation,
-                                                        core::MountedLayoutOwner owner,
-                                                        const std::function<bool()>& dispatch);
+    [[nodiscard]] bool dispatch_runtime_ui_layout_event(
+        GameSessionGeneration generation, core::MountedLayoutOwner owner,
+        const std::function<bool()>& dispatch, RuntimeUiLayoutEventCapture* capture = nullptr);
     void deliver_runtime_ui_events(std::span<const runtime::RuntimeEvent> events);
     void refresh_profile_projection();
     [[nodiscard]] core::Result<std::unique_ptr<runtime::RuntimeSessionCandidate>, core::Diagnostics>

@@ -133,6 +133,36 @@ enum class RuntimeCapabilityGroup : std::uint8_t {
 
 class RuntimeCapabilityIssuer;
 
+// The owner-thread Layout callback can borrow profile write authority only
+// while this lease is open. Copies of the capability cannot outlive it.
+using LayoutProfileMutation =
+    std::variant<core::UnlockProfileEntryCommand, core::SetProfilePropertyCommand,
+                 core::ClearProfilePropertyCommand>;
+class LayoutProfileWriteScope final {
+public:
+    [[nodiscard]] bool active() const noexcept { return m_active; }
+    LayoutProfileWriteScope(const LayoutProfileWriteScope&) = delete;
+    LayoutProfileWriteScope& operator=(const LayoutProfileWriteScope&) = delete;
+
+private:
+    friend class RuntimeSession;
+    friend class RuntimeCapabilitySet;
+    friend class RuntimeCapabilityIssuer;
+    explicit LayoutProfileWriteScope(RuntimeCommandGateway& gateway) noexcept : m_gateway(&gateway)
+    {
+    }
+    [[nodiscard]] std::vector<LayoutProfileMutation> close() noexcept
+    {
+        m_active = false;
+        m_gateway = nullptr;
+        return std::exchange(m_mutations, {});
+    }
+
+    bool m_active = true;
+    RuntimeCommandGateway* m_gateway;
+    std::vector<LayoutProfileMutation> m_mutations;
+};
+
 // Copyable capability sets retain the callback-local buffer, but closing it
 // revokes all copies. Only a clean callback may take the accumulated commands.
 class ControllerCommandBatch final {
@@ -220,6 +250,9 @@ public:
     [[nodiscard]] bool can_command(RuntimeCapabilityGroup group) const noexcept
     {
         return m_commands.has(group) &&
+               (group != RuntimeCapabilityGroup::Profile ||
+                m_profile != RuntimeCapabilityProfile::GameplayLayoutEvent ||
+                (m_layout_profile_scope && m_layout_profile_scope->active())) &&
                (m_profile != RuntimeCapabilityProfile::StageControllerAmbient ||
                 (m_controller_batch && m_controller_batch->active()));
     }
@@ -554,6 +587,7 @@ private:
     RuntimeCommandCapabilities m_commands;
     RoomCompositionDraftAccess* m_room_composition_draft = nullptr;
     std::shared_ptr<ControllerCommandBatch> m_controller_batch;
+    std::shared_ptr<LayoutProfileWriteScope> m_layout_profile_scope;
 };
 
 struct RuntimeCapabilityProfileDescriptor {
@@ -668,6 +702,20 @@ public:
             return std::nullopt;
         }
         return make(profile, descriptor, nullptr);
+    }
+
+    [[nodiscard]] RuntimeCapabilitySet
+    issue_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope) const noexcept
+    {
+        const auto profile = RuntimeCapabilityProfile::GameplayLayoutEvent;
+        auto descriptor = describe(profile);
+        if (scope && scope->active() && scope->m_gateway == m_commands)
+            descriptor.command_groups |= capability_bit(RuntimeCapabilityGroup::Profile);
+        else
+            scope.reset();
+        auto capabilities = make(profile, descriptor, nullptr);
+        capabilities.m_layout_profile_scope = std::move(scope);
+        return capabilities;
     }
 
     [[nodiscard]] RuntimeCapabilitySet
