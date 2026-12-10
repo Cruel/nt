@@ -6,6 +6,7 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 #include <fstream>
 
@@ -280,6 +281,7 @@ TEST_CASE("Profile commands and conditions share one speculative runtime transac
 
 TEST_CASE("Seen text and choices stay local until the runtime admission succeeds", "[profile]")
 {
+    const int tracking = GENERATE(0, 1, 2);
     auto doc = document();
     auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
     events = nlohmann::json::parse(R"json([
@@ -299,6 +301,14 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
         {"id":"after","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{"id":"after","kind":"wait-input","skippable":false}}
     ])json");
+    if (tracking != 0) {
+        events[0]["instruction"]["seenKey"] = "shared-line";
+        events[1]["instruction"]["options"][0]["seenKey"] = "shared-choice";
+    }
+    if (tracking == 2) {
+        events[0]["instruction"]["seenTracking"] = "never";
+        events[1]["instruction"]["options"][0]["seenTracking"] = "never";
+    }
     auto decoded = decode_compiled_project(doc, "profile-scene.json");
     REQUIRE(decoded);
     auto& project = decoded.value();
@@ -316,13 +326,19 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
                                         {}, {}, {.repository = &repository});
     REQUIRE(created);
     auto& session = *created.value();
-    const SeenContentId line = SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")};
-    const SeenContentId choice = SeenSceneChoice{id<SceneId>("opening"), id<SceneStepId>("choice"),
-                                                 id<SceneChoiceOptionId>("yes")};
+    const SeenContentId line =
+        tracking == 0
+            ? SeenContentId{SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")}}
+            : SeenContentId{SeenExplicitKey{id<SceneId>("opening"), "shared-line"}};
+    const SeenContentId choice =
+        tracking == 0
+            ? SeenContentId{SeenSceneChoice{id<SceneId>("opening"), id<SceneStepId>("choice"),
+                                            id<SceneChoiceOptionId>("yes")}}
+            : SeenContentId{SeenExplicitKey{id<SceneId>("opening"), "shared-choice"}};
     REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
     CHECK(repository.state().seen().empty());
     REQUIRE(session.dispatch(ContinueInput{}).accepted());
-    CHECK(repository.state().seen().contains(line));
+    CHECK(repository.state().seen().contains(line) == (tracking != 2));
     CHECK_FALSE(repository.state().seen().contains(choice));
     CHECK_FALSE(
         session.dispatch(SelectSceneChoiceInput{id<SceneChoiceOptionId>("missing")}).accepted());
@@ -334,20 +350,21 @@ TEST_CASE("Seen text and choices stay local until the runtime admission succeeds
     {
         REQUIRE(session.settle_presentation_publication(*port.pending, true));
         port.pending.reset();
-        CHECK(repository.state().seen().contains(choice));
-        CHECK(repository.state().seen().size() == 2);
+        CHECK(repository.state().seen().contains(choice) == (tracking != 2));
+        CHECK(repository.state().seen().size() == (tracking == 2 ? 0 : 2));
     }
     SECTION("rejected presentation discards the speculative selection")
     {
         REQUIRE(session.settle_presentation_publication(*port.pending, false));
         port.pending.reset();
         CHECK_FALSE(repository.state().seen().contains(choice));
-        CHECK(repository.state().seen().size() == 1);
+        CHECK(repository.state().seen().size() == (tracking == 2 ? 0 : 1));
     }
 }
 
 TEST_CASE("Dialogue page reveal never earns seen credit until its final advance", "[profile]")
 {
+    const int tracking = GENERATE(0, 1, 2);
     auto doc = document();
     doc["entrypoint"] = {{"kind", "dialogue"},
                          {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
@@ -367,6 +384,11 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
              "markup":"plain","source":{"kind":"inline","text":"Next"}}}
         ]}]}
     }])json");
+    auto& line_data = doc["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0];
+    if (tracking != 0)
+        line_data["seenKey"] = "shared-line";
+    if (tracking == 2)
+        line_data["seenTracking"] = "never";
     auto decoded = decode_compiled_project(doc, "profile-dialogue.json");
     REQUIRE(decoded);
     auto& project = decoded.value();
@@ -382,7 +404,9 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
     REQUIRE(session.profile_state().seen().empty());
     const auto frame = std::get<DialogueFrame>(session.presentation_state().flow_stack().back());
     const auto line = id<DialogueSegmentId>("line");
-    const SeenContentId seen = SeenDialogueLine{frame.dialogue, line};
+    const SeenContentId seen = tracking == 0
+                                   ? SeenContentId{SeenDialogueLine{frame.dialogue, line}}
+                                   : SeenContentId{SeenExplicitKey{frame.dialogue, "shared-line"}};
     REQUIRE(session
                 .dispatch(
                     AdvanceDialogueRevealInput{frame.frame_id, frame.dialogue, line, 0.5, false, 0})
@@ -409,8 +433,8 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
         REQUIRE(session.dispatch(ContinueInput{}).accepted());
         CHECK(session.profile_state().seen().empty());
         REQUIRE(session.settle_profile_host_transaction(true).empty());
-        CHECK(session.profile_state().seen().contains(seen));
-        CHECK(session.profile_state().seen().size() == 1);
+        CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
+        CHECK(session.profile_state().seen().size() == (tracking == 2 ? 0 : 1));
     }
     SECTION("host-rejected final advance does not publish seen credit")
     {
@@ -426,8 +450,106 @@ TEST_CASE("Dialogue page reveal never earns seen credit until its final advance"
     SECTION("explicit fast-forward advances the remaining pages")
     {
         REQUIRE(session.dispatch(FastForwardInput{}).accepted());
-        CHECK(session.profile_state().seen().contains(seen));
+        CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
     }
+}
+
+TEST_CASE("Dialogue choices resolve authored seen identities at selection", "[profile]")
+{
+    const int tracking = GENERATE(0, 1, 2);
+    auto doc = document();
+    doc["entrypoint"] = {{"kind", "dialogue"},
+                         {"dialogue", {{"kind", "dialogue"}, {"id", "opening"}}}};
+    doc["definitions"]["scenes"] = nlohmann::json::array();
+    doc["definitions"]["dialogues"] = nlohmann::json::parse(R"json([{
+        "id":"opening","displayName":{"markup":"plain","source":{"kind":"message","id":1}},
+        "defaultSpeaker":null,"mediaSlots":[],"stageSlots":[],
+        "settings":{"logMode":"everything","showDisabledChoices":true},
+        "completion":{"kind":"room","room":{"kind":"room","id":"start"}},
+        "includeChoicesInWindow":true,
+        "program":{"entryBlockId":"start","edges":[
+          {"id":"yes","kind":"choice","fromBlockId":"start","toBlockId":"next",
+           "label":{"markup":"plain","source":{"kind":"inline","text":"Yes"}},
+           "effects":[],"logged":true,"autosaveSafePoint":false}],
+          "blocks":[{"id":"start","kind":"choice"},
+            {"id":"next","kind":"sequence","defaultSpeaker":null,"segments":[
+              {"id":"line","kind":"line","autosaveSafePoint":false,"effects":[],"cues":[],
+               "logged":true,"showOnce":false,"speaker":null,
+               "text":{"markup":"plain","source":{"kind":"inline","text":"Next"}}}
+            ]}]}
+    }])json");
+    auto& edge = doc["definitions"]["dialogues"][0]["program"]["edges"][0];
+    if (tracking != 0)
+        edge["seenKey"] = "shared-choice";
+    if (tracking == 2)
+        edge["seenTracking"] = "never";
+    auto decoded = decode_compiled_project(doc, "profile-dialogue-choice.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    CHECK_FALSE(
+        session.dispatch(SelectDialogueChoiceInput{id<DialogueEdgeId>("missing")}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    session.bind_profile_host_admission();
+    REQUIRE(session.dispatch(SelectDialogueChoiceInput{id<DialogueEdgeId>("yes")}).accepted());
+    CHECK(session.profile_state().seen().empty());
+    REQUIRE(session.settle_profile_host_transaction(true).empty());
+    const SeenContentId seen =
+        tracking == 0 ? SeenContentId{SeenDialogueChoice{id<DialogueId>("opening"),
+                                                         id<DialogueEdgeId>("yes")}}
+                      : SeenContentId{SeenExplicitKey{id<DialogueId>("opening"), "shared-choice"}};
+    CHECK(session.profile_state().seen().contains(seen) == (tracking != 2));
+    CHECK(session.profile_state().seen().size() == (tracking == 2 ? 0 : 1));
+}
+
+TEST_CASE("Scene fast-forward credits reached input lines but not immediate text", "[profile]")
+{
+    auto doc = document();
+    auto& events = doc["definitions"]["scenes"][0]["program"]["events"];
+    events = nlohmann::json::parse(R"json([
+        {"id":"line","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"line","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"skipped","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"skipped","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,"seenKey":"shared",
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"input"}},
+        {"id":"immediate","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"immediate","kind":"show-text",
+          "autosaveSafePoint":false,"speaker":null,
+          "text":{"markup":"plain","source":{"kind":"message","id":1}},"wait":"immediate"}},
+        {"id":"stop","timeline":{"trackId":"main","startMs":0,"durationMs":0},
+         "completionDependencies":[],"instruction":{"id":"stop","kind":"wait-input","skippable":false}}
+    ])json");
+    auto decoded = decode_compiled_project(doc, "profile-skip.json");
+    REQUIRE(decoded);
+    auto& project = decoded.value();
+    Scripts scripts;
+    Presentation port;
+    port.defer_operations = false;
+    presentation::RuntimePresentationModel model;
+    TypedMemorySaveSlotStore saves;
+    auto created = runtime::RuntimeSession::create(project, scripts, model, port, saves);
+    REQUIRE(created);
+    auto& session = *created.value();
+    REQUIRE(session.dispatch(StartRuntimeInput{}).accepted());
+    REQUIRE(session.profile_state().seen().empty());
+    REQUIRE(session.dispatch(FastForwardInput{}).accepted());
+    CHECK(session.profile_state().seen().contains(
+        SeenSceneText{id<SceneId>("opening"), id<SceneStepId>("line")}));
+    CHECK(
+        session.profile_state().seen().contains(SeenExplicitKey{id<SceneId>("opening"), "shared"}));
+    CHECK(session.profile_state().seen().size() == 2);
 }
 
 TEST_CASE("Composition cuts roll back and signal waits match the mounted instance",

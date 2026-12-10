@@ -466,10 +466,17 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // Every field changes the owning Dialogue's compiled/runtime projection; none creates an
   // independent dependency-graph identity.
   [/^\/dialogues\/\*\/data\/(?:stageSlots|mediaSlots)(?:\/|$)/, OWNER],
-  [/^\/dialogues\/\*\/data\/(?:layout|presentationMode|windowPolicy|meta|includeChoicesInWindow|maxWindowEntries)(?:\/|$)/, OWNER],
+  [
+    /^\/dialogues\/\*\/data\/(?:layout|presentationMode|windowPolicy|meta|includeChoicesInWindow|maxWindowEntries)(?:\/|$)/,
+    OWNER,
+  ],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/(?:presentationMode|windowPolicy|meta)(?:\/|$)/, OWNER],
-  [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey)(?:\/|$)/, OWNER],
+  [
+    /^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/(?:presentationMode|windowPolicy|meta|clearWindow|seenTracking|seenKey)(?:\/|$)/,
+    OWNER,
+  ],
   [/^\/dialogues\/\*\/data\/edges\/\*\/(?:seenTracking|seenKey)(?:\/|$)/, OWNER],
+  [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:options\/\*\/)?(?:seenTracking|seenKey)$/, OWNER],
   [/^\/dialogues\/\*\/data\/blocks\/\*\/segments\/\*\/cues(?:\/|$)/, OWNER],
   // #98 adds Dialogue child-Scene bindings/UI policy and Handoff payload at the preserved authoring
   // schema version. These leaves alter the owning Dialogue runtime program but do not introduce a
@@ -1893,7 +1900,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'f83ad39d',
-    scenes: '863453c2',
+    scenes: '4bc49962',
     schema: '63fb9bb9',
     scripts: '036db559',
     sessionStages: '664fb502',

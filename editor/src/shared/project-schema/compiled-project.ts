@@ -1754,6 +1754,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     ...sceneInstructionCommon,
     autosaveSafePoint: z.boolean(),
     kind: z.literal('show-text'),
+    seenTracking: z.enum(['normal', 'never']).optional(),
+    seenKey: z.string().min(1).optional(),
     speaker: characterReferenceSchema.nullable(),
     text: compiledTextSchema,
     wait: z.enum(['input', 'immediate']),
@@ -1892,6 +1894,8 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
           id,
           label: compiledTextSchema,
           targetInstructionId: id,
+          seenTracking: z.enum(['normal', 'never']).optional(),
+          seenKey: z.string().min(1).optional(),
         }),
       )
       .min(1),
@@ -2229,7 +2233,12 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
 const dialogueWindowFields = {
   presentationMode: z.string().min(1).optional(),
   windowPolicy: z.enum(['replace', 'append']).optional(),
-  meta: z.record(z.string().min(1), z.lazy(() => compiledLayoutPersistableValueSchema)).optional(),
+  meta: z
+    .record(
+      z.string().min(1),
+      z.lazy(() => compiledLayoutPersistableValueSchema),
+    )
+    .optional(),
 };
 const dialogueSeenFields = {
   seenTracking: z.enum(['normal', 'never']).optional(),

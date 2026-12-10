@@ -189,6 +189,7 @@ public:
     {
         m_primitives.bind_profile(profile);
         m_gateway.bind_profile(profile);
+        m_profile = &profile;
     }
     [[nodiscard]] runtime::RuntimeCommandGateway& gateway() noexcept { return m_gateway; }
     [[nodiscard]] const runtime::RuntimeCommandGateway& gateway() const noexcept
@@ -459,6 +460,7 @@ private:
     RuntimeWorld m_world;
     core::FlowExecutor m_flow;
     core::SharedPrimitiveEvaluator m_primitives;
+    RuntimeProfileProgression* m_profile = nullptr;
     RuntimeCommandGateway m_gateway;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

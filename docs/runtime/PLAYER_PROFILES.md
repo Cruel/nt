@@ -143,13 +143,31 @@ operations on blocked text and successful Choice selection, not initial
 text publication or reveal-progress updates. Dialogue Continue additionally
 checks the final authored page. Scene pagination remains a presentation
 concern; Continue is the semantic advance emitted by the final-page UI.
+Scene Fast Forward also credits reached input-waiting text instructions
+that are advanced without installing a separate input blocker. Immediate
+text is not credited merely because it was displayed.
+
+Dialogue lines and choice edges, Scene `show-text` instructions, and
+individual Scene choice options accept these optional authored fields:
+
+```yaml
+seenTracking: normal
+seenKey: opening-introduction
+```
+
+The default is `normal` with no explicit key. A nonempty `seenKey`
+shares one identity among items with the same key within the same record
+kind and ID; it cannot collide with another Scene or Dialogue. Setting
+`seenTracking: never` overrides even an explicit key. Without an override,
+the runtime uses the immutable authored composite identity. Retained
+Dialogue Window entries carry the same fields for the live seen projection
+owned by #764.
 
 ## Integration status
 
 The repository and runtime transaction boundary are implemented; the
 production player has not yet been bound to a per-profile repository.
-Authored `seenTracking`/`seenKey` lowering, automatic and skip integration
-certification, static validation of literal Lua profile calls and Layout Lua
+Automatic and skip integration certification, static validation of literal Lua profile calls and Layout Lua
 write admission,
 shell commands, RmlUi projection, host profile switching, and profile and
 settings IDBFS observers remain under #759. No change to the Save Contract

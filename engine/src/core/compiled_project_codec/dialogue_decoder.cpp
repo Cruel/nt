@@ -673,25 +673,6 @@ decode_dialogue_window_presentation(Decoder& decoder, const nlohmann::json& valu
     return result;
 }
 
-template<class T>
-bool decode_dialogue_seen_fields(Decoder& decoder, const nlohmann::json& value,
-                                 std::string_view pointer, T& result)
-{
-    if (const auto it = value.find("seenTracking"); it != value.end()) {
-        auto tracking = decoder.enumeration<bool>(*it, pointer_child(pointer, "seenTracking"),
-                                                  {{"normal", true}, {"never", false}});
-        if (!tracking)
-            return false;
-        result.seen_tracking = *tracking;
-    }
-    if (const auto it = value.find("seenKey"); it != value.end()) {
-        result.seen_key = decoder.string(*it, pointer_child(pointer, "seenKey"), true);
-        if (!result.seen_key)
-            return false;
-    }
-    return true;
-}
-
 std::optional<DialogueSegment>
 decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::string_view pointer)
 {
@@ -766,7 +747,7 @@ decode_dialogue_segment(Decoder& decoder, const nlohmann::json& value, std::stri
                     return std::nullopt;
                 line.clear_window = *clear;
             }
-            if (!decode_dialogue_seen_fields(decoder, value, pointer, line))
+            if (!decode_seen_fields(decoder, value, pointer, line))
                 return std::nullopt;
             return line;
         }
@@ -1016,7 +997,7 @@ decode_dialogue_program(Decoder& decoder, const nlohmann::json& value, std::stri
                                                         std::move(*label),
                                                         *logged,
                                                         std::move(*to)};
-                              if (decode_dialogue_seen_fields(decoder, edge, edge_pointer, result))
+                              if (decode_seen_fields(decoder, edge, edge_pointer, result))
                                   return result;
                           }
                           return std::nullopt;

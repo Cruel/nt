@@ -378,7 +378,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "resume-dialogue") {
         result.update(fields(step, {"autosaveSafePoint"}));
     } else if (type == "show-text") {
-        result.update(fields(step, {"speaker", "wait", "autosaveSafePoint"}));
+        result.update(
+            fields(step, {"speaker", "wait", "autosaveSafePoint", "seenTracking", "seenKey"}));
         result["text"] = compiled_text(project, messages, step.at("text"), path + "/text");
     } else if (type == "audio-cue") {
         result.update(
@@ -458,6 +459,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                         {"targetInstructionId", option.at("targetStepId")}};
             if (option.contains("condition"))
                 output["condition"] = condition(option.at("condition"));
+            output.update(fields(option, {"seenTracking", "seenKey"}));
             options.push_back(std::move(output));
         }
         result["options"] = std::move(options);

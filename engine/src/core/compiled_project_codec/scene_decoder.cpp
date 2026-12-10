@@ -892,7 +892,7 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                     : std::nullopt;
     }
     if (*kind == "show-text") {
-        SCENE_FIELDS("autosaveSafePoint", "speaker", "text", "wait");
+        SCENE_FIELDS("autosaveSafePoint", "speaker", "text", "wait", "seenTracking", "seenKey");
         const auto* safe_value = decoder.member(value, "autosaveSafePoint", pointer);
         const auto* speaker_value = decoder.member(value, "speaker", pointer);
         const auto* text_value = decoder.member(value, "text", pointer);
@@ -919,11 +919,13 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
         else if (wait_name)
             decoder.error(k_code_enum, "Unknown wait value '" + *wait_name + "'.",
                           pointer_child(pointer, "wait"));
-        return safe && speaker_ok && text && wait
-                   ? std::optional<SceneInstruction>(ShowTextInstruction{
-                         std::move(*id), std::move(condition), *safe, std::move(speaker),
-                         std::move(*text), std::move(*wait)})
-                   : std::nullopt;
+        if (safe && speaker_ok && text && wait) {
+            ShowTextInstruction result{std::move(*id),     std::move(condition), *safe,
+                                       std::move(speaker), std::move(*text),     std::move(*wait)};
+            if (decode_seen_fields(decoder, value, pointer, result))
+                return result;
+        }
+        return std::nullopt;
     }
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
@@ -1469,9 +1471,9 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                       *options_value, pointer_child(pointer, "options"),
                       [&](const nlohmann::json& option,
                           const std::string& option_pointer) -> std::optional<SceneChoiceOption> {
-                          if (!decoder.object(
-                                  option, option_pointer,
-                                  {"condition", "effects", "id", "label", "targetInstructionId"}))
+                          if (!decoder.object(option, option_pointer,
+                                              {"condition", "effects", "id", "label",
+                                               "targetInstructionId", "seenTracking", "seenKey"}))
                               return std::nullopt;
                           const auto* option_id_value =
                               decoder.member(option, "id", option_pointer);
@@ -1503,10 +1505,13 @@ decode_scene_instruction(Decoder& decoder, const nlohmann::json& value, std::str
                                         *target_value,
                                         pointer_child(option_pointer, "targetInstructionId"))
                                   : std::nullopt;
-                          if (option_id && option_condition_ok && effects && label && target)
-                              return SceneChoiceOption{
+                          if (option_id && option_condition_ok && effects && label && target) {
+                              SceneChoiceOption result{
                                   std::move(*option_id), std::move(option_condition),
                                   std::move(*effects), std::move(*label), std::move(*target)};
+                              if (decode_seen_fields(decoder, option, option_pointer, result))
+                                  return result;
+                          }
                           return std::nullopt;
                       })
                 : std::nullopt;

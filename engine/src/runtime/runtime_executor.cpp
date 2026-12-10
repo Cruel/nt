@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_executor.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/runtime/runtime_profile_progression.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -2305,6 +2306,15 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!logged)
                         return fault(logged.error());
                     if (fast_forward) {
+                        // Skip advances a reached input-waiting text instruction, even
+                        // when no separate Continue blocker was created for it.
+                        if (m_profile && std::holds_alternative<core::InputWait>(value.wait)) {
+                            auto seen = core::resolve_seen_content_id(
+                                core::SeenSceneText{frame->scene, step}, !value.seen_tracking,
+                                value.seen_key);
+                            if (seen)
+                                m_profile->credit_seen(std::move(*seen));
+                        }
                         if (value.autosave_safe_point)
                             queue_autosave(frame->scene, step);
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});

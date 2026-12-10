@@ -2498,16 +2498,32 @@ std::optional<core::SeenContentId> RuntimeSession::advancing_text_identity(bool 
                 position.reveal_page <
                     core::parse_rich_text(state.presented_text()->text).page_breaks.size())
                 return std::nullopt;
-            return core::SeenDialogueLine{dialogue->dialogue, *position.segment};
+            const auto* definition = m_project.find_dialogue(dialogue->dialogue);
+            if (!definition)
+                return std::nullopt;
+            for (const auto& block : definition->program.blocks) {
+                const auto* sequence = std::get_if<core::compiled::DialogueSequenceBlock>(&block);
+                if (!sequence || sequence->id != position.block)
+                    continue;
+                for (const auto& segment : sequence->segments) {
+                    const auto* line = std::get_if<core::compiled::DialogueLineSegment>(&segment);
+                    if (line && line->id == *position.segment)
+                        return core::resolve_seen_content_id(
+                            core::SeenDialogueLine{dialogue->dialogue, line->id},
+                            !line->seen_tracking, line->seen_key);
+                }
+            }
+            return std::nullopt;
         }
     }
     if (const auto* scene = std::get_if<core::SceneFrame>(&top)) {
         const auto* instruction = active_scene_instruction(m_project, *scene);
-        if (scene->position.next_step && instruction &&
-            std::holds_alternative<core::compiled::ShowTextInstruction>(*instruction) &&
-            std::holds_alternative<core::SceneInstructionCompletionPosition>(
-                scene->position.substate))
-            return core::SeenSceneText{scene->scene, *scene->position.next_step};
+        const auto* line =
+            instruction ? std::get_if<core::compiled::ShowTextInstruction>(instruction) : nullptr;
+        if (line && std::holds_alternative<core::SceneInstructionCompletionPosition>(
+                        scene->position.substate))
+            return core::resolve_seen_content_id(core::SeenSceneText{scene->scene, line->id},
+                                                 !line->seen_tracking, line->seen_key);
     }
     return std::nullopt;
 }
@@ -2983,9 +2999,24 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                  ? std::get_if<core::SceneChoiceState>(
                                                        &*m_kernel->state().active_choice())
                                                  : nullptr;
-                        auto seen = choice ? std::optional{core::SeenSceneChoice{
-                                                 choice->scene, choice->step, value.option}}
-                                           : std::nullopt;
+                        std::optional<core::SeenContentId> seen;
+                        if (choice) {
+                            const auto* scene = m_project.find_scene(choice->scene);
+                            if (scene)
+                                for (const auto& instruction : scene->program.instructions) {
+                                    const auto* step =
+                                        std::get_if<core::compiled::ChoiceSceneInstruction>(
+                                            &instruction);
+                                    if (!step || step->id != choice->step)
+                                        continue;
+                                    for (const auto& option : step->options)
+                                        if (option.id == value.option)
+                                            seen = core::resolve_seen_content_id(
+                                                core::SeenSceneChoice{choice->scene, choice->step,
+                                                                      value.option},
+                                                !option.seen_tracking, option.seen_key);
+                                }
+                        }
                         auto chosen = m_kernel->choose_scene_option(blocker->owner, blocker->handle,
                                                                     value.option);
                         if (!chosen)
@@ -3000,9 +3031,20 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                  ? std::get_if<core::DialogueChoiceState>(
                                                        &*m_kernel->state().active_choice())
                                                  : nullptr;
-                        auto seen = choice ? std::optional{core::SeenDialogueChoice{
-                                                 choice->dialogue, value.edge}}
-                                           : std::nullopt;
+                        std::optional<core::SeenContentId> seen;
+                        if (choice) {
+                            const auto* dialogue = m_project.find_dialogue(choice->dialogue);
+                            if (dialogue)
+                                for (const auto& edge : dialogue->program.edges) {
+                                    const auto* option =
+                                        std::get_if<core::compiled::DialogueChoiceEdge>(&edge);
+                                    if (option && option->id == value.edge &&
+                                        option->from_block_id == choice->block)
+                                        seen = core::resolve_seen_content_id(
+                                            core::SeenDialogueChoice{choice->dialogue, value.edge},
+                                            !option->seen_tracking, option->seen_key);
+                                }
+                        }
                         auto chosen = m_kernel->choose_dialogue_option(blocker->owner,
                                                                        blocker->handle, value.edge);
                         if (!chosen)

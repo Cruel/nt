@@ -1585,6 +1585,8 @@ struct ShowTextInstruction {
     std::optional<CharacterId> speaker;
     TextContent text;
     InputInstructionWait wait;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 enum class AudioAction : std::uint8_t {
     Play,
@@ -1797,6 +1799,8 @@ struct SceneChoiceOption {
     std::vector<GameplayCommand> effects;
     TextContent label;
     SceneStepId target_instruction_id;
+    bool seen_tracking = true;
+    std::optional<std::string> seen_key = std::nullopt;
 };
 struct ChoiceSceneInstruction {
     SceneStepId id;
