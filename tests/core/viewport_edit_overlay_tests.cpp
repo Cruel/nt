@@ -2485,8 +2485,8 @@ TEST_CASE("Workspace cameras are view-only and orbit around a fixed target", "[v
     REQUIRE(original);
     StageViewOverride camera{original.value().projection, original.value().camera_world};
     REQUIRE(navigate_workspace(camera, viewport, WorkspaceCameraAction::Pan, {.2f, .1f, 0}));
-    const auto panned =
-        evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {}, {}, {}, &camera);
+    const auto panned = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {},
+                                               StageEvaluationSamples{}, &camera);
     REQUIRE(panned);
     CHECK(panned.value().sprites.front().corners[0].x -
               original.value().sprites.front().corners[0].x ==
@@ -2579,8 +2579,8 @@ TEST_CASE("Frame selection consumes evaluated bounds, parallax and sampled visib
     const std::array selection{child->key.address};
     const auto fitted = frame_canvas_selection(stage, output.value(), selection);
     REQUIRE(fitted);
-    auto reframed =
-        evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {}, {}, {}, &*fitted);
+    auto reframed = evaluate_canvas_output(stage, snapshot.outputs.front(), viewport, {},
+                                           StageEvaluationSamples{}, &*fitted);
     REQUIRE(reframed);
     REQUIRE(reframed.value().sprites.size() == 1);
     for (auto p : reframed.value().sprites.front().corners) {

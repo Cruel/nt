@@ -409,6 +409,7 @@
     },
     "rooms/RoomExitsField.tsx": {},
     "rooms/RoomNativeViewport.tsx": {
+      "onError": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
       "onLease": 1
