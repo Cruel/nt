@@ -5,6 +5,7 @@
 #include "../project_authoring/validation_work_instrumentation.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
+#include <noveltea/core/fingerprint.hpp>
 
 #include <nlohmann/json.hpp>
 #if defined(_WIN32)
@@ -1393,11 +1394,23 @@ public:
         if (!checkpoint)
             return error_json("exact validation result has no proven native Project authority");
 
+        // Simulated scheduler workers in the broker-only test binary do not
+        // execute the installed CLI or its validation inputs.
+        const auto external_revision = context_.simulate_worker_processes_for_tests
+                                           ? std::optional<std::string>("simulated-worker")
+                                           : bundled_validation_inputs_revision();
+        if (!external_revision || (!context_.simulate_worker_processes_for_tests &&
+                                   structured_result.value("externalInputsRevision",
+                                                           std::string{}) != *external_revision))
+            return error_json("Installed validation inputs changed during validation.");
         RetainedExactValidationResult retained{
             .canonical_root = canonical_root,
             .semantic_key = std::move(semantic_key),
             .authority = *checkpoint,
             .semantic_result_json = structured_result.dump(),
+            .human_renderable = structured_result.contains("humanMessage") &&
+                                structured_result.at("humanMessage").is_string(),
+            .external_inputs_revision = *external_revision,
             .revision = next_validation_revision_.fetch_add(1),
         };
         exact_validation_results_.retain(retained, now_millis());
@@ -2653,11 +2666,24 @@ private:
             record_authority_observation(*proof.observation);
         if (!proof.result)
             return std::nullopt;
+        const auto external_revision = context_.simulate_worker_processes_for_tests
+                                           ? std::optional<std::string>("simulated-worker")
+                                           : bundled_validation_inputs_revision();
+        if (!external_revision || proof.result->external_inputs_revision != *external_revision) {
+            (void)exact_validation_results_.erase_if_revision(canonical_root,
+                                                              proof.result->revision);
+            if (!active_owner)
+                (void)project_authority_.suspend(root);
+            return std::nullopt;
+        }
         // Owner eviction stops watcher coverage. The exact result remains reusable in native
         // memory, but every ownerless hit proves disk first and then returns authority to its
         // dormant state instead of leaving watcher coverage alive indefinitely.
         if (!active_owner)
             (void)project_authority_.suspend(root);
+        if (payload.value("outputMode", std::string{}) == "human" &&
+            !proof.result->human_renderable)
+            return std::nullopt;
         // This result was validated on retention and proved current above.
         // Embed its existing serialized bytes instead of materializing every
         // diagnostic only to serialize the same tree into another IPC frame.
@@ -6670,6 +6696,7 @@ struct ExactValidationStore::Impl {
     {
         return sizeof(RetainedExactValidationResult) + result.canonical_root.size() +
                result.semantic_key.size() + result.semantic_result_json.size() +
+               result.external_inputs_revision.size() +
                authority_checkpoint_bytes(result.authority);
     }
 };
@@ -6955,6 +6982,51 @@ std::vector<std::uint8_t> encode_frame(std::string_view payload)
     return frame;
 }
 
+std::optional<std::string> bundled_validation_inputs_revision()
+{
+    // shaderc is linked into the CLI and covered by the build identity. The
+    // installed system assets, including fonts, are not. This tree is small
+    // in the distribution. Re-prove exact bytes and membership on each hit;
+    // never infer unchanged content from size and mtime alone.
+    try {
+        const auto executable = current_executable_path();
+        if (!executable)
+            return std::nullopt;
+        const auto path =
+            std::filesystem::path(std::u8string(executable->begin(), executable->end()))
+                .parent_path() /
+            "assets" / "system";
+        if (!std::filesystem::is_directory(path) || std::filesystem::is_symlink(path))
+            return std::nullopt;
+        std::map<std::string, std::string> revisions;
+        std::uintmax_t total = 0;
+        constexpr std::uintmax_t maximum_proof_bytes = 32 * 1024 * 1024;
+        for (const auto& item : std::filesystem::recursive_directory_iterator(path)) {
+            if (item.is_symlink())
+                return std::nullopt;
+            if (item.is_directory())
+                continue;
+            if (!item.is_regular_file())
+                return std::nullopt;
+            const auto size = item.file_size();
+            if (size > maximum_proof_bytes - total)
+                return std::nullopt; // Optional fast path, never a validation limit.
+            total += size;
+            std::ifstream input(item.path(), std::ios::binary);
+            std::string bytes(static_cast<std::size_t>(size), '\0');
+            if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
+                input.peek() != std::char_traits<char>::eof() || item.file_size() != size)
+                return std::nullopt;
+            const auto relative = item.path().lexically_relative(path).generic_u8string();
+            revisions.emplace(std::string(relative.begin(), relative.end()),
+                              noveltea::core::xxh3_128_revision(bytes));
+        }
+        return noveltea::core::xxh3_128_revision(Json(revisions).dump());
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 std::string endpoint_identity(std::string_view build_identity,
                               std::uint32_t daemon_protocol_version)
 {
@@ -7038,27 +7110,15 @@ std::string cancellation_event_json(std::string_view request_id)
 
 } // namespace noveltea::tooling::daemon
 
-extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* request,
-                                                      std::uint64_t request_size,
-                                                      std::uint8_t* response,
-                                                      std::uint64_t response_capacity)
+namespace noveltea::tooling::daemon {
+nlohmann::json execute_daemon_request(const nlohmann::json& parsed)
 {
-    using namespace noveltea::tooling::daemon;
-    using Json = nlohmann::json;
-    if (request == nullptr)
-        return write_response({{"ok", false}, {"error", "daemon request is missing"}}, response,
-                              response_capacity);
-    const auto parsed = Json::parse(std::string_view(reinterpret_cast<const char*>(request),
-                                                     static_cast<std::size_t>(request_size)),
-                                    nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_object())
-        return write_response({{"ok", false}, {"error", "malformed daemon request JSON"}}, response,
-                              response_capacity);
+    if (!parsed.is_object())
+        return {{"ok", false}, {"error", "malformed daemon request JSON"}};
     std::string context_error;
     const auto context = parse_context(parsed, context_error);
     if (!context)
-        return write_response({{"ok", false}, {"error", std::move(context_error)}}, response,
-                              response_capacity);
+        return {{"ok", false}, {"error", std::move(context_error)}};
 
     const auto action = parsed.value("action", std::string{});
     Json result;
@@ -7170,8 +7230,7 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
             if (!before_stop.contains("pid") || !before_stop["pid"].is_number_unsigned() ||
                 before_stop["pid"].get<std::uint64_t>() == 0 ||
                 before_stop["pid"].get<std::uint64_t>() > MAXDWORD)
-                return write_response({{"ok", false}, {"error", "daemon status has no valid PID"}},
-                                      response, response_capacity);
+                return {{"ok", false}, {"error", "daemon status has no valid PID"}};
             // Acquire the process handle before requesting stop: a named pipe can disappear
             // before the broker exits, and a later PID lookup could refer to another process.
             const auto daemon_pid = static_cast<DWORD>(before_stop["pid"].get<std::uint64_t>());
@@ -7182,9 +7241,8 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
                 daemon_handle = OpenProcess(SYNCHRONIZE, FALSE, daemon_pid);
             if (daemon_pid != GetCurrentProcessId() && !daemon_handle &&
                 GetLastError() != ERROR_INVALID_PARAMETER)
-                return write_response(
-                    {{"ok", false}, {"error", "failed to open daemon process for shutdown wait"}},
-                    response, response_capacity);
+                return {{"ok", false},
+                        {"error", "failed to open daemon process for shutdown wait"}};
         }
 #endif
         result = client_request(*context, "stop", "stop");
@@ -7288,6 +7346,8 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
                     Json compact{{"success", std::move(exact["success"])},
                                  {"exitCode", std::move(exact["exitCode"])},
                                  {"diagnostics", std::move(exact["diagnostics"])}};
+                    if (exact.contains("humanMessage") && exact["humanMessage"].is_string())
+                        result["retainedValidationHumanMessage"] = std::move(exact["humanMessage"]);
                     result["retainedValidationResult"] = std::move(compact);
                     result["result"] = nullptr;
                 }
@@ -7297,5 +7357,26 @@ extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* reques
         result = ensure_daemon(parsed, *context);
     else
         result = {{"ok", false}, {"error", "unknown daemon broker action"}};
-    return write_response(result, response, response_capacity);
+    return result;
+}
+
+} // namespace noveltea::tooling::daemon
+
+extern "C" std::uint64_t noveltea_tooling_daemon_json(const std::uint8_t* request,
+                                                      std::uint64_t request_size,
+                                                      std::uint8_t* response,
+                                                      std::uint64_t response_capacity)
+{
+    using namespace noveltea::tooling::daemon;
+    using Json = nlohmann::json;
+    if (request == nullptr)
+        return write_response({{"ok", false}, {"error", "daemon request is missing"}}, response,
+                              response_capacity);
+    const auto parsed = Json::parse(std::string_view(reinterpret_cast<const char*>(request),
+                                                     static_cast<std::size_t>(request_size)),
+                                    nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object())
+        return write_response({{"ok", false}, {"error", "malformed daemon request JSON"}}, response,
+                              response_capacity);
+    return write_response(execute_daemon_request(parsed), response, response_capacity);
 }

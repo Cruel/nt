@@ -131,6 +131,7 @@ struct NativeDownstreamValidationCache {
     std::shared_ptr<const Json> font_inputs;
     std::map<std::string, std::string> stage_text_projection_sources;
     std::optional<Json> certified_font_result;
+    std::uint64_t certified_system_font_generation = 0;
     std::shared_ptr<const Json> certified_font_inputs;
     std::map<std::string, std::string> certified_font_sources;
     noveltea::tooling::FontCoverageSourceProofs font_source_proofs;
@@ -190,6 +191,7 @@ struct NativeDownstreamValidationCache {
         font_inputs.reset();
         stage_text_projection_sources.clear();
         certified_font_result.reset();
+        certified_system_font_generation = 0;
         certified_font_inputs.reset();
         certified_font_sources.clear();
         if (clear_materials) {

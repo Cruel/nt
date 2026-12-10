@@ -15,4 +15,5 @@ nlohmann::json native_project_entity(const nlohmann::json& request,
                                      const std::filesystem::path& root);
 nlohmann::json native_project_entity_usages(const nlohmann::json& request,
                                             noveltea::authoring::ProjectSession& session,
-                                            const std::filesystem::path& root);
+                                            const std::filesystem::path& root,
+                                            bool already_validated = false);

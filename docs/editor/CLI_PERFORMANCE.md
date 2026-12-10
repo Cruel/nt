@@ -2453,6 +2453,94 @@ working JSON and complete patch/comment dispositions; the contributor
 assembly is retained independently of the temporary working overlays. Dialogue and Typography edits can change
 the actual font-coverage result and require fresh stage work.
 
+#### Saved CLI transport and durable-cache follow-up
+
+The linked C++ CLI now invokes the native Project-validation and daemon broker
+operations through typed JSON entry points instead of round-tripping those
+results through the external byte-buffer C ABI. The C ABI remains available to
+external consumers. Completed human-readable validation uses the same exact
+result cache as JSON validation, with a shared formatter and batched diagnostic
+output. Source-generation proofs and cache eligibility remain unchanged.
+
+Durable clean-cache imports read the bounded ledger into a contiguous buffer,
+move rather than copy its semantic and stage payloads, and retain the already
+serialized resident payload. On shutdown, a validated unchanged import can skip
+reconstructing the ledger only if the fresh source proof, certified stage digest,
+existing cache file digest and transaction/watcher checks all agree. Otherwise,
+ordinary elected-writer maintenance continues.
+
+Linux Release measurements on disposable Projects, milliseconds, before and
+after this follow-up (median of five repetitions for unchanged requests;
+changed-source measurements are single profiled samples):
+
+| Scenario | Before | After |
+|---|---:|---:|
+| Small Project, warm JSON | 2.10 | 1.62 |
+| 501-room Project, warm JSON | 5.22 | 4.29 |
+| 501-room Project, cold durable hit | 165.73 | 155.53 |
+| Clean Feature Lab, cold durable hit | 1204.02 | 972.06 |
+| Failing Feature Lab, cold durable hit | 1158.90 | 969.34 |
+| Failing Feature Lab, warm JSON (2 MB response) | 46.97 | 30.93 |
+| Clean Feature Lab, warm human output | 43.84 | 2.35 |
+| Failing Feature Lab, warm human output | 179.56 | 27.00 |
+| Failing Feature Lab, warm saved-label edit (profiled) | 252.90 | 168.60 |
+
+The 501-room cold changed-source sample was 255.30 ms versus 239.36 ms before;
+this does not demonstrate an improvement. Measurements are exploratory, not CI
+latency gates. Cold Feature Lab admission, independent font/shader proofs and
+stage restoration still require work; the unchanged exact-result path already
+meets the small synthetic Project targets. The daemon-owner certification checks
+cross-format result reuse, byte-for-byte human output and diagnostic coordinate
+invalidation after a source edit.
+
+#### Bounded development-workflow audit
+
+Exact broker results now carry an independently checked revision of the
+installed system-asset tree. The owner proves that revision before and after
+validation, and the broker checks it at retention and reuse. The embedded
+shader compiler remains covered by the CLI build/compiler identity. Missing,
+unreadable or unsupported system-asset evidence disables the optional exact
+result shortcut, not validation itself. Linux font watches are permanently
+revoked after a notification or failed drain, and retained coverage results
+are bound to the certified system-font watch generation. A same-size font
+replacement with restored mtime must not return stale success.
+
+The disk command owner retains only the most recent successful inspection
+and usages response, independently. Reuse requires the same request, exact
+source revision generation, watcher epoch and a fresh source fence.
+Mutations and source changes revoke the memos. Usages also consumes the
+already admitted disk localization model instead of rebuilding it, with
+the original standalone fallback for unavailable evidence.
+
+On a disposable clean Feature Lab, repeated inspection improved from
+27.15 ms to 14.52 ms and repeated usages from 139.45 ms to 13.53 ms
+(medians of five warm calls). A resident mutation audit retained a single
+validation session across create, rename, delete and format, with zero
+shader compiler executions. Representative mutation-to-validation
+samples follow (milliseconds, single profiled requests):
+
+| Saved mutation | Subsequent validation before | After | Records rechecked |
+|---|---:|---:|---:|
+| Room create | 824 | 788 | 1 |
+| Room rename | 833 | 800 | 23 |
+| Room delete | 609 | 583 | 21 |
+| Project format | 528 | 428 | 61 |
+
+The owner reconciles the observed changes, including structural and
+localization repairs. It does not readmit the entire validation session.
+These samples do not establish a further stage-specific speedup; no
+transaction safety or dependency checks were removed.
+
+A temporary Linux workload of 120 saved label edits showed stable native
+owner RSS after the first 30 edits (446 MiB), with total broker/worker RSS
+about 464–466 MiB. A separate 10-Project workload exercised the existing
+worker-process cap and dormant owner eviction, with total RSS about 1.19 GiB
+at the last switches. These are process RSS sums, not unique physical memory
+measurements. No new memory limits, CI targets, or permanent benchmark
+workloads were introduced. The existing daemon-owner certification covers
+font mutation, cross-format exact results, memo parity and deletion
+invalidation.
+
 #### Additional valid cache-hit consolidation
 
 A further check of the same Release direct-route binary found that a fresh

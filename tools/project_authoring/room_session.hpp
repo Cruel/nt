@@ -527,6 +527,9 @@ public:
     // Reconciliation can read disk contributors when stale localization alone
     // prevents a whole-Project validation proof.
     std::map<std::string, RoomSessionSnapshot> reconciliation_disk_record_snapshots() const;
+    // Only for disk queries immediately following validated source admission.
+    // Returns no evidence if the current revision is not the validated one.
+    const ValidationResult* validated_disk_localization() const;
     RoomSessionResult save(std::string_view disk_revision)
     {
         for (const auto& [owner, record] : records_) {
@@ -582,6 +585,10 @@ public:
         return source_authority_->source_capture_count();
     }
     std::uint64_t source_watch_epoch() const noexcept { return source_authority_->watch_epoch(); }
+    std::uint64_t source_revision_generation() const noexcept
+    {
+        return source_authority_->revision_generation();
+    }
     // The observer's immutable, exactly hashed capture. Diagnostic projections
     // must consume these same bytes, not reopen files after observation.
     const VerifiedProjectSource* verified_observed_source(std::string_view path) const

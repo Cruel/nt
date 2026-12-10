@@ -3,6 +3,7 @@
 #include "../narrative/catalog.hpp"
 #include "native_cli_paths.hpp"
 #include "native_cli_daemon.hpp"
+#include "native_cli_output.hpp"
 #include "native_cli_agent.hpp"
 #include "native_cli_narrative_coverage.hpp"
 #include "native_cli_narrative_report.hpp"
@@ -159,13 +160,19 @@ Json diagnostic(std::string code, std::string path, std::string message)
     return {{"code", code}, {"severity", "error"}, {"path", path}, {"message", message}};
 }
 
-int emit(Json envelope, bool json, const std::string& message = {})
+int emit(Json envelope, bool json, const std::string& message = {},
+         bool completed_validation = false)
 {
     envelope["protocolVersion"] = 1;
     auto& diagnostics = envelope["diagnostics"];
-    std::sort(diagnostics.begin(), diagnostics.end(), [](const Json& a, const Json& b) {
+    const auto field = [](const Json& item, const char* key) -> std::string_view {
+        const auto found = item.find(key);
+        return found == item.end() ? std::string_view{}
+                                   : std::string_view(found->get_ref<const std::string&>());
+    };
+    std::sort(diagnostics.begin(), diagnostics.end(), [&](const Json& a, const Json& b) {
         for (const auto* key : {"code", "path", "sourceUrl"}) {
-            const auto left = a.value(key, std::string{}), right = b.value(key, std::string{});
+            const auto left = field(a, key), right = field(b, key);
             if (left != right)
                 return left < right;
         }
@@ -174,28 +181,18 @@ int emit(Json envelope, bool json, const std::string& message = {})
             if (left != right)
                 return left < right;
         }
-        return a.value("message", std::string{}) < b.value("message", std::string{});
+        return field(a, "message") < field(b, "message");
     });
+    if (completed_validation)
+        capture_completed_validation(envelope, message);
     if (json) {
         std::cout << envelope.dump() << '\n';
     } else {
-        for (const auto& item : diagnostics) {
-            std::cerr << '[' << item.at("severity").get<std::string>() << "] "
-                      << item.at("code").get<std::string>() << ' '
-                      << item.at("path").get<std::string>();
-            if (item.contains("sourceUrl")) {
-                std::cerr << " (" << item.at("sourceUrl").get<std::string>();
-                if (item.contains("line")) {
-                    std::cerr << ':' << item.at("line");
-                    if (item.contains("column"))
-                        std::cerr << ':' << item.at("column");
-                }
-                std::cerr << ')';
-            }
-            std::cerr << ": " << item.at("message").get<std::string>() << '\n';
-        }
-        if (!message.empty())
-            (envelope.at("success").get<bool>() ? std::cout : std::cerr) << message << '\n';
+        auto [output, errors] = human_diagnostic_output(envelope, message);
+        if (!errors.empty())
+            std::cerr << errors;
+        if (!output.empty())
+            std::cout << output;
     }
     return envelope.at("exitCode").get<int>();
 }
@@ -353,6 +350,14 @@ Json native_request(const Json& request)
 {
     if (const auto pinned = pinned_native_project_request(request))
         return *pinned;
+    // Saved validation uses the same linked native owner. Avoid an entire
+    // intermediate serialization, 16 MiB buffer and JSON parse on that path.
+    // Keep the external ABI and all other command paths unchanged.
+    if (const auto action = request.value("action", std::string{});
+        action == "project-validate" || action == "validation-source-generation-proof" ||
+        action == "project-diagnostic-locations" || action == "entity-inspect" ||
+        action == "entity-usages")
+        return Json(noveltea::tooling::execute_native_project_command(nlohmann::json(request)));
     const auto serialized = request.dump();
     // No length probe or retry: an operation may have committed before its response is read.
     thread_local std::vector<std::uint8_t> buffer(16 * 1024 * 1024);
@@ -2105,8 +2110,8 @@ int project_read(const Arguments& args, std::string action,
             output["working"] = true;
         if (profile_work && work_profile.is_object())
             output["validationWork"] = std::move(work_profile);
-        return emit(output, args.json,
-                    valid ? "NovelTea validate succeeded." : "NovelTea validate failed.");
+        return emit(std::move(output), args.json,
+                    valid ? "NovelTea validate succeeded." : "NovelTea validate failed.", true);
     }
     if (!response.value("ok", false)) {
         const auto message = response.value("error", std::string("Native Project read failed."));

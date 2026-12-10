@@ -1,4 +1,5 @@
 #include "tooling_native_c.h"
+#include "tooling_native.hpp"
 
 #include "../project_authoring/room_session.hpp"
 #include "../project_authoring/yaml_codec.hpp"
@@ -143,6 +144,21 @@ struct NativeCliOwner {
     std::mutex mutex;
     std::filesystem::path root;
     std::unique_ptr<ProjectSession> session;
+    // One recent read per command, never an unbounded per-ID query cache.
+    struct ReadMemo {
+        Json request;
+        Json result;
+        std::uint64_t source_generation;
+        std::uint64_t watcher_epoch;
+    };
+    std::optional<ReadMemo> inspection;
+    std::optional<ReadMemo> usages;
+    void reset()
+    {
+        session.reset();
+        inspection.reset();
+        usages.reset();
+    }
 };
 
 NativeCliOwner& native_cli_owner()
@@ -253,7 +269,7 @@ Json operate(const Json& request)
     auto& owner = native_cli_owner();
     std::scoped_lock owner_lock(owner.mutex);
     if (owner.root != root) {
-        owner.session.reset();
+        owner.reset();
         owner.root = root;
     }
     if ((action == "asset-import" || action == "comfyui-assets") &&
@@ -267,7 +283,18 @@ Json operate(const Json& request)
         // retain old source baselines after an external or transactional write.
         if (observed.full_rescan || !observed.authoritative || !observed.delta.changed.empty() ||
             !observed.delta.added.empty() || !observed.delta.removed.empty())
-            owner.session.reset();
+            owner.reset();
+    }
+    auto* memo = action == "entity-inspect"  ? &owner.inspection
+                 : action == "entity-usages" ? &owner.usages
+                                             : nullptr;
+    if (memo && owner.session && *memo && (*memo)->request == request &&
+        (*memo)->source_generation == owner.session->source_revision_generation() &&
+        (*memo)->watcher_epoch == owner.session->source_watch_epoch() &&
+        owner.session->fence_observed_sources()) {
+        auto response = (*memo)->result;
+        response["nativeOwnerReused"] = true;
+        return response;
     }
     std::string error;
     const bool reused_owner = owner.session != nullptr;
@@ -335,7 +362,7 @@ Json operate(const Json& request)
             // A writer may have changed disk or left an uncommitted working patch.
             // Neither state may leak into the next disk-authoritative command.
             if (active)
-                owner.session.reset();
+                owner.reset();
         }
     } disk_session_reset{owner, action == "scoped-edit" || mutating_request(request)};
 
@@ -354,6 +381,8 @@ Json operate(const Json& request)
     // Project semantics in the ScriptC transport layer.
     Json authoring_diagnostics = Json::array();
     const auto validation = session->validate_project();
+    const auto query_generation = session->source_revision_generation();
+    const auto query_epoch = session->source_watch_epoch();
     for (const auto& diagnostic : validation.diagnostics) {
         // This is an editor-side authoring explanation, not a public CLI
         // diagnostic. Match the disk-validation CLI projection policy.
@@ -380,7 +409,7 @@ Json operate(const Json& request)
                                          {"severity", diagnostic.severity},
                                          {"message", diagnostic.message}});
     }
-    const auto effective = Json::parse(session->snapshot().normalized_json, nullptr, false);
+    const auto effective = Json::parse(validation.normalized_json, nullptr, false);
     if (effective.is_object() && effective.contains("project") &&
         effective.at("project").is_object() && effective.at("project").contains("version") &&
         effective.at("project").at("version").is_string()) {
@@ -405,6 +434,11 @@ Json operate(const Json& request)
         if (result.is_object()) {
             result["cliDiagnostics"] = authoring_diagnostics;
             result["nativeOwnerReused"] = reused_owner;
+            if (memo && result.value("ok", false) &&
+                query_generation == session->source_revision_generation() &&
+                query_epoch == session->source_watch_epoch() &&
+                session->verified_source_revisions_view() && session->fence_observed_sources())
+                *memo = NativeCliOwner::ReadMemo{request, result, query_generation, query_epoch};
         }
         return result;
     };
@@ -672,7 +706,7 @@ Json operate(const Json& request)
     if (action == "entity-create" || action == "entity-rename" || action == "entity-delete")
         return with_diagnostics(native_project_entity(request, *session, root));
     if (action == "entity-usages")
-        return with_diagnostics(native_project_entity_usages(request, *session, root));
+        return with_diagnostics(native_project_entity_usages(request, *session, root, true));
     if (action == "project-export" || action == "export-preparation" ||
         action == "runtime-package-preparation" || action == "platform-export-preparation")
         return native_project_bundle(request, session, root);
@@ -680,6 +714,17 @@ Json operate(const Json& request)
     return failure("Unknown native CLI Project operation.");
 }
 } // namespace
+
+namespace noveltea::tooling {
+nlohmann::json execute_native_project_command(const nlohmann::json& request)
+{
+    try {
+        return operate(request);
+    } catch (const std::exception& error) {
+        return failure(error.what());
+    }
+}
+} // namespace noveltea::tooling
 
 extern "C" std::uint64_t
 noveltea_tooling_native_project_commands_json(const std::uint8_t* request,
@@ -704,7 +749,7 @@ noveltea_tooling_native_project_commands_json(const std::uint8_t* request,
                                      "8 MiB response buffer; probing is forbidden.")
                                  .dump();
             else
-                serialized = operate(parsed).dump();
+                serialized = noveltea::tooling::execute_native_project_command(parsed).dump();
         }
     } catch (const std::exception& error) {
         serialized = failure(error.what()).dump();

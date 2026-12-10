@@ -110,7 +110,9 @@ bool can_reuse_font_result(const NativeDownstreamValidationCache& state,
     if (!state.certified_font_result || !state.certified_font_inputs || !state.font_inputs ||
         (state.certified_font_inputs != state.font_inputs &&
          *state.certified_font_inputs != *state.font_inputs) ||
-        !source.watcher_proven() || !noveltea::tooling::retained_font_system_sources_current())
+        !source.watcher_proven() || state.certified_system_font_generation == 0 ||
+        state.certified_system_font_generation !=
+            noveltea::tooling::retained_font_system_sources_generation())
         return false;
     const auto* current = source.revisions();
     if (!current)
@@ -145,6 +147,7 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
     result["work"]["fontCoverageRuns"] = work.value("executedLocales", 0);
     result["work"]["fontCoverageReusedLocales"] = work.value("reusedLocales", 0);
     state.certified_font_result.reset();
+    state.certified_system_font_generation = 0;
     state.certified_font_inputs.reset();
     state.certified_font_sources.clear();
     // A deterministic missing-glyph diagnostic is as reusable as successful
@@ -161,7 +164,7 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
                 return false;
             const auto path = font.get<std::string>();
             if (path == noveltea::kSystemFontAsset)
-                continue; // Separately fenced by retained_font_system_sources_current.
+                continue; // Separately fenced by the system-font proof generation.
             if (!path.starts_with("project:/"))
                 return false; // Unknown external font binding: full physical check.
             const auto relative = path.substr(std::string_view("project:/").size());
@@ -181,6 +184,10 @@ void validate_or_reuse_font_result(NativeDownstreamValidationCache& state,
             if (!prove_fonts(message))
                 return;
     }
+    const auto system_generation = noveltea::tooling::retained_font_system_sources_generation();
+    if (system_generation == 0)
+        return;
+    state.certified_system_font_generation = system_generation;
     state.certified_font_inputs = state.font_inputs;
     state.certified_font_result = result["fontCoverageResult"];
 }

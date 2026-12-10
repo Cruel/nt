@@ -5774,6 +5774,22 @@ ProjectSession::reconciliation_disk_record_snapshots() const
     return snapshots;
 }
 
+const ValidationResult* ProjectSession::validated_disk_localization() const
+{
+    if (!validation_snapshot_ || validation_snapshot_->working_revision != working_revision_ ||
+        validation_pending_uncertain_ || !validation_pending_source_revisions_.empty() ||
+        !localization_cache_ || !source_authority_->verified_revisions_view() ||
+        source_->has_working_source_changes() || !deleted_records_.empty() ||
+        !shader_overlays_.empty() || !text_source_overlays_.empty())
+        return nullptr;
+    for (const auto& [owner, record] : records_) {
+        (void)owner;
+        if (record->has_working_source_changes())
+            return nullptr;
+    }
+    return &*localization_cache_;
+}
+
 RoomSessionResult ProjectSession::inspect_record(std::string_view owner)
 {
     patch_published_snapshot_.reset();

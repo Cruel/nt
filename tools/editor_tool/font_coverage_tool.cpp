@@ -129,6 +129,7 @@ struct SystemFontWatch {
     std::string physical_identity;
     std::string content_revision;
     std::uint64_t generation = 0;
+    mutable bool revoked = false;
 
     ~SystemFontWatch()
     {
@@ -138,12 +139,15 @@ struct SystemFontWatch {
 
     bool healthy() const
     {
-        if (fd < 0)
+        if (fd < 0 || revoked)
             return false;
         alignas(inotify_event) char buffer[4096];
         const auto count = ::read(fd, buffer, sizeof(buffer));
         // Any notification, coverage loss, or read failure revokes the proof.
-        return count < 0 && errno == EAGAIN;
+        if (count < 0 && errno == EAGAIN)
+            return true;
+        revoked = true;
+        return false;
     }
 };
 
@@ -773,19 +777,19 @@ validate_font_coverage_request(const nlohmann::json& request,
 
 namespace noveltea::tooling {
 
-bool retained_font_system_sources_current()
+std::uint64_t retained_font_system_sources_generation()
 {
 #ifdef __linux__
     std::lock_guard lock(system_font_watch_mutex);
     if (system_font_watches.empty())
-        return false;
+        return 0;
     for (const auto& [path, watch] : system_font_watches) {
         if (watch->content_revision.empty() || !watch->healthy())
-            return false;
+            return 0;
         struct stat info {};
         if (::stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
             info.st_mtim.tv_sec < 0 || info.st_mtim.tv_nsec < 0)
-            return false;
+            return 0;
         const auto physical =
             "posix:" + std::to_string(static_cast<unsigned long long>(info.st_dev)) + ":" +
             std::to_string(static_cast<unsigned long long>(info.st_ino)) + ":" +
@@ -793,11 +797,11 @@ bool retained_font_system_sources_current()
             std::to_string(static_cast<std::uint64_t>(info.st_mtim.tv_sec) * 1'000'000'000ULL +
                            static_cast<std::uint64_t>(info.st_mtim.tv_nsec));
         if (physical != watch->physical_identity)
-            return false;
+            return 0;
     }
-    return true;
+    return next_system_font_generation;
 #else
-    return false; // Without a synchronous external inode fence, re-prove.
+    return 0; // Without a synchronous external inode fence, re-prove.
 #endif
 }
 
