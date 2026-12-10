@@ -222,8 +222,11 @@ ActiveText-compatible text authored directly in a Scene for narration, captions,
 A generic player decision authored by a Scene and presented through the dedicated Scene Choice System Layout Role. Dialogue choices remain part of the Dialogue Layout contract rather than using this role.
 
 **Dialogue**:
-A specialized conversation graph with its own authored flow, conversation presentation state, and mutable execution position.
+A specialized conversation graph with its own authored flow, conversation presentation state, optional Layout override over the dedicated Dialogue System Layout Role, and mutable execution position.
 _See_: `docs/engine/DIALOGUE.md`
+
+**Dialogue Window**:
+The engine-retained active presentation window of a Dialogue Invocation—holding either the current line (`replace`) or a bounded sequence of recent lines and optional player choices (`append`) together with their localized occurrences and extensible `PersistableValue` metadata—so ADV, NVL, speech-bubble, and chat Layouts reconstruct identically across Save/Load, Rollback, and locale switching.
 
 **Dialogue Cue**:
 A typed conversation-timed presentation action embedded between Dialogue text segments, such as a Character presentation change, sound effect, or common camera emphasis. ActiveText-style semantic markup is authoring shorthand for these cues rather than a separate runtime behavior system.
@@ -434,3 +437,12 @@ A save operation that immediately writes the latest valid in-memory checkpoint, 
 
 **Deferred Save**:
 A save operation that waits for and writes the first valid checkpoint promoted after the request.
+
+**Player Profile**:
+An isolated per-player persistence space beneath a Project's storage root owning its own user settings, save slots, and cross-playthrough progression (`PlayerProfileState`: monotonic seen-content ledger and declared unlocks, plus non-rewinding typed profile properties). Creating a new Player Profile starts with empty saves and fresh progression, with optional settings copy from an existing profile; durable profile writes commit only when their owning runtime transaction is accepted and do not revert when a session rewinds.
+
+**Rollback**:
+Time-travel session rewind over a bounded in-memory ring buffer of structured Save File Format V1 payloads captured at player-facing wait boundaries and modal `Stage Activity` pre-entry boundaries, paired with a forward **Rollforward** stack that clears upon diverging player input. Rollback restores authoritative session, presentation, and audio state through canonical Hydration without reverting the active Player Profile.
+
+**Input Action**:
+A named semantic player control—either an engine-defined VN/Shell action (such as continue, rollback, auto-advance, skip, hide UI, or quick save) or a Project-declared custom action—bound to platform-neutral key and gamepad inputs that players may remap in user settings and that `Stage Controller`s may query.

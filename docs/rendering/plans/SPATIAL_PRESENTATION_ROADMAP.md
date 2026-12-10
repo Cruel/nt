@@ -1,7 +1,7 @@
 # Spatial Presentation Runtime & Authoring Roadmap (Phases 1–5 + 3D Track)
 
-**Status:** Active — Phases 1 and 2 accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`. ADR 0005 is accepted. Phase 3 (`#718`, `#719`–`#725`) implementation is complete (final platform/exhaustive gate tracked in `#741`, ADR `0007` proposed). Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`#727`, `#728`–`#736`) is accepted at implementation revision `c48bbc6de` with its [certification ledger](../../architecture/certifications/room-stage-certification.md) and ADR `0008` accepted. Phase 4 (`#748`, `#749`–`#756`, ADR `0010` accepted) is accepted at implementation revision `8e3519b0c` under the [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md); remaining full qualification is tracked by non-blocking `#757`.
-**Last updated:** 2026-12-10 (Phase 4 accepted under reduced certification scope; earlier phase evidence retains its original revisions).
+**Status:** Active — Phases 1–4 and the Room–Stage milestone are all accepted on `refactor/spatial-presentation`. Phase 1 (`#652`, `#653`–`#664`) retains its [certification ledger](../../architecture/certifications/spatial-final-certification.md) and implementation revision `4d2d4596f`. Phase 2 (`#677`, `#678`–`#687`) passed its [final certification](../../architecture/certifications/spatial-phase2-certification.md) on 2026-12-06, with native/fixture revision `0facd771e` and Web/editor qualification revision `37ce91373`; ADR `0005` is accepted. Phase 3 (`#718`, `#719`–`#725`, `#741`) is accepted on 2026-12-10 with native Fixture D, live portrait semantic replay (`af041e86e`), 15/15 WebGL2/WASM preview pixel parity (`24cff9921`), and CI Web/Android/Editor builds (`48525815672`) recorded in its [certification ledger](../../architecture/certifications/spatial-phase3-certification.md); ADR `0007` is accepted. Room–Stage Ownership, Continuity, Spatial Interaction & Transition Materials (`#727`, `#728`–`#736`) is accepted at implementation revision `c48bbc6de` with its [certification ledger](../../architecture/certifications/room-stage-certification.md) and ADR `0008` accepted. Phase 4 (`#748`, `#749`–`#756`, ADR `0010` accepted) is accepted at implementation revision `8e3519b0c` under the [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md) (`#757` closed as unnecessary). Phase 5 is partitioned into three focused specs (**5A**, **5B**, **5C**) ready for grilling.
+**Last updated:** 2026-12-10 (Phase 4 accepted under reduced certification scope; Phase 5 partitioned into 5A / 5B / 5C with Inventory drag-and-drop and screen-readers filed on the backlog).
 
 **Integration branch:** `refactor/spatial-presentation` is the long-lived base for the entire roadmap, including subsequent phases and the 3D track. Base implementation work on it and integrate independently green slices back into it. Phase acceptance closes the corresponding tracker issues and records the certified revision on this branch; it does not automatically merge the refactor into `master`. Keep `master` stable; promotion of the refactor to `master` requires a separate explicit decision.
 
@@ -79,7 +79,7 @@ flowchart LR
 
     P2["<b>Phase 2 — ACCEPTED (#677/#687)</b><br/>MotionTrack (ATL/Timelines) · ReactiveDrivers<br/>Rich Composition Contracts & Editor UI<br/>Native Room cutover / WebGL2 deletion"]:::done
 
-    P3["<b>Phase 3 — SPECIFIED (#718)</b><br/>Hybrid R8 SDF/Grayscale · typography.yaml<br/>Per-Glyph Shaders · Modern BBCode v1<br/>Stage Text Attachment & Text Style"]:::next
+    P3["<b>Phase 3 — ACCEPTED (#718/#741)</b><br/>Hybrid R8 SDF/Grayscale · typography.yaml<br/>Per-Glyph Shaders · Modern BBCode v1<br/>Stage Text Attachment & Text Style"]:::done
 
     RS["<b>Room–Stage — ACCEPTED (#727/#736)</b><br/>Inline Stages · Continuity · Reachability<br/>Unified Masks · Drop Surfaces<br/>Transition Materials &amp; Legacy Retirement"]:::done
 
@@ -87,11 +87,17 @@ flowchart LR
 
     T3D["<b>3D & Rich-Media Track — PARALLEL AFTER CLEANUP</b><br/>.glb/.gltf Models · Skeletal/3D Profiles<br/>2.5D/3D Lights & Shadows · Particles<br/>3D AudioSource · Spine / Live2D Modules"]:::next
 
-    P5["<b>Phase 5 — PLANNED</b><br/>PlayerProfileState · Rollback UI<br/>Auto/Skip/Hide · Audio DSP<br/>Ergonomic YAML Shorthands"]:::next
+    P5A["<b>Phase 5A — SPECIFIED (#758)</b><br/>Player Profiles · Settings V1 · Input Actions<br/>Rollback · Auto/Skip/Hide · Dialogue Window"]:::active
 
-    P1 --> CLEANUP --> P2 --> P3 --> RS --> P4 --> P5
+    P5B["<b>Phase 5B — PARALLEL WITH 5A</b><br/>miniaudio DSP Filters &amp; Ducking<br/>Intro/Loop · Seek · Voice RMS Driver"]:::next
+
+    P5C["<b>Phase 5C — AFTER 5A &amp; 5B</b><br/>Canonical Sparse Dialogue/Scene YAML<br/>Inline [icon] · Reference Fixture G"]:::next
+
+    P1 --> CLEANUP --> P2 --> P3 --> RS --> P4
+    P4 --> P5A --> P5C
+    P4 --> P5B --> P5C
     CLEANUP -.-> T3D
-    T3D -.-> P5
+    T3D -.-> P5C
 ```
 
 | Phase | Tracking | Prerequisite | Core Focus | Primary Exit Proof |
@@ -99,11 +105,13 @@ flowchart LR
 | **Phase 1** | `Cruel/nt#652` (`#653`–`#664`) | None *(accepted)* | Unified `Stage`/`Stage Node` runtime, `RenderHost`, `2D Canvas` (`zpos`/`zzoom`/`flatten`), `3D World` tracer bullet + diegetic `LayoutSurface`, `sc2:` save cutover, `ViewportEditOverlay`, internal Lua probe, zero legacy 5-family runtime. | Unchanged `feature-lab` 100% green, YAML-authored Fixtures A & B with rendered-pixel assertions, 2D perf parity vs. `#653` baseline (`docs/architecture/certifications/spatial-reference-fixtures.md`), legacy 5-family runtime deleted; final review fixes and certification complete. |
 | **Post-Phase-1 cleanup** | `#665` → `#666` | Phase 1 certified on the integration branch and closed (`#652`) | Deepen bgfx geometry submission/surface execution/composition, then Stage feature realization with one publication authority. | Reduced coupling, preserved ownership and interfaces, pixel/performance parity and six-library policy. |
 | **Phase 2** | `#677` (`#678`–`#687`), accepted | Phase 1 (`#652`); cleanup `#665`–`#666` | Seekable `MotionTrack` (ATL/timelines/stagger/presets), non-seekable `ReactiveDriver`s, rich `Composition` contracts (`inputs`/`signals`/bindings/overrides/scrubbable preview/editor UI), native Room Edit cutover & deletion of Room WebGL2 mirror. | [Certification passed](../../architecture/certifications/spatial-phase2-certification.md): A/B/C fixtures, six-axis invariance, native Room cutover, matched-host performance and editor/platform regression. |
-| **Phase 3** | `Cruel/nt#718` (`#719`–`#725`) | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`. |
+| **Phase 3** | `Cruel/nt#718` (`#719`–`#725`, `#741`), accepted | Phase 2 (`#687`) & Linux CLI rendering (`#716`); `#724` also gated by `#715` | Single-file `typography.yaml` (`Font Family` & `Text Style`), hybrid `R8` subpixel-X grayscale + FreeType SDF atlas, 5-attribute per-glyph `active-text` shaders, atomic BBCode v1, Stage `Text` attachment. | Rendered-pixel Reference Fixture D across Latin/CJK/RTL, Stage `Text` in `2D Canvas` and `3D World`, migrated `feature-lab` 100% green, font-coverage CLI validation & `noveltea render text-style`, 15/15 WebGL2/WASM preview pixel parity, ADR `0007` accepted. |
 | **Room–Stage Milestone** | `Cruel/nt#727` (`#728`–`#736`), accepted | Phase 3 certification (`#725`, which includes `#715` & `#716`) | Inline Room Stage shortcut & atomic legacy Room spatial retirement, Stage `continuity: room-local \| continuous` + `ContinuousStagePresentationOwner`, Stage-wide presence + three-state `Reachability`, decoupled Character appearances, layered pure `resolve` hooks, `ShaderRole::Transition` + `CameraBlend`/`CameraTrack`, unified 2D/3D `Input Region` masks (`hitTolerance` + `HotspotOverlay`), unified 2D/3D `Drop Surface`s, `RoomEditor`/`StageEditor`/`Hotspot Focus` cutover. | Rendered-pixel Reference Fixture E across inline 2D & continuous multi-Room 2.5D/3D sets, migrated `feature-lab` 100% green, `#653` 2D perf parity, `#684` legacy parity backlog retired, ADR `0008` accepted. |
-| **Phase 4** | `Cruel/nt#748` (`#749`–`#756`) | `#736` (accepted; gate satisfied) | Mount-owned Lua `Stage Controller` (isolated presentation-side `ScriptRuntime`, split Ambient batched vs. Activity read-only authority, bounded `spawn_*` + disposable SFX), Session-wide `DesiredMountedStage` overlays, single-owner viewport-mounted modal `Stage Activity` (`run-stage-activity`, pre-entry checkpoint, `CausalBarrier`), headless `stage-activity-outcome` mocks, three-state CPU spatial clickability verification + test-run warnings, Neutral/Play/Paused Preview & Editor Workbench. | Permanent Reference Fixture F (3D corner compass, modal 3D/2D `Stage Activity` live + Replay + Rollback + mock parity, three-state clickability + fault quarantine), six-axis invariance, `feature-lab` 100% green, `#653` `--check-phase4-gates` parity, ADR `0010` accepted. |
+| **Phase 4** | `Cruel/nt#748` (`#749`–`#756`), accepted | `#736` (accepted; gate satisfied) | Mount-owned Lua `Stage Controller` (isolated presentation-side `ScriptRuntime`, split Ambient batched vs. Activity read-only authority, bounded `spawn_*` + disposable SFX), Session-wide `DesiredMountedStage` overlays, single-owner viewport-mounted modal `Stage Activity` (`run-stage-activity`, pre-entry checkpoint, `CausalBarrier`), headless `stage-activity-outcome` mocks, three-state CPU spatial clickability verification + test-run warnings, Neutral/Play/Paused Preview & Editor Workbench. | Permanent Reference Fixture F (3D corner compass, modal 3D/2D `Stage Activity` live + Replay + Rollback + mock parity, three-state clickability + fault quarantine), six-axis invariance, `feature-lab` 100% green, `#653` `--check-phase4-gates` parity, ADR `0010` accepted. |
 | **3D & Rich-Media Track** | TBD *(focused specs)* | Phase 1 (`#652`); implementation after `#665`–`#666` | `.glb`/`.gltf` model importer & `Model` module, `model-3d`/Spine/Live2D `CharacterPresentationProfile`s, 2.5D/3D `Light` attachments & shadow passes, 3D positional `AudioSource` attachment, bgfx particles, additive `Stage Node` primitives (`BlendMode`, `AlphaMask`/clipping, `ColorMatrix`/blur), 3D group `flatten` & richer 3D editor tooling. | Modular Feature Modules plugging into `RenderHost` + `FeatureContractGraph` with zero core runtime rewrites and zero impact on 2D-only packages. |
-| **Phase 5** | TBD *(grill after Phases 2–4)* | Phases 2–4 & `#727` | Cross-save `PlayerProfileState`, Rollback ring-buffer UI, Auto-Advance / Skip Seen / Hide UI, `miniaudio` DSP filters & seek/intro-loop markers, Inventory drag-and-drop onto `Drop Surface`s, ergonomic Dialogue/Scene YAML shorthands, VN accessibility/locale/bubble polish. | Full VN player loop fixture covering Rollback UI, Skip Seen across saves, audio DSP load/rollback reconstruction, and shorthand YAML compilation. |
+| **Phase 5A** | `Cruel/nt#758` (`#759`–`#767`) | Phase 4 (`#756`, accepted) | Multi-profile `Player Profile` isolation & typed `PlayerProfileState`, atomic `RuntimeUserSettings` V1 expansion (5 audio bus volumes, playback prefs, purpose-aware `voiceLocale`, override-only `Input Action`s), bounded in-memory `Rollback`/`Rollforward` + `Quicksave`, `Hide UI`/`Auto-Advance`/`Skip` (`[pause lock]` seen/unseen), dedicated `SystemLayoutRole::Dialogue` & retained `Dialogue Window`, Android/mobile gestures, Editor workbench & headless CLI tests. | V2 gate `#767`: cross-feature witness matrix (Profile switch × pending saves, repeated-line Rollback × completed `Stage Activity`, mixed localized/Lua `Dialogue Window`, active voice + input arbitration), migrated `feature-lab` 100% green, Web/WASM smoke, `#653` 2D parity + long-history witness, ADR `0011` accepted. |
+| **Phase 5B** | TBD *(grill next; parallel impl with 5A)* | Phase 4 (`#756`, accepted) | Owner-scoped `miniaudio` DSP filters (LPF/HPF, built-in reverb, voice-driven Music/Ambience ducking), Audio Asset `loopStart`/`loopEnd` markers & audio `seek`, `AudioPurpose::Voice` RMS envelope feeding `ReactiveDriver`. | Audio backend + Load/Rollback filter reconstruction proofs across Desktop/Web/Android seams (including joint Phase 5A Rollback × 5B DSP reconstruction at 5B convergence / 5C Fixture G), seamless intro-to-loop & seek tests, and Voice RMS `ReactiveDriver` witness. |
+| **Phase 5C** | TBD *(grill after 5A & 5B schemas land)* | Phases 5A & 5B | Canonical normalized sparse Dialogue/Scene YAML shorthands (shared by CLI, `noveltea format`, and Editor), inline `[icon]` in `ActiveText` / BBCode v1 (`TextEngine` + `FeatureContractGraph`), `feature-lab` & Agent Kit alignment. | Permanent **Reference Fixture G** exercising the complete commercial VN loop (5A + 5B + `[icon]`) authored in canonical sparse YAML, plus format round-trip and `#653` 2D parity verification. |
 
 ---
 
@@ -195,7 +203,7 @@ flowchart LR
 
 ### Phase 3 — Expressive Typography (`TextEngine` Upgrades), Per-Glyph Shaders, Modern BBCode v1 & Stage `Text` Attachment (`Cruel/nt#718`)
 
-**Status:** Implementation through `#725` completed, with native integration and release performance [evidence recorded](../../architecture/certifications/spatial-phase3-certification.md). Final platform and exhaustive fixture qualification remains in `#741` under `#718`; ADR `0007` remains proposed pending that gate. Specified (`#718`, `#719`–`#725`) and documented in `docs/adr/0007-typography-sdf-and-text-shader-contract.md`. Implementation starts after `#687` (Phase 2 certification) and `#716` (Linux CLI qualification); `#724` (Electron editor workbench) additionally waits on `#715`.
+**Status:** Accepted 2026-12-10 (`#718`, `#719`–`#725`, `#741`) on `refactor/spatial-presentation`, with native Fixture D, release performance, live portrait semantic replay (`af041e86e`), 15/15 WebGL2/WASM preview pixel parity (`24cff9921`), and CI Web/Android/Editor builds (`48525815672`) [recorded in the Phase 3 ledger](../../architecture/certifications/spatial-phase3-certification.md). ADR `0007` (`docs/adr/0007-typography-sdf-and-text-shader-contract.md`) is accepted.
 
 **Primary Goals:**
 1. Upgrade NovelTea's engine-owned `TextEngine` to crisp, publication-grade typography across DPI scales, scripts, and dialogue effects.
@@ -245,7 +253,7 @@ flowchart LR
 
 ### Phase 4 — Mount-Owned `Stage Controller`s, Modal `Stage Activity` Contracts, Session-Mounted Stages & Spatial Clickability Verification (`Cruel/nt#748`)
 
-**Status:** Accepted (`#748`, `#749`–`#756`) under the maintainer-approved [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md) on `refactor/spatial-presentation` at implementation revision `8e3519b0c`. ADR `0010` is accepted. Remaining full native and matched-host qualification is tracked by non-blocking `#757`; Phase 5 implementation may proceed.
+**Status:** Accepted (`#748`, `#749`–`#756`) under the maintainer-approved [reduced certification scope](../../architecture/certifications/spatial-phase4-certification.md) on `refactor/spatial-presentation` at implementation revision `8e3519b0c`. ADR `0010` is accepted (`#757` closed as unnecessary); Phase 5 implementation may proceed.
 
 **Primary Goals:**
 1. Promote the Phase 1 `#660` internal Lua ergonomics probe into a general-purpose, mount-owned **`Stage Controller`** attachment powering persistent cross-Room 2D/3D gameplay features (such as an interactive `World3D` corner compass), reusable `Composition` widgets, and modal interactive sequences—retiring `tests/script/stage_lua_probe.hpp`.
@@ -306,30 +314,57 @@ Expand NovelTea's hybrid 2.5D/3D and animated-character expressiveness cleanly t
 
 ---
 
-### Phase 5 — VN Polish, Player QoL, Audio DSP & Ergonomic Authoring Shorthands
+### Phase 5 — Commercial VN Player Loop, Audio DSP & Authoring Ergonomics (Specs 5A, 5B & 5C)
 
 **Primary Goals:**
-Complete the end-to-end commercial visual-novel player experience and smooth out high-frequency authoring ergonomics once the core spatial, motion, text, and controller layers are proven in real projects.
+Complete the end-to-end commercial visual-novel player experience and smooth out high-frequency authoring ergonomics once the core spatial, motion, text, and controller layers are proven in real projects. Phase 5 is divided into **three focused specs** so each stays sharp and verifiable: **5A** and **5B** can be grilled back-to-back and implemented in parallel once `#756` closes, while **5C** is grilled after 5A and 5B lock down the final Dialogue/Scene field set.
+
+Built-in system Layouts (`engine/assets/system/ui/`) remain clean functional fallback defaults exposing the new `noveltea` RmlUi data-model bindings and typed commands; full visual shell redesign remains tracked separately in `docs/ui/BUILT_IN_LAYOUT_AUDIT.md`.
+
+#### Phase 5A — Core VN Player Loop, `Player Profile`, Settings, Keybinds & `Dialogue Window` (`Cruel/nt#758`, `#759`–`#767`)
+
+**Status:** Specified, EGM-reviewed & ticketed (`#758`, `#759`–`#767`; proposed ADR [`0011-player-profile-rollback-and-vn-player-loop.md`](../../adr/0011-player-profile-rollback-and-vn-player-loop.md); Phase 4 gate `#756` satisfied; Wave 1 `#759`/`#760`/`#761` ready).
+
+**Settled Scope:**
+- **Multi-Profile Isolation (`Player Profile`) & Transaction-Bound `PlayerProfileState` (`#759`):** Per-project `<root>/profiles/<profileId>/{settings.json, profile.json, saves/}` indexed by `profiles.json` (both `profiles.json` and `profile.json` inventoried as V1 boundaries in `contracts.tsv`; auto-created default profile; optional copy-settings on create; atomic `ProfileGeneration` switch invalidating pending autosaves/thumbnails; intact-directory registry recovery). `profile.json` holds the monotonic authored-ID seen-content ledger (credited on final-page completion / choice selection, with `seenTracking: never` / scoped `seenKey`) plus Project-declared typed **Unlocks** and non-rewinding **Profile Properties**, buffered on runtime transactions and isolated in Replay.
+- **Atomic `RuntimeUserSettings` V1 Expansion & Purpose-Aware `voiceLocale` (`#761`):** Single strict V1 cutover covering UI/text scales, 5 audio bus volumes, bounded playback preferences (`textRevealSpeed` `0.25–4.0` + `instant`, `autoAdvanceDelayMs` `0–10000` ms default `1500`), `touchGesturesEnabled`, active `textLocale`, independent **`voiceLocale`** (strictly `AudioPurpose::Voice` via `{AssetId, AudioPurpose}` lookup distinguishing `ExplicitSource` vs. absent variant, optional voice-only `audioLocales`), and canonical typed `inputBindings` override map (rejecting obsolete 2-field files under `SCHEMA_VERSION_POLICY.md` while reconciling newly added/retired declaration IDs on valid V1 documents).
+- **Dedicated `SystemLayoutRole::Dialogue`, Per-Dialogue Layout Overrides & Retained `Dialogue Window` (`#760`):** Promote `SystemLayoutRole::Dialogue` (`dialogue.rml` fallback for ADV and NVL modes, unifying `<nt-active-text>` + Continue selection and migrating `feature-lab` atomically), allow per-Dialogue `layout: <LayoutId>` overrides (`preserve | conceal`), and retain engine-owned `Dialogue Window` entries in Save File Format V1 (`presentationMode`, `windowPolicy: replace | append`, `clearWindow`, `includeChoicesInWindow`, `maxWindowEntries`, shallow-merged static `PersistableValue` `meta` + optional `dialogueLineMetaShape`, `previous_line` crossfade hook, localized `CapturedMessageOccurrence` re-realization vs. frozen `LuaTextExpression`).
+- **Remappable `Input Action`s & Non-Colliding Android/Mobile Input (`#762`):** Single host input arbitration order, two-tier `Input Action`s over `StageControllerKey` (`ctx.input:is_action_down` / `on_action` with static literal + runtime dynamic validation), dual keyboard/gamepad + mouse-wheel slots, `F10`/soft-lock guards, Android Back per-context rules, and Dialogue/Scene-scoped touch gestures (`swipe up` for `hide_ui`, preserving Android DevTools' existing 2-finger hold unchanged).
+- **In-Memory `Rollback` / `Rollforward`, `blockRollback`, `Quicksave` & `TextLog` Jump (`#763`):** Bounded in-memory ring buffer of structured Save File Format V1 payloads captured at player-facing wait boundaries + `SceneActivityPreEntryPosition`, bounded by both `maxSteps` and a combined byte budget (default `32 MiB`), shared graphics-free candidate restore seam, per-visit `TextLogEntry` `occurrenceId` jumps, `blockRollback` barriers, and `TypedSaveSlotId::Kind::Quicksave` (available even when Rollback is disabled).
+- **VN Playback Controls (`#764`), Headless CLI Tests (`#765`), Electron Editor & Preview (`#766`) & V2 Certification (`#767`):** Pure-presentation `Hide UI`, stale-event-safe voice-synced `Auto-Advance`, `Hold & Toggle Skip` (`skipAfterChoices` resumes after manual choice; `[pause lock]` unseen-honor vs. seen-bypass), compact tappable VN strip (`Back`, `Fwd`, `Log`, `Auto`, `Skip`, `Hide`, `Q.Save`, `Q.Load`) + Scene Text fallback touch controls + live `window_entries[].seen` lookup, headless `noveltea test run` Phase 5A steps with automatic Rollback capture disable when unused, `CommandBus` Editor workbench + ephemeral Preview Profile & Rollback inspect/toggle IPC, and V2 witness certification (`#767`) with ADR `0011` acceptance.
+
+#### Phase 5B — Audio DSP Filters, Intro/Loop Markers, Seeking & Voice Reactivity (`miniaudio`)
 
 **Planned Scope:**
-- **Cross-Save `PlayerProfileState`:**
-  - Persistent per-player profile store separate from per-slot `SessionState` saves: seen-line/seen-choice tracking (enabling "Skip Seen Only"), unlocked CGs / music / endings / achievements, and persistent cross-playthrough flags.
-- **Player VN QoL Runtime & UI Primitives:**
-  - **Rollback ring-buffer UI:** Bounded in-memory checkpoint ring buffer allowing players to step backward smoothly through recent dialogue lines and presentation states (reconstructing all `Stage`, `MotionTrack`, Stage `Text`, and audio state cleanly from desired state without mutating persistent `PlayerProfileState`).
-  - **Auto-Advance, Skip (Seen / All), and Hide UI** runtime controls integrated with `ActiveText` reveal, voice-over completion, finite presentation operations, and RmlUi overlays.
-- **Audio DSP Filters, Seeking & Voice Reactivity (`miniaudio`):**
-  - Authorable, owner-scoped audio filters (low-pass muffled behind-a-door effect, simple reverb/room send, dialogue ducking) whose desired filter parameters live in authoritative desired audio state while DSP filter delay lines remain strictly `Disposable` and reconstruct cleanly on Load/Rollback.
-  - Seamless intro-to-loop music markers (`loop_start`/`loop_end`), audio position `seek`, and optional live `AudioPurpose::Voice` amplitude (RMS envelope) as a `Reactive Driver` input for voice-driven lip-sync.
-- **VN Ergonomics, Accessibility & Deferred Interaction Seams:**
-  - High-leverage Dialogue/Scene YAML shorthands discovered across Phases 1–4 without breaking canonical lowering. *(Legacy Room spatial YAML retirement is settled in `#727` / ADR `0008` ahead of Phase 4.)*
-  - Inventory drag-and-drop onto Room-claimed `Drop Surface`s (reusing `#727`'s explicit target point/slot Drop contract), separate text vs. voice locale selection, retained multi-bubble dialogue metadata, native screen-reader event hooks + image alt text, and optional inline `[icon]` placeholders in `ActiveText`.
+- **Owner-Scoped Audio DSP Filters & Voice Ducking (`miniaudio`):** Low-pass / high-pass (`ma_lpf_node` / `ma_hpf_node`), compact built-in deterministic reverb `ma_node` (zero new third-party dependencies), and voice-driven Music/Ambience ducking multiplier layered cleanly over `AudioSystem::set_bus_volume`. Desired filter parameters live in authoritative desired audio state; DSP delay lines stay strictly `Disposable` and reconstruct cleanly on Load and Rollback.
+- **Intro-to-Loop Markers & Audio `seek`:** Seamless `loopStart`/`loopEnd` markers (primarily on Audio Asset metadata with optional cue override) via `miniaudio` PCM-frame loop points, plus bounded audio `seek` semantics preserving phase-free save reconstruction.
+- **Voice RMS → `ReactiveDriver`:** Live smoothed `AudioPurpose::Voice` RMS envelope (`0..1`) fed from the host/presentation layer into `step_reactive_driver` (`engine/include/noveltea/core/reactive_driver.hpp`) for strictly `Disposable` voice-driven lip-sync / portrait reactivity while keeping `noveltea_domain` audio-free.
 
-**Pre-Grilling Decision Frontier for Phase 5:**
-1. **`PlayerProfileState` storage & persistence boundaries:** File format, save-slot isolation, corruption recovery, and Web (`IndexedDB`/OPFS) + Android storage semantics.
-2. **Seen-dialogue identity stability:** How seen-line hashes/IDs survive minor typo/localization edits without falsely invalidating a player's read history.
-3. **Rollback ring-buffer policy:** Buffer capacity, memory ceiling, whether rolling back across a choice or minigame boundary is allowed or gated by project settings, and interaction with Rollback-unsafe Lua side effects.
-4. **Audio DSP & seek scope:** Exact filter primitives supported across Desktop, Web, and Android without heavy CPU overhead or extra third-party DSP libraries, plus intro/loop marker and `seek` checkpoint semantics.
-5. **Accessibility, locale split & inline `[icon]` scope:** Screen-reader backend boundaries, independent text/voice locale fallback rules, and whether inline `[icon]` and Inventory drag-and-drop land in Phase 5 or dedicated follow-up slices.
+**Pre-Grilling Decision Frontier for 5B:**
+1. **DSP filter vocabulary & attachment scope:** Per-instance vs. bus-scoped filters, exact parameter bounds (LPF/HPF cutoff/Q, reverb wet/roomSize/damping, ducking attenuation/attack/release), and deterministic Load/Rollback reconstruction.
+2. **Intro/loop marker authoring & `seek` contract:** Asset-level defaults vs. cue overrides, frame/millisecond units, validation against decoded duration, and `seek` checkpoint/Skip semantics.
+3. **Voice RMS `ReactiveDriver` contract:** Single Voice-bus envelope vs. speaker-attributed envelope, smoothing/threshold/clamp parameters, and neutral scrubbing behavior.
+
+#### Phase 5C — Canonical Sparse Dialogue/Scene YAML Shorthands, Inline `[icon]` & Reference Fixture G
+
+*(Grill after Phases 5A and 5B lock down the final Dialogue and Scene schemas so canonical sparse rules cover the complete field set and `feature-lab` migrates once.)*
+
+**Planned Scope:**
+- **Canonical Normalized Sparse YAML for Dialogues & Scenes:** Concise, diffable defaults shared identically by humans, AI agents, `noveltea format`, the CLI compiler, and the Electron Editor (e.g., bare-string inline text, omitting default `markup: plain` / `speaker: null` / zero-length `timeline`, and consistent inline `[nt-cue ...]` round-tripping with zero format-churn expansion).
+- **Inline `[icon]` in `ActiveText` / BBCode v1:** Inline image/asset icon tokens laid out cleanly in `TextEngine` (both RmlUi `ActiveText` and Stage `Text`), wired through `FeatureContractGraph` for validation/packaging/readiness, and respecting line metrics and reveal progress.
+- **Full Commercial VN Loop Certification (`Reference Fixture G`):** Permanent fixture exercising 5A + 5B + `[icon]` authored in the final sparse YAML, `feature-lab` & Agent Kit alignment, and matched `#653` 2D parity verification.
+
+---
+
+## Backlog / Potential Future Features (Deferred Out of Phase 5)
+
+Explicitly filed for future consideration rather than bundled into Phases 5A–5C:
+
+- **Inventory drag-and-drop onto Room-claimed `Drop Surface`s:** RmlUi/Host drag gesture, hover-valid preview, and drop dispatch over `#730`'s existing explicit UV/slot `move_interactable` Drop contract.
+- **Screen-reader integration & image alt text:** Backend-neutral announcement stream, image alt text metadata, Web ARIA live region, and native OS accessibility bridges (AT-SPI, UIA, NSAccessibility, Android TalkBack).
+- **Planar walkable-region / 2D-XZ collision slide helpers** (deferred from Phase 4 to the 3D Track / free-roam slice).
+- **Diegetic in-world `Render Surface` interactive `Stage Activity` input forwarding** and bare `Composition` activity launches (deferred from Phase 4).
+- **Built-in system Layout visual shell redesign** (tracked separately in `docs/ui/BUILT_IN_LAYOUT_AUDIT.md`).
 
 ---
 
