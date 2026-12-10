@@ -14,6 +14,7 @@ import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
+import { usePendingInputStore } from '@/workbench/pending-input-store';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import type {
   StageViewportEditConfig,
@@ -241,6 +242,7 @@ describe('Stage editor viewport command boundary', () => {
 
   afterEach(() => {
     cleanup();
+    usePendingInputStore.getState().resetPendingInputs();
     Reflect.deleteProperty(window.noveltea, 'nativeProjectPatch');
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
@@ -294,6 +296,20 @@ describe('Stage editor viewport command boundary', () => {
     const read = () =>
       useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.controller;
     await waitFor(() => expect(read()?.script.$ref.id).toBe('controller'));
+    const fixedStep = screen.getByLabelText(/fixed step/i);
+    fireEvent.change(fixedStep, { target: { value: '1.' } });
+    fireEvent.blur(fixedStep);
+    expect(fixedStep).toHaveValue('1.');
+    expect(fixedStep).toHaveAttribute('aria-invalid', 'true');
+    expect(read()?.fixedStepMs).toBeUndefined();
+    expect(
+      Object.values(usePendingInputStore.getState().entriesBySaveUnitId).flatMap(Object.values),
+    ).toEqual(expect.arrayContaining([expect.objectContaining({ value: '1.' })]));
+    fireEvent.change(fixedStep, { target: { value: '16' } });
+    fireEvent.blur(fixedStep);
+    await waitFor(() => expect(read()?.fixedStepMs).toBe(16));
+    await waitFor(() => expect(usePendingInputStore.getState().entriesBySaveUnitId).toEqual({}));
+
     fireEvent.click(screen.getByRole('switch', { name: 'Activity contract' }));
     await waitFor(() => expect(read()?.activityContract?.outcomes).toEqual({ complete: {} }));
     fireEvent.click(screen.getByRole('switch', { name: 'Allow cancel' }));

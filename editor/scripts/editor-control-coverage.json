@@ -487,6 +487,13 @@
       "onChange": 3,
       "onKeyDown": 1
     },
+    "stages/DurableStageInput.tsx": {
+      "onBlur": 1,
+      "onChange": 1,
+      "onCompositionEnd": 1,
+      "onCompositionStart": 1,
+      "onKeyDown": 1
+    },
     "stages/FocusedControllerControls.tsx": {
       "onClick": 5,
       "onValue": 1
@@ -523,10 +530,10 @@
       "onClick": 6
     },
     "stages/StageControllerInspector.tsx": {
-      "onBlur": 2,
       "onChange": 2,
       "onCheckedChange": 5,
       "onClick": 8,
+      "onCommit": 2,
       "onValue": 6,
       "onValueChange": 6
     },
@@ -543,8 +550,8 @@
       "onValue": 1
     },
     "stages/StageMountFields.tsx": {
-      "onBlur": 3,
       "onCheckedChange": 3,
+      "onCommit": 3,
       "onValue": 1,
       "onValueChange": 2
     },
@@ -557,6 +564,9 @@
       "onChange": 6,
       "onValueChange": 1
     },
+    "tests/TestSuiteEditor.tsx": {
+      "onClick": 4
+    },
     "tests/TestsEditor.tsx": {
       "onBlur": 1,
       "onChange": 35,
@@ -565,9 +575,6 @@
       "onCommit": 3,
       "onDelete": 2,
       "onValueChange": 22
-    },
-    "tests/TestSuiteEditor.tsx": {
-      "onClick": 4
     },
     "traits/TraitsEditor.tsx": {
       "onChange": 6,

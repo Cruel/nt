@@ -17,6 +17,8 @@ import {
 } from './composition-contract-editing';
 
 import type { ActivityContract, ControllerAttachment } from './stage-activity-contract';
+import { DurableStageInput, type StageFieldScope } from './DurableStageInput';
+import { parseProjectNumberText } from '@/commands/project-number-input';
 type Dependencies = NonNullable<ControllerAttachment['dependencies']>;
 type DependencyKind = keyof Dependencies;
 type PayloadType = NonNullable<ActivityContract['outcomes'][string]['payload']>;
@@ -32,6 +34,8 @@ const dependencyKinds = [
 const payloadKinds = ['boolean', 'integer', 'number', 'string', 'enum'] as const;
 
 function ControllerNumber({
+  scope,
+  field,
   label,
   value,
   min,
@@ -40,41 +44,38 @@ function ControllerNumber({
   disabled,
   onValue,
 }: {
+  scope: StageFieldScope;
+  field: string;
   label: string;
   value: number | undefined;
   min: number;
   max: number;
   placeholder: string;
   disabled: boolean;
-  onValue: (value: number | undefined) => void;
+  onValue: (value: number | undefined) => Promise<boolean>;
 }) {
   return (
     <label className="block space-y-1">
       {label}
-      <Input
-        key={value ?? 'default'}
-        type="number"
-        min={min}
-        max={max}
-        step={1}
-        defaultValue={value ?? ''}
+      <DurableStageInput
+        scope={scope}
+        field={[field]}
+        inputMode="numeric"
+        value={value === undefined ? '' : String(value)}
         placeholder={placeholder}
         disabled={disabled}
-        onBlur={(event) => {
-          const raw = event.currentTarget.value;
-          const next = raw === '' ? undefined : Number(raw);
-          if (next !== undefined && (!Number.isInteger(next) || next < min || next > max)) {
-            event.currentTarget.value = value === undefined ? '' : String(value);
-            return;
-          }
-          if (next !== value) onValue(next);
-        }}
+        code="editor.pending-input.number.invalid"
+        validate={(raw) =>
+          raw === '' || parseProjectNumberText(raw, { mode: 'integer', min, max }) !== undefined
+        }
+        onCommit={(raw) => onValue(raw === '' ? undefined : Number(raw))}
       />
     </label>
   );
 }
 
 function TypeFields({
+  scope,
   label,
   value,
   kinds,
@@ -82,12 +83,13 @@ function TypeFields({
   disabled,
   onValue,
 }: {
+  scope: StageFieldScope;
   label: string;
   value: InputType;
   kinds: readonly InputType['type'][];
   project: AuthoringProject;
   disabled: boolean;
-  onValue: (value: InputType) => void;
+  onValue: (value: InputType) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   return (
@@ -98,7 +100,7 @@ function TypeFields({
           value={value.type}
           disabled={disabled}
           onValueChange={(type) => {
-            if (type && type !== value.type) onValue(defaultType(type, project));
+            if (type && type !== value.type) void onValue(defaultType(type, project));
           }}
         >
           {kinds.map((type) => (
@@ -115,20 +117,20 @@ function TypeFields({
         </Select>
       </label>
       {value.type === 'enum' && (
-        <Input
+        <DurableStageInput
+          scope={scope}
+          field={['values']}
           aria-label={t('stageController.enumValues', { name: label })}
-          key={JSON.stringify(value.values)}
-          defaultValue={(value.values ?? []).join(', ')}
+          value={(value.values ?? []).join(', ')}
           disabled={disabled}
-          onBlur={(event) => {
-            const values = event.currentTarget.value
-              .split(',')
-              .map((item) => item.trim())
-              .filter(Boolean);
-            if (values.length && new Set(values).size === values.length)
-              onValue({ type: 'enum', values });
-            else event.currentTarget.value = (value.values ?? []).join(', ');
+          code="editor.pending-input.invalid"
+          validate={(raw) => {
+            const values = raw.split(',').map((item) => item.trim());
+            return values.every(Boolean) && new Set(values).size === values.length;
           }}
+          onCommit={(raw) =>
+            onValue({ type: 'enum', values: raw.split(',').map((item) => item.trim()) })
+          }
         />
       )}
       {value.type === 'asset' && (
@@ -265,15 +267,17 @@ function DependencyFields({
 }
 
 function ActivityFields({
+  scope,
   value,
   project,
   disabled,
   onValue,
 }: {
+  scope: StageFieldScope;
   value: ActivityContract;
   project: AuthoringProject;
   disabled: boolean;
-  onValue: (value: ActivityContract) => void;
+  onValue: (value: ActivityContract) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   const [inputName, setInputName] = useState('');
@@ -303,8 +307,12 @@ function ActivityFields({
           variant="outline"
           disabled={disabled || !validName(inputName) || Object.hasOwn(inputs, inputName)}
           onClick={() => {
-            onValue({ ...value, inputs: { ...inputs, [inputName]: { type: 'boolean' } } });
-            setInputName('');
+            void onValue({
+              ...value,
+              inputs: { ...inputs, [inputName]: { type: 'boolean' } },
+            }).then((accepted) => {
+              if (accepted) setInputName('');
+            });
           }}
         >
           {t('stageController.addInput')}
@@ -313,6 +321,7 @@ function ActivityFields({
       {Object.entries(inputs).map(([name, type]) => (
         <div key={name} className="space-y-1 rounded border p-2">
           <TypeFields
+            scope={{ ...scope, pathParts: [...scope.pathParts, 'inputs', name] }}
             label={name}
             value={type}
             kinds={inputKinds}
@@ -326,7 +335,7 @@ function ActivityFields({
             disabled={disabled}
             onClick={() => {
               const { [name]: _removed, ...rest } = inputs;
-              onValue({ ...value, inputs: rest });
+              void onValue({ ...value, inputs: rest });
             }}
           >
             {t('stageController.removeInput', { name })}
@@ -346,8 +355,11 @@ function ActivityFields({
           variant="outline"
           disabled={disabled || !validName(outcomeName) || Object.hasOwn(outcomes, outcomeName)}
           onClick={() => {
-            onValue({ ...value, outcomes: { ...outcomes, [outcomeName]: {} } });
-            setOutcomeName('');
+            void onValue({ ...value, outcomes: { ...outcomes, [outcomeName]: {} } }).then(
+              (accepted) => {
+                if (accepted) setOutcomeName('');
+              },
+            );
           }}
         >
           {t('stageController.addOutcome')}
@@ -370,6 +382,7 @@ function ActivityFields({
           </label>
           {outcome.payload && (
             <TypeFields
+              scope={{ ...scope, pathParts: [...scope.pathParts, 'outcomes', name, 'payload'] }}
               label={name}
               value={outcome.payload}
               kinds={payloadKinds}
@@ -389,7 +402,7 @@ function ActivityFields({
             disabled={disabled || Object.keys(outcomes).length === 1}
             onClick={() => {
               const { [name]: _removed, ...rest } = outcomes;
-              onValue({ ...value, outcomes: rest });
+              void onValue({ ...value, outcomes: rest });
             }}
           >
             {t('stageController.removeOutcome', { name })}
@@ -401,6 +414,7 @@ function ActivityFields({
 }
 
 export function StageControllerInspector({
+  scope,
   value,
   project,
   allowActivity,
@@ -408,6 +422,7 @@ export function StageControllerInspector({
   onCommit,
   onError,
 }: {
+  scope: StageFieldScope;
   value: ControllerAttachment | undefined;
   project: AuthoringProject;
   allowActivity: boolean;
@@ -423,31 +438,30 @@ export function StageControllerInspector({
   const selectedScript = scripts.length === 1 ? scripts[0]!.id : scriptToAttach;
   const blocked = disabled || busy;
   async function commit(next: ControllerAttachment | undefined) {
-    if (blocked) return;
+    if (blocked) return false;
     const parsed = next && stageControllerSchema.safeParse(next);
     if (parsed && !parsed.success) {
       onError(parsed.error.issues[0]?.message ?? t('stageController.invalid'));
-      return;
+      return false;
     }
     setBusy(true);
     try {
-      if (
-        await onCommit(
-          parsed && parsed.success
-            ? (JSON.parse(JSON.stringify(parsed.data)) as ControllerAttachment)
-            : undefined,
-        )
-      )
-        onError(null);
+      const accepted = await onCommit(
+        parsed && parsed.success
+          ? (JSON.parse(JSON.stringify(parsed.data)) as ControllerAttachment)
+          : undefined,
+      );
+      if (accepted) onError(null);
+      return accepted;
     } catch (error) {
       onError(error instanceof Error ? error.message : String(error));
+      return false;
     } finally {
       setBusy(false);
     }
   }
-  const update = (patch: Partial<ControllerAttachment>) => {
-    if (value) void commit({ ...value, ...patch });
-  };
+  const update = (patch: Partial<ControllerAttachment>) =>
+    value ? commit({ ...value, ...patch }) : Promise.resolve(false);
   return (
     <section className="mt-4 space-y-2 border-t pt-3" aria-label={t('stageController.title')}>
       <h3 className="font-medium">{t('stageController.title')}</h3>
@@ -488,7 +502,7 @@ export function StageControllerInspector({
               value={value.script.$ref.id}
               disabled={blocked}
               onValueChange={(id) => {
-                if (id) update({ script: { $ref: { collection: 'scripts', id } } });
+                if (id) void update({ script: { $ref: { collection: 'scripts', id } } });
               }}
             >
               {!project.scripts[value.script.$ref.id] && (
@@ -524,7 +538,7 @@ export function StageControllerInspector({
               value={value.clock ?? 'gameplay'}
               disabled={blocked}
               onValueChange={(clock) => {
-                if (clock) update({ clock });
+                if (clock) void update({ clock });
               }}
             >
               <SelectItem value="gameplay">{t('stageController.gameplay')}</SelectItem>
@@ -532,6 +546,8 @@ export function StageControllerInspector({
             </Select>
           </label>
           <ControllerNumber
+            scope={scope}
+            field="fixedStepMs"
             label={t('stageController.fixedStep')}
             value={value.fixedStepMs}
             min={8}
@@ -541,6 +557,8 @@ export function StageControllerInspector({
             onValue={(fixedStepMs) => update({ fixedStepMs })}
           />
           <ControllerNumber
+            scope={scope}
+            field="maxTransientNodes"
             label={t('stageController.transientLimit')}
             value={value.maxTransientNodes}
             min={1}
@@ -555,7 +573,7 @@ export function StageControllerInspector({
               value={value.escapeBehavior ?? 'shell-pause'}
               disabled={blocked}
               onValueChange={(escapeBehavior) => {
-                if (escapeBehavior) update({ escapeBehavior });
+                if (escapeBehavior) void update({ escapeBehavior });
               }}
             >
               <SelectItem value="shell-pause">{t('stageController.shellPause')}</SelectItem>
@@ -587,6 +605,7 @@ export function StageControllerInspector({
           )}
           {value.activityContract && (
             <ActivityFields
+              scope={{ ...scope, pathParts: [...scope.pathParts, 'activityContract'] }}
               value={value.activityContract}
               project={project}
               disabled={blocked}

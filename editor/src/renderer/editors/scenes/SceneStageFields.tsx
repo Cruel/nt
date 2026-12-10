@@ -22,6 +22,7 @@ import {
   StageReferenceSelect,
   StageSlotField,
 } from '../stages/StageMountFields';
+import type { StageFieldScope } from '../stages/DurableStageInput';
 
 type ActivityStep = Extract<SceneStepData, { type: 'run-stage-activity' }>;
 type MountStep = Extract<SceneStepData, { type: 'mount-stage' | 'unmount-stage' }>;
@@ -295,15 +296,17 @@ function ActivityInputFields({
 }
 
 export function SceneActivityFields({
+  scope,
   step,
   scene,
   project,
   onChange,
 }: {
+  scope: StageFieldScope;
   step: ActivityStep;
   scene: SceneData;
   project: AuthoringProject;
-  onChange: (step: ActivityStep) => void;
+  onChange: (step: ActivityStep) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   const stages = activityStages(project);
@@ -320,10 +323,11 @@ export function SceneActivityFields({
         onValue={(stage) => onChange(configureActivityStep(step, stage.$ref.id, project, scene))}
       />
       <StageBoundsFields
+        scope={scope}
         value={step.bounds}
         onValue={(bounds) => {
           const { bounds: _previous, ...rest } = step;
-          onChange(bounds ? { ...rest, bounds } : rest);
+          return onChange(bounds ? { ...rest, bounds } : rest);
         }}
       />
       {contract ? (
@@ -356,7 +360,7 @@ export function SceneActivityFields({
                   value={branch?.targetStepId}
                   scene={scene}
                   onValue={(targetStepId) => {
-                    if (targetStepId) updateBranch(name, { ...branch, targetStepId });
+                    if (targetStepId) void updateBranch(name, { ...branch, targetStepId });
                   }}
                 />
                 {outcome.payload && branch && (
@@ -395,7 +399,7 @@ export function SceneActivityFields({
               value={step.onCancel}
               scene={scene}
               onValue={(onCancel) => {
-                if (onCancel) onChange({ ...step, onCancel });
+                if (onCancel) void onChange({ ...step, onCancel });
               }}
             />
           )}
@@ -406,7 +410,7 @@ export function SceneActivityFields({
             optional
             onValue={(onFault) => {
               const { onFault: _previous, ...rest } = step;
-              onChange(onFault ? { ...rest, onFault } : rest);
+              void onChange(onFault ? { ...rest, onFault } : rest);
             }}
           />
         </>
@@ -418,13 +422,15 @@ export function SceneActivityFields({
 }
 
 export function SceneStageMountFields({
+  scope,
   step,
   project,
   onChange,
 }: {
+  scope: StageFieldScope;
   step: MountStep;
   project: AuthoringProject;
-  onChange: (step: MountStep) => void;
+  onChange: (step: MountStep) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   return (
@@ -434,7 +440,7 @@ export function SceneStageMountFields({
         <Select
           value={step.owner}
           onValueChange={(owner) => {
-            if (owner) onChange({ ...step, owner });
+            if (owner) void onChange({ ...step, owner });
           }}
         >
           <SelectItem value="invocation">{t('stageMount.invocation')}</SelectItem>
@@ -442,7 +448,11 @@ export function SceneStageMountFields({
           <SelectItem value="runtime-session">{t('stageMount.session')}</SelectItem>
         </Select>
       </label>
-      <StageSlotField value={step.slotId} onValue={(slotId) => onChange({ ...step, slotId })} />
+      <StageSlotField
+        scope={scope}
+        value={step.slotId}
+        onValue={(slotId) => onChange({ ...step, slotId })}
+      />
       {step.type === 'mount-stage' && (
         <>
           <StageReferenceSelect
@@ -450,7 +460,11 @@ export function SceneStageMountFields({
             stages={project.stages}
             onValue={(stage) => onChange({ ...step, stage })}
           />
-          <StageMountFields value={step} onValue={(patch) => onChange({ ...step, ...patch })} />
+          <StageMountFields
+            scope={scope}
+            value={step}
+            onValue={(patch) => onChange({ ...step, ...patch })}
+          />
         </>
       )}
     </div>

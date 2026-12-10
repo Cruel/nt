@@ -32,6 +32,11 @@ import { useOptionalMaterialPreviewProjectResources } from '@/material-preview/m
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useNativeProjectDiagnostics } from '@/project/native-project-diagnostics';
 import { useProjectStore } from '@/project/project-store';
+import { projectEdits } from '@/commands/project-editing';
+import { nativeFieldJsonPatches } from '@/commands/native-field-json-patches';
+import { buildJsonPointer } from '@/project/json-pointer';
+import { jsonValuesEqual, toJsonValue } from '@/project/json-value';
+import { recordSaveUnitId } from '@/project/save-unit-registry';
 import type { WorkbenchEditorProps } from '@/workbench/editor-registry';
 import { useEffect, useState } from 'react';
 import { emptyMaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
@@ -327,6 +332,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     acknowledged,
   );
   const [selectedId, setSelectedId] = useState<string | null>(data.events[0]?.id ?? null);
+  const [stageEditError, setStageEditError] = useState<string | null>(null);
   const [scrubMs, setScrubMs] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
   const selected = data.events.find((step) => step.id === selectedId) ?? data.events[0] ?? null;
@@ -401,6 +407,46 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       { ...data, events: data.events.map((step) => (step.id === next.id ? next : step)) },
       'Update scene step',
     );
+  // A completed raw Stage field must capture its exact admission token
+  // before the native queue awaits prior mutations. Do not buffer this edit
+  // in a general Scene field session.
+  const replaceStageStep = async (next: SceneStepData) => {
+    const baseline = data.events.find((event) => event.id === next.id);
+    const projectId = useProjectStore.getState().projectInstanceId;
+    const owner = recordSaveUnitId('scenes', sceneId);
+    try {
+      const result = await projectEdits.execute(() => {
+        const latest = useProjectStore.getState();
+        const events = latest.admittedProject?.scenes[sceneId]?.data.events;
+        const index = events?.findIndex((event) => event.id === next.id) ?? -1;
+        if (
+          latest.projectInstanceId !== projectId ||
+          index < 0 ||
+          !baseline ||
+          !jsonValuesEqual(toJsonValue(events![index]), toJsonValue(baseline))
+        )
+          throw new Error('Scene Event changed before the Stage edit was applied.');
+        return {
+          type: 'project.applyPatch',
+          label: 'Update Scene Stage Event',
+          payload: nativeFieldJsonPatches(
+            toJsonValue(baseline),
+            toJsonValue(JSON.parse(JSON.stringify(next))),
+            buildJsonPointer(['scenes', sceneId, 'data', 'events', String(index)]),
+          ),
+          originSaveUnitId: owner,
+          persistencePolicy: 'manual-save' as const,
+        };
+      });
+      setStageEditError(
+        result.ok ? null : (result.diagnostics[0]?.message ?? 'Stage edit rejected.'),
+      );
+      return result.ok;
+    } catch (error) {
+      setStageEditError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  };
   const stepForProject = (
     type: SceneStepType,
     label?: string,
@@ -1382,15 +1428,33 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             )}
             {selected.type === 'run-stage-activity' && (
               <SceneActivityFields
+                scope={{
+                  saveUnitId: recordSaveUnitId('scenes', sceneId),
+                  pathParts: ['scenes', sceneId, 'data', 'events', '@' + selected.id],
+                }}
                 step={selected}
                 scene={data}
                 project={project}
-                onChange={replaceStep}
+                onChange={replaceStageStep}
               />
             )}
             {(selected.type === 'mount-stage' || selected.type === 'unmount-stage') && (
-              <SceneStageMountFields step={selected} project={project} onChange={replaceStep} />
+              <SceneStageMountFields
+                scope={{
+                  saveUnitId: recordSaveUnitId('scenes', sceneId),
+                  pathParts: ['scenes', sceneId, 'data', 'events', '@' + selected.id],
+                }}
+                step={selected}
+                project={project}
+                onChange={replaceStageStep}
+              />
             )}
+            {stageEditError &&
+              ['run-stage-activity', 'mount-stage', 'unmount-stage'].includes(selected.type) && (
+                <p role="alert" className="text-xs text-destructive">
+                  {stageEditError}
+                </p>
+              )}
             {selected.type === 'set-background' && (
               <>
                 <Label>

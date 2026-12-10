@@ -22,7 +22,7 @@ export function SessionStagesEditor({ project }: { project: AuthoringProject }) 
   const [error, setError] = useState<string | null>(null);
   const mounts = project.sessionStages ?? [];
   const change = async (next: StageMount[]) => {
-    if (disabled) return;
+    if (disabled) return false;
     const baseline = toJsonValue(mounts);
     const projectId = useProjectStore.getState().projectInstanceId;
     const value = toJsonValue(JSON.parse(JSON.stringify(next)));
@@ -55,14 +55,16 @@ export function SessionStagesEditor({ project }: { project: AuthoringProject }) 
         );
       });
       if (!result.ok) setError(result.diagnostics[0]?.message ?? t('stageMount.changed'));
+      return result.ok;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
+      return false;
     } finally {
       setBusy(false);
     }
   };
   const update = (slot: string, patch: Partial<StageMount>) =>
-    void change(mounts.map((mount) => (mount.slotId === slot ? { ...mount, ...patch } : mount)));
+    change(mounts.map((mount) => (mount.slotId === slot ? { ...mount, ...patch } : mount)));
   const move = (index: number, offset: number) => {
     const target = index + offset;
     if (target < 0 || target >= mounts.length) return;
@@ -115,6 +117,10 @@ export function SessionStagesEditor({ project }: { project: AuthoringProject }) 
               </Button>
             </div>
             <StageSlotField
+              scope={{
+                saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
+                pathParts: ['sessionStages', '@' + mount.slotId],
+              }}
               value={mount.slotId}
               disabled={disabled}
               usedSlots={mounts.filter((item) => item !== mount).map((item) => item.slotId)}
@@ -127,6 +133,10 @@ export function SessionStagesEditor({ project }: { project: AuthoringProject }) 
               onValue={(stage) => update(mount.slotId, { stage })}
             />
             <StageMountFields
+              scope={{
+                saveUnitId: PROJECT_SETTINGS_SAVE_UNIT_ID,
+                pathParts: ['sessionStages', '@' + mount.slotId],
+              }}
               value={mount}
               disabled={disabled}
               onValue={(patch) => update(mount.slotId, patch)}

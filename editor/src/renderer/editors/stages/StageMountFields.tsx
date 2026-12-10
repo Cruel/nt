@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { Input } from '@/components/ui/input';
+import { DurableStageInput, type StageFieldScope } from './DurableStageInput';
+import { parseProjectNumberText } from '@/commands/project-number-input';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import type { z } from 'zod';
@@ -52,42 +53,45 @@ export function StageReferenceSelect({
 }
 
 export function StageSlotField({
+  scope,
   value,
   disabled,
   usedSlots = [],
   onValue,
 }: {
+  scope: StageFieldScope;
   value: string;
   disabled?: boolean;
   usedSlots?: readonly string[];
-  onValue: (slot: string) => void;
+  onValue: (slot: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   return (
     <label className="block space-y-1">
       {t('stageMount.slot')}
-      <Input
-        key={value}
-        defaultValue={value}
+      <DurableStageInput
+        scope={scope}
+        field={['slotId']}
+        value={value}
         disabled={disabled}
-        onBlur={(event) => {
-          const next = event.currentTarget.value.trim();
-          if (next !== value && isValidEntityId(next) && !usedSlots.includes(next)) onValue(next);
-          else event.currentTarget.value = value;
-        }}
+        code="editor.pending-input.id.invalid"
+        validate={(raw) => isValidEntityId(raw) && !usedSlots.includes(raw)}
+        onCommit={onValue}
       />
     </label>
   );
 }
 
 export function StageBoundsFields({
+  scope,
   value,
   disabled,
   onValue,
 }: {
+  scope: StageFieldScope;
   value: StageBounds | undefined;
   disabled?: boolean;
-  onValue: (bounds: StageBounds | undefined) => void;
+  onValue: (bounds: StageBounds | undefined) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   return (
@@ -105,20 +109,21 @@ export function StageBoundsFields({
           {(['x', 'y', 'width', 'height'] as const).map((key) => (
             <label className="block space-y-1" key={key}>
               {t('stageMount.' + key)}
-              <Input
-                key={value[key]}
-                type="number"
-                min={0}
-                max={1}
-                step="any"
-                defaultValue={value[key]}
+              <DurableStageInput
+                scope={scope}
+                field={['bounds', key]}
+                inputMode="decimal"
+                value={String(value[key])}
                 disabled={disabled}
-                onBlur={(event) => {
-                  const next = event.currentTarget.valueAsNumber;
-                  const parsed = imageNormalizedRectSchema.safeParse({ ...value, [key]: next });
-                  if (parsed.success && next !== value[key]) onValue(parsed.data);
-                  else event.currentTarget.value = String(value[key]);
+                code="editor.pending-input.number.invalid"
+                validate={(raw) => {
+                  const next = parseProjectNumberText(raw, { min: 0, max: 1 });
+                  return (
+                    next !== undefined &&
+                    imageNormalizedRectSchema.safeParse({ ...value, [key]: next }).success
+                  );
                 }}
+                onCommit={(raw) => onValue({ ...value, [key]: Number(raw) })}
               />
             </label>
           ))}
@@ -129,41 +134,37 @@ export function StageBoundsFields({
 }
 
 export function StageMountFields({
+  scope,
   value,
   disabled,
   onValue,
 }: {
+  scope: StageFieldScope;
   value: StageMountOptions;
   disabled?: boolean;
-  onValue: (patch: Partial<StageMountOptions>) => void;
+  onValue: (patch: Partial<StageMountOptions>) => Promise<boolean>;
 }) {
   const { t } = useTranslation('workspace');
   return (
     <div className="space-y-2">
       <label className="block space-y-1">
         {t('stageMount.order')}
-        <Input
-          key={value.order ?? 0}
-          type="number"
-          min={-2147483648}
-          max={2147483647}
-          step={1}
-          defaultValue={value.order ?? 0}
+        <DurableStageInput
+          scope={scope}
+          field={['order']}
+          inputMode="numeric"
+          value={String(value.order ?? 0)}
           disabled={disabled}
-          onBlur={(event) => {
-            const order = event.currentTarget.valueAsNumber;
-            if (
-              Number.isInteger(order) &&
-              order >= -2147483648 &&
-              order <= 2147483647 &&
-              order !== (value.order ?? 0)
-            )
-              onValue({ order });
-            else event.currentTarget.value = String(value.order ?? 0);
-          }}
+          code="editor.pending-input.number.invalid"
+          validate={(raw) =>
+            parseProjectNumberText(raw, { mode: 'integer', min: -2147483648, max: 2147483647 }) !==
+            undefined
+          }
+          onCommit={(raw) => onValue({ order: Number(raw) })}
         />
       </label>
       <StageBoundsFields
+        scope={scope}
         value={value.bounds}
         disabled={disabled}
         onValue={(bounds) => onValue({ bounds })}
@@ -190,7 +191,7 @@ export function StageMountFields({
           value={value.duringModalActivity ?? 'hide'}
           disabled={disabled}
           onValueChange={(duringModalActivity) => {
-            if (duringModalActivity) onValue({ duringModalActivity });
+            if (duringModalActivity) void onValue({ duringModalActivity });
           }}
         >
           <SelectItem value="hide">{t('stageMount.hide')}</SelectItem>

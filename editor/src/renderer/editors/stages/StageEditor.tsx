@@ -1112,6 +1112,26 @@ export function StageEditor({
               {!selection.compositionId && project && (
                 <StageControllerInspector
                   key={`controller:${selection.key}`}
+                  scope={{
+                    saveUnitId: owner!.saveUnitId,
+                    pathParts: [
+                      ...(owner!.inline
+                        ? [
+                            'rooms',
+                            stageId.split(':')[1]!,
+                            'data',
+                            'stages',
+                            '@' + stageId.split(':')[2]!,
+                            'inline',
+                          ]
+                        : owner!.dataPath),
+                      ...(JSON.parse(selection.key) as string[]).flatMap((id, index) => [
+                        index === 0 ? 'nodes' : 'children',
+                        '@' + id,
+                      ]),
+                      'controller',
+                    ],
+                  }}
                   value={selection.node.controller}
                   project={project}
                   allowActivity={
