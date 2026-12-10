@@ -614,14 +614,20 @@ TEST_CASE("Controller samples realize disposable Camera, Material, opacity and T
     StageNode camera{.id = id<StageNodeId>("camera")};
     camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
     StageNode sprite{.id = id<StageNodeId>("sprite")};
-    compiled::MaterialApplication application{id<core::MaterialId>("paint"),
-                                              {{"u_factor", compiled::MaterialParameterType::Float,
-                                                compiled::MaterialApplicationLiteralSource{0.25}}},
-                                              {}};
+    compiled::MaterialApplication application{
+        id<core::MaterialId>("paint"),
+        {{"u_factor", compiled::MaterialParameterType::Float,
+          compiled::MaterialApplicationLiteralSource{0.25}},
+         {"u_zoom", compiled::MaterialParameterType::Float,
+          compiled::MaterialApplicationStandardFacetSource{
+              compiled::MaterialApplicationStandardFacet::CameraZoom}}},
+        {}};
     sprite.attachments.emplace_back(core::Visual{.source = std::nullopt,
                                                  .material = application,
                                                  .color = std::nullopt,
                                                  .bounds = {20, 20, 20, 20}});
+    sprite.attachments.emplace_back(
+        StageControllerAttachment{.script = id<ScriptId>("controller")});
     StageNode text{.id = id<StageNodeId>("text")};
     text.attachments.emplace_back(
         StageText{.content = {InlineText{"Authored"}}, .bounds = {50, 50, 20, 20}});
@@ -656,8 +662,12 @@ TEST_CASE("Controller samples realize disposable Camera, Material, opacity and T
     REQUIRE(output.batch.commands().size() == 2);
     const auto& paint = output.batch.commands()[0];
     CHECK(paint.color.a == Catch::Approx(0.5));
-    REQUIRE(paint.material_uniform_overrides.size() == 1);
+    REQUIRE(paint.material_uniform_overrides.size() == 2);
     CHECK(std::get<float>(paint.material_uniform_overrides[0].value) == Catch::Approx(0.75));
+    const auto& readback =
+        backend.frame()->ambient_samples.evaluated_material_parameters.at(sprite_id);
+    CHECK(readback.at("u_factor") == compiled::MaterialParameterValue{0.25});
+    CHECK(readback.at("u_zoom") == compiled::MaterialParameterValue{2.0});
     REQUIRE(output.batch.commands()[1].text);
     CHECK(output.batch.commands()[1].text->opacity == Catch::Approx(0.25));
     CHECK(output.batch.commands()[1].text->reveal == Catch::Approx(0.5));

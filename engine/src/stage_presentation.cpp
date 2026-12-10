@@ -1000,19 +1000,36 @@ StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
+    frame.ambient_samples.evaluated_material_parameters.clear();
+    const bool controllers = std::ranges::any_of(frame.snapshot->stages, [](const auto& stage) {
+        return std::ranges::any_of(stage.nodes, [](const auto& node) {
+            return std::ranges::any_of(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<core::StageControllerAttachment>(attachment);
+            });
+        });
+    });
     const StageMotionNodeSamples* motion =
         frame.ambient_motions.empty() && frame.ambient_samples.eval.controllers.empty()
             ? nullptr
             : &frame.ambient_samples;
     for (auto& output : frame.outputs) {
+        output.material_readback.reset();
+        if (controllers)
+            output.material_readback.emplace();
+        auto* readback = output.material_readback ? &*output.material_readback : nullptr;
         output.batch.clear();
         output.input_transforms_sampled = false;
         if (output.world)
             rebuild_world(output, frame.sprites, frame.texts, frame.layout_surfaces,
-                          frame.layout_surface_materials, m_clock, motion);
+                          frame.layout_surface_materials, m_clock, motion, readback);
         else
             rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
-                           m_diagnostics, sample_media, motion);
+                           m_diagnostics, sample_media, motion, readback);
+        if (readback && !output.groups.empty())
+            (void)compose_canvas_groups(output, nullptr, readback);
+        if (readback)
+            for (const auto& [node, parameters] : *readback)
+                frame.ambient_samples.evaluated_material_parameters.try_emplace(node, parameters);
     }
 }
 
@@ -1589,6 +1606,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             sample_canvas_groups(output, clock);
         bool changed =
             sprite_sample.advance(frame->sprites, clock, m_diagnostics) || !frame->texts.empty();
+        if (!frame->ambient_samples.evaluated_material_parameters.empty())
+            changed |= std::ranges::any_of(
+                frame->outputs, [](const auto& output) { return !output.groups.empty(); });
         const auto& previous_controllers = frame->ambient_samples.eval.controllers;
         std::map<core::StageOccurrenceId, core::StageControllerSample> controller_samples;
         if (!m_controller_samples.empty())
@@ -2415,6 +2435,25 @@ std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() c
         return current->direct_input_sample ? current->direct_input_sample->outputs
                                             : current->outputs;
     return {};
+}
+
+std::optional<core::StageMotionNodeSamples>
+StagePresentationBackend::controller_motion_sample() const
+{
+    const auto* current = frame();
+    if (!current)
+        return std::nullopt;
+    auto samples = current->ambient_samples;
+    const auto outputs = input_outputs();
+    if (std::ranges::any_of(
+            outputs, [](const auto& output) { return output.material_readback.has_value(); })) {
+        samples.evaluated_material_parameters.clear();
+        for (const auto& output : outputs)
+            if (output.material_readback)
+                for (const auto& [node, parameters] : *output.material_readback)
+                    samples.evaluated_material_parameters.try_emplace(node, parameters);
+    }
+    return samples;
 }
 
 const RealizedStageFrame* StagePresentationBackend::input_resource_frame() const noexcept

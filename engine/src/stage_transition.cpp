@@ -442,7 +442,8 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
 std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
                                        const core::CanvasStageOutputFrame& geometry,
                                        const std::optional<core::RuntimeClockUpdate>& clock,
-                                       const StageMotionNodeSamples& samples)
+                                       const StageMotionNodeSamples& samples,
+                                       core::StageMaterialReadback* readback = nullptr)
 {
     std::vector<Draw> result;
     result.reserve(geometry.sprites.size());
@@ -461,7 +462,7 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
             continue;
         auto sprite = found->second;
         auto command = stage_detail::canvas_sprite(draw, sprite, geometry, frame.viewport, clock,
-                                                   ignored, false, &samples);
+                                                   ignored, false, &samples, readback);
         auto sprite_draw = draw;
         if (command.affine_corners)
             sprite_draw.corners = *command.affine_corners;
@@ -631,8 +632,11 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
     auto geometry = camera_geometry(frame, output, view);
     if (!geometry)
         return Result::failure(std::move(geometry).error());
+    if (output.material_readback)
+        output.material_readback->clear();
     auto items =
-        rebuild_canvas_items(frame, geometry.value(), m_stages.m_clock, frame.ambient_samples);
+        rebuild_canvas_items(frame, geometry.value(), m_stages.m_clock, frame.ambient_samples,
+                             output.material_readback ? &*output.material_readback : nullptr);
     output.geometry = std::move(geometry).value();
     rebuild(output, std::move(items));
     output.input_transforms_sampled = output.geometry.admits_input;
@@ -662,6 +666,80 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_candidate(
     const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit)
 {
     return realize_with_admission(delivery, &target, &snapshot, admit);
+}
+
+core::Result<void, core::Diagnostics> StageTransitionBackend::realize_candidate_group(
+    const core::CoordinatedOperationDelivery& primary,
+    std::span<const core::CoordinatedOperationDelivery> layouts, const RealizedStageFrame& target,
+    const core::RuntimePresentationSnapshot& snapshot, const PublicationAdmission& admit)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    std::vector<Active> prepared;
+    if (layouts.empty())
+        return realize_candidate(primary, target, snapshot, admit);
+    const auto* main = std::get_if<core::FinitePresentationOperation>(&primary.operation);
+    if (!main)
+        return Result::failure({diagnostic("stage.invalid_layout_operation_group",
+                                           "Grouped fades require a finite primary operation")});
+    prepared.reserve(layouts.size());
+    const auto discard = [&] {
+        for (const auto& active : prepared)
+            (void)clock(active.common.clock).cancel(active.tween);
+    };
+    for (const auto& delivery : layouts) {
+        const auto* operation = std::get_if<core::FinitePresentationOperation>(&delivery.operation);
+        const auto* layout =
+            operation ? std::get_if<core::LayoutFiniteEffect>(&operation->effect) : nullptr;
+        if (!layout || operation->common.revisions != main->common.revisions ||
+            operation->common.id == main->common.id ||
+            std::ranges::any_of(prepared,
+                                [&](const auto& active) {
+                                    return active.common.id == operation->common.id ||
+                                           active.target == core::operation_target(*operation);
+                                }) ||
+            core::operation_target(*main) == core::operation_target(*operation) ||
+            operation->common.revisions.target != snapshot.revision ||
+            !m_stages.frame(operation->common.revisions.source)) {
+            discard();
+            return Result::failure({diagnostic(
+                "stage.invalid_layout_operation_group",
+                "Grouped Layout fades require the exact candidate and retained predecessor")});
+        }
+        const auto& common = operation->common;
+        auto started =
+            clock(common.clock)
+                .start_scalar({.from = 0,
+                               .to = 1,
+                               .duration = std::chrono::duration_cast<std::chrono::microseconds>(
+                                   common.duration),
+                               .easing = easing(common.easing)});
+        if (!started) {
+            discard();
+            return Result::failure({started.error()});
+        }
+        prepared.push_back({delivery.metadata, common, core::operation_target(*operation),
+                            layout->target, started.value()});
+    }
+    auto accepted = realize_candidate(primary, target, snapshot, admit);
+    if (!accepted) {
+        discard();
+        return accepted;
+    }
+    // No earlier Layout animation is replaced until the entire publication
+    // has been admitted. All prepared clocks share the primary's start tick.
+    for (auto& active : prepared) {
+        for (auto it = m_active.begin(); it != m_active.end();) {
+            if (it->target == active.target) {
+                (void)clock(it->common.clock).cancel(it->tween);
+                it = m_active.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        acknowledge(active.metadata, core::BackendOperationRunning{});
+        m_active.push_back(std::move(active));
+    }
+    return Result::success();
 }
 
 std::optional<StageTransitionBackend::Effect> StageTransitionBackend::prepare_material_blend(
@@ -1567,9 +1645,12 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     output.world->geometry.matrices;
                 output.batch.clear();
                 auto materials = current->layout_surface_materials;
-                stage_detail::rebuild_world(output, current->sprites, current->texts,
-                                            current->layout_surfaces, materials, m_stages.m_clock,
-                                            &merged_samples);
+                if (output.material_readback)
+                    output.material_readback->clear();
+                stage_detail::rebuild_world(
+                    output, current->sprites, current->texts, current->layout_surfaces, materials,
+                    m_stages.m_clock, &merged_samples,
+                    output.material_readback ? &*output.material_readback : nullptr);
                 for (const auto& draw : output.world->geometry.draws) {
                     const auto material = materials.find(draw.node);
                     if (material != materials.end())
@@ -1665,17 +1746,22 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             auto geometry = camera_geometry(*current, output, *active_view_override);
             if (!geometry)
                 return Result::failure(std::move(geometry).error());
-            for (auto& item : items) {
-                const auto found =
-                    std::ranges::find_if(geometry.value().sprites, [&](const auto& sprite) {
-                        return sprite.node == item.sprite.node &&
-                               sprite.attachment_index == item.sprite.attachment_index;
-                    });
-                if (found != geometry.value().sprites.end()) {
-                    item.sprite.projected = found->projected;
-                    set_corners(item, found->corners);
+            if (output.material_readback) {
+                output.material_readback->clear();
+                items = rebuild_canvas_items(*current, geometry.value(), m_stages.m_clock,
+                                             current->ambient_samples, &*output.material_readback);
+            } else
+                for (auto& item : items) {
+                    const auto found =
+                        std::ranges::find_if(geometry.value().sprites, [&](const auto& sprite) {
+                            return sprite.node == item.sprite.node &&
+                                   sprite.attachment_index == item.sprite.attachment_index;
+                        });
+                    if (found != geometry.value().sprites.end()) {
+                        item.sprite.projected = found->projected;
+                        set_corners(item, found->corners);
+                    }
                 }
-            }
             output.geometry.regions = std::move(geometry.value().regions);
             output.geometry.camera_zoom = geometry.value().camera_zoom;
             output.geometry.projection = geometry.value().projection;
@@ -1701,8 +1787,17 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     merged_samples.eval, active_view_override ? &*active_view_override : nullptr);
                 if (!evaluated)
                     return Result::failure(std::move(evaluated).error());
-                items = rebuild_canvas_items(*current, evaluated.value(), m_stages.m_clock,
-                                             merged_samples);
+                if (output.material_readback)
+                    output.material_readback->clear();
+                items = rebuild_canvas_items(
+                    *current, evaluated.value(), m_stages.m_clock, merged_samples,
+                    output.material_readback ? &*output.material_readback : nullptr);
+                for (auto& group : output.groups) {
+                    group.motion_parameters.clear();
+                    if (const auto found = merged_samples.material_parameters.find(group.node);
+                        found != merged_samples.material_parameters.end())
+                        group.motion_parameters = found->second;
+                }
                 output.geometry.regions = std::move(evaluated.value().regions);
                 output.geometry.camera_zoom = evaluated.value().camera_zoom;
                 output.geometry.projection = evaluated.value().projection;
@@ -1717,6 +1812,19 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 for (auto& item : items) {
                     const StageSpriteKey key{item.sprite.node, item.sprite.attachment_index};
                     if (std::ranges::find(material->sprites, key) == material->sprites.end())
+                        continue;
+                    if (output.material_readback) {
+                        auto& parameters = (*output.material_readback)[key.node];
+                        parameters.erase(material->parameter);
+                        QuadCommand sampled;
+                        sampled.material_uniform_overrides.push_back({material->parameter, value});
+                        stage_detail::record_material_readback(&*output.material_readback, key.node,
+                                                               sampled);
+                    }
+                    if (const auto controller =
+                            current->ambient_samples.eval.controllers.find(key.node);
+                        controller != current->ambient_samples.eval.controllers.end() &&
+                        controller->second.material_parameters.contains(material->parameter))
                         continue;
                     auto& uniforms = item.command.material_uniform_overrides;
                     const auto found = std::ranges::find_if(uniforms, [&](const auto& uniform) {
@@ -1924,6 +2032,11 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             }
         }
         rebuild(output, std::move(items));
+        if (output.material_readback && !output.groups.empty()) {
+            for (const auto& group : output.groups)
+                output.material_readback->erase(group.node);
+            (void)compose_canvas_groups(output, nullptr, &*output.material_readback);
+        }
         output.input_transforms_sampled = output.geometry.admits_input;
         for (const auto& active : m_active)
             if (const auto* flash = std::get_if<CameraFlash>(&active.effect)) {

@@ -37,6 +37,10 @@ Color multiply_color(Color a, Color b);
 void apply_controller_material_parameters(
     QuadCommand& command,
     const std::map<std::string, core::compiled::MaterialParameterValue>& parameters);
+void apply_material_motion_samples(
+    QuadCommand& command, std::span<const core::StageMotionNodeSamples::MaterialSample> samples);
+void record_material_readback(core::StageMaterialReadback* readback, core::StageOccurrenceId node,
+                              const QuadCommand& command);
 // A single clock tick spans all retained revisions. The decoder cache is
 // private to the sampler and dies at the end of the tick.
 class SpriteClockSample {
@@ -80,13 +84,15 @@ void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
 QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
                           const core::CanvasStageOutputFrame& geometry, Size viewport,
                           const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,
-                          const StageMotionNodeSamples* motion = nullptr);
+                          const StageMotionNodeSamples* motion = nullptr,
+                          core::StageMaterialReadback* readback = nullptr);
 void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
                           const StageSpriteResource& sprite, Rect viewport, float zoom,
                           const Clock& clock, bool canvas_clocks);
 void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenceId node,
                                       const core::Visual& visual, const std::array<Vec2, 4>& base,
-                                      Size viewport, const StageMotionNodeSamples* motion);
+                                      Size viewport, const StageMotionNodeSamples* motion,
+                                      core::StageMaterialReadback* readback = nullptr);
 using core::accumulate_motion_track_sample;
 using core::resolve_motion_target_occurrence;
 using core::resolve_node_ambient_motion;
@@ -106,7 +112,8 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
                         const Clock& clock, const StageMotionNodeSamples* motion);
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,
                     Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
-                    bool sample_media, const StageMotionNodeSamples* motion = nullptr);
+                    bool sample_media, const StageMotionNodeSamples* motion = nullptr,
+                    core::StageMaterialReadback* readback = nullptr);
 void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock);
 core::Result<void, core::Diagnostics> collect_world_sprites(
     const core::WorldStageOutputFrame& world,
@@ -119,7 +126,8 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
                                                     const SurfaceAllocator& depth_surfaces);
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
                    const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
-                   const StageMotionNodeSamples* motion = nullptr);
+                   const StageMotionNodeSamples* motion = nullptr,
+                   core::StageMaterialReadback* readback = nullptr);
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,
@@ -127,6 +135,7 @@ prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const co
 void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
                          const StageSpriteResource& sprite, const SurfacePasses& panels,
                          SurfacePasses& materials, const Clock& clock,
-                         const StageMotionNodeSamples* motion = nullptr);
+                         const StageMotionNodeSamples* motion = nullptr,
+                         core::StageMaterialReadback* readback = nullptr);
 
 } // namespace noveltea::stage_detail

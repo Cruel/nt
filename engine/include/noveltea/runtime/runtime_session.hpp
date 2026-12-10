@@ -146,6 +146,20 @@ private:
         std::map<core::StageOccurrenceId, core::StageOccurrenceId> nodes;
         std::map<core::PresentationOwner, core::PresentationOwner> owners;
     };
+    struct CommandBuilderState {
+        core::CommandBuilderOccurrenceId occurrence;
+        std::uint64_t capture_revision = 0;
+        std::optional<core::compiled::InteractionSubject> captured_subject;
+        std::vector<core::compiled::InteractionSubject> captured_subjects;
+        std::vector<core::compiled::InteractionSubject> watched_subjects;
+        std::optional<core::RoomId> room;
+    };
+    struct ControllerLayoutFade {
+        core::MountedLayoutPresentationKey target;
+        core::PresentationOwner owner;
+        std::chrono::milliseconds duration;
+        bool skippable;
+    };
     struct PendingControllerRecording {
         core::ControllerCommandBatchInput input;
         std::size_t step_index;
@@ -158,6 +172,8 @@ private:
             std::optional<core::LayoutPresentationParent> parent;
         };
         std::optional<FeatureSelection> previous_selection = std::nullopt;
+        std::optional<CommandBuilderState> previous_builder = std::nullopt;
+        std::vector<ControllerLayoutFade> layout_fades = {};
         struct Audio {
             core::ControllerAudioCommand command;
             core::PresentationOwner owner;
@@ -342,15 +358,6 @@ private:
     std::optional<PendingControllerRecording> m_pending_controller_recording;
     core::EffectiveGameplayPause m_effective_gameplay_pause;
     std::size_t m_playback_step = 0;
-    struct CommandBuilderState {
-        core::CommandBuilderOccurrenceId occurrence;
-        std::uint64_t capture_revision = 0;
-        std::optional<core::compiled::InteractionSubject> captured_subject;
-        std::vector<core::compiled::InteractionSubject> captured_subjects;
-        std::vector<core::compiled::InteractionSubject> watched_subjects;
-        std::optional<core::RoomId> room;
-    };
-
     std::vector<core::compiled::InteractionSubject> m_selection;
     bool m_verb_menu_open = false;
     std::optional<core::TriggerContext> m_interaction_trigger_context;

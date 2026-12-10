@@ -185,6 +185,16 @@ public:
     }
 
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
+    accept_group(std::span<const core::PresentationOperation> operations) override
+    {
+        if (m_delegate)
+            return m_delegate->accept_group(operations);
+        for (const auto& operation : operations)
+            m_operations.emplace_back(operation);
+        return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::success({true});
+    }
+
+    [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) override
     {
         if (m_delegate)

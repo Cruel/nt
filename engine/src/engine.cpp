@@ -1443,8 +1443,10 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                         return m_presentation_layouts.reconcile(
                             snapshot,
                             [&] {
-                                return m_stage_transitions.realize_candidate(
-                                    *operation, candidate, snapshot, admit_geometry);
+                                const auto fades = m_game_host.runtime_presentation()
+                                                       .admission_layout_deliveries();
+                                return m_stage_transitions.realize_candidate_group(
+                                    *operation, fades, candidate, snapshot, admit_geometry);
                             },
                             &candidate, admit_panel);
                     });
@@ -2295,6 +2297,7 @@ bool Engine::Impl::tick()
             update_host_clocks(m_static_focused_preview      ? 0.0
                                : m_fixed_delta_seconds > 0.0 ? m_fixed_delta_seconds
                                                              : m_platform.delta_time())) {
+        const auto controller_motion = m_stage_presentation.controller_motion_sample();
         (void)m_game_host.advance(
             {.frame_clock = m_game_host_values.frame_clock,
              .effective_gameplay_pause = std::move(*effective_pause),
@@ -2302,9 +2305,7 @@ bool Engine::Impl::tick()
              .stage_samples = m_stage_presentation.frame()
                                   ? &m_stage_presentation.frame()->ambient_samples.eval
                                   : nullptr,
-             .stage_motion_samples = m_stage_presentation.frame()
-                                         ? &m_stage_presentation.frame()->ambient_samples
-                                         : nullptr});
+             .stage_motion_samples = controller_motion ? &*controller_motion : nullptr});
         update_presentation_audio_backends(runtime_input_admitted);
     }
     if (auto* game = m_game_host.running_game()) {
@@ -3117,11 +3118,12 @@ void Engine::Impl::handle_events()
             if (controller_key_event &&
                 normalized.controller_key != core::StageControllerKey::Unknown) {
                 const auto* frame = m_stage_presentation.frame();
+                const auto controller_motion = m_stage_presentation.controller_motion_sample();
                 controller_consumed = m_game_host.route_stage_controller_key(
                     normalized.controller_key,
                     normalized.kind == host::NormalizedHostEventKind::KeyDown, controller_pause,
                     frame ? &frame->ambient_samples.eval : nullptr,
-                    frame ? &frame->ambient_samples : nullptr);
+                    controller_motion ? &*controller_motion : nullptr);
                 if (controller_consumed)
                     routed.disposition = host::HostInputDisposition::Consumed;
             }
@@ -3242,10 +3244,11 @@ void Engine::Impl::handle_events()
                     auto controller_event = pointer_event;
                     controller_event.admitted = controller_pointer_admitted;
                     const auto* frame = m_stage_presentation.frame();
+                    const auto controller_motion = m_stage_presentation.controller_motion_sample();
                     controller_pointer_consumed = m_game_host.route_stage_controller_pointer(
                         controller_event, stage_hit, controller_pause,
                         frame ? &frame->ambient_samples.eval : nullptr,
-                        frame ? &frame->ambient_samples : nullptr);
+                        controller_motion ? &*controller_motion : nullptr);
                 }
                 auto world = panel.consumed || controller_pointer_consumed
                                  ? WorldPointerEventResult{}

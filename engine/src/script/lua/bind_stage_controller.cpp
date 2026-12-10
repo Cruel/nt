@@ -1109,6 +1109,12 @@ StageControllerContext::material_parameter(core::StageOccurrenceId id,
             if (const auto value = found->second.material_parameters.find(std::string(parameter));
                 value != found->second.material_parameters.end())
                 return value->second;
+    if (m_motion_samples)
+        if (const auto found = m_motion_samples->evaluated_material_parameters.find(id);
+            found != m_motion_samples->evaluated_material_parameters.end())
+            if (const auto value = found->second.find(std::string(parameter));
+                value != found->second.end())
+                return value->second;
     std::optional<MaterialValue> base;
     for (const auto& entry : application->parameters)
         if (entry.name == parameter)

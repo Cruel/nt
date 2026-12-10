@@ -90,6 +90,7 @@ struct RealizedStageOutput {
         std::optional<core::compiled::MaterialApplication> application = std::nullopt;
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
         std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
+        std::vector<core::StageMotionNodeSamples::MaterialSample> motion_parameters = {};
     };
     // Children are evaluated before their enclosing flattened group.
     std::vector<Group> groups = {};
@@ -116,6 +117,7 @@ struct RealizedStageOutput {
     };
     std::optional<World> world = std::nullopt;
     bool reactive_visual_only = false;
+    std::optional<core::StageMaterialReadback> material_readback = std::nullopt;
 };
 
 struct CanvasOutputComposition {
@@ -138,8 +140,8 @@ struct CanvasHighlight {
 struct StageDirectReplay;
 
 [[nodiscard]] CanvasOutputComposition
-compose_canvas_groups(const RealizedStageOutput& output,
-                      const CanvasHighlight* highlight = nullptr);
+compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
+                      core::StageMaterialReadback* readback = nullptr);
 
 using StageMotionNodeSamples = core::StageMotionNodeSamples;
 
@@ -354,6 +356,7 @@ public:
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
+    [[nodiscard]] std::optional<core::StageMotionNodeSamples> controller_motion_sample() const;
     [[nodiscard]] const RealizedStageFrame* input_resource_frame() const noexcept;
 
     [[nodiscard]] std::optional<CanvasHighlight>

@@ -82,6 +82,13 @@ public:
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::PresentationOperation& operation) override;
     [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
+    accept_group(std::span<const core::PresentationOperation> operations) override;
+    [[nodiscard]] std::span<const core::CoordinatedOperationDelivery>
+    admission_layout_deliveries() const noexcept
+    {
+        return m_admission_layout_deliveries;
+    }
+    [[nodiscard]] core::Result<runtime::PresentationAcceptance, core::Diagnostics>
     accept(const core::AudioOperation& operation) override;
     [[nodiscard]] RuntimePresentationDispatchResult flush();
     [[nodiscard]] core::Diagnostics set_active_text_phase(core::ActiveTextPresentationPhase phase);
@@ -174,6 +181,8 @@ private:
     SnapshotBackend m_snapshot_backend;
     std::optional<core::PresentationOperationId> m_reconciling_operation;
     std::optional<core::PresentationOperationId> m_pending_snapshot_operation;
+    std::vector<core::PresentationOperationId> m_group_layout_ids;
+    std::vector<core::CoordinatedOperationDelivery> m_admission_layout_deliveries;
     std::optional<core::RuntimePresentationSnapshot> m_primed_predecessor_snapshot;
     std::vector<core::PresentationDesiredAudio> m_published_desired_audio;
     PresentationTransitionBackend* m_world_transition_backend = nullptr;

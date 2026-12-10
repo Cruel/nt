@@ -731,6 +731,8 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
                                      {}},
                              .color = Color{1, 1, 1, 1},
                              .bounds = {0, 0, 100, 100}});
+            node.attachments.emplace_back(
+                StageControllerAttachment{.script = id<ScriptId>("controller")});
             return node;
         };
         Stage stage{id<StageId>("canvas"),
@@ -778,6 +780,33 @@ TEST_CASE("Stage material transition samples only its addressed Sprite", "[spati
             Catch::Approx(1.0f));
     };
     check(0.5f);
+    {
+        auto composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        const auto node = composed.value().front().geometry.sprites.front().node;
+        stages.set_input_sample(std::move(composed).value());
+        const auto readback = stages.controller_motion_sample();
+        REQUIRE(readback);
+        CHECK(readback->evaluated_material_parameters.at(node).at("strength") ==
+              compiled::MaterialParameterValue{0.5});
+        StageControllerSample override;
+        override.material_parameters.emplace("strength", 0.25);
+        stages.set_controller_samples({{node, override}});
+        stages.realize(clocks);
+        composed = transitions.compose(second.revision);
+        REQUIRE(composed);
+        CHECK(std::get<float>(composed.value()
+                                  .front()
+                                  .batch.commands()
+                                  .front()
+                                  .material_uniform_overrides.front()
+                                  .value) == Catch::Approx(0.25f));
+        REQUIRE(composed.value().front().material_readback);
+        CHECK(composed.value().front().material_readback->at(node).at("strength") ==
+              compiled::MaterialParameterValue{0.5});
+        stages.set_controller_samples({});
+        stages.realize(clocks);
+    }
     transitions.snap_to_target(PresentationOperationId::from_number(30));
     check(1.0f);
 }
@@ -1759,6 +1788,60 @@ TEST_CASE("layout fade uses the shared targeted lifecycle and clears on skip or 
     transitions.reset(PresentationCancellationReason::RuntimeReset);
     CHECK(!transitions.has_targeted_operations());
     CHECK(transitions.active_revisions().empty());
+}
+
+TEST_CASE("Grouped Layout fades admit atomically and advance alongside a whole-stage fade")
+{
+    EmptyWorldResources resources;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    const MountedLayoutPresentationKey first =
+        ScopedLayoutMountKey{id<ScopedLayoutInstanceId>("a")};
+    const MountedLayoutPresentationKey second =
+        ScopedLayoutMountKey{id<ScopedLayoutInstanceId>("b")};
+    auto source = snapshot(1);
+    auto target = snapshot(2);
+    target.publication.layouts.push_back(layout(first));
+    target.publication.layouts.push_back(layout(second));
+    REQUIRE(publish_stage(world, occurrences, source, {1280.0f, 720.0f}));
+    REQUIRE(publish_stage(world, occurrences, target, {1280.0f, 720.0f}));
+    StageTransitionBackend transitions(world);
+    const auto owner = SessionPresentationOwner{PresentationSessionId::from_number(1)};
+    LayoutFinitePresentationOperation a{
+        common(31), {first, owner}, LayoutOperationKind::Fade, std::nullopt};
+    LayoutFinitePresentationOperation b{
+        common(32), {second, owner}, LayoutOperationKind::Fade, std::nullopt};
+    b.common.duration = std::chrono::milliseconds{200};
+    const auto primary = stage_delivery(delivery(30, LayoutClockDomain::Gameplay));
+    const std::array fades{stage_delivery(targeted_delivery(31, a)),
+                           stage_delivery(targeted_delivery(32, b))};
+    using Result = core::Result<void, core::Diagnostics>;
+    int admissions = 0;
+    auto rejected = transitions.realize_candidate_group(
+        primary, fades, *world.frame(), target.publication, [&]() {
+            ++admissions;
+            return Result::failure({{.code = "test.reject", .message = "Rejected admission"}});
+        });
+    CHECK_FALSE(rejected);
+    CHECK(admissions == 1);
+    CHECK(transitions.layout_render_states().empty());
+    CHECK_FALSE(transitions.render_state());
+    CHECK(transitions.take_acknowledgements().empty());
+    REQUIRE(transitions.realize_candidate_group(primary, fades, *world.frame(), target.publication,
+                                                [&]() {
+                                                    ++admissions;
+                                                    return Result::success();
+                                                }));
+    CHECK(admissions == 2);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.take_acknowledgements().size() == 3);
+    RuntimeClockUpdate clocks;
+    clocks.gameplay_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    const auto states = transitions.layout_render_states();
+    REQUIRE(states.size() == 2);
+    CHECK(states[0].progress == Catch::Approx(0.25f));
+    CHECK(states[1].progress == Catch::Approx(0.125f));
 }
 
 TEST_CASE("finite play motion temporarily overrides a Visual then restores desired presentation")

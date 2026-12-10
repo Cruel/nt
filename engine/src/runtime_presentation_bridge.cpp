@@ -49,6 +49,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::reconcile_opera
     const core::RuntimePresentationSnapshot& snapshot, core::PresentationOperationId operation)
 {
     m_reconciling_operation = operation;
+    m_group_layout_ids.clear();
     auto reconciled = reconcile_snapshot(snapshot);
     m_reconciling_operation.reset();
     return reconciled;
@@ -104,6 +105,40 @@ RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
         m_mandatory_asset_gate->show_overlay_immediately_on_owner();
     return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::success(
         runtime::PresentationAcceptance{.accepted = true});
+}
+
+core::Result<runtime::PresentationAcceptance, core::Diagnostics>
+RuntimePresentationBridge::accept_group(std::span<const core::PresentationOperation> operations)
+{
+    using Result = core::Result<runtime::PresentationAcceptance, core::Diagnostics>;
+    if (operations.empty())
+        return Result::success({true});
+    auto predecessor = m_coordinator;
+    std::vector<core::PresentationOperationId> extras;
+    // The primary operation carries the admission identity and any Room Flow
+    // completion. Every additional operation is a disposable Layout fade.
+    for (std::size_t i = 0; i < operations.size(); ++i) {
+        if (i != 0) {
+            const auto* layout =
+                std::get_if<core::LayoutFinitePresentationOperation>(&operations[i]);
+            if (!layout || layout->completion) {
+                m_coordinator = std::move(predecessor);
+                return Result::failure(
+                    one({.code = "presentation.invalid_operation_group",
+                         .message =
+                             "Additional Controller operations must be disposable Layout fades"}));
+            }
+            extras.push_back(layout->common.id);
+        }
+        auto accepted = accept(operations[i]);
+        if (!accepted || !accepted.value().accepted) {
+            m_coordinator = std::move(predecessor);
+            return accepted;
+        }
+    }
+    if (m_pending_snapshot_operation)
+        m_group_layout_ids = std::move(extras);
+    return Result::success({true});
 }
 
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
@@ -172,6 +207,7 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
             m_mandatory_asset_gate->rollback_candidate_on_owner();
             m_pending_mandatory_snapshot.reset();
             m_pending_snapshot_operation.reset();
+            m_group_layout_ids.clear();
             auto diagnostics = std::move(committed).error();
             const core::Diagnostic failure =
                 diagnostics.empty()
@@ -828,6 +864,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     const auto operation = std::exchange(m_pending_snapshot_operation, std::nullopt);
     const auto delivery =
         operation ? m_coordinator.pending_finite_delivery(*operation) : std::nullopt;
+    auto group = std::exchange(m_group_layout_ids, {});
     if (operation && !m_published_snapshot && m_primed_predecessor_snapshot && m_snapshot_backend) {
         // The candidate lease scope now covers both revisions. Do not
         // publish the predecessor to the coordinator or commit its leases
@@ -851,9 +888,14 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
             return core::Result<void, core::Diagnostics>::failure(one(std::move(leases).error()));
         return core::Result<void, core::Diagnostics>::success();
     };
+    m_admission_layout_deliveries.clear();
+    for (const auto id : group)
+        if (auto extra = m_coordinator.pending_finite_delivery(id))
+            m_admission_layout_deliveries.push_back(std::move(*extra));
     auto committed = m_snapshot_backend
                          ? m_snapshot_backend(candidate, admit, delivery ? &*delivery : nullptr)
                          : admit();
+    m_admission_layout_deliveries.clear();
     if (!committed) {
         auto rollback = m_audio.reconcile_desired(m_published_desired_audio);
         auto diagnostics = std::move(committed).error();
@@ -864,6 +906,9 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     }
     if (delivery && m_snapshot_backend)
         m_coordinator.mark_delivered(*operation);
+    if (m_snapshot_backend)
+        for (const auto id : group)
+            m_coordinator.mark_delivered(id);
     m_published_desired_audio = candidate.desired_audio;
     m_published_snapshot = candidate;
     m_audio.cancel_inactive_owners(candidate.active_audio_owners);
@@ -879,6 +924,8 @@ void RuntimePresentationBridge::bind_mandatory_asset_gate(assets::MandatoryAsset
         m_mandatory_asset_gate->rollback_candidate_on_owner();
     m_pending_mandatory_snapshot.reset();
     m_pending_snapshot_operation.reset();
+    m_group_layout_ids.clear();
+    m_admission_layout_deliveries.clear();
     m_hold_mandatory_commit = false;
     m_mandatory_asset_gate = gate;
 }
@@ -925,6 +972,8 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
 
 void RuntimePresentationBridge::reset(core::PresentationCancellationReason reason)
 {
+    m_group_layout_ids.clear();
+    m_admission_layout_deliveries.clear();
     m_deferred_motion_markers.clear();
     m_pending_composition_markers.clear();
     m_audio.reset(reason);

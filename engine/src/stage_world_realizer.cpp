@@ -73,7 +73,7 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
 }
 void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const StageTexts& texts,
                    const SurfacePasses& panels, SurfacePasses& materials, const Clock& clock,
-                   const StageMotionNodeSamples* motion)
+                   const StageMotionNodeSamples* motion, core::StageMaterialReadback* readback)
 {
     auto& world = *output.world;
     auto& commands = std::get<WorldMeshBatch>(world.pass.content).commands;
@@ -131,7 +131,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             command.texture = Texture{texture->handle};
             command.texture_sampler = texture->sampler;
         }
-        bind_layout_surface(command, draw, sprite, panels, materials, clock, motion);
+        bind_layout_surface(command, draw, sprite, panels, materials, clock, motion, readback);
         commands.push_back(std::move(command));
     }
     if (!output.surface) {

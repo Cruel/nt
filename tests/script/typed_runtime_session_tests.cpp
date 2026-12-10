@@ -1942,6 +1942,10 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
         local before = Game.prop('count')
         assert(Game.set_prop('count', 123))
         assert(Game.set_prop('flag', true))
+        assert(noveltea.layouts.mount('room-fade-a', 'hud-assets',
+            {owner='session', transition='fade', duration_ms=100}))
+        assert(noveltea.layouts.mount('room-fade-b', 'hud-assets',
+            {owner='session', transition='fade', duration_ms=200}))
         assert(noveltea.navigation.via_exit('start', 'north-exit'))
         assert(not noveltea.flow.start_transient_scene('opening'))
         assert(not noveltea.stages.unmount('overlay', {owner='session'}))
@@ -1951,7 +1955,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
         UNSCOPED_INFO(buffered.error().message);
     REQUIRE(buffered);
     REQUIRE(buffered.value().batch);
-    REQUIRE(buffered.value().batch->commands.size() == 3);
+    REQUIRE(buffered.value().batch->commands.size() == 5);
     auto invalid = *buffered.value().batch;
     invalid.commands.emplace_back(core::ControllerPropertyCommand{
         std::nullopt, count, core::RuntimeValue{std::int64_t{555}}});
@@ -1960,6 +1964,8 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     CHECK(diagnostics_have_code(rejected.diagnostics, "runtime.controller_transition_not_last"));
     CHECK(gateway.global_property(count).value() == count_before);
     CHECK(gateway.global_property(flag).value() == flag_before);
+    const auto layouts_before = fixture.session->presentation_state().mounted_layouts();
+    const auto operations_before = fixture.presentation.presentation_operations.size();
     fixture.presentation.defer_operation_publication = true;
     auto pending = fixture.session->dispatch(*buffered.value().batch);
     for (const auto& diagnostic : pending.diagnostics)
@@ -1970,6 +1976,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     CHECK(fixture.session->recorded_controller_batches().empty());
     CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{123}});
     CHECK(gateway.global_property(ratio).value() == core::RuntimeValue{0.875});
+    REQUIRE(fixture.presentation.presentation_operations.size() == operations_before + 2);
     CHECK(fixture.presentation.audio_operations.size() == audio_before);
     REQUIRE(fixture.session->settle_presentation_publication(
         *fixture.presentation.last_candidate_operation, false));
@@ -1978,6 +1985,7 @@ TEST_CASE("Stage Controller trailing navigation rolls back the entire callback o
     CHECK(gateway.global_property(count).value() == count_before);
     CHECK(gateway.global_property(flag).value() == flag_before);
     CHECK(gateway.global_property(ratio).value() == ratio_before);
+    CHECK(fixture.session->presentation_state().mounted_layouts() == layouts_before);
     CHECK(fixture.session->presentation_state().room_visits(hall) == visits_before);
     CHECK(std::get<core::RoomMode>(fixture.session->presentation_state().mode()).room == start);
     fixture.presentation.defer_operation_publication = false;
@@ -2229,21 +2237,60 @@ TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are tr
         CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{456}});
         CHECK(fixture.session->recorded_controller_batches().size() == 1);
     }
-    SECTION("Finite Layout fade rejects the whole candidate on admission failure")
+    SECTION("Multiple Layout fades share one admission")
     {
         const auto layouts = fixture.session->presentation_state().mounted_layouts();
         auto emitted = invoke(R"(
             assert(Game.set_prop('count', 456))
             assert(noveltea.layouts.mount('fade', 'hud-assets',
                 {owner='session', transition='fade', duration_ms=100}))
-            assert(not noveltea.layouts.mount('second-fade', 'hud-assets',
-                {owner='session', transition='fade', duration_ms=100}))
+            assert(noveltea.layouts.mount('second-fade', 'hud-assets',
+                {owner='session', transition='fade', duration_ms=200}))
         )");
         if (!emitted)
             UNSCOPED_INFO(emitted.error().message);
         REQUIRE(emitted);
         REQUIRE(emitted.value().batch);
-        REQUIRE(emitted.value().batch->commands.size() == 2);
+        REQUIRE(emitted.value().batch->commands.size() == 3);
+        const auto operations_before = fixture.presentation.presentation_operations.size();
+        fixture.presentation.defer_operation_publication = true;
+        auto pending = fixture.session->dispatch(*emitted.value().batch);
+        for (const auto& diagnostic : pending.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(pending.diagnostics.empty());
+        REQUIRE(fixture.presentation.last_candidate_operation);
+        REQUIRE(fixture.presentation.presentation_operations.size() == operations_before + 2);
+        const auto& first = std::get<core::LayoutFinitePresentationOperation>(
+            fixture.presentation.presentation_operations[operations_before]);
+        const auto& second = std::get<core::LayoutFinitePresentationOperation>(
+            fixture.presentation.presentation_operations[operations_before + 1]);
+        CHECK(first.common.id == *fixture.presentation.last_candidate_operation);
+        CHECK(first.common.id != second.common.id);
+        CHECK(first.common.revisions == second.common.revisions);
+        CHECK(first.common.duration == std::chrono::milliseconds{100});
+        CHECK(second.common.duration == std::chrono::milliseconds{200});
+        REQUIRE(fixture.session->settle_presentation_publication(
+            *fixture.presentation.last_candidate_operation, false));
+        CHECK(gateway.global_property(count).value() == before);
+        CHECK(fixture.session->presentation_state().mounted_layouts() == layouts);
+        CHECK(fixture.session->recorded_controller_batches().empty());
+    }
+    SECTION("Command Builder capture rolls back with the Layout candidate")
+    {
+        auto begun = dispatch_settled(*fixture.session, core::BeginCommandBuilderInput{{}});
+        REQUIRE(begun.diagnostics.empty());
+        REQUIRE(begun.publication);
+        REQUIRE(begun.publication->gameplay_ui.command_builder.active);
+        auto emitted = invoke(R"(
+            assert(Game.set_prop('count', 456))
+            assert(noveltea.layouts.mount('fade', 'hud-assets',
+                {owner='session', transition='fade', duration_ms=100}))
+            assert(__nt_controller_ctx:emit_signal('selected', {}))
+        )");
+        if (!emitted)
+            UNSCOPED_INFO(emitted.error().message);
+        REQUIRE(emitted);
+        REQUIRE(emitted.value().batch);
         fixture.presentation.defer_operation_publication = true;
         auto pending = fixture.session->dispatch(*emitted.value().batch);
         for (const auto& diagnostic : pending.diagnostics)
@@ -2253,8 +2300,18 @@ TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are tr
         REQUIRE(fixture.session->settle_presentation_publication(
             *fixture.presentation.last_candidate_operation, false));
         CHECK(gateway.global_property(count).value() == before);
-        CHECK(fixture.session->presentation_state().mounted_layouts() == layouts);
         CHECK(fixture.session->recorded_controller_batches().empty());
+        fixture.presentation.defer_operation_publication = false;
+        auto accepted = dispatch_settled(*fixture.session, *emitted.value().batch);
+        REQUIRE(accepted.diagnostics.empty());
+        REQUIRE(accepted.publication);
+        const auto& builder = accepted.publication->gameplay_ui.command_builder;
+        CHECK(builder.active);
+        CHECK(builder.capture_revision == 1);
+        REQUIRE(builder.captured_subject);
+        CHECK_FALSE(accepted.publication->gameplay_ui.verb_menu_open);
+        CHECK(gateway.global_property(count).value() == core::RuntimeValue{std::int64_t{456}});
+        CHECK(fixture.session->recorded_controller_batches().size() == 1);
     }
 }
 
@@ -2363,12 +2420,13 @@ TEST_CASE("Stage Controller Material samples validate declared types and remain 
     motion.opacity.emplace(node.occurrence, std::pair{core::MotionBlend::Replace, 0.5});
     motion.material_parameters[node.occurrence].push_back(
         {core::MotionBlend::Additive, "u_runtime", core::MotionValue{0.125}});
+    motion.evaluated_material_parameters[node.occurrence].emplace("u_runtime", 0.625);
     context->set_motion_sample(&motion);
     auto invoked =
         controllers.invoke_controller_callback(environment.value(),
                                                {.source = R"(
             local node = assert(__nt_controller_ctx:root())
-            assert(node:material_parameter('u_runtime') == 0.375)
+            assert(node:material_parameter('u_runtime') == 0.625)
             assert(node:opacity() == 0.5)
             assert(node:set_opacity(0.8))
             assert(math.abs(node:opacity() - 0.8) < 1e-6)

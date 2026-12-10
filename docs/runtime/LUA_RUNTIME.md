@@ -45,8 +45,10 @@ unavailable during Room precommit. Child Flow calls require an
 unblocked caller, and replacements may not abandon a causal blocker. Non-Room Flow transitions
 commit their initial Flow state through presentation admission before running the new Flow; subsequent
 Scene/Dialogue instructions are separate runtime work. World commands predict their results from
-the buffered prefix and require identical results at dispatch. A callback may submit at most one
-finite Layout fade and cannot combine it with a Flow transition. Awaited audio is unavailable;
+the buffered prefix and require identical results at dispatch. A callback may submit multiple
+finite Layout fades, including before a trailing Flow transition. Their net changes share the same
+publication admission and start together with their own durations; later mutations of the same
+mounted Layout supersede its earlier transition intent. Awaited audio is unavailable;
 non-awaited audio is released only after batch admission and is processed by the runtime step.
 
 `ctx:emit_signal(name, payload)` buffers a typed Composition Signal from the controller's own
@@ -57,8 +59,9 @@ numeric arrays). Read-only callbacks cannot buffer authoritative signals. Dispat
 instance identity and contract, and resolves Scene signal waits on the candidate state. An exit
 binding starts navigation through the same pre-batch rollback boundary, and cannot be combined
 with another transition. Room Feature bindings resolve reachability, primary verb activation or
-verb-menu selection on the candidate; interaction Flow executes after admission. Feature routing
-while a Command Builder is open is rejected rather than changing its selection speculatively.
+verb-menu selection on the candidate; interaction Flow executes after admission. While a Command
+Builder is open, Feature routing captures the available subject on the candidate and restores the
+previous capture on admission failure.
 
 The native Replay boundary journals accepted nonempty controller batches while recording is
 enabled (`BeginPlaybackInput`). A pending admission is not a recorded step; admission rejection
@@ -138,8 +141,10 @@ applies only to perspective cameras. Material writes require an unambiguous moun
 and a declared parameter of the matching type; vectors and colors use indexed component tables.
 These samples are not saved and are removed with their controller occurrence. Property reads
 resolve controller overrides before available sampled motion and authored literals. Text reads also
-resolve authored message references in the current locale. Renderer-derived material parameters
-are not read back from the renderer.
+resolve authored message references in the current locale. Material parameters resolve from the
+latest admitted CPU-side material sample, including renderer-derived standard facets and sampled
+motion, before disposable controller overrides. For a node rendered in several outputs, the first
+output containing its sample supplies the readback. No synchronous GPU readback is required.
 
 ## Canonical visibility and off-screen relocation
 

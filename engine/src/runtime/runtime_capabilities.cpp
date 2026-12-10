@@ -61,22 +61,6 @@ ControllerCommandBatch::append(core::ControllerCommand command)
             .code = "runtime.controller_transition_not_last",
             .message =
                 "A Controller callback permits only one trailing Flow or navigation transition"}});
-    const auto fade = [](const core::ControllerCommand& value) {
-        const auto* state = std::get_if<core::ControllerStateCommand>(&value);
-        if (!state)
-            return false;
-        if (const auto* mount = std::get_if<core::ControllerMountLayout>(state))
-            return mount->entrance.has_value();
-        if (const auto* unmount = std::get_if<core::ControllerUnmountLayout>(state))
-            return unmount->exit.has_value();
-        return false;
-    };
-    if ((fade(command) || std::holds_alternative<core::ControllerTransition>(command)) &&
-        std::ranges::any_of(m_input->commands, fade))
-        return Result::failure({core::Diagnostic{
-            .code = "runtime.presentation_operation_already_pending",
-            .message =
-                "Only one finite presentation operation may be admitted in a Controller batch"}});
     if (m_input->commands.size() >= RuntimeBudgetConfiguration{}.command_limit)
         return Result::failure(
             {core::Diagnostic{.code = "runtime.command_budget_exhausted",

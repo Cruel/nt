@@ -6,6 +6,9 @@
 
 namespace noveltea::core {
 
+using StageMaterialReadback =
+    std::map<StageOccurrenceId, std::map<std::string, compiled::MaterialParameterValue>>;
+
 struct StageMotionNodeSamples {
     StageEvaluationSamples eval = {};
     std::map<StageOccurrenceId, std::pair<MotionBlend, double>> opacity = {};
@@ -16,6 +19,9 @@ struct StageMotionNodeSamples {
         MotionValue value;
     };
     std::map<StageOccurrenceId, std::vector<MaterialSample>> material_parameters = {};
+    // CPU-side paint uniforms, after standard facets and motion but before
+    // disposable Controller overrides. No GPU readback or synchronization.
+    StageMaterialReadback evaluated_material_parameters = {};
     struct ViewportOscillation {
         Vec2 translation{0, 0};
         Vec2 scale{1, 1};

@@ -238,10 +238,16 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
 
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,
                     Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
-                    bool sample_media, const StageMotionNodeSamples* motion)
+                    bool sample_media, const StageMotionNodeSamples* motion,
+                    core::StageMaterialReadback* readback)
 {
     for (auto& group : output.groups) {
         group.controller_parameters.clear();
+        group.motion_parameters.clear();
+        if (motion && group.application)
+            if (const auto found = motion->material_parameters.find(group.node);
+                found != motion->material_parameters.end())
+                group.motion_parameters = found->second;
         if (motion && group.application)
             if (const auto found = motion->eval.controllers.find(group.node);
                 found != motion->eval.controllers.end())
@@ -259,7 +265,7 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
             continue;
         auto& sprite = found->second;
         auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
-                                     sample_media, motion);
+                                     sample_media, motion, readback);
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;
         output.batch.draw(std::move(command));
@@ -294,7 +300,8 @@ void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockU
 namespace noveltea {
 
 CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
-                                              const CanvasHighlight* highlight)
+                                              const CanvasHighlight* highlight,
+                                              core::StageMaterialReadback* readback)
 {
     struct Item {
         core::CanvasPlacement placement;
@@ -404,6 +411,9 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                     uniform->value = output.geometry.camera_zoom;
             }
         }
+        stage_detail::apply_material_motion_samples(composite, group->motion_parameters);
+        if (group->application)
+            stage_detail::record_material_readback(readback, group->node, composite);
         stage_detail::apply_controller_material_parameters(composite, group->controller_parameters);
         append(group->parent, {group->placement, std::move(composite), rank(group->node)});
     }
