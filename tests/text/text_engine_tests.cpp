@@ -270,6 +270,67 @@ TEST_CASE("TextFontAssetLoader resolves system and compatibility aliases")
     CHECK((bold.synthetic_style & TextFontBold) != 0u);
 }
 
+TEST_CASE("Releasing a prepared system font leaves the permanent Stage Text fallback usable",
+          "[text][font-residency]")
+{
+    using namespace noveltea::text;
+    auto assets = make_assets();
+    TextEngine engine(assets);
+    const auto system = register_liberation_regular(engine);
+    REQUIRE(system);
+    const auto permanent = engine.resolve_font(system, TextFontRegular).face;
+    REQUIRE(permanent);
+    TextFontAssetLoader loader(assets, engine);
+    assets.bind_font_loader(&loader);
+
+    // Exercise the real prepared-font lifetime used by RuntimeUI and
+    // structured prefetch, not just direct font family registration.
+    const auto prepare_system = [&]() {
+        auto task = loader.create_font_preparation_task(assets::FontAssetRequest{
+            .alias = std::string(kSystemFontAlias), .source_path = std::nullopt});
+        REQUIRE(task != nullptr);
+        ImmediateJobContext context;
+        while (true) {
+            const auto outcome = task->step(context);
+            REQUIRE(outcome.status != jobs::JobStepStatus::Failed);
+            if (outcome.status == jobs::JobStepStatus::Completed)
+                break;
+        }
+        auto result = task->finalize_on_owner();
+        REQUIRE(result);
+        return std::move(result).value();
+    };
+    auto first = prepare_system();
+    auto second = prepare_system();
+    CHECK(first.asset.face != permanent);
+    CHECK(second.asset.face != permanent);
+    CHECK(engine.resolve_font(kSystemFontAlias, TextFontRegular).face == permanent);
+    first.destroy_on_owner(first.asset);
+    second.destroy_on_owner(second.asset);
+    CHECK(engine.default_font_family() == system);
+    CHECK(engine.resolve_font(kSystemFontAlias, TextFontRegular).face == permanent);
+    CHECK(engine.resolve_font(kSystemFontDisplayName, TextFontRegular).face == permanent);
+
+    StyledText text;
+    text.value = "Text hello bold";
+    text.bounds = {0.0f, 0.0f, 264.0f, 95.0f};
+    text.spans.push_back({.source_byte_begin = 0,
+                          .source_byte_end = 11,
+                          .font_alias = std::string(kSystemFontAlias),
+                          .size = 24.0f});
+    text.spans.push_back({.source_byte_begin = 11,
+                          .source_byte_end = 15,
+                          .font_alias = std::string(kSystemFontAlias),
+                          .font_style = TextFontBold,
+                          .size = 24.0f});
+    const auto glyphs = glyphs_for(engine.layout_text(text));
+    REQUIRE_FALSE(glyphs.empty());
+    for (const auto& glyph : glyphs) {
+        CHECK(glyph.font == permanent);
+        CHECK(glyph.glyph_id != 0);
+    }
+}
+
 TEST_CASE("TextEngine resolves regular-only font families with synthetic style fallback")
 {
     auto assets = make_assets();
