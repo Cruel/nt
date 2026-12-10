@@ -40,6 +40,16 @@ template<class T> const T* active_blocker(const RuntimeExecutor& kernel)
     return kernel.state().blocker() ? std::get_if<T>(&*kernel.state().blocker()) : nullptr;
 }
 
+bool activity_preentry(const core::SessionState& state)
+{
+    const auto* frame = state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&state.flow_stack().back());
+    return frame &&
+           std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate) &&
+           !state.blocker();
+}
+
 bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
 {
     return std::visit(
@@ -787,12 +797,22 @@ RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
                                 bool fast_forward)
 {
     core::Diagnostics diagnostics;
+    if (m_activity_preentry_boundary)
+        return diagnostics;
+    if (activity_preentry(m_kernel->state()) &&
+        (!m_checkpoint_service.readiness().can_capture() ||
+         !m_checkpoint_service.latest_checkpoint() ||
+         m_checkpoint_service.generations().structural_generation !=
+             m_checkpoint_service.generations().captured_structural_generation))
+        return diagnostics;
     prune_scene_event_presentation_operations();
     const bool execution_can_advance =
         std::holds_alternative<core::FlowMode>(m_kernel->state().mode()) &&
         !m_kernel->state().blocker() && !m_kernel->state().gameplay_paused();
     const auto outcome = m_kernel->run_until_blocked(m_runtime_budget.instruction_limit,
                                                      m_runtime_locale, fast_forward);
+    if (std::holds_alternative<core::FlowActivityPreEntryOutcome>(outcome))
+        m_activity_preentry_boundary = true;
     core::append_diagnostics(diagnostics, m_kernel->take_flow_diagnostics());
     if (const auto* fault = std::get_if<core::FlowFaultOutcome>(&outcome)) {
         core::append_diagnostics(diagnostics, fault->diagnostics);
@@ -964,7 +984,10 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
                                         core::Diagnostics& diagnostics,
                                         std::chrono::milliseconds elapsed)
 {
-    if (m_running_detached_flows || m_kernel->state().detached_flow_executions().empty())
+    if (m_running_detached_flows || m_activity_preentry_boundary ||
+        activity_preentry(m_kernel->state()) ||
+        active_blocker<core::StageActivityFlowBlocker>(*m_kernel) ||
+        m_kernel->state().detached_flow_executions().empty())
         return;
 
     struct ScopedFlag {
@@ -1584,6 +1607,20 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
 
     const auto* room_resolution = m_kernel->room_presentation();
     core::StageProjectionTransaction stages{m_stage_occurrences};
+    const auto* activity_source = m_kernel->pending_presentation_source_state();
+    const bool entering_activity = activity_source && activity_preentry(*activity_source) &&
+                                   active_blocker<core::StageActivityFlowBlocker>(*m_kernel);
+    const auto rollback_activity_admission = [&] {
+        if (!entering_activity)
+            return;
+        auto failed = m_kernel->fail_stage_activity_entry();
+        if (!failed) {
+            core::append_diagnostics(result.diagnostics, std::move(failed).error());
+            m_checkpoint_service.fail_deferred_activity_save();
+        }
+        record_structural_mutation();
+        m_force_publication = true;
+    };
     core::Result<core::RuntimePresentationSnapshot, core::Diagnostics> presentation =
         retain_previous_presentation && m_current_publication
             ? core::Result<core::RuntimePresentationSnapshot, core::Diagnostics>::success(
@@ -1597,6 +1634,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         if (m_kernel->pending_presentation_operation())
             m_kernel->rollback_pending_presentation();
+        rollback_activity_admission();
         return;
     }
 
@@ -1809,6 +1847,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         if (pending)
             m_kernel->rollback_pending_presentation();
+        rollback_activity_admission();
         return;
     }
 
@@ -2391,7 +2430,17 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
     const bool preserve_script_flow = rejected_completion &&
                                       rejected_completion->operation == operation &&
                                       rejected_completion->script.has_value();
+    const auto* source_state = m_kernel->pending_presentation_source_state();
+    const bool entering_activity = source_state && activity_preentry(*source_state) &&
+                                   active_blocker<core::StageActivityFlowBlocker>(*m_kernel);
     m_kernel->rollback_pending_presentation(preserve_script_flow);
+    if (entering_activity) {
+        auto failed = m_kernel->fail_stage_activity_entry();
+        if (!failed)
+            m_checkpoint_service.fail_deferred_activity_save();
+        record_structural_mutation();
+        m_force_publication = true;
+    }
     m_current_publication = std::move(publication.previous);
     if (m_logical_clock != m_committed_stage_clock)
         m_force_publication = true;
@@ -2436,6 +2485,13 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         return result;
     }
     if (const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&input)) {
+        if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel)) {
+            result.disposition = runtime::RuntimeInputDisposition::Failed;
+            result.diagnostics.push_back(diagnostic(
+                "runtime.controller_modal_activity",
+                "Controller gameplay commands are not admitted during a modal Stage Activity"));
+            return result;
+        }
         if ((batch->replay_ordinal && batch->commands.empty()) ||
             m_controller_replay != batch->replay_ordinal.has_value() ||
             (batch->replay_ordinal && *batch->replay_ordinal != m_controller_replay_position)) {
@@ -2470,6 +2526,9 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
          m_pending_operation_publication->room_navigation) &&
         (is_gameplay_advancement(input) ||
          std::holds_alternative<core::ControllerCommandBatchInput>(input) ||
+         std::holds_alternative<core::CompleteStageActivityInput>(input) ||
+         std::holds_alternative<core::MockStageActivityOutcomeInput>(input) ||
+         std::holds_alternative<core::ReplayStageActivityOutcomeInput>(input) ||
          std::holds_alternative<core::CompositionSignalInput>(input))) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
@@ -2489,6 +2548,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         rebound_input.emplace(std::move(rebound).value());
     }
     m_dispatch_active = true;
+    m_activity_preentry_boundary = false;
     m_transaction_budget_outcome = {};
     m_session_replacement_request.reset();
     auto work = apply_input(rebound_input ? *rebound_input : input);
@@ -2595,6 +2655,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                        bool scripted)
 {
     WorkResult result;
+    if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel) &&
+        is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input)) {
+        result.disposition = runtime::RuntimeInputDisposition::Unhandled;
+        return result;
+    }
     const bool externally_paused =
         std::any_of(m_effective_gameplay_pause.active_sources.begin(),
                     m_effective_gameplay_pause.active_sources.end(),
@@ -2624,6 +2689,13 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_scripts.cancel(blocker->handle,
                                          runtime::ScriptCancellationReason::RuntimeStop);
                         (void)m_kernel->flow().cancel_blocker(blocker->owner, blocker->handle);
+                    }
+                    if (const auto* blocker =
+                            active_blocker<core::StageActivityFlowBlocker>(*m_kernel)) {
+                        // Stopping retires the presentation lifetime, not the
+                        // authored outcome. Restart re-enters from the pre-entry cursor.
+                        (void)m_kernel->flow().cancel_blocker(blocker->owner, blocker->handle);
+                        record_structural_mutation();
                     }
                     // Transient queues are cancelled by Stop, but mutations already committed
                     // through capabilities must still participate in this dispatch's checkpoint and
@@ -3225,6 +3297,12 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     if (!changed)
                         result.diagnostics = std::move(changed).error();
                 } else if constexpr (std::is_same_v<T, core::ControllerCommandBatchInput>) {
+                    if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel)) {
+                        result.diagnostics = {diagnostic("runtime.controller_modal_activity",
+                                                         "Controller gameplay commands are not "
+                                                         "admitted during a modal Stage Activity")};
+                        return;
+                    }
                     const auto* controller = m_stage_occurrences.resolve(value.occurrence);
                     if (!m_running || m_pending_operation_publication ||
                         m_kernel->room_precommit_active() ||
@@ -3810,6 +3888,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_controller_replay_position = 0;
                     m_controller_replay_lineage = {};
                     m_recorded_controller_batches.clear();
+                    m_recorded_stage_activity_outcomes.clear();
+                    m_activity_replay_position = 0;
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::EndPlaybackInput>) {
@@ -3818,6 +3898,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
                 } else if constexpr (std::is_same_v<T, core::ClearPlaybackInput>) {
                     m_recorded_controller_batches.clear();
+                    m_recorded_stage_activity_outcomes.clear();
+                    m_activity_replay_position = 0;
                     m_controller_replay = false;
                     m_controller_replay_position = 0;
                     m_controller_replay_lineage = {};
@@ -3827,6 +3909,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_playback = false;
                     m_controller_replay = true;
                     m_controller_replay_position = 0;
+                    m_activity_replay_position = 0;
                     m_controller_replay_lineage = {};
                     m_playback_step = 0;
                     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
@@ -3838,6 +3921,74 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                         m_transaction_impacts.record(
                             runtime::MutationImpact::ObservationInvalidated);
                     }
+                } else if constexpr (std::is_same_v<T, core::CompleteStageActivityInput> ||
+                                     std::is_same_v<T, core::MockStageActivityOutcomeInput> ||
+                                     std::is_same_v<T, core::ReplayStageActivityOutcomeInput>) {
+                    const auto& state = m_kernel->state();
+                    const auto* blocker = active_blocker<core::StageActivityFlowBlocker>(*m_kernel);
+                    const auto* frame =
+                        state.flow_stack().empty()
+                            ? nullptr
+                            : std::get_if<core::SceneFrame>(&state.flow_stack().back());
+                    if (!blocker || !frame || !frame->position.next_step) {
+                        result.diagnostics = {
+                            diagnostic(std::is_same_v<T, core::CompleteStageActivityInput>
+                                           ? "execution.stale_stage_activity"
+                                           : "runtime.no_active_stage_activity",
+                                       "Activity settlement requires an active invocation")};
+                        return;
+                    }
+                    if constexpr (std::is_same_v<T, core::ReplayStageActivityOutcomeInput>) {
+                        if (!m_controller_replay || value.ordinal != m_activity_replay_position ||
+                            value.scene != frame->scene ||
+                            value.step != *frame->position.next_step) {
+                            result.diagnostics = {
+                                diagnostic("runtime.activity_replay_order",
+                                           "Recorded Activity settlement does not match the active "
+                                           "replay invocation")};
+                            return;
+                        }
+                    } else if (m_controller_replay) {
+                        result.diagnostics = {diagnostic(
+                            "runtime.activity_replay_order",
+                            "Live or mock settlement is not admitted during Activity replay")};
+                        return;
+                    }
+                    const auto settlement = [&] {
+                        if constexpr (std::is_same_v<T, core::MockStageActivityOutcomeInput>)
+                            return core::StageActivitySettlement::Finished;
+                        else
+                            return value.settlement;
+                    }();
+                    const core::ReplayStageActivityOutcomeInput recorded{
+                        m_recorded_stage_activity_outcomes.size(),
+                        frame->scene,
+                        *frame->position.next_step,
+                        settlement,
+                        value.outcome,
+                        value.payload,
+                        blocker->inputs};
+                    auto completed = [&]() -> core::Result<void, core::Diagnostics> {
+                        if constexpr (std::is_same_v<T, core::CompleteStageActivityInput>)
+                            return m_kernel->complete_stage_activity(value);
+                        else {
+                            return m_kernel->complete_stage_activity(
+                                {state.presentation_session_id(), blocker->owner, blocker->handle,
+                                 settlement, value.outcome, value.payload, value.expect_inputs});
+                        }
+                    }();
+                    if (!completed) {
+                        result.diagnostics = std::move(completed).error();
+                        if (m_kernel->state().execution_fault())
+                            m_checkpoint_service.fail_deferred_activity_save();
+                        return;
+                    }
+                    if constexpr (std::is_same_v<T, core::ReplayStageActivityOutcomeInput>)
+                        ++m_activity_replay_position;
+                    else if (m_playback)
+                        m_recorded_stage_activity_outcomes.push_back({m_playback_step, recorded});
+                    record_structural_mutation();
+                    result.diagnostics = run_kernel(result.events, result.observations);
                 } else if constexpr (std::is_same_v<T, core::CompletePresentationInput> ||
                                      std::is_same_v<T, core::CancelPresentationInput>) {
                     result.diagnostics =

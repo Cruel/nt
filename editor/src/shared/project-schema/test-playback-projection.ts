@@ -1,4 +1,5 @@
 import type { ToolDiagnostic } from '../editor-tooling';
+import { lowerCompositionValue } from '../authoring-compiler-shared-lowering';
 import {
   isCanonicalTestSaveSlotId,
   type TestData,
@@ -96,6 +97,24 @@ function buildTypedInput(step: TestStepData): Record<string, unknown> | null {
     return { type: 'dialogue-choice', edge: step.dialogueChoice.edgeId };
   if (step.input === 'scene-choice')
     return { type: 'scene-choice', option: step.sceneChoice.optionId };
+  if (step.input === 'stage-activity-outcome' && step.stageActivityOutcome) {
+    const { outcome, payload, expectInputs } = step.stageActivityOutcome;
+    return {
+      type: 'stage-activity-outcome',
+      outcome,
+      ...(payload === undefined ? {} : { payload }),
+      ...(expectInputs === undefined
+        ? {}
+        : {
+            expectInputs: Object.fromEntries(
+              Object.entries(expectInputs).map(([name, value]) => [
+                name,
+                lowerCompositionValue(value),
+              ]),
+            ),
+          }),
+    };
+  }
   if (step.input === 'navigate') return { type: 'navigate', exit: step.navigate.exitId };
   if (step.input === 'select-subjects')
     return { type: 'select-subjects', subjects: step.selectSubjects.subjects.map(typedSubject) };

@@ -1899,6 +1899,29 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('run-stage-activity'),
+    stage: typedReference('stage'),
+    bounds: normalizedRectSchema.optional(),
+    inputs: z.record(
+      z.string().min(1),
+      z.union([
+        strict({ literal: compiledCompositionSchemas.values.valueType }),
+        strict({ globalProperty: propertyReferenceSchema }),
+        strict({ sceneInput: id }),
+      ]),
+    ),
+    outcomes: z.record(
+      z.string().min(1),
+      strict({
+        targetInstructionId: id,
+        payloadProperty: propertyReferenceSchema.optional(),
+      }),
+    ),
+    onCancel: id.optional(),
+    onFault: id.optional(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     kind: z.literal('material-parameter'),
     owner: z.enum(['invocation', 'active-room', 'runtime-session']),
     target: compiledMaterialOccurrenceTargetSchema,

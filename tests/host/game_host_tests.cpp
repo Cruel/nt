@@ -2509,6 +2509,224 @@ TEST_CASE("Stage Controller transient input follows the live owner and pause clo
     CHECK(host.stage_controller_samples().empty());
 }
 
+TEST_CASE("GameHost settles modal Stage Activity callbacks and suppresses background authority",
+          "[stage-activity]")
+{
+    using Json = nlohmann::json;
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto project = Json::parse(minimal_compiled_project_fixture(), nullptr, false);
+    project["properties"].push_back({{"id", "count"},
+                                     {"label", "Count"},
+                                     {"description", ""},
+                                     {"scope", "global"},
+                                     {"type", "integer"},
+                                     {"enumValues", Json::array()},
+                                     {"nullable", false},
+                                     {"defaultValue", 7}});
+    auto add_script = [&](const char* id, const char* source) {
+        project["resources"]["scripts"].push_back(
+            {{"id", id}, {"source", {{"kind", "inline-lua"}, {"source", source}}}});
+    };
+    add_script("background", R"(
+        return {
+            on_mount = function(ctx)
+                assert(not ctx:finish('done', 99))
+                assert(not ctx:cancel())
+            end,
+            on_update = function(ctx)
+                assert(not Game.set_prop('count', 99))
+                assert(ctx:root():set_position(2, 0, 0))
+            end
+        }
+    )");
+    add_script("secondary", R"(
+        return { on_mount = function(ctx)
+            assert(not ctx:finish('done', 99))
+            assert(not ctx:cancel())
+            assert(not Game.set_prop('count', 99))
+            error('isolated secondary activity fault')
+        end }
+    )");
+    add_script("primary", R"(
+        return {
+            on_mount = function(ctx, inputs)
+                assert(inputs.count == 7 and ctx.inputs.count == 7)
+                assert(not Game.set_prop('count', 99))
+                assert(ctx:root():set_position(3, 0, 0))
+            end,
+            on_key_down = function(ctx, key)
+                if key == 'a' then
+                    assert(ctx:finish('done', 9))
+                    assert(not ctx:cancel())
+                    return true
+                elseif key == 'b' then
+                    assert(ctx:finish('done', 99))
+                    error('primary fault after finish')
+                end
+            end
+        }
+    )");
+    const auto attach = [](const char* id) {
+        return Json{{"script", {{"kind", "script"}, {"id", id}}}};
+    };
+    project["stages"][0]["nodes"][0]["controller"] = attach("background");
+    auto overlay = project["stages"][0];
+    overlay["id"] = "overlay";
+    project["stages"].push_back(overlay);
+    project["sessionStages"] = Json::parse(R"([
+      {"slotId":"visible","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"visible"},
+      {"slotId":"hidden","stage":{"kind":"stage","id":"overlay"},"duringModalActivity":"hide"}
+    ])");
+    auto activity = project["stages"][0];
+    activity["id"] = "activity";
+    activity["outputs"][0]["target"]["bounds"] = {
+        {"x", 0.2}, {"y", 0.2}, {"width", 0.5}, {"height", 0.5}};
+    activity["nodes"][0]["controller"] = attach("primary");
+    activity["nodes"][0]["controller"]["escapeBehavior"] = "cancel-activity";
+    activity["nodes"][0]["controller"]["activityContract"] = Json::parse(R"({
+      "inputs":{"count":{"type":"integer"}},"outcomes":{"done":{"payload":{"type":"integer"}}},
+      "allowCancel":true
+    })");
+    activity["nodes"].push_back({{"id", "secondary"}, {"controller", attach("secondary")}});
+    project["stages"].push_back(std::move(activity));
+    auto instructions = Json::parse(R"([
+      {"id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
+       "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
+       "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
+       "onCancel":"cancelled","onFault":"faulted"},
+      {"id":"finished","kind":"wait-input","skippable":false},
+      {"id":"cancelled","kind":"wait-input","skippable":false},
+      {"id":"faulted","kind":"wait-input","skippable":false}
+    ])");
+    Json events = Json::array();
+    for (const auto& instruction : instructions)
+        events.push_back({{"id", instruction.at("id")},
+                          {"timeline", {{"trackId", "main"}, {"startMs", 0}, {"durationMs", 0}}},
+                          {"completionDependencies", Json::array()},
+                          {"instruction", instruction}});
+    project["definitions"]["scenes"] = Json::array(
+        {{{"id", "opening"},
+          {"displayName",
+           {{"markup", "plain"}, {"source", {{"kind", "inline"}, {"text", "Activity"}}}}},
+          {"inputs", Json::array()},
+          {"outcomes", Json::array()},
+          {"stage", {{"kind", "staged-room"}, {"room", {{"kind", "room"}, {"id", "start"}}}}},
+          {"program", {{"events", events}}},
+          {"terminal", {{"kind", "complete-game"}}}}});
+    project["entrypoint"] = {{"kind", "scene"}, {"scene", {{"kind", "scene"}, {"id", "opening"}}}};
+    project["flowPrediction"] = nullptr;
+    auto decoded = core::decode_compiled_project(project, "activity-host.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message + " " +
+                          diagnostic.json_pointer);
+    REQUIRE(decoded);
+    const auto bytes = project.dump();
+    project_assets->add("activity.json", assets::AssetBytes(bytes.begin(), bytes.end()),
+                        "activity-host");
+    assets.mount("project", project_assets);
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime certifier;
+    REQUIRE(certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    FakeSystemLayoutHost layouts;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = layouts,
+                   .script_certifier = certifier});
+    GameHostLoadHooks hooks;
+    hooks.prepare_candidate = [](const runtime::RunningGame&, const runtime::RuntimePublication&,
+                                 const assets::AssetManager&) {
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    REQUIRE(host.load_compiled_project({.logical_path = "project:/activity.json",
+                                        .runtime_locale = "en",
+                                        .load_title_screen = false,
+                                        .stop_runtime_after_load = false},
+                                       hooks));
+    const auto tick = [&](double delta) {
+        auto frame = clock.advance(delta, false, false);
+        REQUIRE(frame);
+        (void)host.advance({.frame_clock = frame.value()});
+    };
+    const auto count = core::PropertyId::create("count").value();
+    const auto enter = [&](double delta) {
+        for (int i = 0; i < 4; ++i) {
+            tick(delta);
+            if (host.runtime_publication()->stages->activity)
+                break;
+        }
+        REQUIRE(host.runtime_publication()->stages->activity);
+        tick(delta);
+    };
+    enter(0.010);
+    auto snapshot = host.runtime_publication()->stages;
+    REQUIRE(snapshot->activity);
+    for (const auto& output : snapshot->outputs) {
+        const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+        REQUIRE(viewport);
+        if (output.stage == snapshot->activity->mount) {
+            CHECK(viewport->bounds == Rect{0, 0, 1, 1});
+            CHECK(viewport->admits_input);
+        } else {
+            CHECK_FALSE(viewport->admits_input);
+            if (output.stage.slot.text() == "hidden")
+                CHECK_FALSE(viewport->visible);
+            if (output.stage.slot.text() == "visible")
+                CHECK(viewport->visible);
+        }
+    }
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(std::ranges::any_of(host.runtime_diagnostics(), [](const auto& diagnostic) {
+        return diagnostic.message.find("isolated secondary activity fault") != std::string::npos;
+    }));
+    const auto save_slot = core::TypedSaveSlotId::manual(71);
+    REQUIRE(host.submit_runtime_input(core::SaveRuntimeInput{save_slot}).accepted());
+    REQUIRE(host.submit_runtime_input(core::BeginPlaybackInput{}).accepted());
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::A, true, false, nullptr));
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    const auto recorded = host.running_game()->session().recorded_stage_activity_outcomes();
+    REQUIRE(recorded.size() == 1);
+    const auto restore = [&](double delta) {
+        REQUIRE(host.submit_runtime_input(core::LoadRuntimeInput{save_slot}).accepted());
+        enter(delta);
+    };
+    restore(0.025);
+    REQUIRE(host.submit_runtime_input(core::ReplayPlaybackInput{}).accepted());
+    REQUIRE(host.submit_runtime_input(recorded.front().input).accepted());
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    restore(0.016);
+    CHECK(host.route_stage_controller_key(core::StageControllerKey::Escape, true, false, nullptr));
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    restore(0.016);
+    (void)host.route_stage_controller_key(core::StageControllerKey::B, true, false, nullptr);
+    REQUIRE(host.dispatch_pending_runtime_inputs());
+    CHECK_FALSE(host.runtime_publication()->stages->activity);
+    CHECK(host.running_game()->session().gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+}
+
 TEST_CASE("Stage Controller cursor authority is disposable and subordinate to RuntimeUI")
 {
     test::RuntimeUiLifecycleFixture fixture;

@@ -45,6 +45,10 @@ nlohmann::json load_document(std::string_view filename)
 core::CompiledProject decode_document(nlohmann::json document, std::string source)
 {
     auto decoded = core::decode_compiled_project(document, std::move(source));
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message + " " +
+                          diagnostic.json_pointer);
     REQUIRE(decoded);
     return std::move(decoded).value();
 }
@@ -7855,6 +7859,223 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
     auto repeated = session->dispatch(core::RuntimeInputMessage{reveal});
     REQUIRE(repeated.diagnostics.empty());
     CHECK(presentation.presentation_operations.size() == 1);
+}
+
+TEST_CASE("Stage Activity retains the pre-entry checkpoint and settles typed mock outcomes",
+          "[stage-activity]")
+{
+    Fixture fixture("scene-program.json", {}, [](nlohmann::json& document) {
+        document["resources"]["scripts"].push_back(
+            {{"id", "activity-controller"},
+             {"source", {{"kind", "inline-lua"}, {"source", "return {}"}}}});
+        document["stages"].push_back(nlohmann::json::parse(R"JSON(
+          {"id":"activity","space":"world-3d","nodes":[
+            {"id":"camera","camera":{"projection":"perspective-3d","fovDeg":60,"near":1,"far":20}},
+            {"id":"controller","controller":{"script":{"kind":"script","id":"activity-controller"},
+              "activityContract":{"inputs":{"count":{"type":"integer"}},
+              "outcomes":{"done":{"payload":{"type":"integer"}}},"allowCancel":true}}}
+          ]}
+        )JSON"));
+        auto& opening = document["definitions"]["scenes"][1];
+        auto instructions =
+            nlohmann::json::array({set_global_property_instruction("before", "count", 7)});
+        instructions.push_back(nlohmann::json::parse(R"JSON({
+          "id":"activity","kind":"run-stage-activity","stage":{"kind":"stage","id":"activity"},
+          "inputs":{"count":{"globalProperty":{"kind":"property","id":"count"}}},
+          "outcomes":{"done":{"targetInstructionId":"finished","payloadProperty":{"kind":"property","id":"count"}}},
+          "onCancel":"cancelled","onFault":"faulted"
+        })JSON"));
+        for (const auto* step : {"finished", "cancelled", "faulted"})
+            instructions.push_back({{"id", step}, {"kind", "wait-input"}, {"skippable", false}});
+        opening["program"]["events"] = scene_events(std::move(instructions));
+        opening["terminal"] = {{"kind", "complete-game"}};
+        document["flowPrediction"] = nullptr;
+    });
+    auto start = fixture.session->dispatch(core::StartRuntimeInput{});
+    REQUIRE(start.diagnostics.empty());
+    const auto count = make_id<core::PropertyIdTag>("count");
+    REQUIRE(fixture.session->gateway().global_property(count).value() ==
+            core::RuntimeValue{std::int64_t{7}});
+    REQUIRE(fixture.session->checkpoint_service().latest_checkpoint());
+    const auto retained = fixture.session->checkpoint_service().latest_checkpoint()->encoded_save;
+    auto decoded = core::decode_save_state_text(fixture.project, retained, "activity-pre-entry");
+    REQUIRE(decoded);
+    REQUIRE_FALSE(decoded.value().flow_stack.empty());
+    const auto& frame = std::get<core::SavedSceneFrame>(decoded.value().flow_stack.back());
+    CHECK(std::holds_alternative<core::SceneActivityPreEntryPosition>(frame.position.substate));
+    const auto entered = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE(entered.diagnostics.empty());
+    REQUIRE(entered.publication);
+    REQUIRE(entered.publication->stages);
+    REQUIRE(entered.publication->stages->activity);
+    const auto snapshot = entered.publication->stages;
+    const auto& state = fixture.session->presentation_state();
+    REQUIRE(state.blocker());
+    const auto* activity = std::get_if<core::StageActivityFlowBlocker>(&*state.blocker());
+    REQUIRE(activity);
+    const auto owner = activity->owner;
+    const auto handle = activity->handle;
+    const auto activity_session = state.presentation_session_id();
+    CHECK(snapshot->activity->session == activity_session);
+    CHECK(snapshot->activity->inputs == activity->inputs);
+    CHECK(state.desired_mounted_stages().empty());
+    const auto mounted =
+        std::ranges::find(snapshot->stages, snapshot->activity->mount, &core::MountedStage::key);
+    REQUIRE(mounted != snapshot->stages.end());
+    CHECK(mounted->stage.text() == "activity");
+    for (const auto& output : snapshot->outputs)
+        if (const auto* viewport = std::get_if<core::ViewportOutput>(&output.target))
+            if (output.stage != snapshot->activity->mount)
+                CHECK_FALSE(viewport->admits_input);
+    const auto primary = std::ranges::find_if(mounted->nodes, [](const auto& node) {
+        return std::ranges::any_of(node.attachments, [](const auto& raw) {
+            const auto* controller = std::get_if<core::StageControllerAttachment>(&raw);
+            return controller && controller->activity_contract.has_value();
+        });
+    });
+    REQUIRE(primary != mounted->nodes.end());
+    const auto& primary_node = *primary;
+    CHECK(activity->inputs.at("count") == core::CompositionValue{std::int64_t{7}});
+    CHECK(fixture.session->checkpoint_service().latest_checkpoint()->encoded_save == retained);
+    CHECK(fixture.session->dispatch(core::FastForwardInput{}).disposition ==
+          runtime::RuntimeInputDisposition::Unhandled);
+    auto rejected_batch = fixture.session->dispatch(core::ControllerCommandBatchInput{
+        primary_node.occurrence,
+        primary_node.key,
+        {core::ControllerPropertyCommand{std::nullopt, count,
+                                         core::RuntimeValue{std::int64_t{88}}}}});
+    CHECK(diagnostics_have_code(rejected_batch.diagnostics, "runtime.controller_modal_activity"));
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    auto invalid = fixture.session->dispatch(
+        core::MockStageActivityOutcomeInput{"done", core::CompositionValue{std::int64_t{9}},
+                                            core::CompositionInputs{{"count", std::int64_t{8}}}});
+    CHECK(diagnostics_have_code(invalid.diagnostics, "execution.activity_expected_inputs"));
+    REQUIRE(fixture.session->presentation_state().blocker());
+    CHECK(std::holds_alternative<core::StageActivityFlowBlocker>(
+        *fixture.session->presentation_state().blocker()));
+    const auto slot = core::TypedSaveSlotId::manual(44);
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{slot}).diagnostics.empty());
+    CHECK(fixture.saves.read_slot(slot).value() == retained);
+    REQUIRE(fixture.session->dispatch(core::SaveRuntimeInput{core::TypedSaveSlotId::autosave()})
+                .diagnostics.empty());
+    CHECK(fixture.session->checkpoint_service().pending_deferred_autosave());
+    // Exercise the actual Lua callback buffer, including fault after finish.
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    runtime::RuntimeCapabilityIssuer issuer(fixture.session->gateway(),
+                                            fixture.session->gateway().generation());
+    const core::StageEvaluationSamples samples;
+    const auto invoke = [&](const std::shared_ptr<StageControllerContext>& context,
+                            std::string source) {
+        auto environment = controllers.create_controller_environment();
+        REQUIRE(environment);
+        return controllers.invoke_controller_callback(
+            environment.value(), {.source = std::move(source), .chunk_name = "activity-callback"},
+            issuer, std::nullopt, context, snapshot.get(), &samples);
+    };
+    auto faulted =
+        std::make_shared<StageControllerContext>(primary_node.occurrence, &fixture.project);
+    CHECK_FALSE(invoke(
+        faulted, "assert(__nt_controller_ctx:finish('done', 99)); error('fault after finish')"));
+    CHECK_FALSE(faulted->take_activity_completion());
+    auto context =
+        std::make_shared<StageControllerContext>(primary_node.occurrence, &fixture.project);
+    auto clean = invoke(
+        context, "local ctx = __nt_controller_ctx; assert(ctx.inputs.count == 7); "
+                 "assert(not Game.set_prop('count', 100)); assert(not ctx:finish('bad', 9)); "
+                 "assert(ctx:finish('done', 9)); assert(not ctx:cancel())");
+    REQUIRE(clean);
+    CHECK_FALSE(clean.value().batch);
+    auto completion = context->take_activity_completion();
+    REQUIRE(completion);
+    REQUIRE(fixture.session->dispatch(core::BeginPlaybackInput{}).diagnostics.empty());
+    auto finish = fixture.session->dispatch(*completion);
+    REQUIRE(finish.diagnostics.empty());
+    REQUIRE(finish.publication);
+    REQUIRE(finish.publication->stages);
+    CHECK_FALSE(finish.publication->stages->activity);
+    CHECK_FALSE(fixture.session->checkpoint_service().pending_deferred_autosave());
+    const auto recorded = fixture.session->recorded_stage_activity_outcomes();
+    REQUIRE(recorded.size() == 1);
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    const auto post_exit = fixture.session->checkpoint_service().latest_checkpoint()->encoded_save;
+    auto stale = fixture.session->dispatch(
+        core::CompleteStageActivityInput{activity_session,
+                                         owner,
+                                         handle,
+                                         core::StageActivitySettlement::Finished,
+                                         "done",
+                                         core::CompositionValue{std::int64_t{99}},
+                                         {}});
+    CHECK(diagnostics_have_code(stale.diagnostics, "execution.stale_stage_activity"));
+    commit_load_candidate(fixture, slot);
+    REQUIRE(fixture.session->dispatch(core::AdvanceTimeInput{}).diagnostics.empty());
+    REQUIRE(fixture.session->presentation_state().blocker());
+    CHECK(std::holds_alternative<core::StageActivityFlowBlocker>(
+        *fixture.session->presentation_state().blocker()));
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{7}});
+    CHECK(diagnostics_have_code(fixture.session->dispatch(*completion).diagnostics,
+                                "execution.stale_stage_activity"));
+    REQUIRE(fixture.session->dispatch(core::ReplayPlaybackInput{}).diagnostics.empty());
+    REQUIRE(fixture.session->dispatch(recorded.front().input).diagnostics.empty());
+    CHECK(fixture.session->gateway().global_property(count).value() ==
+          core::RuntimeValue{std::int64_t{9}});
+    CHECK(fixture.session->checkpoint_service().latest_checkpoint()->encoded_save == post_exit);
+    commit_load_candidate(fixture, slot);
+    REQUIRE(fixture.session->dispatch(core::AdvanceTimeInput{}).diagnostics.empty());
+    REQUIRE(fixture.session
+                ->dispatch(core::MockStageActivityOutcomeInput{
+                    "done", core::CompositionValue{std::int64_t{9}},
+                    core::CompositionInputs{{"count", std::int64_t{7}}}})
+                .diagnostics.empty());
+    CHECK(fixture.session->checkpoint_service().latest_checkpoint()->encoded_save == post_exit);
+    // Distinct cancellation and fault targets must not apply a payload write.
+    const auto settle = [&](core::StageActivitySettlement settlement, std::string_view target) {
+        commit_load_candidate(fixture, slot);
+        REQUIRE(fixture.session->dispatch(core::AdvanceTimeInput{}).diagnostics.empty());
+        const auto& live = fixture.session->presentation_state();
+        REQUIRE(live.blocker());
+        const auto* active = std::get_if<core::StageActivityFlowBlocker>(&*live.blocker());
+        REQUIRE(active);
+        auto exited = fixture.session->dispatch(core::CompleteStageActivityInput{
+            live.presentation_session_id(), active->owner, active->handle, settlement, {}, {}, {}});
+        REQUIRE(exited.diagnostics.empty());
+        REQUIRE_FALSE(live.flow_stack().empty());
+        const auto& resumed = std::get<core::SceneFrame>(live.flow_stack().back());
+        REQUIRE(resumed.position.next_step);
+        CHECK(resumed.position.next_step->text() == target);
+        CHECK(fixture.session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        REQUIRE(exited.publication);
+        REQUIRE(exited.publication->stages);
+        CHECK_FALSE(exited.publication->stages->activity);
+    };
+    settle(core::StageActivitySettlement::Cancelled, "cancelled");
+    settle(core::StageActivitySettlement::Faulted, "faulted");
+
+    // An asynchronous admission rejection returns to the pre-entry source,
+    // then advances down the authored fault branch instead of retrying entry.
+    commit_load_candidate(fixture, slot);
+    fixture.presentation.defer_operation_publication = true;
+    const auto pending = fixture.session->dispatch(core::AdvanceTimeInput{});
+    REQUIRE(pending.diagnostics.empty());
+    REQUIRE(fixture.presentation.last_candidate_operation);
+    REQUIRE_FALSE(fixture.session->controller_snapshot_settled());
+    REQUIRE(fixture.session->settle_presentation_publication(
+        *fixture.presentation.last_candidate_operation, false));
+    fixture.presentation.defer_operation_publication = false;
+    REQUIRE(fixture.session->dispatch(core::AdvanceTimeInput{}).diagnostics.empty());
+    const auto& rejected = fixture.session->presentation_state();
+    REQUIRE_FALSE(rejected.flow_stack().empty());
+    const auto& resumed = std::get<core::SceneFrame>(rejected.flow_stack().back());
+    REQUIRE(resumed.position.next_step);
+    CHECK(resumed.position.next_step->text() == "faulted");
+    REQUIRE(rejected.blocker());
+    CHECK(std::holds_alternative<core::InputFlowBlocker>(*rejected.blocker()));
 }
 
 } // namespace noveltea::script::test

@@ -449,6 +449,9 @@ struct Stage {
     return !stage.id.text().starts_with("room:") && !stage.id.text().starts_with("archetype:");
 }
 
+// The primary must belong to the Stage itself, never an instantiated Composition.
+[[nodiscard]] const StageControllerAttachment* find_stage_activity_controller(const Stage& stage);
+
 struct Composition {
     CompositionId id;
     std::vector<StageNode> nodes;
@@ -612,6 +615,14 @@ using StageSemanticBinding = std::variant<StageCharacterBinding, StageInteractab
                                           StagePropBinding, PresentationEnvironmentInstanceId>;
 
 struct StageSnapshot {
+    struct Activity {
+        StageMountKey mount;
+        PresentationSessionId session;
+        FlowFrameId owner;
+        StageActivityFlowBlockerHandle handle;
+        CompositionInputs inputs;
+        bool operator==(const Activity&) const = default;
+    };
     // Both vectors are in stacking order, bottom to top.
     std::vector<MountedStage> stages;
     std::vector<StageOutputSnapshot> outputs;
@@ -625,6 +636,7 @@ struct StageSnapshot {
     std::map<StageNodeKey, StageNodeKey> operation_aliases = {};
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> material_selectors = {};
     std::map<StageNodeKey, StageSemanticBinding> semantic_bindings = {};
+    std::optional<Activity> activity = {};
     bool operator==(const StageSnapshot&) const = default;
 };
 
@@ -1058,6 +1070,7 @@ public:
     [[nodiscard]] const MountedStageNode* resolve(StageOccurrenceId occurrence) const;
     [[nodiscard]] const MountedStageNode* resolve(const StageNodeKey& key) const;
     [[nodiscard]] const StageSnapshot& snapshot() const { return m_snapshot; }
+    void bind_activity(StageSnapshot::Activity activity);
     // Preserve mounted occurrence identity while preparing an atomic authored
     // transform edit. Composition-expanded nodes are never writable here.
     [[nodiscard]] Result<StageOccurrences, Diagnostics> prepare_direct_transforms(

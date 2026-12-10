@@ -468,6 +468,13 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
                                     "admitsInput", "duringModalActivity"}));
     } else if (type == "unmount-stage") {
         result.update(fields(step, {"owner", "slotId"}));
+    } else if (type == "run-stage-activity") {
+        result.update(
+            fields(step, {"stage", "bounds", "inputs", "outcomes", "onCancel", "onFault"}));
+        for (auto& branch : result.at("outcomes")) {
+            branch["targetInstructionId"] = branch.at("targetStepId");
+            branch.erase("targetStepId");
+        }
     } else if (type == "material-parameter") {
         result.update(
             fields(step, {"owner", "target", "material", "parameter", "transition", "durationMs",

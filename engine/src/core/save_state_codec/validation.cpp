@@ -551,6 +551,14 @@ bool valid_scene_position(const compiled::SceneDefinition& scene,
                        (!item.next_step || has_scene_step(scene, *item.next_step));
             else if constexpr (std::is_same_v<T, SceneChoiceSelectionPosition>)
                 return position.next_step && scene_choice(scene, *position.next_step) != nullptr;
+            else if constexpr (std::is_same_v<T, SceneActivityPreEntryPosition>)
+                return position.next_step &&
+                       std::ranges::any_of(
+                           scene.program.instructions, [&](const auto& instruction) {
+                               const auto* activity =
+                                   std::get_if<compiled::RunStageActivityInstruction>(&instruction);
+                               return activity && activity->id == *position.next_step;
+                           });
             else {
                 const auto* choice =
                     position.next_step ? scene_choice(scene, *position.next_step) : nullptr;

@@ -8,6 +8,7 @@ import { parseRoomData } from './authoring-rooms';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { parseVerbData } from './authoring-verbs';
 import { withSchemaDocumentation } from './schema-documentation';
+import { compositionSchemas } from './authoring-composition-contract';
 
 export const testInputTypeValues = [
   'tick',
@@ -15,6 +16,7 @@ export const testInputTypeValues = [
   'fast-forward',
   'dialogue-choice',
   'scene-choice',
+  'stage-activity-outcome',
   'navigate',
   'select-subjects',
   'primary-activate',
@@ -234,6 +236,14 @@ export const testStepDataSchema = z
       .object({ optionId: entityIdSchema.default('choice') })
       .strict()
       .default({ optionId: 'choice' }),
+    stageActivityOutcome: z
+      .object({
+        outcome: z.string().min(1),
+        payload: z.union([z.boolean(), z.number().finite(), z.string()]).optional(),
+        expectInputs: compositionSchemas.values.optional(),
+      })
+      .strict()
+      .optional(),
     navigate: z
       .object({ exitId: entityIdSchema.default('exit') })
       .strict()

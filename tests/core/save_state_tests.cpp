@@ -1454,6 +1454,28 @@ TEST_CASE("save preflight permits logical blockers and rejects unsafe session st
         CHECK(snapshot.error().front().code == "save.opaque_script_suspension");
     }
 
+    SECTION("an active Stage Activity is never persisted")
+    {
+        auto state = make_state(project);
+        FlowExecutor flow(project, state);
+        auto before = make_save_state(project, state);
+        REQUIRE(before);
+        auto encoded = encode_save_state(project, before.value());
+        REQUIRE(encoded);
+        encoded.value()["blocker"] = {{"kind", "stage-activity"}, {"owner", 1}};
+        CHECK_FALSE(decode_save_state_wire(encoded.value(), "illegal-activity-save.json"));
+        REQUIRE(flow.block_top(FlowBlockerKind::StageActivity));
+        auto snapshot = make_save_state(project, state);
+        REQUIRE_FALSE(snapshot);
+        CHECK(snapshot.error().front().code == "save.stage_activity_active");
+        const auto active = std::get<StageActivityFlowBlocker>(*state.blocker());
+        CHECK(flow_blocker_kind(*state.blocker()) == FlowBlockerKind::StageActivity);
+        REQUIRE(flow.resume_blocker(active.owner, active.handle));
+        REQUIRE(flow.block_top(FlowBlockerKind::StageActivity));
+        CHECK_FALSE(flow.resume_blocker(active.owner, active.handle));
+        CHECK(std::holds_alternative<StageActivityFlowBlocker>(*state.blocker()));
+    }
+
     SECTION("execution faults are rejected deterministically")
     {
         auto state = make_state(project);

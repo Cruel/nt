@@ -941,6 +941,72 @@ int emit_signal(lua_State* state)
     return 1;
 }
 
+int finish_activity(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    auto name = signal_string(state, 2);
+    const auto* contract = handle ? handle->context->activity_contract() : nullptr;
+    if (!contract || !name)
+        return rejected(state, "stage.activity_completion_denied");
+    const auto found = contract->outcomes.find(*name);
+    if (found == contract->outcomes.end())
+        return rejected(state, "stage.invalid_activity_outcome");
+    std::optional<core::CompositionValue> payload;
+    if (found->second) {
+        payload = signal_value(state, 3, found->second->kind);
+        if (!payload)
+            return rejected(state, "stage.invalid_activity_payload");
+    } else if (!lua_isnoneornil(state, 3))
+        return rejected(state, "stage.invalid_activity_payload");
+    if (!handle->context->finish_activity(std::move(*name), std::move(payload)))
+        return rejected(state, "stage.activity_completion_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int cancel_activity(lua_State* state)
+{
+    const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+    if (!handle || !handle->context->cancel_activity())
+        return rejected(state, "stage.activity_cancel_denied");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+void push_activity_value(lua_State* state, const core::CompositionValue& value)
+{
+    std::visit(
+        [&](const auto& item) {
+            using T = std::decay_t<decltype(item)>;
+            if constexpr (std::is_same_v<T, bool>)
+                lua_pushboolean(state, item);
+            else if constexpr (std::is_same_v<T, std::int64_t>)
+                lua_pushinteger(state, item);
+            else if constexpr (std::is_same_v<T, double>)
+                lua_pushnumber(state, item);
+            else if constexpr (std::is_same_v<T, std::string>)
+                lua_pushlstring(state, item.data(), item.size());
+            else if constexpr (requires { item.text(); })
+                lua_pushlstring(state, item.text().data(), item.text().size());
+            else {
+                const auto values = [&] {
+                    if constexpr (std::is_same_v<T, Vec2>)
+                        return std::array{item.x, item.y};
+                    else if constexpr (std::is_same_v<T, Vec3>)
+                        return std::array{item.x, item.y, item.z};
+                    else
+                        return std::array{item.r, item.g, item.b, item.a};
+                }();
+                lua_createtable(state, static_cast<int>(values.size()), 0);
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    lua_pushnumber(state, values[i]);
+                    lua_rawseti(state, -2, static_cast<lua_Integer>(i + 1));
+                }
+            }
+        },
+        value);
+}
+
 core::StageControllerKey input_key(lua_State* state, int index)
 {
     std::size_t size = 0;
@@ -1054,6 +1120,20 @@ int context_index(lua_State* state)
     const auto* key = lua_type(state, 2) == LUA_TSTRING ? lua_tolstring(state, 2, &size) : nullptr;
     if (key && std::string_view(key, size) == "input") {
         lua_pushvalue(state, 1);
+        return 1;
+    }
+    if (key && std::string_view(key, size) == "inputs") {
+        const auto* handle = static_cast<ContextHandle*>(luaL_testudata(state, 1, context_type));
+        const auto* inputs = handle ? handle->context->activity_inputs() : nullptr;
+        if (!inputs) {
+            lua_pushnil(state);
+            return 1;
+        }
+        lua_newtable(state);
+        for (const auto& [name, value] : *inputs) {
+            push_activity_value(state, value);
+            lua_setfield(state, -2, name.c_str());
+        }
         return 1;
     }
     if (key && std::string_view(key, size) == "cursor") {
@@ -1373,6 +1453,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
 {
     if (m_retired)
         return;
+    m_activity_completion.reset();
     m_snapshot = &snapshot;
     m_base_samples = &samples;
     m_batch = std::move(batch);
@@ -1394,6 +1475,7 @@ void StageControllerContext::retire() noexcept
     if (m_retired)
         return;
     m_retired = true;
+    m_activity_completion.reset();
     end();
     if (m_retire_sfx)
         m_retire_sfx(m_owner);
@@ -1407,6 +1489,62 @@ void StageControllerContext::retire() noexcept
     m_sfx = {};
     m_retire_sfx = {};
     m_transients.reset();
+}
+
+const core::StageActivityContract* StageControllerContext::activity_contract() const
+{
+    if (!m_snapshot || !m_snapshot->activity)
+        return nullptr;
+    const auto* node = resolve(m_owner);
+    if (!node || node->key.mount != m_snapshot->activity->mount ||
+        !node->key.address.composition_instances.empty())
+        return nullptr;
+    const auto* controller = attachment<core::StageControllerAttachment>(node);
+    return controller && controller->activity_contract ? &*controller->activity_contract : nullptr;
+}
+
+const core::CompositionInputs* StageControllerContext::activity_inputs() const
+{
+    return activity_contract() ? &m_snapshot->activity->inputs : nullptr;
+}
+
+bool StageControllerContext::finish_activity(std::string outcome,
+                                             std::optional<core::CompositionValue> payload)
+{
+    const auto* contract = activity_contract();
+    if (!contract || m_activity_completion)
+        return false;
+    const auto found = contract->outcomes.find(outcome);
+    if (found == contract->outcomes.end() || found->second.has_value() != payload.has_value() ||
+        (payload && !core::validate_composition_value(*found->second, *payload)))
+        return false;
+    const auto& activity = *m_snapshot->activity;
+    m_activity_completion =
+        core::CompleteStageActivityInput{activity.session,
+                                         activity.owner,
+                                         activity.handle,
+                                         core::StageActivitySettlement::Finished,
+                                         std::move(outcome),
+                                         std::move(payload),
+                                         {}};
+    return true;
+}
+
+bool StageControllerContext::cancel_activity()
+{
+    const auto* contract = activity_contract();
+    if (!contract || !contract->allow_cancel || m_activity_completion)
+        return false;
+    const auto& activity = *m_snapshot->activity;
+    m_activity_completion =
+        core::CompleteStageActivityInput{activity.session,
+                                         activity.owner,
+                                         activity.handle,
+                                         core::StageActivitySettlement::Cancelled,
+                                         {},
+                                         {},
+                                         {}};
+    return true;
 }
 
 void StageControllerContext::clear_input() noexcept
@@ -1945,6 +2083,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
                                                {"spawn_input_region", spawn<SpawnKind::Region>},
                                                {"spawn_composition", spawn<SpawnKind::Composition>},
                                                {"play_sfx", play_sfx},
+                                               {"finish", finish_activity},
+                                               {"cancel", cancel_activity},
                                                {nullptr, nullptr}};
     static const luaL_Reg node_methods[] = {
         {"position", read_vector<&core::Transform::position>},

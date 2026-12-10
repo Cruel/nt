@@ -118,6 +118,34 @@ std::optional<Json> input(const Json& step)
         return Json{{"type", kind}, {"edge", field(object(step, "dialogueChoice"), "edgeId")}};
     if (kind == "scene-choice")
         return Json{{"type", kind}, {"option", field(object(step, "sceneChoice"), "optionId")}};
+    if (kind == "stage-activity-outcome") {
+        const auto& activity = object(step, "stageActivityOutcome");
+        const auto outcome = field(activity, "outcome");
+        if (outcome.empty())
+            return std::nullopt;
+        Json result{{"type", kind}, {"outcome", outcome}};
+        if (activity.contains("payload"))
+            result["payload"] = activity.at("payload");
+        if (activity.contains("expectInputs")) {
+            result["expectInputs"] = activity.at("expectInputs");
+            for (auto& value : result["expectInputs"]) {
+                if (!value.is_object() || !value.contains("$ref"))
+                    continue;
+                const auto reference = value.at("$ref");
+                const auto collection = field(reference, "collection");
+                const auto id = field(reference, "id");
+                const auto type = collection == "assets"          ? "asset"
+                                  : collection == "animations"    ? "animation"
+                                  : collection == "materials"     ? "material"
+                                  : collection == "motion-tracks" ? "motion-track"
+                                                                  : "";
+                if (std::string_view(type).empty() || id.empty())
+                    return std::nullopt;
+                value = {{"kind", type}, {"id", id}};
+            }
+        }
+        return result;
+    }
     if (kind == "navigate")
         return Json{{"type", kind}, {"exit", field(object(step, "navigate"), "exitId")}};
     if (kind == "select-subjects") {

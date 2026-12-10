@@ -13,6 +13,27 @@
 #include <type_traits>
 
 namespace noveltea::core {
+
+const StageControllerAttachment* find_stage_activity_controller(const Stage& stage)
+{
+    const StageControllerAttachment* primary = nullptr;
+    bool ambiguous = false;
+    const auto visit = [&](const auto& self, const std::vector<StageNode>& nodes) -> void {
+        for (const auto& node : nodes) {
+            for (const auto& attachment : node.attachments) {
+                const auto* controller = std::get_if<StageControllerAttachment>(&attachment);
+                if (!controller || !controller->activity_contract)
+                    continue;
+                if (primary)
+                    ambiguous = true;
+                primary = controller;
+            }
+            self(self, node.children);
+        }
+    };
+    visit(visit, stage.nodes);
+    return ambiguous ? nullptr : primary;
+}
 namespace {
 
 using region_coverage_detail::aligned_region_bounds;
@@ -1679,6 +1700,20 @@ StageOccurrences::prepare(const SpatialDefinitions& definitions,
                           const std::map<StageMountKey, Stage>& resolved) const
 {
     return prepare_with_composition_inputs(definitions, mounts, resolved, {});
+}
+
+void StageOccurrences::bind_activity(StageSnapshot::Activity activity)
+{
+    for (auto& output : m_snapshot.outputs)
+        if (auto* viewport = std::get_if<ViewportOutput>(&output.target))
+            if (output.stage != activity.mount)
+                viewport->admits_input = false;
+    for (auto& stage : m_snapshot.stages)
+        if (stage.key != activity.mount)
+            for (auto& output : stage.outputs)
+                if (auto* viewport = std::get_if<ViewportOutput>(&output.target))
+                    viewport->admits_input = false;
+    m_snapshot.activity = std::move(activity);
 }
 
 Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition_inputs(
