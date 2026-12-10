@@ -5,6 +5,8 @@ import path from 'node:path';
 
 const { generateNativeContracts, canonicalJson } = await import('./native-schema/generate.ts');
 const { nativeSchemaSources } = await import('./native-schema/sources.ts');
+const { runtimeUserSettingsWireSchema } =
+  await import('../src/shared/project-schema/runtime-user-settings.ts');
 const { sparseRecordYamlSourceDefaults } =
   await import('../src/shared/project-workspace/sparse-record-yaml-source.ts');
 const { encodeSparseRecordYaml } =
@@ -164,6 +166,7 @@ const root =
     ? fileURLToPath(new URL('../../build/native-schema/generated/', import.meta.url))
     : path.resolve(process.argv[outputIndex + 1]);
 const files = new Map([
+  ['runtime-user-settings.schema.json', canonicalJson(runtimeUserSettingsWireSchema)],
   ['project_types.hpp', types],
   [
     'contracts.json',

@@ -735,11 +735,42 @@ struct ScaleProjection {
     double get_maximum() { return maximum; }
 };
 
+struct VolumeProjection {
+    double master = 1.0;
+    double music = 1.0;
+    double ambience = 1.0;
+    double voice = 1.0;
+    double sfx = 1.0;
+    double get_master() { return master; }
+    double get_music() { return music; }
+    double get_ambience() { return ambience; }
+    double get_voice() { return voice; }
+    double get_sfx() { return sfx; }
+};
+
 struct SettingsProjection {
     ScaleProjection ui_scale;
     ScaleProjection text_scale;
+    VolumeProjection volumes;
+    double text_reveal_speed = 1.0;
+    bool text_reveal_instant = false;
+    std::uint32_t auto_advance_delay_ms = 1500;
+    bool auto_wait_for_voice = true;
+    bool skip_unseen = false;
+    bool skip_after_choices = false;
+    bool touch_gestures_enabled = true;
+    std::string voice_locale;
     ScaleProjection& get_ui_scale() { return ui_scale; }
     ScaleProjection& get_text_scale() { return text_scale; }
+    VolumeProjection& get_volumes() { return volumes; }
+    double get_text_reveal_speed() { return text_reveal_speed; }
+    bool get_text_reveal_instant() { return text_reveal_instant; }
+    std::uint32_t get_auto_advance_delay_ms() { return auto_advance_delay_ms; }
+    bool get_auto_wait_for_voice() { return auto_wait_for_voice; }
+    bool get_skip_unseen() { return skip_unseen; }
+    bool get_skip_after_choices() { return skip_after_choices; }
+    bool get_touch_gestures_enabled() { return touch_gestures_enabled; }
+    std::string get_voice_locale() { return voice_locale; }
 };
 
 struct CheckpointProjection {
@@ -859,6 +890,7 @@ struct ShellProjection {
     SettingsProjection settings;
     std::string active_locale;
     std::vector<LocaleOptionProjection> locales;
+    std::vector<LocaleOptionProjection> voice_locales;
     bool locale_change_pending = false;
     LocaleChangeResultProjection locale_change_result;
     CheckpointProjection checkpoint;
@@ -872,6 +904,7 @@ struct ShellProjection {
     SettingsProjection& get_settings() { return settings; }
     std::string get_active_locale() { return active_locale; }
     std::vector<LocaleOptionProjection>& get_locales() { return locales; }
+    std::vector<LocaleOptionProjection>& get_voice_locales() { return voice_locales; }
     bool get_locale_change_pending() { return locale_change_pending; }
     LocaleChangeResultProjection& get_locale_change_result() { return locale_change_result; }
     CheckpointProjection& get_checkpoint() { return checkpoint; }
@@ -1095,8 +1128,21 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(ScaleProjection, enabled), NT_MEMBER(ScaleProjection, value),
             NT_MEMBER(ScaleProjection, minimum), NT_MEMBER(ScaleProjection, default_value),
             NT_MEMBER(ScaleProjection, maximum));
-        ok &= register_struct<SettingsProjection>(c, NT_MEMBER(SettingsProjection, ui_scale),
-                                                  NT_MEMBER(SettingsProjection, text_scale));
+        ok &= register_struct<VolumeProjection>(
+            c, NT_MEMBER(VolumeProjection, master), NT_MEMBER(VolumeProjection, music),
+            NT_MEMBER(VolumeProjection, ambience), NT_MEMBER(VolumeProjection, voice),
+            NT_MEMBER(VolumeProjection, sfx));
+        ok &= register_struct<SettingsProjection>(
+            c, NT_MEMBER(SettingsProjection, ui_scale), NT_MEMBER(SettingsProjection, text_scale),
+            NT_MEMBER(SettingsProjection, volumes),
+            NT_MEMBER(SettingsProjection, text_reveal_speed),
+            NT_MEMBER(SettingsProjection, text_reveal_instant),
+            NT_MEMBER(SettingsProjection, auto_advance_delay_ms),
+            NT_MEMBER(SettingsProjection, auto_wait_for_voice),
+            NT_MEMBER(SettingsProjection, skip_unseen),
+            NT_MEMBER(SettingsProjection, skip_after_choices),
+            NT_MEMBER(SettingsProjection, touch_gestures_enabled),
+            NT_MEMBER(SettingsProjection, voice_locale));
         ok &= register_struct<CheckpointProjection>(
             c, NT_MEMBER(CheckpointProjection, available), NT_MEMBER(CheckpointProjection, ready),
             NT_MEMBER(CheckpointProjection, retained),
@@ -1147,7 +1193,8 @@ struct RuntimeUiDataModel::Impl {
             c, NT_MEMBER(ShellProjection, available), NT_MEMBER(ShellProjection, screen),
             NT_MEMBER(ShellProjection, game_active), NT_MEMBER(ShellProjection, status),
             NT_MEMBER(ShellProjection, settings), NT_MEMBER(ShellProjection, active_locale),
-            NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, locale_change_pending),
+            NT_MEMBER(ShellProjection, locales), NT_MEMBER(ShellProjection, voice_locales),
+            NT_MEMBER(ShellProjection, locale_change_pending),
             NT_MEMBER(ShellProjection, locale_change_result),
             NT_MEMBER(ShellProjection, checkpoint), NT_MEMBER(ShellProjection, save_slots),
             NT_MEMBER(ShellProjection, confirmation), NT_MEMBER(ShellProjection, licenses));
@@ -1339,6 +1386,80 @@ struct RuntimeUiDataModel::Impl {
             "shell_set_locale", callback([this](const auto& args) {
                 return gateway.dispatch_shell_command(core::RuntimeShellCommand{
                     core::RequestRuntimeLocaleShellCommand{event_arg<std::string>(args, 0)}});
+            }));
+        const auto preference = [this](core::RuntimePlayerPreferenceChange change) {
+            return gateway.dispatch_shell_command(core::RuntimeShellCommand{
+                core::SetRuntimePlayerPreferenceShellCommand{std::move(change)}});
+        };
+        ok &= c.BindEventCallback(
+            "shell_set_volume", callback([preference](const auto& args) {
+                using Bus = core::RuntimeAudioVolumeBus;
+                if (args.size() != 2)
+                    return false;
+                const auto name = event_arg<std::string>(args, 0);
+                const std::array buses{std::pair{"master", Bus::Master},
+                                       std::pair{"music", Bus::Music},
+                                       std::pair{"ambience", Bus::Ambience},
+                                       std::pair{"voice", Bus::Voice}, std::pair{"sfx", Bus::Sfx}};
+                const auto bus = std::ranges::find_if(
+                    buses, [&](const auto& entry) { return name == entry.first; });
+                double volume;
+                if (bus == buses.end() || !args[1].GetInto(volume) || !std::isfinite(volume) ||
+                    volume < 0 || volume > 1)
+                    return false;
+                return preference(core::RuntimeAudioVolumeChange{bus->second, volume});
+            }));
+        ok &=
+            c.BindEventCallback("shell_set_reveal_speed", callback([preference](const auto& args) {
+                                    double speed;
+                                    if (args.size() != 1 || !args[0].GetInto(speed) ||
+                                        !std::isfinite(speed) || speed < 0.25 || speed > 4)
+                                        return false;
+                                    return preference(core::RuntimeTextRevealSpeedChange{speed});
+                                }));
+        ok &= c.BindEventCallback(
+            "shell_set_reveal_instant", callback([preference](const auto& args) {
+                return args.empty() &&
+                       preference(core::RuntimeTextRevealSpeedChange{core::InstantTextReveal{}});
+            }));
+        ok &= c.BindEventCallback("shell_set_auto_delay", callback([preference](const auto& args) {
+                                      double delay;
+                                      if (args.size() != 1 || !args[0].GetInto(delay) ||
+                                          !std::isfinite(delay) || delay < 0 || delay > 10000 ||
+                                          std::floor(delay) != delay)
+                                          return false;
+                                      return preference(core::RuntimeAutoAdvanceDelayChange{
+                                          static_cast<std::uint32_t>(delay)});
+                                  }));
+        ok &= c.BindEventCallback(
+            "shell_set_playback_flag", callback([preference](const auto& args) {
+                using Flag = core::RuntimePlaybackFlag;
+                if (args.size() != 2)
+                    return false;
+                const auto name = event_arg<std::string>(args, 0);
+                const std::array flags{
+                    std::pair{"auto_wait_for_voice", Flag::AutoWaitForVoice},
+                    std::pair{"skip_unseen", Flag::SkipUnseen},
+                    std::pair{"skip_after_choices", Flag::SkipAfterChoices},
+                    std::pair{"touch_gestures_enabled", Flag::TouchGesturesEnabled}};
+                const auto flag = std::ranges::find_if(
+                    flags, [&](const auto& entry) { return name == entry.first; });
+                bool enabled;
+                if (flag == flags.end() || !args[1].GetInto(enabled))
+                    return false;
+                return preference(core::RuntimePlaybackFlagChange{flag->second, enabled});
+            }));
+        ok &= c.BindEventCallback(
+            "shell_set_voice_locale", callback([this, preference](const auto& args) {
+                std::string locale;
+                if (args.size() != 1 || !args[0].GetInto(locale) ||
+                    (!locale.empty() &&
+                     !std::ranges::any_of(projection.shell.voice_locales, [&](const auto& entry) {
+                         return entry.locale == locale;
+                     })))
+                    return false;
+                return preference(core::RuntimeVoiceLocaleChange{
+                    locale.empty() ? std::nullopt : std::optional<std::string>{std::move(locale)}});
             }));
         ok &= c.BindEventCallback("shell_confirm", callback([this](const auto&) {
                                       return gateway.dispatch_shell_command(
@@ -1686,6 +1807,20 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
                                view.accessibility.text_scale.minimum,
                                core::RuntimeUserSettings::default_text_scale,
                                view.accessibility.text_scale.maximum};
+    const auto& preferences = view.settings.preferences();
+    const auto& volumes = preferences.volumes;
+    out.settings.volumes = {volumes.master, volumes.music, volumes.ambience, volumes.voice,
+                            volumes.sfx};
+    if (const auto* speed = std::get_if<double>(&preferences.text_reveal_speed))
+        out.settings.text_reveal_speed = *speed;
+    else
+        out.settings.text_reveal_instant = true;
+    out.settings.auto_advance_delay_ms = preferences.auto_advance_delay_ms;
+    out.settings.auto_wait_for_voice = preferences.auto_wait_for_voice;
+    out.settings.skip_unseen = preferences.skip_unseen;
+    out.settings.skip_after_choices = preferences.skip_after_choices;
+    out.settings.touch_gestures_enabled = preferences.touch_gestures_enabled;
+    out.settings.voice_locale = preferences.voice_locale.value_or("");
     out.active_locale = view.locale.active_locale;
     out.locale_change_pending = view.locale_change_pending;
     if (view.locale_change_result) {
@@ -1712,6 +1847,14 @@ void RuntimeUiDataModel::set_shell(const core::RuntimeShellViewState& view,
                                .font_family = std::move(font_family),
                                .active = locale.locale == view.locale.active_locale});
     }
+    for (const auto& locale : view.available_voice_locales)
+        out.voice_locales.push_back({.locale = locale.locale,
+                                     .native_name = locale.native_name,
+                                     .display_name = locale.display_name,
+                                     .right_to_left = locale.right_to_left,
+                                     .direction = locale.right_to_left ? "rtl" : "ltr",
+                                     .font_family = {},
+                                     .active = preferences.voice_locale == locale.locale});
     if (view.checkpoint) {
         const auto& checkpoint = *view.checkpoint;
         auto& target = out.checkpoint;

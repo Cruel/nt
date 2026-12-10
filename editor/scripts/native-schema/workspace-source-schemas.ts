@@ -60,6 +60,7 @@ const localizationPolicyFragmentSchema = z
     sourceLocaleLock: localeIdSchema.nullable().default(null),
     defaultLocale: localeIdSchema,
     locales: z.record(localeIdSchema, localeDefinitionSchema),
+    audioLocales: z.array(localeIdSchema).optional(),
   })
   .strict();
 

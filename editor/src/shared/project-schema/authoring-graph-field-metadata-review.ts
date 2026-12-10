@@ -180,6 +180,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/localization\/structuredMessageIds\/\*$/, valueDependent('localization-catalog-entry')],
   [/^\/localization\/usageNotes\/\*$/, NONE],
   [/^\/localization\/sourceLocaleLock$/, NONE],
+  [/^\/localization\/audioLocales(?:\/.*)?$/, NONE],
   [
     /^\/localization\/sourceMessageTracking\/\*\/(?:anchorFingerprint|family|occurrences\/\*\/(?:anchorFingerprint|contextSnapshot|messageId|ordinal|sourceFingerprint|sourceSnapshot|structuralFingerprint|translatorNoteSnapshot)|ownerKey|sourcePath|sourceSnapshotFingerprint)$/,
     valueDependent('localization-catalog-entry'),

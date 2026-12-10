@@ -240,6 +240,15 @@ distinct from an absent realization. The purpose-aware audio lookup consults the
 first for Voice cues only; an explicit Source or localized variant ends that lookup, while an
 absent realization falls through to the text locale and finally the base Asset. Non-Voice audio
 uses the ordinary text-locale lookup.
+
+The optional `audioLocales` array in authored `i18n/project.yaml` declares voice-only
+locale IDs (for example, `audioLocales: [ja]`). Each is distinct from text locales and
+must be backed by at least one Audio Asset variant in `i18n/assets/<locale>.yaml`.
+Voice-only locales cannot own image/video realizations or text catalogs. Runtime export
+retains declared voice-only locales that have packaged variants in addition to its selected
+text locales. Missing audio realizations remain absent rather than being synthesized as
+explicit Source realizations, so the Voice fallback order is preserved in the package.
+
 Runtime playback resolves transient operations, desired audio, and Controller SFX with an
 explicit Audio Purpose; the mandatory readiness gate and structured Flow prefetch resolve the
 same physical Asset before generating their typed request/cache keys. A live voice-locale change

@@ -131,6 +131,13 @@ choice presentation underneath it.
 | `shell.settings.text_scale.minimum` | number | Project text-scale minimum. |
 | `shell.settings.text_scale.default_value` | number | Runtime default text scale. |
 | `shell.settings.text_scale.maximum` | number | Project text-scale maximum. |
+| `shell.settings.volumes.master`, `.music`, `.ambience`, `.voice`, `.sfx` | number | Independent bus volumes from 0 to 1. |
+| `shell.settings.text_reveal_speed` | number | Reveal-speed multiplier from 0.25 to 4; ignored when instant reveal is selected. |
+| `shell.settings.text_reveal_instant` | bool | Instant reveal selected. |
+| `shell.settings.auto_advance_delay_ms` | integer | Auto-advance delay from 0 to 10000 milliseconds. |
+| `shell.settings.auto_wait_for_voice`, `.skip_unseen`, `.skip_after_choices`, `.touch_gestures_enabled` | bool | Player playback preferences. |
+| `shell.settings.voice_locale` | string | Explicit Voice locale, or empty to follow Text Language. |
+| `shell.voice_locales` | array | Available Voice locale options, separate from text locale options. |
 | `shell.active_locale` | string | Current committed runtime locale. |
 | `shell.locales` | array | Packaged Supported locale options with native/display names, directionality, and active state. |
 | `shell.locale_change_pending` | bool | A locale transition has been accepted but has not committed or failed yet. |
@@ -217,6 +224,12 @@ shell_load_slot(kind, number)
 shell_set_ui_scale(value)
 shell_set_text_scale(value)
 shell_set_locale(locale)
+shell_set_volume(bus, value)
+shell_set_reveal_speed(value)
+shell_set_reveal_instant()
+shell_set_auto_delay(milliseconds)
+shell_set_playback_flag(flag, enabled)
+shell_set_voice_locale(locale)
 shell_confirm()
 shell_cancel()
 ```
@@ -235,7 +248,13 @@ by at least 160 CSS pixels (or 80% of the panel height). Replacement Licenses la
 provide an element with id `nt-license-text-scroll` in the invoking document as the scrolling
 container. The action does not change the selected notice; it has no effect if the panel is absent.
 
-Each callback is a thin adapter over the same `RuntimeUiActionGateway` path used by the equivalent
+The player preference callbacks dispatch typed Shell commands through `RuntimeUiActionGateway`.
+Volume buses are `master`, `music`, `ambience`, `voice`, and `sfx`. Playback flags are
+`auto_wait_for_voice`, `skip_unseen`, `skip_after_choices`, and `touch_gestures_enabled`.
+An empty Voice locale follows Text Language; a nonempty value must be a listed option.
+These preference callbacks are currently provided by the RmlUi data model only.
+
+The other callbacks are thin adapters over the same `RuntimeUiActionGateway` path used by the equivalent
 `Game.ui.*` or `Game.shell.*` Lua helper. `Game.ui.submit_command_builder()`,
 `Game.ui.rebind_command_builder(slot_id)`, and `Game.ui.cancel_command_builder()` use the same
 occurrence-bound path. Replacement Command Builder Layouts additionally use the Lua-only generic

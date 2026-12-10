@@ -2726,6 +2726,73 @@ TEST_CASE("RuntimeUI built-in settings controls follow loaded project accessibil
     CHECK(shell_status->GetInnerRML() == "settings-ready");
 }
 
+TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
+{
+    using namespace noveltea::core;
+    noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});
+    REQUIRE(fixture.initialize());
+    auto& ui = fixture.runtime_ui();
+    REQUIRE(RuntimeUiFacadeAccess::load_builtin_system_document(
+        ui, "runtime_settings_menu", "system:/ui/menu/settings-menu.rml"));
+    RecordingRuntimeUiInputSink input_sink;
+    ui.bind_input_sink(&input_sink);
+    RuntimeShellViewState view;
+    auto preferences = view.settings.preferences();
+    preferences.volumes.master = 0.5;
+    preferences.voice_locale = "en";
+    const auto settings = view.settings.with_preferences(preferences);
+    REQUIRE(settings);
+    view.settings = settings.value();
+    view.available_voice_locales = {{.locale = "en",
+                                     .native_name = "English",
+                                     .display_name = "English",
+                                     .right_to_left = false,
+                                     .font_families = {}},
+                                    {.locale = "ja",
+                                     .native_name = "ja",
+                                     .display_name = "ja",
+                                     .right_to_left = false,
+                                     .font_families = {}}};
+    ui.apply_runtime_shell_view(view);
+    ui.begin_frame(RuntimeClockUpdate{});
+    auto* driver = noveltea::ui::rmlui::RuntimeUiPlaybackDriver::from(ui);
+    REQUIRE(driver);
+    const auto dispatch = [&](const char* id) {
+        auto* button = driver->element("runtime_settings_menu", id);
+        REQUIRE(button);
+        input_sink.last_shell_command.reset();
+        REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
+        REQUIRE(input_sink.last_shell_command);
+        REQUIRE(std::holds_alternative<SetRuntimePlayerPreferenceShellCommand>(
+            *input_sink.last_shell_command));
+        return std::get<SetRuntimePlayerPreferenceShellCommand>(*input_sink.last_shell_command)
+            .change;
+    };
+    const auto master = std::get<RuntimeAudioVolumeChange>(dispatch("nt-settings-master-down"));
+    CHECK(master.bus == RuntimeAudioVolumeBus::Master);
+    CHECK(master.volume == Catch::Approx(0.45));
+    for (const auto& [id, bus] :
+         {std::pair{"nt-settings-music-down", RuntimeAudioVolumeBus::Music},
+          std::pair{"nt-settings-ambience-down", RuntimeAudioVolumeBus::Ambience},
+          std::pair{"nt-settings-voice-down", RuntimeAudioVolumeBus::Voice},
+          std::pair{"nt-settings-sfx-down", RuntimeAudioVolumeBus::Sfx}}) {
+        const auto change = std::get<RuntimeAudioVolumeChange>(dispatch(id));
+        CHECK(change.bus == bus);
+        CHECK(change.volume == Catch::Approx(0.95));
+    }
+    CHECK(std::get<double>(
+              std::get<RuntimeTextRevealSpeedChange>(dispatch("nt-settings-speed-2")).speed) ==
+          2.0);
+    CHECK(std::holds_alternative<InstantTextReveal>(
+        std::get<RuntimeTextRevealSpeedChange>(dispatch("nt-settings-speed-instant")).speed));
+    CHECK(std::get<RuntimeAutoAdvanceDelayChange>(dispatch("nt-settings-delay-up")).milliseconds ==
+          2000);
+    CHECK(std::get<RuntimePlaybackFlagChange>(dispatch("nt-settings-skip_unseen")) ==
+          RuntimePlaybackFlagChange{RuntimePlaybackFlag::SkipUnseen, true});
+    CHECK(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-ja")).locale == "ja");
+    CHECK_FALSE(std::get<RuntimeVoiceLocaleChange>(dispatch("nt-settings-voice-follow")).locale);
+}
+
 TEST_CASE("RuntimeUI built-in title and modal render and dispatch through the data model")
 {
     noveltea::test::RuntimeUiLifecycleFixture fixture({.mount_system_assets = true});

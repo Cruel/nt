@@ -511,6 +511,7 @@ export const authoringLocalizationSchema = nativeOperation(
         sourceLocaleLock: localeIdSchema.nullable().default(null),
         defaultLocale: localeIdSchema,
         locales: z.record(localeIdSchema, localeDefinitionSchema),
+        audioLocales: z.array(localeIdSchema).optional(),
         messages: z.record(messageIdSchema, authoringMessageSchema),
         structuredMessageIds: z.record(z.string().min(1), messageIdSchema),
         usageNotes: z.record(z.string().min(1), z.string()),
@@ -706,8 +707,24 @@ export const authoringLocalizationSchema = nativeOperation(
           }
         }
 
+        const audioLocales = new Set<string>();
+        for (const [index, locale] of (localization.audioLocales ?? []).entries()) {
+          if (audioLocales.has(locale) || Object.hasOwn(localization.locales, locale))
+            context.addIssue({
+              code: 'custom',
+              path: ['audioLocales', index],
+              message: 'Voice-only locale must be unique and separate from text locales.',
+            });
+          audioLocales.add(locale);
+          if (!Object.values(localization.assets[locale] ?? {}).some((target) => 'asset' in target))
+            context.addIssue({
+              code: 'custom',
+              path: ['audioLocales', index],
+              message: 'Voice-only locale requires a localized audio variant.',
+            });
+        }
         for (const locale of Object.keys(localization.assets)) {
-          if (!Object.hasOwn(localization.locales, locale))
+          if (!Object.hasOwn(localization.locales, locale) && !audioLocales.has(locale))
             context.addIssue({
               code: 'custom',
               path: ['assets', locale],

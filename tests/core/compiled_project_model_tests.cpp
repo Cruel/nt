@@ -539,10 +539,11 @@ TEST_CASE("compiled project resolves localized physical Assets through explicit 
 TEST_CASE("compiled project resolves audio by purpose without confusing source and absence")
 {
     auto input = project_input();
-    for (const auto* locale : {"fr", "ja", "de", "es"}) {
+    for (const auto* locale : {"fr", "de", "es"}) {
         input.localization.locales.push_back({locale, std::nullopt, true, {}});
         input.localization.catalogs.push_back({locale, {}});
     }
+    input.localization.audio_locales = {"ja"};
     const auto base = id<AssetId>("localized-audio");
     const auto french = id<AssetId>("localized-audio-fr");
     const auto japanese = id<AssetId>("localized-audio-ja");
@@ -572,6 +573,27 @@ TEST_CASE("compiled project resolves audio by purpose without confusing source a
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr", "de")->id == base);
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "fr")->id == french);
     CHECK(project.resolve_audio_asset(base, Purpose::Voice, "en", "es")->id == base);
+}
+
+TEST_CASE("compiled project rejects invalid voice-only locale declarations")
+{
+    auto input = project_input();
+    input.localization.audio_locales = {"ja"};
+    CHECK_FALSE(CompiledProject::create(input));
+    input.assets.push_back(compiled::AssetResource{
+        .id = id<AssetId>("localized-image"),
+        .kind = compiled::AssetKind::Image,
+        .path = "assets/localized-image.png",
+        .sampling = compiled::ImageSampling::Linear,
+        .width = 64,
+        .height = 64,
+        .localized = {{"ja", compiled::LocalizedAssetRealizationState::Source, std::nullopt}}});
+    CHECK_FALSE(CompiledProject::create(input));
+    input.assets.pop_back();
+    input.localization.audio_locales = {input.localization.source_locale};
+    CHECK_FALSE(CompiledProject::create(input));
+    input.localization.audio_locales = {"ja", "ja"};
+    CHECK_FALSE(CompiledProject::create(std::move(input)));
 }
 
 TEST_CASE("compiled project rejects an invalid project default Room transition")

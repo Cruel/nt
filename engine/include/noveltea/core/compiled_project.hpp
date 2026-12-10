@@ -219,6 +219,8 @@ struct Localization {
     std::string default_locale;
     std::vector<LocaleDefinition> locales;
     std::vector<LocalizationCatalog> catalogs;
+    // Additional voice-only locales. They have no Message catalog or font policy.
+    std::vector<std::string> audio_locales;
 };
 
 struct InventoryDefinition {

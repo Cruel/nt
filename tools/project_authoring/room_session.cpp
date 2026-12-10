@@ -1038,7 +1038,7 @@ std::optional<LocalizationPatchTarget> localization_patch_target(std::string_vie
             end == std::string_view::npos ? "/" : std::string(suffix.substr(end))};
     }
     if (field == "sourceLocale" || field == "sourceLocaleLock" || field == "defaultLocale" ||
-        field == "locales")
+        field == "locales" || field == "audioLocales")
         return LocalizationPatchTarget{"i18n/project.yaml", "/" + std::string(tail)};
     return std::nullopt;
 }

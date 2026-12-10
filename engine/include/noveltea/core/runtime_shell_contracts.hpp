@@ -60,6 +60,7 @@ struct RuntimeShellViewState {
     RuntimeShellScreen screen = RuntimeShellScreen::None;
     RuntimeUserSettings settings = RuntimeUserSettings::defaults();
     RuntimeLocaleView locale;
+    std::vector<RuntimeLocaleOptionView> available_voice_locales;
     bool locale_change_pending = false;
     std::optional<RuntimeLocaleChangeResultView> locale_change_result;
     compiled::AccessibilitySettings accessibility{

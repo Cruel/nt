@@ -532,6 +532,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // selected locale's bytes at their original logical paths.
             // Do not introduce dependencies on unselected locale variants.
             presentation_project["localization"]["assets"] = Json::object();
+            presentation_project["localization"].erase("audioLocales");
             presentation_project["localization"]["defaultLocale"] = locale;
             for (auto& [id, definition] : presentation_project["localization"]["locales"].items())
                 if (id != locale)

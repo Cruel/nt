@@ -335,7 +335,8 @@ std::optional<Entrypoint> decode_entrypoint(Decoder& decoder, const nlohmann::js
 std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann::json& value,
                                                 std::string_view pointer)
 {
-    if (!decoder.object(value, pointer, {"catalogs", "defaultLocale", "locales", "sourceLocale"}))
+    if (!decoder.object(value, pointer,
+                        {"audioLocales", "catalogs", "defaultLocale", "locales", "sourceLocale"}))
         return std::nullopt;
     const auto* source_value = decoder.member(value, "sourceLocale", pointer);
     const auto* default_value = decoder.member(value, "defaultLocale", pointer);
@@ -717,8 +718,19 @@ std::optional<Localization> decode_localization(Decoder& decoder, const nlohmann
     }
     if (!source_locale || !default_locale || !locales || !catalogs)
         return std::nullopt;
+    std::vector<std::string> audio_locales;
+    if (const auto audio = value.find("audioLocales"); audio != value.end()) {
+        auto decoded = decoder.array<std::string>(
+            *audio, pointer_child(pointer, "audioLocales"),
+            [&](const nlohmann::json& item, const std::string& item_pointer) {
+                return decoder.string(item, item_pointer, false, true);
+            });
+        if (!decoded)
+            return std::nullopt;
+        audio_locales = std::move(*decoded);
+    }
     return Localization{std::move(*source_locale), std::move(*default_locale), std::move(*locales),
-                        std::move(*catalogs)};
+                        std::move(*catalogs), std::move(audio_locales)};
 }
 
 std::optional<RuntimeSettings> decode_settings(Decoder& decoder, const nlohmann::json& value,

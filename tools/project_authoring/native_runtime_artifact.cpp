@@ -618,6 +618,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         std::set<std::string> selected_variants;
         std::set<std::string> fallback_assets;
         std::set<std::string> payload_assets;
+        std::set<std::string> retained_audio_locales;
+        const auto audio_locales = localization.value("audioLocales", Json::array());
         Json projected_assets = Json::array();
         for (const auto& asset : wire.at("resources").at("assets")) {
             const auto id = asset.at("id").get<std::string>();
@@ -630,11 +632,17 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             if ((!all_variants.contains(id) || referenced.contains(id)) &&
                 referenced.contains(id) &&
                 (kind == "image" || kind == "audio" || kind == "video")) {
-                for (const auto& locale_value : selected) {
+                auto asset_locales = selected;
+                if (kind == "audio")
+                    for (const auto& locale : audio_locales)
+                        asset_locales.push_back(locale);
+                for (const auto& locale_value : asset_locales) {
                     const auto locale = locale_value.get<std::string>();
-                    has_mappings = true;
+                    const bool voice_only =
+                        std::ranges::find(audio_locales, locale_value) != audio_locales.end();
                     if (locale == source_locale) {
-                        mappings.push_back({{"locale", locale}, {"state", "source"}});
+                        if (kind != "audio")
+                            mappings.push_back({{"locale", locale}, {"state", "source"}});
                         all_variant = false;
                         continue;
                     }
@@ -642,6 +650,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     if (target.is_object() && !target.contains("useSource")) {
                         const auto variant = ref_id(target.at("asset"));
                         selected_variants.insert(variant);
+                        if (voice_only)
+                            retained_audio_locales.insert(locale);
                         mappings.push_back({{"locale", locale},
                                             {"state", "variant"},
                                             {"asset", {{"kind", "asset"}, {"id", variant}}}});
@@ -665,10 +675,15 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                                     "' has a localized Asset variant needing review for '" + id +
                                     "'."));
                     } else {
-                        mappings.push_back({{"locale", locale}, {"state", "source"}});
-                        all_variant = false;
-                        fallback_assets.insert(id);
-                        if (target.is_null())
+                        // Absence is not an authored Source decision for Voice. A missing
+                        // voice-only realization falls through to the selected text locale.
+                        if (kind != "audio" || !target.is_null())
+                            mappings.push_back({{"locale", locale}, {"state", "source"}});
+                        if (!voice_only || !target.is_null()) {
+                            all_variant = false;
+                            fallback_assets.insert(id);
+                        }
+                        if (target.is_null() && !voice_only)
                             diagnostics.push_back(diagnostic(
                                 "localization.export.asset_missing", "warning",
                                 "/localization/assets/" + locale + "/" + id,
@@ -677,6 +692,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                                     "'; the source Asset will be packaged as fallback."));
                     }
                 }
+                has_mappings = !mappings.empty();
             }
             if (has_mappings)
                 entry["localized"] = std::move(mappings);
@@ -705,6 +721,30 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             selected_assets.push_back(asset);
         }
         wire["resources"]["assets"] = selected_assets;
+        if (wire["localization"].contains("audioLocales")) {
+            auto& locales = wire["localization"]["audioLocales"];
+            locales = Json::array();
+            for (const auto& locale : audio_locales)
+                if (retained_audio_locales.contains(locale.get<std::string>()))
+                    locales.push_back(locale);
+            // An explicit Source mapping alone does not make a voice-only locale selectable.
+            for (auto& asset : wire["resources"]["assets"])
+                if (asset.contains("localized")) {
+                    auto& mappings = asset["localized"];
+                    mappings.erase(
+                        std::remove_if(mappings.begin(), mappings.end(),
+                                       [&](const auto& mapping) {
+                                           const auto locale =
+                                               mapping.at("locale").template get<std::string>();
+                                           return std::ranges::find(audio_locales, Json(locale)) !=
+                                                      audio_locales.end() &&
+                                                  !retained_audio_locales.contains(locale);
+                                       }),
+                        mappings.end());
+                    if (mappings.empty())
+                        asset.erase("localized");
+                }
+        }
         Json prepared_locales = Json::array();
         for (const auto& locale : selected)
             for (const auto& definition : compiled_project.at("localization").at("locales"))

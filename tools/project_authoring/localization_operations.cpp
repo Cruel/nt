@@ -324,7 +324,25 @@ const std::set<std::string>& system_keys()
                                             "noveltea.licenses.engine_unavailable",
                                             "noveltea.licenses.invalid",
                                             "noveltea.licenses.scroll_up",
-                                            "noveltea.licenses.scroll_down"};
+                                            "noveltea.licenses.scroll_down",
+                                            "noveltea.settings.audio",
+                                            "noveltea.settings.volume_master",
+                                            "noveltea.settings.volume_music",
+                                            "noveltea.settings.volume_ambience",
+                                            "noveltea.settings.volume_voice",
+                                            "noveltea.settings.volume_sfx",
+                                            "noveltea.settings.playback",
+                                            "noveltea.settings.reveal_speed",
+                                            "noveltea.settings.instant",
+                                            "noveltea.settings.auto_delay",
+                                            "noveltea.settings.auto_wait_for_voice",
+                                            "noveltea.settings.skip_unseen",
+                                            "noveltea.settings.skip_after_choices",
+                                            "noveltea.settings.touch_gestures_enabled",
+                                            "noveltea.settings.on",
+                                            "noveltea.settings.off",
+                                            "noveltea.settings.voice_language",
+                                            "noveltea.settings.follow_text_language"};
     return keys;
 }
 
@@ -539,9 +557,26 @@ void validate_localization(const Json& model, const std::string& prefix,
                    "Source locale text is stored on Messages, not as target translations.");
     }
     validate_translation_contracts(model, prefix, errors);
+    std::set<std::string> audio_locales;
+    if (model.contains("audioLocales")) {
+        std::size_t index = 0;
+        for (const auto& value : model.at("audioLocales").array_range()) {
+            const auto locale = value.as<std::string>();
+            const auto path = prefix + "/audioLocales/" + std::to_string(index++);
+            if (!audio_locales.insert(locale).second || declared(locale))
+                report(errors, path, id,
+                       "Voice-only locale must be unique and separate from text locales.");
+            bool has_variant = false;
+            if (model.at("assets").contains(locale))
+                for (const auto& mapping : model.at("assets").at(locale).object_range())
+                    has_variant |= mapping.value().contains("asset");
+            if (!has_variant)
+                report(errors, path, id, "Voice-only locale requires a localized audio variant.");
+        }
+    }
     for (const auto& entry : model.at("assets").object_range()) {
         const auto locale = std::string(entry.key());
-        if (!declared(locale))
+        if (!declared(locale) && !audio_locales.contains(locale))
             report(errors, prefix + "/assets/" + token(locale), id,
                    "Localized Asset locale '" + locale + "' must be declared.");
         if (locale == source)

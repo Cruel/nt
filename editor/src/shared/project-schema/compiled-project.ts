@@ -3006,6 +3006,7 @@ export const compiledProjectWireSchema = strict({
   entrypoint: compiledEntrypointSchema,
   flowPrediction: flowPredictionIndexSchema.nullable().optional(),
   localization: strict({
+    audioLocales: z.array(z.string().check(z.trim(), z.minLength(1))).optional(),
     catalogs: z.array(localizationCatalogSchema),
     defaultLocale: z.string().check(z.trim(), z.minLength(1)),
     sourceLocale: z.string().check(z.trim(), z.minLength(1)),
@@ -3175,6 +3176,43 @@ export const compiledProjectWireSchema = strict({
       });
   });
   const propertyIdentities = new Set<string>();
+  const voiceLocales = new Set<string>();
+  const textLocales = new Set(project.localization.locales.map((locale) => locale.locale));
+  for (const [index, locale] of (project.localization.audioLocales ?? []).entries()) {
+    if (voiceLocales.has(locale) || textLocales.has(locale))
+      context.addIssue({
+        code: 'custom',
+        message: 'Voice-only locale must be unique and separate from text locales.',
+        path: ['localization', 'audioLocales', index],
+      });
+    voiceLocales.add(locale);
+  }
+  const realizedVoiceLocales = new Set<string>();
+  const assetKinds = new Map(project.resources.assets.map((asset) => [asset.id, asset.kind]));
+  project.resources.assets.forEach((asset, index) => {
+    for (const mapping of asset.localized ?? []) {
+      if (!voiceLocales.has(mapping.locale)) continue;
+      if (asset.kind !== 'audio')
+        context.addIssue({
+          code: 'custom',
+          message: 'Voice-only locales may only contain audio Asset realizations.',
+          path: ['resources', 'assets', index, 'localized'],
+        });
+      else if (
+        mapping.state === 'variant' &&
+        mapping.asset &&
+        assetKinds.get(mapping.asset.id) === 'audio'
+      )
+        realizedVoiceLocales.add(mapping.locale);
+    }
+  });
+  for (const [index, locale] of (project.localization.audioLocales ?? []).entries())
+    if (!realizedVoiceLocales.has(locale))
+      context.addIssue({
+        code: 'custom',
+        message: 'Voice-only locale requires a localized audio variant.',
+        path: ['localization', 'audioLocales', index],
+      });
   project.properties.forEach((property, index) => {
     const identity =
       property.scope === 'global' || !('owner' in property)

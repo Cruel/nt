@@ -251,11 +251,30 @@ ValidationResult validate_asset_localizations(const std::filesystem::path& proje
 {
     ValidationResult result{true, {}, {}};
     std::map<std::string, Json> effective;
+    std::set<std::string> audio_locales;
+    const auto collect_audio_locales = [&](const Json& localization) {
+        if (localization.contains("audioLocales"))
+            for (const auto& locale : localization.at("audioLocales").array_range())
+                audio_locales.insert(locale.as<std::string>());
+    };
     if (!working_localization_json.empty()) {
         const auto localization = Json::parse(working_localization_json);
+        collect_audio_locales(localization);
         for (const auto& entry : localization.at("assets").object_range())
             effective.emplace(std::string(entry.key()), entry.value());
     } else {
+        std::ifstream policy_stream(project_root / "i18n/project.yaml", std::ios::binary);
+        if (policy_stream) {
+            const std::string bytes{std::istreambuf_iterator<char>(policy_stream),
+                                    std::istreambuf_iterator<char>()};
+            const auto opened = open_yaml_source(bytes);
+            if (opened.accepted) {
+                const auto policy =
+                    validate_record("WorkspaceLocalizationPolicy", opened.source_json);
+                if (policy.accepted)
+                    collect_audio_locales(Json::parse(policy.effective_json));
+            }
+        }
         const auto directory = project_root / "i18n/assets";
         if (!std::filesystem::is_directory(directory))
             return result;
@@ -296,6 +315,11 @@ ValidationResult validate_asset_localizations(const std::filesystem::path& proje
             if (kind.empty()) {
                 add(result, path, "localization.asset.base-missing",
                     "Localized Asset base does not exist.");
+                continue;
+            }
+            if (audio_locales.contains(locale) && kind != "audio") {
+                add(result, path, "localization.asset.voice-only-kind",
+                    "Voice-only locales may only contain audio Asset realizations.");
                 continue;
             }
             if (kind != "image" && kind != "audio" && kind != "video") {

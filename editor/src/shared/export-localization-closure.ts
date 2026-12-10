@@ -181,6 +181,8 @@ export function applyExportLocalizationClosure(
   const fallbackAssetIds = new Set<string>();
   const selectedVariantIds = new Set<string>();
   const allVariantIds = new Set<string>();
+  const audioLocales = authoringProject.localization.audioLocales ?? [];
+  const retainedAudioLocales = new Set<string>();
   for (const targets of Object.values(authoringProject.localization.assets))
     for (const target of Object.values(targets))
       if (!('useSource' in target)) allVariantIds.add(target.asset.$ref.id);
@@ -193,17 +195,22 @@ export function applyExportLocalizationClosure(
       state: 'source' | 'variant';
       asset?: { kind: 'asset'; id: string };
     }> = [];
-    for (const locale of includedLocales) {
+    const assetLocales =
+      asset.kind === 'audio' ? [...includedLocales, ...audioLocales] : includedLocales;
+    for (const locale of assetLocales) {
+      const voiceOnly = audioLocales.includes(locale);
       const view = localizationAssetWorkflowView(authoringProject, locale, asset.id);
       if (!view) continue;
       if (locale === authoringProject.localization.sourceLocale) {
-        mappings.push({ locale, state: 'source' });
+        if (asset.kind === 'audio') fallbackAssetIds.add(asset.id);
+        else mappings.push({ locale, state: 'source' });
         continue;
       }
       const effective = effectiveLocalizationAssetTarget(authoringProject, locale, asset.id);
       if (effective.target && !('useSource' in effective.target)) {
         const variantId = effective.target.asset.$ref.id;
         selectedVariantIds.add(variantId);
+        if (voiceOnly) retainedAudioLocales.add(locale);
         mappings.push({ locale, state: 'variant', asset: { kind: 'asset', id: variantId } });
         if (view.freshness === 'outdated' && shouldWarnOutdated(policy.quality))
           diagnostics.push(
@@ -224,9 +231,9 @@ export function applyExportLocalizationClosure(
             ),
           );
       } else {
-        mappings.push({ locale, state: 'source' });
-        fallbackAssetIds.add(asset.id);
-        if (!effective.target)
+        if (asset.kind !== 'audio' || effective.target) mappings.push({ locale, state: 'source' });
+        if (!voiceOnly || effective.target) fallbackAssetIds.add(asset.id);
+        if (!effective.target && !voiceOnly)
           diagnostics.push(
             diagnostic(
               'localization.export.asset_missing',
@@ -266,8 +273,13 @@ export function applyExportLocalizationClosure(
   }
 
   const preparedAssets = compiledProject.resources.assets.map((asset) => {
-    const mappings = selectedMappings.get(asset.id);
-    if (!mappings) {
+    const mappings = selectedMappings
+      .get(asset.id)
+      ?.filter(
+        (mapping) =>
+          !audioLocales.includes(mapping.locale) || retainedAudioLocales.has(mapping.locale),
+      );
+    if (!mappings?.length) {
       const { localized: _localized, ...rest } = asset;
       return rest;
     }
@@ -328,6 +340,9 @@ export function applyExportLocalizationClosure(
         defaultLocale: policy.defaultLocale,
         locales: preparedLocales,
         catalogs: preparedCatalogs,
+        ...(authoringProject.localization.audioLocales
+          ? { audioLocales: audioLocales.filter((locale) => retainedAudioLocales.has(locale)) }
+          : {}),
       },
       resources: { ...compiledProject.resources, assets: preparedAssets },
     },

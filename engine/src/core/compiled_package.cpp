@@ -401,11 +401,17 @@ assemble_compiled_package(CompiledProject project, RuntimePackageManifest manife
             // packaged locale resolves this logical Asset to a different physical realization.
             const bool source_path_required =
                 manifest.kind != RuntimePackageKind::Runtime || asset.localized.empty() ||
-                std::ranges::any_of(
-                    project.localization().locales, [&](const compiled::LocaleDefinition& locale) {
-                        return locale.supported &&
-                               project.resolve_asset(asset.id, locale.locale) == &asset;
-                    });
+                std::ranges::any_of(project.localization().locales,
+                                    [&](const compiled::LocaleDefinition& locale) {
+                                        return locale.supported &&
+                                               project.resolve_asset(asset.id, locale.locale) ==
+                                                   &asset;
+                                    }) ||
+                (asset.kind == compiled::AssetKind::Audio &&
+                 std::ranges::any_of(
+                     project.localization().audio_locales, [&](const std::string& locale) {
+                         return project.find_asset_realization(asset.id, locale) == &asset;
+                     }));
             if (source_path_required && !declared.contains(path))
                 add_assembly_error(diagnostics, "runtime_package.missing_asset",
                                    "Gameplay asset '" + asset.id.text() +

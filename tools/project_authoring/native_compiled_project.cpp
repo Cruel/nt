@@ -309,6 +309,8 @@ Json localization(const Json& project, const NativeMessageProjection& messages)
                 {"defaultLocale", authored.at("defaultLocale")},
                 {"locales", Json::array()},
                 {"catalogs", Json::array()}};
+    if (authored.contains("audioLocales"))
+        result["audioLocales"] = authored.at("audioLocales");
     for (const auto& [locale, definition] : all_locales.items()) {
         const auto name = autonym(locale);
         Json font_stack = definition.contains("fontStack") && !definition.at("fontStack").is_null()

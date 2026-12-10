@@ -253,6 +253,7 @@ export function compileLocalization(
   return {
     sourceLocale: localization.sourceLocale,
     defaultLocale: localization.defaultLocale,
+    ...(localization.audioLocales ? { audioLocales: [...localization.audioLocales] } : {}),
     locales: sortedEntries(localization.locales).map(([locale, definition]) => ({
       locale,
       parentLocale: definition.parentLocale,

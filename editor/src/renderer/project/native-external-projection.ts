@@ -43,7 +43,13 @@ export function nativeExternalOwnerPath(owner: string): string {
 }
 
 const localizationFileRoots: Record<string, readonly string[]> = {
-  'i18n/project.yaml': ['sourceLocale', 'sourceLocaleLock', 'defaultLocale', 'locales'],
+  'i18n/project.yaml': [
+    'sourceLocale',
+    'sourceLocaleLock',
+    'defaultLocale',
+    'locales',
+    'audioLocales',
+  ],
   'i18n/messages.yaml': ['messages', 'structuredMessageIds'],
 };
 

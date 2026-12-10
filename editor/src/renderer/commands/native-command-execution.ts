@@ -43,7 +43,11 @@ export function nativeLocalizationTarget(
       relative: segments.length === 3 ? '/' : buildJsonPointer(segments.slice(3)),
     };
   }
-  if (['sourceLocale', 'sourceLocaleLock', 'defaultLocale', 'locales'].includes(field!))
+  if (
+    ['sourceLocale', 'sourceLocaleLock', 'defaultLocale', 'locales', 'audioLocales'].includes(
+      field!,
+    )
+  )
     return { owner: 'i18n/project.yaml', relative: buildJsonPointer(segments.slice(1)) };
   return null;
 }

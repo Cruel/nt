@@ -645,6 +645,17 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
             return false;
         }
     }
+    std::unordered_set<std::string> audio_locales;
+    for (const auto& locale : input.localization.audio_locales) {
+        if (locale.empty() || !audio_locales.insert(locale).second ||
+            std::ranges::any_of(input.localization.locales, [&](const auto& text_locale) {
+                return text_locale.locale == locale;
+            })) {
+            diagnostics = invalid_model("Voice-only locale declaration is invalid or duplicated");
+            return false;
+        }
+    }
+    std::unordered_set<std::string> realized_audio_locales;
     for (const auto& asset : input.assets) {
         const bool sampling_matches_kind = asset.kind == compiled::AssetKind::Image
                                                ? asset.sampling.has_value()
@@ -666,7 +677,9 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
                 input.localization.locales, [&](const compiled::LocaleDefinition& candidate) {
                     return candidate.locale == realization.locale;
                 });
-            if (realization.locale.empty() || !declared_locale ||
+            const bool audio_only = audio_locales.contains(realization.locale);
+            if (realization.locale.empty() ||
+                (!declared_locale && !(audio_only && asset.kind == compiled::AssetKind::Audio)) ||
                 !localized_locales.insert(realization.locale).second ||
                 !enum_at_most(realization.state,
                               compiled::LocalizedAssetRealizationState::Variant) ||
@@ -688,8 +701,14 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
                         invalid_model("Localized Asset variant is missing or incompatible");
                     return false;
                 }
+                if (audio_only)
+                    realized_audio_locales.insert(realization.locale);
             }
         }
+    }
+    if (realized_audio_locales != audio_locales) {
+        diagnostics = invalid_model("Voice-only locales require a localized audio variant");
+        return false;
     }
     const auto& cursor_settings = input.settings.cursors;
     const auto valid_cursor_target = [](const compiled::CursorTarget& target, bool allow_inherit) {

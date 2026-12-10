@@ -1850,7 +1850,10 @@ Engine::Impl::set_runtime_player_preference(const core::RuntimePlayerPreferenceC
     const auto& voice = settings.value().preferences().voice_locale;
     if (voice != current.preferences().voice_locale) {
         const auto& localization = game->package().project().localization();
-        if (voice && !std::ranges::any_of(localization.locales, [&](const auto& locale) {
+        if (voice &&
+            std::ranges::find(localization.audio_locales, *voice) ==
+                localization.audio_locales.end() &&
+            !std::ranges::any_of(localization.locales, [&](const auto& locale) {
                 return locale.supported && locale.locale == *voice;
             })) {
             return Result::failure({{.code = "runtime_shell.voice_locale_unsupported",
@@ -1886,10 +1889,31 @@ core::RuntimeShellViewState Engine::Impl::build_runtime_shell_view(
     const auto& running_game = *m_game_host.running_game();
     view.accessibility = running_game.package().project().settings().accessibility;
     view.locale.active_locale = std::string(running_game.runtime_locale());
-    for (const auto& locale : running_game.package().project().localization().locales) {
-        if (locale.supported)
+    const auto& project = running_game.package().project();
+    const auto& localization = project.localization();
+    const bool has_audio = std::ranges::any_of(project.assets(), [](const auto& asset) {
+        return asset.kind == core::compiled::AssetKind::Audio;
+    });
+    for (const auto& locale : localization.locales) {
+        if (locale.supported) {
             view.locale.available_locales.push_back(core::runtime_locale_option(locale));
+            const bool voice_capable =
+                has_audio &&
+                (locale.locale == localization.source_locale ||
+                 std::ranges::any_of(project.assets(), [&](const auto& asset) {
+                     return asset.kind == core::compiled::AssetKind::Audio &&
+                            project.find_asset_realization(asset.id, locale.locale) != nullptr;
+                 }));
+            if (voice_capable)
+                view.available_voice_locales.push_back(core::runtime_locale_option(locale));
+        }
     }
+    for (const auto& locale : localization.audio_locales)
+        view.available_voice_locales.push_back({.locale = locale,
+                                                .native_name = locale,
+                                                .display_name = locale,
+                                                .right_to_left = false,
+                                                .font_families = {}});
 
     const auto& publication = m_game_host.runtime_publication();
     if (publication) {
