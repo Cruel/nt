@@ -9,6 +9,30 @@
 namespace noveltea::core {
 namespace {
 
+const InputActionDefinition* find_action(std::span<const InputActionDefinition> catalog,
+                                         std::string_view id)
+{
+    const auto it = std::ranges::find(catalog, id, &InputActionDefinition::id);
+    return it == catalog.end() ? nullptr : &*it;
+}
+
+InputBindingOverride resolve_binding(const RuntimeUserSettings& settings,
+                                     const InputActionDefinition& definition)
+{
+    InputBindingOverride effective{
+        .keyboard = definition.defaults.keyboard.value_or(std::vector<DesktopInputBinding>{}),
+        .gamepad = definition.defaults.gamepad.value_or(std::vector<StageControllerKey>{}),
+    };
+    const auto it = settings.preferences().input_bindings.find(definition.id);
+    if (it != settings.preferences().input_bindings.end()) {
+        if (it->second.keyboard)
+            effective.keyboard = it->second.keyboard;
+        if (it->second.gamepad)
+            effective.gamepad = it->second.gamepad;
+    }
+    return effective;
+}
+
 enum class PolicyApplication {
     Clamp,
     Reject,
@@ -82,6 +106,113 @@ apply_accessibility(double ui_scale, double text_scale,
 }
 
 } // namespace
+
+InputActionCatalog builtin_input_actions()
+{
+    using K = StageControllerKey;
+    using C = InputActionContext;
+    const auto make = [](std::string id, C contexts, std::vector<DesktopInputBinding> keyboard,
+                         std::vector<K> gamepad, bool essential = false, bool allows_wheel = true) {
+        return InputActionDefinition{
+            .id = std::move(id),
+            .contexts = contexts,
+            .defaults = {.keyboard = std::move(keyboard), .gamepad = std::move(gamepad)},
+            .essential = essential,
+            .allows_wheel = allows_wheel,
+        };
+    };
+    return {
+        make("continue", C::VN, {K::Space, K::Enter}, {K::GamepadSouth}),
+        make("rollback", C::VN, {K::PageUp, DesktopWheelBinding::Up}, {K::GamepadL1}),
+        make("rollforward", C::VN, {K::PageDown, DesktopWheelBinding::Down}, {K::GamepadR1}),
+        make("auto_advance", C::VN, {K::A}, {}),
+        make("skip_hold", C::VN, {K::Ctrl}, {K::GamepadL2}, false, false),
+        make("skip_toggle", C::VN, {K::S}, {K::GamepadR2}),
+        make("hide_ui", C::VN, {K::H}, {K::GamepadNorth}),
+        make("text_log", C::VN, {K::L}, {K::GamepadWest}),
+        make("quick_save", C::VN, {K::F5}, {}),
+        make("quick_load", C::VN, {K::F9}, {}),
+        make("pause_menu", C::VN | C::Controller, {K::Escape}, {K::GamepadStart, K::GamepadEast},
+             true, false),
+        make("cancel", C::Shell | C::Modal, {K::Escape}, {K::GamepadEast}, true, false),
+        make("ui_up", C::Shell, {K::Up}, {K::GamepadDpadUp}),
+        make("ui_down", C::Shell, {K::Down}, {K::GamepadDpadDown}),
+        make("ui_left", C::Shell, {K::Left}, {K::GamepadDpadLeft}),
+        make("ui_right", C::Shell, {K::Right}, {K::GamepadDpadRight}),
+        make("ui_confirm", C::Shell, {K::Enter}, {K::GamepadSouth}, true, false),
+    };
+}
+
+InputBindingOverride effective_input_binding(const RuntimeUserSettings& settings,
+                                             std::span<const InputActionDefinition> catalog,
+                                             std::string_view action)
+{
+    const auto* definition = find_action(catalog, action);
+    return definition ? resolve_binding(settings, *definition) : InputBindingOverride{};
+}
+
+Result<RuntimeUserSettings, Diagnostics>
+rebind_input_action(const RuntimeUserSettings& settings,
+                    std::span<const InputActionDefinition> catalog, std::string_view action,
+                    InputBindingOverride replacement)
+{
+    const auto fail = [](std::string_view id, std::string message) {
+        return Result<RuntimeUserSettings, Diagnostics>::failure(
+            {{.code = "input_action.invalid_binding",
+              .message = std::move(message),
+              .json_pointer = "/inputBindings/" + std::string(id)}});
+    };
+    const auto* definition = find_action(catalog, action);
+    if (!definition)
+        return fail(action, "Unknown Input Action.");
+    auto preferences = settings.preferences();
+    preferences.input_bindings[definition->id] = std::move(replacement);
+    auto candidate = settings.with_preferences(preferences);
+    if (!candidate)
+        return candidate;
+    const auto assigned = resolve_binding(candidate.value(), *definition);
+    if (!definition->allows_wheel &&
+        std::ranges::any_of(*assigned.keyboard, [](const DesktopInputBinding& token) {
+            return std::holds_alternative<DesktopWheelBinding>(token);
+        }))
+        return fail(action, "This Input Action requires a key or gamepad button.");
+
+    const auto displace = [](auto& tokens, const auto& assigned_tokens, auto& override_tokens) {
+        const auto removed = std::erase_if(*tokens, [&](const auto& token) {
+            return std::ranges::find(*assigned_tokens, token) != assigned_tokens->end();
+        });
+        if (removed)
+            override_tokens = std::move(tokens);
+    };
+    for (const auto& other : catalog) {
+        if (other.id == action ||
+            !input_action_contexts_overlap(definition->contexts, other.contexts))
+            continue;
+        auto binding = resolve_binding(settings, other);
+        auto& override = preferences.input_bindings[other.id];
+        displace(binding.keyboard, assigned.keyboard, override.keyboard);
+        displace(binding.gamepad, assigned.gamepad, override.gamepad);
+    }
+    candidate = settings.with_preferences(std::move(preferences));
+    if (!candidate)
+        return candidate;
+    for (const auto& essential : catalog) {
+        if (!essential.essential)
+            continue;
+        const auto binding = resolve_binding(candidate.value(), essential);
+        if (binding.keyboard->empty() || binding.gamepad->empty())
+            return fail(essential.id,
+                        "Essential Input Actions must retain a binding on each device.");
+    }
+    return candidate;
+}
+
+RuntimeUserSettings reset_input_actions(const RuntimeUserSettings& settings)
+{
+    auto preferences = settings.preferences();
+    preferences.input_bindings.clear();
+    return settings.with_preferences(std::move(preferences)).value();
+}
 
 RuntimeUserSettings RuntimeUserSettings::defaults() noexcept
 {
@@ -168,7 +299,8 @@ RuntimeUserSettings::with_preferences(RuntimePlayerPreferences preferences) cons
         return fail("voiceLocale", "Voice locale must not be empty.");
     const auto valid_keyboard = [](const DesktopInputBinding& token) {
         if (const auto* key = std::get_if<StageControllerKey>(&token))
-            return *key > StageControllerKey::Unknown && *key < StageControllerKey::GamepadSouth;
+            return *key > StageControllerKey::Unknown && *key < StageControllerKey::GamepadSouth &&
+                   *key != StageControllerKey::F10;
         const auto wheel = std::get<DesktopWheelBinding>(token);
         return wheel == DesktopWheelBinding::Up || wheel == DesktopWheelBinding::Down;
     };

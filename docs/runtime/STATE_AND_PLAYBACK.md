@@ -301,6 +301,16 @@ both device fields. Reconciliation discards overrides for action IDs no longer a
 newly declared IDs inheriting defaults. Loading clamps scales against the accessibility policy on
 the validated loaded compiled project, while disabled settings resolve to `1.0`. Accessibility
 reconfiguration preserves the other user preferences.
+
+The domain Input Action catalog defines engine defaults and overlapping VN, Shell, Controller and
+modal input contexts. A rebind replaces one action's device overrides atomically and removes only
+the assigned tokens from other actions in overlapping contexts, including inherited defaults.
+Nonconflicting tokens and other device slots remain intact. Resetting an action inherits its
+defaults and applies the same displacement rule; reset-all clears the override map. Controller
+actions can share tokens with VN-only actions. Cancel, Pause Menu and UI Confirm must retain a
+keyboard key and a gamepad button; conflicts that would empty either device are rejected without
+changing settings. Wheel bindings are unavailable to essential actions, held Skip, and custom
+Controller actions; F10 is reserved for Devtools and cannot be persisted as an override.
 Project admission synchronizes the settings text locale with the negotiated startup locale
 and drops an explicit Voice locale no longer present in the package. A rejected Project
 replacement restores the previous settings together with the previous running game.

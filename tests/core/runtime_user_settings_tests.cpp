@@ -228,6 +228,60 @@ TEST_CASE("runtime user settings reconcile action IDs and normalize inheritance"
           nlohmann::json::parse(R"({"rollback":{"keyboard":["wheel_up"],"gamepad":null}})"));
 }
 
+TEST_CASE("input action rebinding removes only conflicting tokens in overlapping contexts")
+{
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    const auto changed = rebind_input_action(
+        defaults, catalog, "auto_advance",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::PageUp}});
+    REQUIRE(changed);
+    const auto rollback = effective_input_binding(changed.value(), catalog, "rollback");
+    REQUIRE(rollback.keyboard);
+    CHECK(*rollback.keyboard == std::vector<DesktopInputBinding>{DesktopWheelBinding::Up});
+    CHECK(*rollback.gamepad == std::vector<StageControllerKey>{StageControllerKey::GamepadL1});
+    const auto restored = rebind_input_action(changed.value(), catalog, "rollback", {});
+    REQUIRE(restored);
+    CHECK(effective_input_binding(restored.value(), catalog, "auto_advance").keyboard->empty());
+    CHECK(effective_input_binding(restored.value(), catalog, "rollback") ==
+          effective_input_binding(defaults, catalog, "rollback"));
+    CHECK(reset_input_actions(restored.value()).preferences().input_bindings.empty());
+}
+
+TEST_CASE("input action rebinding protects DevTools and essential navigation atomically")
+{
+    const auto catalog = builtin_input_actions();
+    const auto defaults = RuntimeUserSettings::defaults();
+    CHECK_FALSE(rebind_input_action(
+        defaults, catalog, "continue",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::F10}}));
+    CHECK_FALSE(rebind_input_action(defaults, catalog, "cancel",
+                                    {.gamepad = std::vector<StageControllerKey>{}}));
+    CHECK_FALSE(rebind_input_action(
+        defaults, catalog, "ui_up",
+        {.gamepad = std::vector<StageControllerKey>{StageControllerKey::GamepadEast}}));
+    CHECK_FALSE(rebind_input_action(defaults, catalog, "unknown", {}));
+    CHECK(defaults.preferences().input_bindings.empty());
+}
+
+TEST_CASE("Stage Controller custom actions can share VN-only bindings")
+{
+    auto catalog = builtin_input_actions();
+    catalog.push_back({.id = "move",
+                       .contexts = InputActionContext::Controller | InputActionContext::Modal,
+                       .defaults = {.keyboard = std::vector<DesktopInputBinding>{},
+                                    .gamepad = std::vector<StageControllerKey>{}}});
+    const auto changed = rebind_input_action(
+        RuntimeUserSettings::defaults(), catalog, "move",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::Space}});
+    REQUIRE(changed);
+    CHECK(effective_input_binding(changed.value(), catalog, "continue").keyboard ==
+          effective_input_binding(RuntimeUserSettings::defaults(), catalog, "continue").keyboard);
+    CHECK_FALSE(rebind_input_action(
+        changed.value(), catalog, "move",
+        {.keyboard = std::vector<DesktopInputBinding>{DesktopWheelBinding::Up}}));
+}
+
 TEST_CASE("runtime user settings reject invalid player preference wire values")
 {
     for (const auto& binding :

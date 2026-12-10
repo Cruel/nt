@@ -309,6 +309,45 @@ TEST_CASE("player profile accepted state survives a failed flush and blocks swit
     CHECK(profiles.state() == PlayerProfileState::defaults(declarations));
 }
 
+TEST_CASE("player profile copies and restarts displaced input action bindings", "[profile]")
+{
+    MemoryPlayerProfileStorage storage;
+    Diagnostics recovery;
+    const auto catalog = builtin_input_actions();
+    std::vector<std::string> admitted;
+    for (const auto& action : catalog)
+        admitted.push_back(action.id);
+    const auto original = id<PlayerProfileId>("default");
+    const auto copied = id<PlayerProfileId>("copy");
+    const auto fresh = id<PlayerProfileId>("fresh");
+    const auto changed = rebind_input_action(
+        RuntimeUserSettings::defaults(), catalog, "auto_advance",
+        {.keyboard = std::vector<DesktopInputBinding>{StageControllerKey::PageUp}});
+    REQUIRE(changed);
+    {
+        auto opened = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
+                                                    "en", admitted);
+        REQUIRE(opened);
+        auto& profiles = opened.value();
+        REQUIRE(profiles.save_settings(changed.value()));
+        REQUIRE(profiles.create_profile(copied, "Copy", original));
+        REQUIRE(profiles.create_profile(fresh, "Fresh"));
+        REQUIRE(profiles.activate_profile(copied, recovery));
+        CHECK(profiles.settings() == changed.value());
+    }
+    auto restarted = PlayerProfileRepository::open(storage, declarations, accessibility, recovery,
+                                                   "en", admitted);
+    REQUIRE(restarted);
+    CHECK(restarted.value().registry().active == copied);
+    CHECK(restarted.value().settings() == changed.value());
+    CHECK(effective_input_binding(restarted.value().settings(), catalog, "rollback").keyboard ==
+          std::vector<DesktopInputBinding>{DesktopWheelBinding::Up});
+    REQUIRE(restarted.value().activate_profile(fresh, recovery));
+    CHECK(restarted.value().settings().preferences().input_bindings.empty());
+    REQUIRE(restarted.value().activate_profile(original, recovery));
+    CHECK(restarted.value().settings() == changed.value());
+}
+
 TEST_CASE("player profile switch and deletion retain old state when preparation or registry "
           "publication fails",
           "[profile]")

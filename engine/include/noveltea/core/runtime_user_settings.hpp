@@ -2,8 +2,8 @@
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/result.hpp"
-#include "noveltea/core/stage_controller_input.hpp"
 
 #include <cstdint>
 #include <map>
@@ -29,21 +29,6 @@ struct InstantTextReveal {
 };
 
 using TextRevealSpeed = std::variant<double, InstantTextReveal>;
-
-enum class DesktopWheelBinding {
-    Up,
-    Down
-};
-using DesktopInputBinding = std::variant<StageControllerKey, DesktopWheelBinding>;
-
-struct InputBindingOverride {
-    // nullopt inherits the device default; an empty vector explicitly unbinds it.
-    std::optional<std::vector<DesktopInputBinding>> keyboard;
-    std::optional<std::vector<StageControllerKey>> gamepad;
-    bool operator==(const InputBindingOverride&) const = default;
-};
-
-using InputBindingOverrides = std::map<std::string, InputBindingOverride>;
 
 struct RuntimePlayerPreferences {
     RuntimeAudioVolumes volumes;
@@ -148,5 +133,19 @@ private:
     double m_text_scale;
     RuntimePlayerPreferences m_preferences;
 };
+
+// Effective bindings always contain both device lists for an admitted action.
+[[nodiscard]] InputBindingOverride
+effective_input_binding(const RuntimeUserSettings& settings,
+                        std::span<const InputActionDefinition> catalog, std::string_view action);
+
+// Replacing the complete override is atomic, including displacement of overlapping bindings.
+// An inherited device restores its default tokens and can displace other actions too.
+[[nodiscard]] Result<RuntimeUserSettings, Diagnostics>
+rebind_input_action(const RuntimeUserSettings& settings,
+                    std::span<const InputActionDefinition> catalog, std::string_view action,
+                    InputBindingOverride replacement);
+
+[[nodiscard]] RuntimeUserSettings reset_input_actions(const RuntimeUserSettings& settings);
 
 } // namespace noveltea::core
