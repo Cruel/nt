@@ -236,15 +236,13 @@ it('admits a Canvas2D demonstration and retires local bounds gestures through a 
   await vi.waitFor(() => expect(h.transport.applyFocusedEditorDocument).toHaveBeenCalledTimes(2));
   const [document, , retired] = h.transport.applyFocusedEditorDocument.mock.calls[1]!;
   expect(retired).toEqual(['resize']);
-  expect(document.data).toMatchObject({
-    stages: [
-      {
-        nodes: expect.arrayContaining([
-          { id: 'box', transform: { position: [960, 540, 0] }, bounds },
-        ]),
-      },
-    ],
+  const stage = (document.data as { stages: { nodes: { id: string }[] }[] }).stages[0]!;
+  expect(stage.nodes.find((node) => node.id === 'box')).toMatchObject({
+    id: 'box',
+    transform: { position: [960, 540, 0] },
+    bounds,
   });
+  expect(stage.nodes.map((node) => node.id)).toEqual(['camera', 'box', 'other']);
   await vi.waitFor(() => expect(h.scene.snapshot().revision).toBe(document.revision));
   h.scene.dispose();
 });

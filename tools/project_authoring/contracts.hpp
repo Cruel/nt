@@ -31,6 +31,9 @@ ValidationResult validate_record(std::string_view contract, std::string_view sou
 // Scoped disk callers admit Project identity without unrelated manifest domains.
 ValidationResult validate_workspace_project_identity(std::string_view source_json);
 ValidationResult validate_workspace_export_settings(std::string_view source_json);
+// Whether a top-level physical manifest field is admitted by the generated
+// source schema, even when omitted from both sparse and effective JSON.
+bool workspace_manifest_has_field(std::string_view field);
 std::string structural_reference_rules_json();
 // Room-only sparse YAML source adapter for the parallel #477 session. Performs
 // source-to-effective projection before the generated structural/semantic validator.

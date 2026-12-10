@@ -7521,16 +7521,11 @@ ProjectSession::patch(std::uint64_t revision, const std::vector<RoomPatch>& patc
                     manifest = source_->clone();
                 }
                 const auto manifest_snapshot = manifest->snapshot();
-                // A sparse manifest can omit an optional top-level field
-                // (notably entrypoint), although the effective Project schema
-                // admits that field. Accept edits to such implicit fields but
-                // continue rejecting unknown top-level owners.
-                const bool source_field =
-                    Json::parse(manifest_snapshot.source_json).contains(family);
-                const bool inferred_field =
-                    manifest_snapshot.valid && !manifest_snapshot.normalized_json.empty() &&
-                    Json::parse(manifest_snapshot.normalized_json).contains(family);
-                if (!source_field && !inferred_field)
+                // Optional fields without defaults (e.g. sessionStages) can
+                // be absent from both source and normalized JSON. Consult
+                // the generated physical manifest schema, not field presence.
+                if (!workspace_manifest_has_field(family) &&
+                    !Json::parse(manifest_snapshot.source_json).contains(family))
                     throw std::runtime_error("Unsupported native working Project owner.");
                 if (exact_source_revision(read_bytes(manifest->source_path())) !=
                     manifest->snapshot().disk_source_revision)

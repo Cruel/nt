@@ -21,6 +21,10 @@ function harness(previewMode = 'stage') {
     if (name.endsWith('_update') || name.endsWith('_release')) return '{"position":[30,40,0]}';
     return undefined;
   });
+  // Native camera thumbnails only consume input inside their own surface.
+  // Ordinary gesture stubs must not accidentally claim every click by
+  // returning a generic success code for this independent export.
+  const cameraPreviewInput = vi.fn<(...args: unknown[]) => number>(() => 0);
   const capture = new Set<number>();
   const canvas = {
     focus: vi.fn(),
@@ -35,7 +39,12 @@ function harness(previewMode = 'stage') {
   >();
   const context = vm.createContext({
     send,
-    Module: { ccall },
+    Module: {
+      ccall: (name: string, ...args: unknown[]) =>
+        name === 'noveltea_viewport_camera_preview_input'
+          ? cameraPreviewInput(...args)
+          : ccall(name, ...args),
+    },
     runtimeReady: true,
     nativeExportAvailable: () => true,
     protocolVersion: 1,
@@ -118,6 +127,7 @@ function harness(previewMode = 'stage') {
     api,
     send,
     ccall,
+    cameraPreviewInput,
     capture,
     event,
     configure,
@@ -978,5 +988,22 @@ describe('Stage viewport widget gesture transport', () => {
     h.api.stagePointerUp({ ...h.event(), button: 1 });
     expect(h.ccall.mock.calls.some(([name]) => name.endsWith('_camera'))).toBe(true);
     expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('lets a native camera thumbnail own its gesture instead of editing the Stage', () => {
+    const h = harness();
+    h.configure();
+    h.cameraPreviewInput.mockReturnValue(1);
+    h.api.stagePointerDown(h.event());
+    h.api.stagePointerMove({ ...h.event(), clientX: 60 });
+    h.api.stagePointerUp({ ...h.event(), clientX: 60 });
+    expect(h.cameraPreviewInput.mock.calls.map((call) => (call[2] as unknown[])[0])).toEqual([
+      'down',
+      'move',
+      'up',
+    ]);
+    expect(h.ccall.mock.calls.some(([name]) => name.endsWith('_begin'))).toBe(false);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.capture.size).toBe(0);
   });
 });

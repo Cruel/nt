@@ -1371,6 +1371,13 @@ ValidationResult validate_workspace_project_identity(std::string_view source_jso
     return validate_workspace_domain("project", source_json);
 }
 
+bool workspace_manifest_has_field(std::string_view field)
+{
+    const auto& contracts = shared_contracts();
+    const auto root = contracts.document.at("roots").at("WorkspaceManifest").as<std::string>();
+    return contracts.node(root).at("children").contains(field);
+}
+
 std::string structural_reference_rules_json()
 {
     const auto& contracts = shared_contracts();
