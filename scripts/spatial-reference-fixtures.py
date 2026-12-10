@@ -22,9 +22,9 @@ COLORS = {
 }
 
 POINTERS = {
-    "f": [(30, "move", 1120, 90), (31, "down", 1120, 90), (32, "up", 1120, 90),
+    "f": [(30, "move", 1132, 90), (31, "down", 1132, 90), (32, "up", 1132, 90),
           (40, "move", 970, 15), (41, "down", 970, 15), (42, "up", 970, 15),
-          (80, "move", 640, 360), (81, "down", 640, 360), (82, "up", 640, 360)],
+          (135, "move", 640, 360), (136, "down", 640, 360), (137, "up", 640, 360)],
     "e-leases": [(50, "down", 80, 500), (51, "up", 80, 500)],
     "e-click-replay": [(45, "move", 1270, 360), (81, "down", 931, 300),
                        (82, "up", 931, 300), (115, "move", 0, 360)],
@@ -121,10 +121,10 @@ E_VARIANTS = ("e", "e-navigate", "e-mask-gap", "e-transitions", "e-continuity", 
               "e-rollback", "e-scenes", "e-track-pause", "e-picking", "e-cast",
               "e-click-replay", "e-hover", "e-leases", "e-relocation-aspects", "e-wipe-pixels")
 ACTIONS = {
-    "f": [(20, "observe-stages"), (50, "save"), (55, "navigate:gallery"),
-          (60, "observe-stages"), (63, "navigate:hall"),
-          (68, "inspect-feature:hall:start-activity"), (75, "observe-stages"),
-          (95, "continue"), (105, "observe-stages"), (110, "save-slot:2")],
+    "f": [(10, "continue"), (20, "observe-stages"), (50, "save"), (55, "navigate:gallery"),
+          (65, "continue"), (75, "observe-stages"), (80, "navigate:hall"),
+          (90, "continue"), (100, "inspect-feature:hall:start-activity"),
+          (130, "observe-stages"), (155, "observe-stages"), (170, "save-slot:2")],
     "e-wipe-pixels": [(5, "navigate:kitchen"), (15, "continue"), (25, "navigate:wipe"),
                       (29, "observe-resources"), (47, "observe-resources"),
                       (64, "observe-resources"), (95, "continue"), (99, "observe")],
@@ -238,6 +238,7 @@ ACTIONS = {
     "c-signals-right": [(108, "observe")],
 }
 CAPTURE_FRAMES = {
+    "f": (180,),
     "e-wipe-pixels": (22, 30, 48, 65, 100),
     "e-leases": (190,),
     "e-click-replay": (79, 160),

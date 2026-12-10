@@ -537,6 +537,10 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             // The synthetic entrypoint satisfies the compiled Project shape
             // but is never executed by the detached worker.
             presentation_project["entrypoint"] = {{"kind", "room"}, {"id", options.id}};
+            // The detached Room worker projects only the selected Room's
+            // authored Stage stack; it never starts a gameplay Session.
+            // Session mounts are not part of the focused resource closure.
+            presentation_project.erase("sessionStages");
             presentation_project["settings"]["titleScreen"]["titleImage"] = nullptr;
             presentation_project["settings"]["inventory"]["defaultLayout"] = nullptr;
             presentation_project["settings"]["interaction"]["defaultVerbMenuLayout"] = nullptr;
