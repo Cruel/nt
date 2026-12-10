@@ -112,8 +112,44 @@ Use the matched-host command from #756, including `--workload all --frames 300 -
 
 Controller counters are cumulative Engine-lifetime diagnostics: host callback dispatch attempts (including a missing-method probe) and successfully admitted transient nodes, including expanded subtrees. They cannot reset when a controller is unmounted or a session is replaced. Zero is therefore evidence of no controller dispatch or admitted transient work, not an estimate based on authored definitions. A missing counter or incomplete diagnostic sample set fails the gate.
 
-Matched timing/counter tables are pending a clean revision run; no measured Phase 4 result is claimed.
+### Maintainer-requested minimal verification pass
+
+At source revision `8e3519b0c26ae1ef733f1d6f738e4ee0bf5dfe9f`, the maintainer requested minimal checks rather than the lengthy native suites. Reused the passing functional, Editor, Web, policy and Feature Lab evidence above, and reran the already-built focused host tests (10/10, 1155 assertions), domain vocabulary test (65 assertions), native Save Contract test (14 assertions), benchmark runner tests and Python comparator tests (10/10). No additional broad native test suite was run. No production source changed in this pass.
+
+The previous historical raw reports and binaries were removed during disk-space recovery. Instead of rebuilding the historical toolchain, ran the following deliberately reduced performance smoke test with the existing production CLI (the Debug CLI lacks the pinned FFmpeg distribution):
+
+```sh
+xvfb-run -a python3 scripts/spatial-2d-baseline.py \
+  --cli build/cli/linux/noveltea \
+  --benchmark build/linux-debug/apps/benchmark/noveltea-benchmark-app \
+  --revision 731c09b446a1307725749c9626e7479cb7ce5c02 \
+  --workload all --frames 30 --repeats 1 \
+  --output build/reports/spatial-756-local/final-short-benchmark-production
+```
+
+All six reports completed. Host `cluster0.lawdeep.com`, Linux 6.1.0-35-amd64 x86_64, X11/OpenGL 4.3, GNU 12.2.0 Debug, benchmark DevTools false, tracked source dirty true (unrelated roadmap changes). Benchmark binary SHA-256 `99d1ce875dcb1e685e9b42d344902710cc4a42e4a284431ff179e7dec8f4f4e5`; production CLI SHA-256 `42013304011800eeb650a3d35173c78ddaecd0a419646a43e9a85a7adb77537f`. The static, active and motion package SHA-256 values match the previously certified Phase 3 candidate exactly. The benchmark's engine source is unchanged between its recorded revision and the current implementation revision.
+
+| Diagnostic maximum (30 snapshots each) | Static | Active | Motion |
+| --- | ---: | ---: | ---: |
+| Spatial passes | 4 | 4 | 4 |
+| Spatial depth allocations | 0 | 0 | 0 |
+| Spatial color allocations | 1 | 1 | 1 |
+| Unchanged structure rebuilds | 0 | 0 | 0 |
+| Unchanged batch rebuilds | 0 | 0 | 34 (animated batches) |
+| Controller callbacks invoked | 0 | 0 | 0 |
+| Controller transient nodes allocated | 0 | 0 | 0 |
+| Minimum merged quads | 0 | 0 | 63 |
+
+All sampled deterministic counter limits passed, including the explicit motion-batch exception. Timing observations (milliseconds; historical values from the Phase 3 ledger, not a fresh matched run):
+
+| Workload | Historical median p50 / p95 | Smoke p50 / p95 |
+| --- | ---: | ---: |
+| Static | 59.544 / 93.485 | 93.285 / 172.666 |
+| Active | 60.580 / 94.287 | 89.465 / 94.061 |
+| Motion | Not a timing gate | 22.217 / 29.571 |
+
+The smoke timings warrant caution: static p50/p95 and active p50 exceed the nominal historical tolerances. A single short, non-clean run with no fresh historical leg cannot establish or rule out a regression. No matched timing pass is claimed, and the formal thresholds remain unchanged. The complete matched-host check is deferred, not passed. No full lengthy suites were started during this pass.
 
 ## Remaining certification matrix
 
-All six invariance axes (Save/Load, Rollback, Neutral scrub/render, Skip, Replay, Pause clocks) need named passing witnesses at the final clean revision. The integration lanes in #756 remain mandatory: native quick/policy/link-closure, sealed CLI and Fixture F playback/package/readback, 100% Feature Lab, Editor check/test, Web preview, and matched performance. Feature Lab has not been changed or re-run in this slice. Do not mark the ADR or roadmap certified until the ledger contains actual passing evidence.
+All six invariance axes have functional witnesses above; the dedicated native illegal persisted Activity-blocker and finite-operation Skip test executions were not repeated after the build directory was cleared. The full native build/quick lane, exact clean-revision consolidation and fresh matched-host timing remain unverified. The maintainer's request to omit lengthy suites is recorded; the separate matched performance acceptance criterion is not silently waived. Feature Lab remains unchanged; prior 43/43 passing evidence is retained. ADR 0010 remains proposed and #756 remains the owner of the outstanding certification unless the maintainer explicitly reconciles that gate. Do not present the scoped smoke test as full V2 certification.
