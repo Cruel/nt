@@ -262,8 +262,20 @@ public:
     [[nodiscard]] core::TypedSaveSlotStore& save_slots() noexcept { return *m_save_slots; }
     void bind_save_slots(core::TypedSaveSlotStore& save_slots) noexcept
     {
-        m_save_slots = &save_slots;
+        m_fallback_save_slots = &save_slots;
+        if (!m_profile_repository)
+            m_save_slots = &save_slots;
     }
+    void bind_profile_storage(core::PlayerProfileStorage* storage) noexcept
+    {
+        m_profile_storage = storage;
+    }
+    [[nodiscard]] const core::PlayerProfileRepository* profile_repository() const noexcept
+    {
+        return m_profile_repository.get();
+    }
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    persist_runtime_user_settings(const core::RuntimeUserSettings& settings);
 
     [[nodiscard]] const std::optional<runtime::RuntimePublication>&
     runtime_publication() const noexcept
@@ -386,6 +398,10 @@ private:
 
     Dependencies m_dependencies;
     core::TypedSaveSlotStore* m_save_slots = nullptr;
+    core::TypedSaveSlotStore* m_fallback_save_slots = nullptr;
+    core::PlayerProfileStorage* m_profile_storage = nullptr;
+    // Repository lifetime encloses all sessions borrowing it.
+    std::unique_ptr<core::PlayerProfileRepository> m_profile_repository;
 
     // Declaration order is intentional: the copied asset lookup outlives the audio adapter, and
     // the audio adapter outlives the presentation bridge that borrows it.

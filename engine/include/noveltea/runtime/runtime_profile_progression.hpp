@@ -8,11 +8,11 @@ namespace noveltea::runtime {
 // An explicit initial snapshot without a repository is an isolated execution.
 struct RuntimeProfileContext {
     core::PlayerProfileRepository* repository = nullptr;
-    std::optional<core::PlayerProfileState> initial_state;
+    std::optional<core::PlayerProfileState> initial_state = std::nullopt;
     bool defer_publication = false;
-    std::optional<core::ProfileGeneration> generation;
-    std::optional<core::PlayerProfileState> recording_initial;
-    std::optional<core::PlayerProfileState> live_before_replay;
+    std::optional<core::ProfileGeneration> generation = std::nullopt;
+    std::optional<core::PlayerProfileState> recording_initial = std::nullopt;
+    std::optional<core::PlayerProfileState> live_before_replay = std::nullopt;
 };
 
 // Profile progression is deliberately outside SessionState and its checkpoint codec.

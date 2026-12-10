@@ -36,10 +36,11 @@ resolve_running_game_package_source(std::shared_ptr<assets::ZipAssetSource> pack
 [[nodiscard]] core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptCertificationPort& script_certifier,
                   ScriptInvocationPort& scripts, PresentationRuntimePort& presentation,
-                  core::TypedSaveSlotStore& saves);
+                  core::TypedSaveSlotStore& saves, RuntimeProfileContext profile = {});
 
 [[nodiscard]] core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>
 load_running_game(RunningGameLoadInput input, ScriptRuntimePort& scripts,
-                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves);
+                  PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                  RuntimeProfileContext profile = {});
 
 } // namespace noveltea::runtime

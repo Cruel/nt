@@ -314,6 +314,11 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
                                            const core::LatestSaveCheckpoint& checkpoint,
                                            core::CheckpointWriteSource source)
 {
+    if (m_candidate_writes_deferred)
+        return core::CheckpointSaveFailed{
+            slot, core::CheckpointSaveFailureStage::InvalidRequest,
+            checkpoint_error("checkpoint.candidate_not_admitted",
+                             "A speculative runtime cannot write a profile save slot.")};
     auto written = m_saves.write_checkpoint(
         slot, core::TypedSaveSlotCheckpoint{checkpoint.encoded_save, checkpoint.metadata,
                                             checkpoint.thumbnail});
@@ -327,7 +332,7 @@ RuntimeCheckpointService::write_checkpoint(core::TypedSaveSlotId slot,
 
 void RuntimeCheckpointService::fulfill_deferred_autosave()
 {
-    if (!m_deferred_autosave_target)
+    if (m_candidate_writes_deferred || !m_deferred_autosave_target)
         return;
     auto outcome = write_checkpoint(core::TypedSaveSlotId::autosave(), *m_deferred_autosave_target,
                                     core::CheckpointWriteSource::RetainedCheckpoint);
@@ -336,6 +341,21 @@ void RuntimeCheckpointService::fulfill_deferred_autosave()
     if (succeeded) {
         m_pending_deferred_autosave.reset();
         m_deferred_autosave_target.reset();
+    }
+}
+
+void RuntimeCheckpointService::settle_candidate_writes(bool admitted)
+{
+    if (!m_candidate_writes_deferred)
+        return;
+    m_candidate_writes_deferred = false;
+    if (admitted) {
+        fulfill_deferred_autosave();
+    } else {
+        m_pending_deferred_autosave.reset();
+        m_deferred_autosave_target.reset();
+        m_pending_thumbnail_captures.clear();
+        m_written_slots.clear();
     }
 }
 

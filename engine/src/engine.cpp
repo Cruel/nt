@@ -1332,9 +1332,13 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_renderer.resize(m_presentation);
         m_runtime_ui.resize(m_presentation);
         const auto current_settings = m_game_host.runtime_user_settings();
-        auto effective_settings = core::RuntimeUserSettings::load(current_settings.ui_scale(),
-                                                                  current_settings.text_scale(),
-                                                                  project.settings().accessibility);
+        auto effective_settings =
+            m_game_host.profile_repository()
+                ? core::Result<core::RuntimeUserSettings, core::Diagnostics>::success(
+                      current_settings)
+                : core::RuntimeUserSettings::load(current_settings.ui_scale(),
+                                                  current_settings.text_scale(),
+                                                  project.settings().accessibility);
         if (!effective_settings) {
             for (const auto& diagnostic : effective_settings.error())
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-settings] %s: %s",
@@ -1343,6 +1347,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
             auto reconfigured =
                 m_runtime_ui.reconfigure_user_settings(*effective_settings.value_if());
             if (!reconfigured) {
+                if (m_game_host.profile_repository())
+                    return reconfigured;
                 for (const auto& diagnostic : reconfigured.error())
                     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[runtime-settings] %s: %s",
                                  diagnostic.code.c_str(), diagnostic.message.c_str());
@@ -1766,10 +1772,13 @@ core::Result<void, core::Diagnostics> Engine::Impl::set_runtime_ui_scale(double 
         scale, running_game->package().project().settings().accessibility);
     if (!settings)
         return core::Result<void, core::Diagnostics>::failure(std::move(settings).error());
-    auto reconfigured = m_runtime_ui.reconfigure_user_settings(*settings.value_if());
-    if (!reconfigured)
-        return reconfigured;
-    m_game_host.set_runtime_user_settings(*settings.value_if());
+    auto prepared = m_runtime_ui.prepare_environment(m_presentation, *settings.value_if());
+    if (!prepared)
+        return core::Result<void, core::Diagnostics>::failure(std::move(prepared).error());
+    auto persisted = m_game_host.persist_runtime_user_settings(*settings.value_if());
+    if (!persisted)
+        return persisted;
+    m_runtime_ui.commit_environment(std::move(*prepared.value_if()));
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -1786,10 +1795,13 @@ core::Result<void, core::Diagnostics> Engine::Impl::set_runtime_text_scale(doubl
         scale, running_game->package().project().settings().accessibility);
     if (!settings)
         return core::Result<void, core::Diagnostics>::failure(std::move(settings).error());
-    auto reconfigured = m_runtime_ui.reconfigure_user_settings(*settings.value_if());
-    if (!reconfigured)
-        return reconfigured;
-    m_game_host.set_runtime_user_settings(*settings.value_if());
+    auto prepared = m_runtime_ui.prepare_environment(m_presentation, *settings.value_if());
+    if (!prepared)
+        return core::Result<void, core::Diagnostics>::failure(std::move(prepared).error());
+    auto persisted = m_game_host.persist_runtime_user_settings(*settings.value_if());
+    if (!persisted)
+        return persisted;
+    m_runtime_ui.commit_environment(std::move(*prepared.value_if()));
     return core::Result<void, core::Diagnostics>::success();
 }
 
@@ -2229,6 +2241,7 @@ bool Engine::Impl::initialize(const PlatformConfig& config, const EngineConfig& 
 
     m_game_host.bind_save_slots(engine_config.save_slot_store ? *engine_config.save_slot_store
                                                               : m_typed_saves);
+    m_game_host.bind_profile_storage(engine_config.profile_storage);
     const std::string compiled_project = engine_config.compiled_project;
     const bool load_title_screen = engine_config.load_title_screen;
     if (!compiled_project.empty() && !load_compiled_project(compiled_project, load_title_screen,

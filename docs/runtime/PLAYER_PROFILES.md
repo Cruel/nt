@@ -165,10 +165,24 @@ owned by #764.
 
 ## Integration status
 
-The repository and runtime transaction boundary are implemented; the
-production player has not yet been bound to a per-profile repository.
+The packaged player binds a filesystem-backed repository beneath its
+platform writable root (including the mounted Web IDBFS root).
+`profiles.json` selects the active profile, whose save slots and settings
+are installed with the loaded game. Editor/tooling hosts without explicit
+profile storage keep their isolated injected save store. Candidate startup
+cannot persist gameplay progression or write slots before admission;
+stopped Title candidates discard their speculative progression and
+autosaves. Settings changes prepare UI realization, persist the canonical
+settings document, then commit the prepared UI environment.
+
+On Web, the profile store and its per-profile slot stores share the
+dirty-write observer. Browser acknowledgement remains asynchronous; a
+successful virtual filesystem rename alone is not an IDBFS acknowledgement.
+No migration from legacy global save directories is performed; those files
+are left untouched.
+
 Automatic and skip integration certification, static validation of literal Lua profile calls and Layout Lua
 write admission,
-shell commands, RmlUi projection, host profile switching, and profile and
-settings IDBFS observers remain under #759. No change to the Save Contract
+shell commands, RmlUi projection, host profile switching, and browser
+end-to-end persistence verification remain under #759. No change to the Save Contract
 hash is required by the repository.

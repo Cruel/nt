@@ -759,6 +759,110 @@ TEST_CASE("GameHost prepares and atomically installs a running game")
     CHECK(host.running_game()->runtime_locale() == "es");
 }
 
+TEST_CASE("GameHost binds profile persistence only when the game candidate commits", "[profile]")
+{
+    assets::AssetManager assets;
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    const auto fixture = minimal_compiled_project_fixture();
+    project_assets->add("minimal.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-profile");
+    assets.mount("project", project_assets);
+    auto decoded = core::decode_compiled_project(nlohmann::json::parse(fixture), "minimal.json");
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    class FaultProfileStorage final : public core::MemoryPlayerProfileStorage {
+    public:
+        bool reject_settings = false;
+        core::Result<void, core::Diagnostics> write(const core::ProfileStorageFile& file,
+                                                    std::string_view bytes) override
+        {
+            if (const auto* data = std::get_if<core::ProfileDataFile>(&file);
+                reject_settings && data && data->kind == core::ProfileFileKind::Settings)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.settings_write_failed",
+                      .message = "Injected settings failure"}});
+            return MemoryPlayerProfileStorage::write(file, bytes);
+        }
+    } storage;
+    core::Diagnostics recovery;
+    const auto profile_id = core::PlayerProfileId::create("second").value();
+    const auto settings =
+        core::RuntimeUserSettings::load(1.1, 1.2, project.settings().accessibility).value();
+    {
+        auto opened = core::PlayerProfileRepository::open(
+            storage, project.profile_declarations(), project.settings().accessibility, recovery);
+        REQUIRE(opened);
+        REQUIRE(opened.value().create_profile(profile_id, "Second"));
+        REQUIRE(opened.value().activate_profile(profile_id, recovery));
+        REQUIRE(opened.value().save_settings(settings));
+    }
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore fallback_saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = fallback_saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .script_certifier = script_certifier});
+    host.bind_profile_storage(&storage);
+    GameHostLoadRequest request{.logical_path = "project:/minimal.json",
+                                .load_title_screen = false,
+                                .stop_runtime_after_load = true};
+    GameHostLoadHooks rejecting_hooks;
+    rejecting_hooks.commit_candidate_resources = [](const runtime::RunningGame&,
+                                                    const runtime::RuntimePublication&) {
+        return core::Result<void, core::Diagnostics>::failure(
+            {{.code = "test.commit_failed", .message = "Injected resource failure"}});
+    };
+    REQUIRE_FALSE(host.load_compiled_project(request, rejecting_hooks));
+    CHECK_FALSE(host.profile_repository());
+    CHECK(&host.save_slots() == &fallback_saves);
+    REQUIRE(host.load_compiled_project(request, {}));
+    REQUIRE(host.profile_repository());
+    CHECK(host.profile_repository()->registry().active == profile_id);
+    CHECK(host.runtime_user_settings() == settings);
+    CHECK(&host.save_slots() == &storage.save_slots(profile_id));
+
+    const auto changed = settings.with_ui_scale(1.3, project.settings().accessibility).value();
+    storage.reject_settings = true;
+    REQUIRE_FALSE(host.persist_runtime_user_settings(changed));
+    CHECK(host.runtime_user_settings() == settings);
+    CHECK(host.profile_repository()->settings() == settings);
+    storage.reject_settings = false;
+    REQUIRE(host.persist_runtime_user_settings(changed));
+    auto* original_repo = host.profile_repository();
+    auto* original_game = host.running_game();
+    const auto generation = host.session_generation();
+    REQUIRE_FALSE(host.load_compiled_project(request, rejecting_hooks));
+    CHECK(host.profile_repository() == original_repo);
+    CHECK(host.running_game() == original_game);
+    CHECK(host.session_generation() == generation);
+    CHECK(host.runtime_user_settings() == changed);
+    CHECK(&host.save_slots() == &storage.save_slots(profile_id));
+    REQUIRE(host.load_compiled_project(request, {}));
+    CHECK(host.runtime_user_settings() == changed);
+    host.shutdown();
+    CHECK_FALSE(host.profile_repository());
+    CHECK(&host.save_slots() == &fallback_saves);
+    auto restarted = core::PlayerProfileRepository::open(
+        storage, project.profile_declarations(), project.settings().accessibility, recovery);
+    REQUIRE(restarted);
+    CHECK(restarted.value().registry().active == profile_id);
+    CHECK(restarted.value().settings() == changed);
+}
+
 TEST_CASE("GameHost publishes JSON data Asset IDs to frontend Layout Lua")
 {
     assets::AssetManager assets;

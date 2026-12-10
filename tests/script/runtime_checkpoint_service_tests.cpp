@@ -438,6 +438,38 @@ TEST_CASE("manual checkpoint save remains available while new promotion is ineli
     CHECK(saves.slots[manual] == retained_bytes);
 }
 
+TEST_CASE("profile candidate checkpoints cannot write slots before admission", "[profile]")
+{
+    const auto project = load_fixture("minimal.json");
+    auto state = make_state(project);
+    RecordingSaveStore saves;
+    RuntimeCheckpointService service(project, saves);
+    service.defer_candidate_writes();
+    (void)service.request(core::DeferredAutosaveRequest{});
+    REQUIRE(service.settle(state, ready_facts(), {}));
+    REQUIRE(service.latest_checkpoint());
+    CHECK(service.pending_deferred_autosave());
+    CHECK(saves.attempted_bytes.empty());
+    const auto manual = core::TypedSaveSlotId::manual(1);
+    auto result = service.request(core::ManualSaveRequest{manual});
+    REQUIRE(std::holds_alternative<core::CheckpointSaveFailed>(result));
+    CHECK(saves.attempted_bytes.empty());
+    SECTION("admitted candidate publishes its deferred autosave")
+    {
+        service.settle_candidate_writes(true);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(saves.attempted_bytes.size() == 1);
+        CHECK(saves.has_slot(core::TypedSaveSlotId::autosave()).value());
+    }
+    SECTION("rejected candidate discards the request without a write")
+    {
+        service.settle_candidate_writes(false);
+        CHECK_FALSE(service.pending_deferred_autosave());
+        REQUIRE(service.settle(state, ready_facts(), {}));
+        CHECK(saves.attempted_bytes.empty());
+    }
+}
+
 TEST_CASE("deferred autosave targets the next publication and retries identical retained bytes")
 {
     const auto project = load_fixture("scene-program.json");

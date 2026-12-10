@@ -397,6 +397,7 @@ private:
 
 GameHost::GameHost(Dependencies dependencies) noexcept
     : m_dependencies(dependencies), m_save_slots(&dependencies.save_slots),
+      m_fallback_save_slots(&dependencies.save_slots),
       m_runtime_audio_adapter(dependencies.audio, m_project_audio_assets,
                               dependencies.content_assets),
       m_runtime_presentation(m_runtime_audio_adapter),
@@ -406,6 +407,18 @@ GameHost::GameHost(Dependencies dependencies) noexcept
 }
 
 GameHost::~GameHost() { shutdown(); }
+
+core::Result<void, core::Diagnostics>
+GameHost::persist_runtime_user_settings(const core::RuntimeUserSettings& settings)
+{
+    if (m_profile_repository) {
+        auto saved = m_profile_repository->save_settings(settings);
+        if (!saved)
+            return saved;
+    }
+    m_runtime_user_settings = settings;
+    return core::Result<void, core::Diagnostics>::success();
+}
 
 std::optional<core::CheckpointThumbnailCaptureRequest>
 GameHost::pending_checkpoint_thumbnail_capture() const noexcept
@@ -468,6 +481,13 @@ void GameHost::release_running_game() noexcept
     m_project_scripts.reset();
     m_running_game_presentation_port.reset();
     clear_loaded_game_state();
+    if (m_profile_repository) {
+        auto flushed = m_profile_repository->shutdown();
+        if (!flushed)
+            retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, flushed.error());
+        m_profile_repository.reset();
+        m_save_slots = m_fallback_save_slots;
+    }
     m_lifecycle_state = LoadedGameLifecycleState::Empty;
 }
 
@@ -507,6 +527,26 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
     auto source = std::move(*resolved.value_if());
     source.input.startup_context = request.startup_context;
+    std::unique_ptr<core::PlayerProfileRepository> candidate_profile;
+    core::Diagnostics profile_recovery;
+    auto* candidate_saves = m_fallback_save_slots;
+    if (m_profile_repository) {
+        // Never read a predecessor's stale durable snapshot or abandon a pending write.
+        auto flushed = m_profile_repository->retry_durable_flush();
+        if (!flushed)
+            return flushed;
+    }
+    if (m_profile_storage) {
+        const auto& project = source.input.package.project();
+        auto opened =
+            core::PlayerProfileRepository::open(*m_profile_storage, project.profile_declarations(),
+                                                project.settings().accessibility, profile_recovery);
+        if (!opened)
+            return core::Result<void, core::Diagnostics>::failure(std::move(opened).error());
+        candidate_profile =
+            std::make_unique<core::PlayerProfileRepository>(std::move(*opened.value_if()));
+        candidate_saves = &candidate_profile->save_slots();
+    }
     std::optional<CandidateProjectAssetContext> candidate_asset_context;
     const assets::AssetManager* candidate_project_assets = &m_dependencies.content_assets;
     if (source.replaces_project_namespace) {
@@ -543,9 +583,10 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     };
 
     auto candidate_presentation = std::make_unique<RunningGamePresentationPort>(*this);
-    auto loaded =
-        runtime::load_running_game(std::move(source.input), *candidate_scripts, *candidate_scripts,
-                                   *candidate_presentation, *m_save_slots);
+    auto loaded = runtime::load_running_game(
+        std::move(source.input), *candidate_scripts, *candidate_scripts, *candidate_presentation,
+        *candidate_saves,
+        {.repository = candidate_profile.get(), .defer_publication = candidate_profile != nullptr});
     if (!loaded) {
         restore_project_mounts();
         return core::Result<void, core::Diagnostics>::failure(std::move(loaded).error());
@@ -591,6 +632,9 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
             restore_project_mounts();
             return stopped;
         }
+        // The title's prepared, stopped runtime is not an accepted playthrough.
+        if (candidate_profile)
+            (void)candidate->session().settle_profile_host_transaction(false);
     }
     if (!*candidate_publication) {
         candidate.reset();
@@ -646,11 +690,18 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_runtime_presentation.terminate(core::PresentationCancellationReason::ProjectReload);
 
     auto previous_game = std::move(m_running_game);
+    auto previous_profile = std::move(m_profile_repository);
+    auto* previous_saves = m_save_slots;
+    const auto previous_settings = m_runtime_user_settings;
     auto previous_scripts = std::move(m_project_scripts);
     auto previous_presentation = std::move(m_running_game_presentation_port);
     clear_loaded_game_state();
 
     m_running_game = std::move(candidate);
+    m_profile_repository = std::move(candidate_profile);
+    m_save_slots = candidate_saves;
+    if (m_profile_repository)
+        m_runtime_user_settings = m_profile_repository->settings();
     m_project_scripts = std::move(candidate_scripts);
     m_running_game_presentation_port = std::move(candidate_presentation);
     m_runtime_audio_adapter.set_mix_settings(m_running_game->package().project().settings().audio);
@@ -668,6 +719,9 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         failed_game.reset();
         failed_presentation.reset();
         failed_scripts.reset();
+        m_profile_repository = std::move(previous_profile);
+        m_save_slots = previous_saves;
+        m_runtime_user_settings = previous_settings;
         restore_project_mounts();
 
         m_running_game = std::move(previous_game);
@@ -756,6 +810,9 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
 
     m_running_game->session().bind_profile_host_admission();
     auto profile_diagnostics = m_running_game->session().settle_profile_host_transaction(true);
+    for (auto& diagnostic : profile_recovery)
+        diagnostic.severity = core::ErrorSeverity::Warning;
+    core::append_diagnostics(profile_diagnostics, std::move(profile_recovery));
     if (!profile_diagnostics.empty())
         retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, profile_diagnostics);
     advance_session_generation();
@@ -764,6 +821,7 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     bind_runtime_ui_input_sink();
     m_shutdown = false;
     previous_game.reset();
+    previous_profile.reset();
     previous_scripts.reset();
     previous_presentation.reset();
     return core::Result<void, core::Diagnostics>::success();
@@ -1849,6 +1907,13 @@ void GameHost::shutdown() noexcept
     m_project_scripts.reset();
     m_running_game_presentation_port.reset();
     clear_loaded_game_state();
+    if (m_profile_repository) {
+        auto flushed = m_profile_repository->shutdown();
+        if (!flushed)
+            retain_runtime_diagnostics(HostFrameStage::AdvanceRuntime, flushed.error());
+        m_profile_repository.reset();
+        m_save_slots = m_fallback_save_slots;
+    }
     m_backend_reset_active = false;
     m_dependencies.host_values.host_suspended = false;
     m_lifecycle_state = LoadedGameLifecycleState::Empty;

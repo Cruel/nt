@@ -4,7 +4,7 @@
 #include <noveltea/assets/asset_source.hpp>
 #include <noveltea/core/loading_progress.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
-#include <noveltea/core/typed_save_slot_store.hpp>
+#include <noveltea/core/player_profile_storage.hpp>
 #include <noveltea/engine.hpp>
 #include <noveltea/engine_tooling.hpp>
 #if !defined(NDEBUG) && !defined(__EMSCRIPTEN__) && !defined(SDL_PLATFORM_ANDROID)
@@ -548,8 +548,8 @@ extern "C" EMSCRIPTEN_KEEPALIVE std::uint32_t noveltea_player_retained_package_b
 }
 
 struct WebPlayerState {
+    std::unique_ptr<noveltea::core::FilesystemPlayerProfileStorage> profiles;
     std::unique_ptr<noveltea::Engine> engine;
-    std::unique_ptr<noveltea::core::TypedFilesystemSaveSlotStore> saves;
     int last_storage_status = 0;
 };
 
@@ -833,7 +833,7 @@ int main(int argc, char** argv)
         return fail_startup(bootstrap);
     }
     std::error_code error;
-    for (const auto* child : {"saves", "config", "cache", "logs"})
+    for (const auto* child : {"profiles", "cache", "logs"})
         std::filesystem::create_directories(roots / child, error);
     if (error) {
         bootstrap.diagnostics.push_back(
@@ -846,10 +846,10 @@ int main(int argc, char** argv)
     log.flush();
 
 #if defined(__EMSCRIPTEN__)
-    auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(
-        roots / "saves", [] { noveltea_web_mark_persistent_fs_dirty(); });
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(
+        roots, [] { noveltea_web_mark_persistent_fs_dirty(); });
 #else
-    auto saves = std::make_unique<noveltea::core::TypedFilesystemSaveSlotStore>(roots / "saves");
+    auto profiles = std::make_unique<noveltea::core::FilesystemPlayerProfileStorage>(roots);
 #endif
     noveltea::PlatformConfig platform;
     platform.title = bootstrap.config.display_name.c_str();
@@ -894,7 +894,7 @@ int main(int argc, char** argv)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Active);
 #endif
-    engine_config.save_slot_store = saves.get();
+    engine_config.profile_storage = profiles.get();
 
     auto engine = std::make_unique<noveltea::Engine>();
     auto player_tooling = tooling_config(argc, argv);
@@ -987,7 +987,7 @@ int main(int argc, char** argv)
 #if defined(__EMSCRIPTEN__)
     report_web_loading(noveltea::core::LoadingPhase::LoadingStartupContent,
                        noveltea::core::LoadingState::Completed, 1, 1);
-    auto* state = new WebPlayerState{std::move(engine), std::move(saves)};
+    auto* state = new WebPlayerState{std::move(profiles), std::move(engine)};
     g_web_player_state = state;
     emscripten_set_main_loop_arg(web_main_loop, state, 0, true);
     return 0;

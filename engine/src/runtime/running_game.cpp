@@ -445,6 +445,8 @@ RunningGame::prepare_reset_candidate(const core::ResetRuntimeInput& reset,
             initial.presentation_predecessor = std::move(stopped.presentation_predecessor);
         if (stopped.publication)
             initial.publication = std::move(stopped.publication);
+        // A prepared Title runtime is not an accepted playthrough.
+        (void)(*session.value_if())->settle_profile_host_transaction(false);
     }
 
     return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::success(

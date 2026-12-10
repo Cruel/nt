@@ -443,6 +443,8 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
       m_owner_thread(std::this_thread::get_id())
 {
     m_scripts.set_runtime_locale(m_runtime_locale);
+    if (profile.repository && profile.defer_publication)
+        m_checkpoint_service.defer_candidate_writes();
     m_kernel->bind_profile(m_profile);
     m_kernel->gateway().bind_services(this);
     m_kernel->world().bind_drop_move_source([this]() -> std::optional<DropMoveRequest> {
@@ -2533,6 +2535,7 @@ core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
     assert_owner_thread();
     if (!admitted) {
         m_profile.reject_candidate();
+        m_checkpoint_service.settle_candidate_writes(false);
         return {};
     }
     if (m_pending_operation_publication || m_kernel->room_precommit_active() ||
@@ -2540,6 +2543,7 @@ core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
         return {};
     auto diagnostics = m_profile.accept();
     core::append_diagnostics(diagnostics, m_profile.activate_candidate());
+    m_checkpoint_service.settle_candidate_writes(true);
     return diagnostics;
 }
 
